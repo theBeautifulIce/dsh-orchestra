@@ -3,6 +3,7 @@ import { OrchError } from '../core/errors.ts'
 import { appendEvent } from '../infra/db/ledger.ts'
 import { withTx, type Db, type Tx } from '../infra/sqlite/driver.ts'
 import { requestHashOf } from './commands/idempotency.ts'
+import { assertLocalBoundSource } from './local-task-authority.ts'
 import type { ReadTx } from './queries/read-tx.ts'
 
 export const draftReferenceSchema = z.strictObject({
@@ -46,8 +47,9 @@ export function finishDraftRevision(tx: Tx, revision: DraftRevision | undefined,
   appendEvent(tx, { type: 'task_plan.revised', payload: { plan_id: revision.reference.plan_id, successor_id: successorId } })
 }
 
-export function discardDraft(db: Db, reference: DraftReference, actor: string, now: string) {
+export function discardDraft(db: Db, reference: DraftReference, actor: string, now: string, sourceScope?:string) {
   return withTx(db, tx => {
+    assertLocalBoundSource(tx,'plan',reference.plan_id,sourceScope)
     const hash = requestHashOf('task_plan.discard', reference)
     const end = readDraftEnding(tx, reference, actor)
     if (end?.successor_id === null && end.request_hash === hash) return { plan_id: reference.plan_id, discarded: true, replayed: true }

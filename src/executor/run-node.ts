@@ -31,7 +31,10 @@ import type { createRunSharedContext } from '../service/run-shared-context.ts'
 import { executionApprovalReceipts } from '../service/execution-approval-receipts.ts'
 import { groupStopIntent, isVerifiedParallelMembership, verifiedPropagatedGroupStop } from '../service/workflow-parallel.ts'
 import { recordOrdinaryHostStop, recordOrdinaryUnsentAttempt } from '../service/decision/ordinary-recovery.ts'
-import { applyObservedReport } from '../service/commands/apply-report.ts'
+import { applyObservedReport, applyDevelopmentHostReport } from '../service/commands/apply-report.ts'
+import { readDevelopmentPlan } from '../service/development-ledger.ts'
+import { assertDevelopmentSettlementAuthority } from '../service/development-host.ts'
+import type { ProjectContextSource } from '../service/project-shared-context.ts'
 import { superviseOrdinaryAttempt } from './ordinary-supervision.ts'
 
 export type RunNodeParams = {
@@ -44,6 +47,8 @@ export type RunNodeParams = {
   nodeRunId: string
   nodeId: string
   attempt: number
+  /** Internal snapshot: an old queued submission cannot execute a new generation. */
+  queuedGeneration?: number
   input: unknown
   outputSchema: unknown
   // 这一轮要跑的只读命令；每条都要落强证据
@@ -95,6 +100,7 @@ export type RunNodeDeps = {
   modelRouting?: ModelRouting
   modelEscalation?: Pick<ReturnType<typeof createModelEscalationHost>, 'prepare' | 'select'>
   sharedContext?: ReturnType<typeof createRunSharedContext>
+  developmentSource?: ProjectContextSource
 }
 
 export async function runNode(deps: RunNodeDeps, p: RunNodeParams): Promise<RunNodeResult> {
@@ -115,7 +121,7 @@ export async function runNode(deps: RunNodeDeps, p: RunNodeParams): Promise<RunN
   assertToolsAuthorized(deps.registry, policy, p.tools)
   const leaseTtlMs = p.leaseTtlMs ?? DEFAULT_LEASE_TTL_MS
   const lease = acquireNodeRun(deps.runtime, {
-    nodeRunId: p.nodeRunId,
+    nodeRunId: p.nodeRunId, attempt:p.attempt, queuedGeneration:p.queuedGeneration,
     ownerEpoch: p.ownerEpoch,
     leaseTtlMs,
     now: p.now,
@@ -316,7 +322,8 @@ async function runNodeActions(
             transitionNode(tx, deps.secret, {
               nodeRunId: p.nodeRunId, from: 'dispatched', to: 'blocked_pre',
               attempt: row.attempt, revision: row.revision, now, reason, actionGeneration: generation,
-              verifyHuman: { reason: err instanceof OrchError && err.details.reason === 'execution_preset_unavailable'
+              verifyHuman: { reason: err instanceof OrchError && err.details.reason === 'development_preflight_failed'
+                ? 'development_preflight_failed' : err instanceof OrchError && err.details.reason === 'execution_preset_unavailable'
                 ? 'execution_preset_unavailable' : reason, missing: [] },
             })
             if (!spawnTask) releaseLease(tx, { nodeRunId: row.node_run_id, now })
@@ -468,19 +475,38 @@ async function runNodeActions(
 
     // 续租失败过：动作已经失去合法租约，不许再进 verifying 收口（第五轮审计 P2-1）
     if (leaseState.lost) {
-      markBlocked(deps, p, 'lease_lost', nowAt())
+      markBlocked(deps, p, 'lease_lost', nowAt(), [], generation)
       throw new OrchError('LEASE_EXPIRED', '执行期续租失败，节点按租约丢失收口', { nodeRunId: p.nodeRunId, reason: leaseState.lost })
     }
 
     // 系统级判失败：任一工具 exitCode≠0 就中断后续工具，节点不许落 done（审计 R3-01）
     const failedTool = trace.find((t) => t.exitCode !== 0)
     if (failedTool) {
-      markBlocked(deps, p, 'tool_execution_failed', nowAt())
+      markBlocked(deps, p, 'tool_execution_failed', nowAt(), [], generation)
       throw new OrchError('VERDICT_POLICY_UNMET', '节点没过判定条件：工具 exitCode 不是 0，收口被拒', {
         nodeRunId: p.nodeRunId,
         tool: failedTool.tool,
         exit_code: failedTool.exitCode,
       })
+    }
+
+    // A managed edit/verify report is derived again AFTER confirmed stop. The
+    // bridge's report only signals idle; it is never the authority for this verdict.
+    if (deps.runtime.phase === 'S6' && deps.developmentSource && p.tools.length === 0 && trace.length === 0 && evidence === null) {
+      const applied=withTx(deps.db,tx=>{
+        const row=loadNodeRun(tx,p.nodeRunId)
+        if(!readDevelopmentPlan(tx,row.run_id)?.rules.has(row.node_id))return null
+        const binding={node_run_id:p.nodeRunId,attempt:p.attempt,action_generation:generation,executor_session_id:created.sessionId}
+        assertDevelopmentSettlementAuthority(tx,deps.developmentSource,binding)
+        deps.cancelSignal?.throwIfAborted()
+        transitionNode(tx,deps.secret,{nodeRunId:p.nodeRunId,from:'started',to:'verifying',attempt:p.attempt,revision:row.revision,now:nowAt(),reason:'work_submitted',
+          verifyTimeoutMs:p.verifyTimeoutMs??DEFAULT_VERIFY_TIMEOUT_MS,verifyAnchor:deps.runtime.clock?anchorOf(deps.runtime.clock,nowAt()):undefined})
+        return applyDevelopmentHostReport(tx,deps.secret,{...binding,agentId:created.agentId,ownerEpoch:p.ownerEpoch},nowAt(),deps.runtime.catalog)
+      })
+      if(applied){
+        if(!applied.accepted)throw new OrchError('VERDICT_POLICY_UNMET','研发宿主收口被拒',{reason:applied.reason})
+        return {node_run_id:p.nodeRunId,final_status:applied.next_status??'unknown',evidence,agent_id:created.agentId}
+      }
     }
 
     // Agent 的报告只提供 output；evidence 必须来自宿主执行器，evidence_trace 由宿主回填
@@ -511,7 +537,7 @@ async function runNodeActions(
     }, deps.runtime.phase === 'S6' && p.tools.length === 0 && trace.length === 0 && evidence === null)
     if (!applied.accepted) {
       // 收口被拒：转 blocked_post 并留 verify_human，等人补证据或判失败，不许留 verifying 死等
-      markBlocked(deps, p, applied.reason ?? 'verdict_unmet', nowAt())
+      markBlocked(deps, p, applied.reason ?? 'verdict_unmet', nowAt(), [], generation)
       throw new OrchError('VERDICT_POLICY_UNMET', '节点没过判定条件，收口被拒', {
         nodeRunId: p.nodeRunId,
         reason: applied.reason,
@@ -527,11 +553,11 @@ async function runNodeActions(
       const reason = stopFailure !== null
         ? 'agent_stop_unconfirmed'
         : err instanceof OrchError && err.code === 'OPERATION_TIMEOUT' ? 'action_timeout'
-        : err instanceof OrchError && err.details.reason === 'execution_report_invalid' ? 'execution_report_invalid' : 'agent_execution_failed'
+        : err instanceof OrchError && typeof err.details.reason === 'string' && ['execution_report_invalid','development_receipt_missing_or_stale','artifact_completion_missing'].includes(err.details.reason) ? err.details.reason : 'agent_execution_failed'
       const completion = err instanceof OrchError && err.details.execution_completion
         ? readExecutionCompletion({ output: { completion: err.details.execution_completion } }) : undefined
       markBlocked(deps, p, completion && completion.outcome !== 'completed' ? completionBlockReason(completion) : reason,
-        nowAt(), completion?.missing)
+        nowAt(), completion?.missing, generation)
     }
     throw err
   } finally {
@@ -549,7 +575,7 @@ async function runNodeActions(
           if (deps.modelEscalation) withTx(deps.db, (tx) => noteAgentStopped(tx, deps.secret, loadNodeRun(tx, p.nodeRunId), p.attempt, generation))
         } catch (stopErr) {
           if (failed === null) {
-            markBlocked(deps, p, 'agent_stop_unconfirmed', nowAt())
+            markBlocked(deps, p, 'agent_stop_unconfirmed', nowAt(), [], generation)
             throw stopErr
           }
         }
@@ -646,7 +672,7 @@ export function resolveModelAssignment(tx: Tx, db: Db, row: NodeRunRow, routing:
     attempt: row.attempt, actionGeneration: row.action_generation, workflowId: run.workflow_id, workflowVersion: run.workflow_version }
   const proposed = getTaskPlanRecommendation(db, context) ?? routing.recommend(context)
   const settings = readModelRoutingSettings(tx)
-  const catalog = routing.catalog?.()
+  const catalog = routing.catalog?.(context)
   const effective = effectiveModelCatalog(catalog?.profiles ?? routing.profiles, settings)
   const profiles = approvedModelProfiles(effective)
   const preferred = settings.mapping[proposed.complexity]
@@ -751,6 +777,12 @@ function nodeInstruction(p: RunNodeParams, feedback: ReturnType<typeof execution
     // 指令里只列本次节点真正允许的清单，避免把 Agent 引向随后必被拒绝的工具。
     '可用只读工具：' + p.tools.map((tool) => tool.command).join(', '),
     '节点输入：' + JSON.stringify(p.input ?? null),
+    ...(p.input && typeof p.input === 'object' && 'source_bound_execution' in p.input && p.input.source_bound_execution === true ? [
+      '本节点 step 为宿主从批准计划绑定的用户原文片段，task_goal 为完整原请求。严格执行本节点片段所指的工作，保留原始运算、数值、文件与限制。完整原请求仅供核对整体上下文；不得代替其它节点工作、扩大范围或越过人工审批。如有宿主提供的已批准局部返工指令，按该修订范围执行。交付名称和模型的复杂度说明不构成新任务指令。',
+    ] : []),
+    ...(p.input && typeof p.input === 'object' && 'exact_text_expression' in p.input && typeof p.input.exact_text_expression === 'string' ? [
+      '本步骤的唯一正文交付使用确定性整数算术核验。publish 正文只提交单行“原表达式 = 整数结果”，不加 Markdown 或其他说明；不使用其他节点的表达式。',
+    ] : []),
     ...(feedback ? [
       '本次运行的成果与修订上下文：' + JSON.stringify(feedback),
       '宿主提供 orchestra_rework 时可读取 inputs 中的成果。交付文本请用 publish 登记。revision 要求先读取原成果，按保留要求修订同名文件。review 要求核对候选版本，取得本次执行证据并完成验收后再提交报告。plan_instruction 是本次获批的局部修订要求。工具权限以宿主为准。',
@@ -809,11 +841,12 @@ function anchorOf(clock: ClockProvider, now: string): { bootId: string; monotoni
 }
 
 // 失败或证据不足：从当前非终态落到 blocked_post，并留一条 verify_human 说明为什么卡住
-function markBlocked(deps: RunNodeDeps, p: RunNodeParams, reason: string, now: string, missing: string[] = []): void {
+function markBlocked(deps: RunNodeDeps, p: RunNodeParams, reason: string, now: string, missing: string[] = [], generation?: number): void {
   try {
     withTx(deps.db, (tx) => {
       const row = loadNodeRun(tx, p.nodeRunId)
-      if (!canTransition(row.status, 'blocked_post')) return
+      if (row.attempt !== p.attempt || (generation !== undefined && row.action_generation !== generation) || !canTransition(row.status, 'blocked_post')) return
+      if (tx.get("SELECT 1 FROM node_runs n JOIN runs r USING(run_id) WHERE n.node_run_id=? AND (n.cancel_requested_at IS NOT NULL OR r.cancel_requested_at IS NOT NULL OR r.status NOT IN ('running','paused'))",[p.nodeRunId])) return
       transitionNode(tx, deps.secret, {
         nodeRunId: p.nodeRunId,
         from: row.status,

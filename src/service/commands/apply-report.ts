@@ -1,3 +1,5 @@
+import { developmentCompletionAllowed, developmentHostReport, type DevBinding } from '../development-ledger.ts'
+import { assertReworkExecutionAllowed } from '../rework-runtime.ts'
 import { resolvePinnedNodeId } from '../rework-extra-steps.ts'
 // src/service/commands/apply-report.ts —— applyReport 六步收口（规格 4.2 行 286-305）
 import { OrchError } from '../../core/errors.ts'
@@ -20,7 +22,7 @@ import { chainBreakOf, readChain } from '../../infra/db/ledger.ts'
 import { evaluateEvidence, evaluatePassConditions } from '../../core/policy.ts'
 import { canReportTransition } from '../../core/state-machine.ts'
 import type { WorkflowCatalog } from '../workflows.ts'
-import { verifyArtifactCompletion } from '../artifact-completion.ts'
+import { verifyArtifactCompletion, exactTextCompletionIssue } from '../artifact-completion.ts'
 import { ordinaryHostStop, retireOrdinaryActionDecision, retireOrdinaryStartupDecision } from '../decision/ordinary-recovery.ts'
 
 export type ApplyReportParams = {
@@ -497,6 +499,29 @@ export function applyReport(
   return applyReportInternal(tx, secret, params, catalog, allowArtifactCompletion)
 }
 
+/** Internal managed-development settlement. Neither HTTP nor bridge payloads can
+ * choose this path or supply a failure verdict. Verify exact proof and stop in
+ * the same transaction that applies the normal report state machine. */
+export function applyDevelopmentHostReport(tx:Tx,secret:string,b:DevBinding & {agentId:string;ownerEpoch:number},now:string,catalog:WorkflowCatalog):ApplyResult {
+  const node=tx.get<NodeRunRow & {executor_agent_id:string|null;executor_session_id:string|null;replacement_node_run_id:string|null}>(`SELECT n.* FROM node_runs n JOIN runs r USING(run_id)
+    WHERE n.node_run_id=? AND n.node_type='agent' AND n.status='verifying' AND n.side_effect_policy='pure'
+      AND n.cancel_requested_at IS NULL AND r.cancel_requested_at IS NULL AND r.status='running'`,[b.node_run_id])
+  if(!node||node.attempt!==b.attempt||node.action_generation!==b.action_generation||node.executor_agent_id!==b.agentId||node.executor_session_id!==b.executor_session_id
+    ||node.owner_epoch!==b.ownerEpoch||!node.lease_expires_at||node.fence_state==='armed'||node.hang_reason||node.replacement_node_run_id
+    ||!ordinaryHostStop(tx,secret,node))throw new OrchError('STALE_GENERATION','研发收口缺少当前尝试或宿主停止凭据')
+  assertLeaseValid(node,now)
+  assertReworkExecutionAllowed(tx,b.node_run_id,true)
+  const fact=developmentHostReport(tx,secret,b,now)
+  if(!fact)throw new OrchError('VERDICT_POLICY_UNMET','研发回执缺失、已失效或结果不确定',{reason:'development_receipt_missing_or_stale'})
+  if(tx.get('SELECT 1 FROM tool_executions WHERE node_run_id=? AND attempt=? LIMIT 1',[b.node_run_id,b.attempt]))throw new OrchError('VERDICT_POLICY_UNMET','研发节点混入普通固定命令')
+  // Success remains subject to artifact completion (including approved extra docs)
+  // and the pinned workflow policy. Failure bypasses only the generic fixed-tool
+  // trace gate because the deterministic failure above was independently verified.
+  if(fact.status==='failed')policyForReport(tx,node,catalog,false)
+  const report:Report={...fact,node_run_id:b.node_run_id,attempt:b.attempt,report_id:'rep_'+b.node_run_id+'_'+b.attempt+'_'+fact.status}
+  return applyReportInternal(tx,secret,{nodeRunId:b.node_run_id,attempt:b.attempt,generation:b.action_generation,expectedStatus:'verifying',now,report},catalog,true,undefined,undefined,fact.status==='failed')
+}
+
 /** Internal local lifecycle only. The native stream and its final stop must both be in the signed ledger. */
 export function applyObservedReport(
   tx: Tx,
@@ -724,6 +749,11 @@ function applyReportInternal(
   // 第四、五步只对“完成”上报做通过证据与判定：失败、阻塞的回报不该被要求带通过证据
   let artifactProof: ReturnType<typeof verifyArtifactCompletion> = null
   if (report.status === 'done') {
+    const exactIssue=exactTextCompletionIssue(tx,row,params.now)
+    if (exactIssue) return rejectReport(tx,secret,{nodeRunId:params.nodeRunId,attempt:params.attempt,report,reportSeq,reason:exactIssue,now:params.now})
+    if (!developmentCompletionAllowed(tx, secret, row, params.now)) {
+      return rejectReport(tx, secret, { nodeRunId: params.nodeRunId, attempt: params.attempt, report, reportSeq, reason: 'development_receipt_missing_or_stale', now: params.now })
+    }
     // 判定条件只从 run 绑定的工作流版本取，不在请求体、也不在函数参数里（规格 4.2 行 293）
     const policy = policyForReport(tx, row, catalog, allowArtifactCompletion && !report.evidence && !approval)
     if (policy.artifactCompletion) artifactProof = verifyArtifactCompletion(tx, secret, row, params.now)

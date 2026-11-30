@@ -1,4 +1,5 @@
 import { OrchError } from '../../core/errors.ts'
+import { NATIVE_REVIEW_EVENT, NATIVE_REVIEW_REASON_LABELS, type NativeReviewReceipt } from '../../core/execution-permissions.ts'
 import { readModelUse } from '../../executor/model-routing.ts'
 import type { Db } from '../../infra/sqlite/driver.ts'
 import { withReadTx } from './read-tx.ts'
@@ -15,9 +16,11 @@ const TITLES: Record<string, string> = {
   'bridge.tool.start': '宿主开始调用工具', 'bridge.tool.result': '宿主返回工具结果',
   'executor.model_selected': '选择执行模型', 'executor.model_confirmed': '宿主确认模型',
   'executor.model_used': '记录实际执行模型', 'executor.model_rejected': '模型选择未获确认',
+  [NATIVE_REVIEW_EVENT]: '原生工具审核回执',
 }
 
 const attention = `(e.type IN ('verify_human','lease_lost','report_rejected','report.contradicted','executor.model_rejected')
+  OR CASE WHEN e.type='approval.native_review' AND LENGTH(e.payload)<=512000 AND json_valid(e.payload) THEN json_extract(e.payload,'$.decision') IN ('deny','ask') ELSE 0 END
   OR CASE WHEN e.type IN ('status_changed','tool_finished') AND LENGTH(e.payload) <= 512000 AND json_valid(e.payload) THEN
     (e.type = 'status_changed' AND json_extract(e.payload, '$.to') IN
       ('blocked_pre','blocked_post','indeterminate_side_effect','startup_unknown','paused_bridge_missing','failed','timeout','orphaned','failed_with_unverified','abandoned_unverified'))
@@ -26,7 +29,7 @@ const attention = `(e.type IN ('verify_human','lease_lost','report_rejected','re
 const filters: Readonly<Record<string, string>> = {
   all: '1',
   attention,
-  tool: "(e.type IN ('tool_started','tool_finished') OR e.type GLOB 'bridge.tool.*')",
+  tool: "(e.type IN ('tool_started','tool_finished','approval.native_review') OR e.type GLOB 'bridge.tool.*')",
   report: "(e.type IN ('report_applied','report_rejected','report_replayed','bridge.turn') OR e.type GLOB 'report.*')",
   model: "e.type GLOB 'executor.model_*'",
 }
@@ -66,6 +69,17 @@ export function describeEvent(type: string, payload: string | null): Detail[] {
     tool: body.tool, timeoutMs: body.timeoutMs, callId: body.callId, status: report.status } : body
   const details: Detail[] = []
   for (const [key, label] of Object.entries(FIELDS)) add(details, label, fields[key])
+  if (type === NATIVE_REVIEW_EVENT) {
+    const actor=body.actor==='brain'?'主脑':body.actor==='host'?'宿主':'执行策略'
+    const decision=body.decision==='allow'?'允许本次只读调用':body.decision==='deny'?'拒绝':'待人工审核（非批准）'
+    const model=object(body.model)
+    add(details,'审核主体',actor);add(details,'审核结论',decision)
+    const code=body.reason_code
+    if(typeof code==='string'&&Object.hasOwn(NATIVE_REVIEW_REASON_LABELS,code))add(details,'审核依据',NATIVE_REVIEW_REASON_LABELS[code as NativeReviewReceipt['reason_code']])
+    add(details,'调用 ID',body.call_id);add(details,'执行会话',body.executor_session_id);add(details,'参数 SHA-256',body.arguments_hash)
+    add(details,'审核模型提供方',model.provider);add(details,'审核模型',model.model);add(details,'思考设置',model.reasoning_effort)
+    if(model.completed===false)add(details,'模型状态','未取得完整裁决')
+  }
   if (type === 'report_replayed') add(details, '报告序号', body.report_seq)
   if ((type === 'bridge.tool.start' || type === 'bridge.tool.result') && body.tool === 'orchestra_assist') {
     add(details, '复核批次', body.summary)

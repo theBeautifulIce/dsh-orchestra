@@ -24,7 +24,7 @@ export const executionCapacitySettingsSchema = z.strictObject({
 })
 export type ExecutionCapacityValues = z.infer<typeof valuesSchema>
 
-function read(tx: ReadTx): z.infer<typeof persisted> {
+export function readExecutionCapacitySettings(tx: ReadTx): z.infer<typeof persisted> {
   const row = tx.get<{ value: string }>('SELECT value FROM service_meta WHERE key = ?', [key])
   return row ? persisted.parse(JSON.parse(row.value)) : { revision: 0, values: null }
 }
@@ -46,15 +46,16 @@ export function createExecutionCapacitySettingsHost(db: Db, scheduler: Configura
     currentActionTimeoutMs = values.action_timeout_ms
     scheduler.setCapacity({ concurrency: values.concurrency, maxWaiting: values.max_waiting })
   }
-  const initial = withReadTx(db, ({ tx }) => read(tx))
+  const initial = withReadTx(db, ({ tx }) => readExecutionCapacitySettings(tx))
   if (initial.values) apply(effective(initial.values))
 
   return {
     actionTimeoutMs: () => currentActionTimeoutMs,
     get() {
       return withReadTx(db, ({ tx, as_of_seq }) => {
-        const { revision, values } = read(tx)
-        return { item: { revision, values: effective(values), defaults, limits, overridden: values !== null }, as_of_seq }
+        const { revision, values } = readExecutionCapacitySettings(tx)
+        const authority = scheduler.stats().authority
+        return { item: { revision, values: effective(values), defaults, limits, overridden: values !== null, ...(authority && {authority}) }, as_of_seq }
       })
     },
     save(request: z.input<typeof executionCapacitySettingsSchema>, actor: string, now: string) {
@@ -62,7 +63,7 @@ export function createExecutionCapacitySettingsHost(db: Db, scheduler: Configura
       const { replayed, result } = withTx(db, (tx) => runIdempotentCommand(tx, {
         kind, operationId: input.operation_id, requestHash: requestHashOf(kind, { actor, ...input }), now,
       }, () => {
-        const { revision } = read(tx)
+        const { revision } = readExecutionCapacitySettings(tx)
         if (revision !== input.expected_revision) throw new OrchError('STALE_GENERATION', '执行与排队设置已更新，请重新读取')
         if (input.values) for (const field of ['concurrency', 'action_timeout_ms'] as const) {
           if (input.values[field] > limits[field] && input.values[field] !== defaults[field]) {

@@ -116,6 +116,16 @@ describe('取消四值与围栏', () => {
 })
 
 describe('取消边界（审计 N-08 / P0-4）', () => {
+  it('never-dispatched first attempt resolves unknown without arming a fence', () => {
+    const {db}=freshLedger();seed(db)
+    try {
+      withTx(db,tx=>tx.run("INSERT INTO node_runs(node_run_id,run_id,node_id,seq,node_type,attempt,status,revision,created_at,updated_at) VALUES ('nr_c','r1','n_c',5,'agent',1,'queued',10,?,?)",[NOW,NOW]))
+      const out=cancel(db,'unknown')
+      expect(out).toMatchObject({next_status:'superseded',cancel_result:'already_stopped',fence_state:null})
+      expect(nodeRow(db)).toMatchObject({status:'superseded',cancel_result:'already_stopped',attempt:1,action_generation:0})
+      expect(events(db,'cancel_before_dispatch')).toBe(1)
+    } finally {db.raw.close()}
+  })
   it('queued 取消直接变 superseded，不进围栏', () => {
     const { db } = freshLedger(); seed(db)
     withTx(db, (tx) => {

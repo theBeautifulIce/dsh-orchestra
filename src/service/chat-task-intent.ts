@@ -1,18 +1,3 @@
-/** Exact conversational acknowledgments avoid a model call without granting execution. */
-const ordinary = new Set(['你好', '您好', '早上好', '下午好', '晚上好', '谢谢', '多谢', '收到', '好的', '嗯', 'hello', 'hi', 'thanks', 'thank you', 'ok', 'okay'])
-export function isOrdinaryChat(text: string): boolean {
-  return ordinary.has(text.trim().normalize('NFKC').toLowerCase().replace(/[.!。！]+$/u, ''))
-}
-
-/** Parse only the configured lexical prefix. Its body still receives typed admission. */
-export function orchestraCommand(text: string, name = 'orchestra'): string | undefined {
-  const line = text.trim()
-  const token = '/' + name
-  if (line === token) return ''
-  if (line.startsWith(token) && /^\s/u.test(line.slice(token.length))) return line.slice(token.length).trim()
-  return undefined
-}
-
 /** Existing narrow operator phrases authorize the two read-only note capabilities. */
 export function explicitNotesRequest(text: string): 'notes' | 'brain_notes' | undefined {
   if (/^(?:请\s*)?(?:审阅|分类)主脑专属便条(?:$|[：:，,\s])|^(?:please\s+)?(?:review|classify)\s+(?:the\s+)?private run notes\b/iu.test(text.trim())) return 'brain_notes'

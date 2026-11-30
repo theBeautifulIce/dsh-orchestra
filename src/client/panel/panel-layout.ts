@@ -17,6 +17,7 @@ export const PANEL_LAYOUT_CSS = `
   outline: 2px solid ${COLOR.link}; outline-offset: 3px;
 }
 .ops-panel-viewport .ops-shell { display: flex; flex: 1; min-height: 0; min-width: 0; }
+.ops-panel-viewport .ops-shell[data-focus-only="true"] > .ops-shell-sidebar { display:none; }
 .ops-panel-viewport .ops-shell-sidebar {
   box-sizing: border-box; flex: none; width: 214px; min-height: 0; min-width: 0;
   padding: 26px 12px 20px; overflow: auto; scrollbar-gutter: stable;
@@ -176,14 +177,18 @@ export const PANEL_LAYOUT_CSS = `
 .ops-panel-viewport .ops-tabs [aria-pressed=true] { color: ${COLOR.link}; border-bottom-color: ${COLOR.link}; }
 .ops-panel-viewport .ops-stack { display: grid; gap: 16px; min-width: 0; align-content: start; }
 .ops-panel-viewport .ops-decision-card { container: decision-card / inline-size; overflow-wrap: anywhere; }
-.ops-panel-viewport .ops-decision-summary { margin: 14px 0 10px; font-size: ${FONT_PX.body}px; line-height: 1.7; }
+.ops-panel-viewport .ops-decision-subject { padding: 12px 14px; margin: 12px 0; background: #f7f8fa; border-left: 2px solid #b7c7df; border-radius: 6px; overflow-wrap: anywhere; }
+.ops-panel-viewport .ops-decision-guidance { margin-top: 12px; font-size: 13px; color: ${COLOR.inkMuted}; }
+.ops-panel-viewport .ops-decision-guidance summary { cursor: pointer; }
+.ops-panel-viewport .ops-decision-guidance p { margin: 6px 0; }
+.ops-panel-viewport .ops-decision-summary { margin: 4px 0 0; font-size: ${FONT_PX.body}px; line-height: 1.7; }
 .ops-panel-viewport .ops-decision-details { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 10px 16px; margin: 0; font-size: ${FONT_PX.body}px; line-height: 1.7; }
 .ops-panel-viewport .ops-decision-details dt { color: ${COLOR.inkMuted}; }
 .ops-panel-viewport .ops-decision-details dd { margin: 0; min-width: 0; }
 .ops-panel-viewport .ops-decision-evidence { display: block; margin-top: 4px; }
 .ops-panel-viewport .ops-decision-handling { display: grid; gap: 14px; margin-top: 18px; padding-top: 16px; border-top: 1px solid ${COLOR.line}; }
 .ops-panel-viewport .ops-decision-handling .ops-meta { margin: 0; }
-.ops-panel-viewport .ops-decision-options { display: grid; gap: 12px; }
+.ops-panel-viewport .ops-decision-options { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(200px,100%),1fr)); gap: 12px; }
 .ops-panel-viewport .ops-decision-option { display: grid; gap: 5px; justify-items: start; }
 .ops-panel-viewport .ops-decision-option > .ops-button { max-width: 100%; white-space: normal; text-align: left; }
 .ops-panel-viewport .ops-decision-option p { margin: 0; color: ${COLOR.inkMuted}; font-size: ${FONT_PX.menu}px; line-height: 1.65; }
@@ -191,6 +196,18 @@ export const PANEL_LAYOUT_CSS = `
   .ops-panel-viewport .ops-decision-details { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .ops-panel-viewport .ops-decision-details dd { margin-bottom: 8px; }
 }
+/* Shared plan review: only technical detail is collapsed, never execution scope or risk. */
+.ops-panel-viewport .plan-approval-review { gap: 14px !important; }
+.ops-panel-viewport .plan-approval-section { min-width: 0; padding: 12px 0; border-top: 1px solid ${COLOR.line}; overflow-wrap: anywhere; }
+.ops-panel-viewport .plan-approval-section h3 { margin: 0 0 10px; font-size: 15px; font-weight: 650; }
+.ops-panel-viewport .plan-approval-section dl { margin: 0; display: grid; gap: 8px; }
+.ops-panel-viewport .plan-approval-section dl>div { display: grid; grid-template-columns: minmax(105px, 23%) minmax(0,1fr); gap: 8px; align-items: start; line-height: 1.6; }
+.ops-panel-viewport .plan-approval-section dt { color: ${COLOR.inkMuted}; font-size: 13px; }
+.ops-panel-viewport .plan-approval-section dd { margin: 0; white-space: pre-wrap; min-width: 0; overflow-wrap: anywhere; }
+.ops-panel-viewport .plan-approval-section[aria-label="风险与处理方式"] { border-left: 2px solid #d1b17e; padding-left: 12px; }
+.ops-panel-viewport .plan-approval-technical summary { color: ${COLOR.link}; cursor: pointer; font-size: 13px; }
+.ops-panel-viewport .plan-approval-technical[open] dl { margin-top: 12px; }
+@media (max-width: 620px) { .ops-panel-viewport .plan-approval-section dl>div { grid-template-columns: minmax(0,1fr); gap: 2px; } }
 .ops-panel-viewport .ops-context-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); align-items: start; gap: 20px; }
 .ops-panel-viewport .ops-settings-page { width: 100%; max-width: 1100px; margin-inline: auto; }
 .ops-panel-viewport .ops-settings-section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }

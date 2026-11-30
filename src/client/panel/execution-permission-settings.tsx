@@ -6,7 +6,7 @@ import type { ApiClient } from '../api/client.ts'
 const choices: Array<{ mode: ExecutionPermissionMode; label: string; description: string }> = [
   { mode: 'full', label: '全部宿主权限（默认）', description: '使用宿主提供的全权限预设，访问已注册的插件、技能和工具。' },
   { mode: 'inherit', label: '跟随来源会话', description: '创建执行尝试时，继承来源会话的文件权限和审批策略。' },
-  { mode: 'brain', label: '主脑审批，必要时问我', description: '主脑逐次审核原生工具调用。范围不明或高风险操作交给你确认。' },
+  { mode: 'brain', label: '主脑工具审核，必要时问我', description: '使用配置的主脑模型审核已获宿主授权的原生工具；只读调用可自动批准，范围不明转人工。宿主、人为工作流审批及最终验收不由主脑代批。' },
   { mode: 'user', label: '由我审批', description: '每次原生工具调用都通过 DSH 审批。任务会话会提示等待审批。' },
 ]
 

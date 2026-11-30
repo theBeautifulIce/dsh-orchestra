@@ -159,3 +159,24 @@ describe('流程的活跃任务计数', () => {
     expect(activeCount(db, 'wf2')).toBe(1)
   })
 })
+
+it('a reusable imported definition exposes only this authenticated source task count, not the other workspace count',()=>{
+  const db=ledger()
+  const A='a'.repeat(64),B='b'.repeat(64),C='c'.repeat(64)
+  withTx(db,tx=>{
+    for(const [scope,id,path] of [[A,'w1','/a'],[B,'w2','/b'],[C,'w3','/c']] as const)tx.run('INSERT INTO local_execution_sources VALUES(?,?,?,?)',[scope,id,path,id])
+    tx.run("INSERT INTO workflows(workflow_id,name,status,current_version,created_by,updated_by,created_at,updated_at,scope) VALUES('shared','shared','active','1','a','a',?,?,'reusable')",[NOW,NOW])
+    tx.run("INSERT INTO local_workflow_sources VALUES('shared',?)",[A])
+    tx.run("INSERT INTO workflow_versions(workflow_id,version,content_hash,definition_json,created_at,published_by,publish_note) VALUES('shared','1','hash','{}',?,'a','private note')",[NOW])
+    tx.run("INSERT INTO local_imported_workflow_versions VALUES('shared','1',?,'hash',0,0)",[A])
+    for(const scope of [A,B])tx.run("INSERT INTO local_equivalent_workflow_sources VALUES('shared',?,0,0)",[scope])
+    for(const [id,scope] of [['a1',A],['b1',B],['b2',B]] as const){
+      tx.run("INSERT INTO tasks(task_id,title,status,created_at,updated_at) VALUES(?,?,'reserved',?,?)",[id,id,NOW,NOW])
+      tx.run('INSERT INTO local_task_sources VALUES(?,?)',[id,scope])
+      tx.run("INSERT INTO runs(run_id,task_id,workflow_id,workflow_version,status,created_at,updated_at) VALUES(?,?,'shared','1','queued',?,?)",[id,id,NOW,NOW])
+    }
+  })
+  expect(listWorkflowSummaries(db,{localSourceScope:A}).items).toMatchObject([{workflow_id:'shared',active_task_count:1,readonly_publication:true}])
+  expect(listWorkflowSummaries(db,{localSourceScope:B}).items).toMatchObject([{workflow_id:'shared',active_task_count:2,readonly_publication:true}])
+  expect(listWorkflowSummaries(db,{localSourceScope:C}).items).toEqual([])
+})

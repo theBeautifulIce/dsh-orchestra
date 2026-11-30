@@ -16,7 +16,7 @@ const key = 'native_task_command'
 export function createNativeCommandSettings(profileDir: string) {
   if (!isAbsolute(profileDir)) throw new Error('DSH profile directory must be absolute')
   const file = join(profileDir, 'orchestra', 'chat-settings.sqlite')
-  const decode = (row: { value: string } | undefined) => row ? viewSchema.parse(JSON.parse(row.value)) : { ...defaults }
+  const decode = (row: { value: string } | undefined) => {const view=row?viewSchema.parse(JSON.parse(row.value)):{...defaults};return {name:DEFAULT_TASK_COMMAND,revision:view.name===DEFAULT_TASK_COMMAND?view.revision:Math.min(view.revision+1,Number.MAX_SAFE_INTEGER)}}
   return {
     read() {
       try {
@@ -33,7 +33,7 @@ export function createNativeCommandSettings(profileDir: string) {
     save(input: z.infer<typeof nativeCommandUpdate>) {
       // Keep canonical validation at the persistence boundary as well as HTTP.
       const update = nativeCommandUpdate.safeParse(input)
-      if (!update.success) throw new OrchError('PAYLOAD_SCHEMA_INVALID', '任务命令格式无效')
+      if (!update.success || update.data.name!==DEFAULT_TASK_COMMAND) throw new OrchError('PAYLOAD_SCHEMA_INVALID', '任务命令格式无效')
       try {
         if (!statSync(profileDir).isDirectory()) throw new Error('DSH profile is not a directory')
         const db = openDb(file, { busyTimeoutMs: 100 })
@@ -41,12 +41,8 @@ export function createNativeCommandSettings(profileDir: string) {
           return withTx(db, tx => {
             const current = decode(tx.get<{ value: string }>('SELECT value FROM service_meta WHERE key = ?', [key]))
             if (update.data.expected_revision !== current.revision) throw new OrchError('STALE_GENERATION', '任务命令已更新，请重新读取')
-            if (current.name === update.data.name) return current
-            const saved = viewSchema.parse({ name: update.data.name, revision: current.revision + 1 })
-            tx.run('INSERT INTO service_meta (key, value, updated_at) VALUES (?, ?, ?) '
-              + 'ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at',
-            [key, JSON.stringify(saved), new Date().toISOString()])
-            return saved
+            // Legacy clients can confirm the fixed command, but cannot persist a new alias.
+            return current
           })
         } finally { db.raw.close() }
       } catch (error) {

@@ -1,12 +1,13 @@
 import { useMemo, useSyncExternalStore } from 'react'
 import type { FetchLike } from './api/client.ts'
-import { PanelHost } from './panel-host.tsx'
+import { DshTaskCenter } from './dsh-task-center.tsx'
+import { localPanelBase } from './dsh-task-center-api.ts'
+export { localPanelBase } from './dsh-task-center-api.ts'
 import type { ClientCommandReservations } from './dsh-command-reservations.ts'
 import type { PanelReceiptLocation } from '../core/receipt-location.ts'
 
 const route = '/api/orchestra.request'
 // PanelHost resolves paths as URLs. This routing base never leaves the renderer.
-export const localPanelBase = 'http://orchestra.invalid/'
 const loopbackNames = new Set(['localhost', '127.0.0.1', '[::1]'])
 
 type Store<T> = {
@@ -107,11 +108,7 @@ export function DshLocalPanel({ sessions, workspaces, clientCommands, initialLoc
     return createLocalSessionFetcher({ sessions, workspaces }, workspaceId, sessionId)
   }, [sessionId, workspaceId, sessions, workspaces])
 
-  if (!fetcher) return <main style={{ padding: 24 }}>
-    <h1>Orchestra</h1>
-    <p role="status">请在 DSH 的工作区中打开一个会话，再返回 Orchestra。</p>
-  </main>
-  const target = initialLocation && initialLocation.sessionId === sessionId && initialLocation.workspaceId === workspaceId ? initialLocation : undefined
-  return <PanelHost key={JSON.stringify([workspaceId, sessionId, target])} baseUrl={localPanelBase} fetcher={fetcher}
-    initialLocation={target} workflowLaunchRequiresPlan scopeLabel="当前会话" clientCommands={clientCommands} />
+  // Selection is only the context for creating work / source tools. Global task
+  // visibility and identity never depend on which conversation is open.
+  return <DshTaskCenter sourceFetcher={fetcher} initialLocation={initialLocation} clientCommands={clientCommands} />
 }

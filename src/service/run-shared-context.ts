@@ -3,6 +3,7 @@ import { createProjectContextStore, projectPromptContext, type ProjectContextSou
 import type { ArtifactInput } from './rework-runtime.ts'
 import { readApprovedTaskPlanForRun, type TaskPlanView } from './task-planning.ts'
 import { readRunRequirementsContract } from './native-execution-policy.ts'
+import { isSourceBoundPlanning } from '../core/source-bound-planning.ts'
 import { taskAccess } from '../core/task-access.ts'
 
 export const TASK_CONTEXT_BYTES = 4096
@@ -12,17 +13,19 @@ function taskContext(plan: TaskPlanView, nodeId: string, asOfSeq: number, upstre
   if (!step || !plan.launch) return
   const deliverables = plan.proposal.deliverables.filter(({ node_id }) => node_id === nodeId)
     .map(({ title, acceptance }) => ({ title, acceptance }))
-  const requirements = plan.brief.requirements.filter(({ id }) => step.goal_ids.includes(id))
+  const bound = isSourceBoundPlanning(plan.proposal.planning_protocol)
+  const goal = bound ? step.description : plan.brief.goal
+  const requirements = bound ? [] : plan.brief.requirements.filter(({ id }) => step.goal_ids.includes(id))
   // These are the references already approved by the existing rework input snapshot; do not fetch contents.
   const references = upstream.map(({ artifact_id, artifact_hash, file_name, upstream_node_run_id }) =>
     ({ artifact_id, artifact_hash, file_name, upstream_node_run_id }))
   const context = {
     plan_id: plan.plan_id, plan_hash: plan.content_hash, run_id: plan.launch.run_id, as_of_seq: asOfSeq,
-    goal: Array.from(plan.brief.goal).slice(0, 256).join(''), goal_truncated: false,
+    goal: Array.from(goal).slice(0, 256).join(''), goal_truncated: false,
     deliverables: [] as typeof deliverables, requirements: [] as typeof requirements, upstream_artifacts: [] as typeof references,
     omitted: { deliverables: deliverables.length, requirements: requirements.length, upstream_artifacts: references.length },
   }
-  context.goal_truncated = context.goal !== plan.brief.goal
+  context.goal_truncated = context.goal !== goal
   const add = <T>(input: readonly T[], output: T[], key: keyof typeof context.omitted) => {
     for (const item of input) {
       output.push(item)

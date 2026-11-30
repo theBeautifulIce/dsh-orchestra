@@ -25,6 +25,7 @@ it('binds the native DSH route to one local workspace session and keeps the ledg
   ctx.provide('connection', { fetch: { register(options: { fetch: NonNullable<typeof route> }) { route = options.fetch } } })
   ctx.provide('workspaceRegistry', {
     archivedSessionIds,
+    list: () => [{ id:workspaceId,path:workspacePath,sessionIds:[sessionId] }],
     get: (id: string) => id === workspaceId ? { id, path: workspacePath, sessionIds: [sessionId] } : undefined,
   })
   ctx.provide('sessionController', {
@@ -130,7 +131,7 @@ it('reads real personal ledger memory pages without a writer and isolates worksp
   const archivedSessionIds: string[] = []
   let handleRequest!: (request: Request) => Promise<Response>
   ctx.provide('connection', { fetch: { register(options: { fetch: typeof handleRequest }) { handleRequest = options.fetch } } })
-  ctx.provide('workspaceRegistry', { archivedSessionIds, get: (id: string) => workspaces.find((item) => item.id === id) })
+  ctx.provide('workspaceRegistry', { archivedSessionIds, list: () => workspaces, get: (id: string) => workspaces.find((item) => item.id === id) })
   ctx.provide('sessionController', {
     resolveAgent: async (id: string) => ({ agent: agents.get(id) }),
     modelCatalog: async () => ({ default: route, groups: [{ id: route.provider, models: [{ id: route.model }] }] }),

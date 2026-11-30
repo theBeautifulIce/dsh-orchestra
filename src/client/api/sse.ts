@@ -1,4 +1,5 @@
-export type Invalidation = { seq: number; event_id: string; type: string }
+import { nextInvalidationSeq } from '../../core/invalidation-sequence.ts'
+export type Invalidation = { seq: number; event_id: string; type: string; previous_seq?:number }
 export type StreamStatus = 'live' | 'stale' | 'polling'
 
 export type EventStreamOptions = {
@@ -105,7 +106,7 @@ export class EventStream {
   private accept(event: Invalidation): void {
     if (!this.started || this.awaitingSnapshot) return
     if (this.seen.has(event.event_id)) return
-    if (!Number.isSafeInteger(event.seq) || event.seq !== this.lastSeq + 1) {
+    if (nextInvalidationSeq(this.lastSeq,event,event.previous_seq!==undefined)===null) {
       this.requireSnapshot()
       return
     }

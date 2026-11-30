@@ -11,7 +11,7 @@ import type {
 export type Page<T> = { items: T[]; next_cursor: string | null }
 export type ListTasksParams = {
   limit?: number; cursor?: string; status?: string; query?: string; attention?: string; lane?: TaskLane
-  trigger_kind?: TaskOrigin | 'unknown'; archived?: '1'; updated_from?: string; updated_before?: string
+  trigger_kind?: TaskOrigin | 'unknown'; archived?: '1'; updated_from?: string; updated_before?: string; flow?: '1'
 }
 export type ListDecisionsParams = { run_id?: string; status?: string; inbox?: 'human'; limit?: number; cursor?: string }
 export type ListWorkflowsParams = { limit?: number; cursor?: string; status?: string; scope?: string; query?: string; published?: 1; owner_task_id?: string }
@@ -31,13 +31,13 @@ const compact = (params: Record<string, string | number | undefined>) => params
 export function createResourcesApi(client: ApiClient) {
   return {
     getReworkTopology: (run_id: string) => client.get<import('./rework.ts').RunTopology>('/v1/rework/topology', { run_id }),
-    listRework: (run_id?: string) => client.get<{ items: import('./rework.ts').ReworkItem[] }>('/v1/rework', { run_id }),
+    listRework: (run_id?: string, signal?: AbortSignal) => client.get<{ items: import('./rework.ts').ReworkItem[] }>('/v1/rework', { run_id }, signal),
     getRework: (request_id: string) => client.get<{ item: import('./rework.ts').ReworkDetail }>('/v1/rework/get', { request_id }),
     getWorkspaceOverview: () => client.get<import('../../service/queries/tasks.ts').WorkspaceOverview>('/v1/workspace/overview'),
     listTasks: (params: ListTasksParams = {}): Promise<ApiResult<Page<TaskSummary>>> =>
       client.get('/v1/tasks', compact(params)),
-    getTask: (task_id: string): Promise<ApiResult<TaskSummary>> =>
-      client.get('/v1/tasks/get', { task_id }),
+    getTask: (task_id: string, signal?: AbortSignal): Promise<ApiResult<TaskSummary>> =>
+      client.get('/v1/tasks/get', { task_id }, signal),
     getPlanningProgress: () => client.get<{items:import('../../service/chat-planning-progress.ts').PlanningProgress[]}>('/v1/task-plans/progress'),
     revokePlanMaterial: (plan_id:string,content_hash:string,material_id:string) =>
       client.post<{revoked:boolean}>('/v1/task-plans/materials/revoke',{plan_id,content_hash,material_id}),
@@ -48,17 +48,17 @@ export function createResourcesApi(client: ApiClient) {
       client.get('/v1/task-plans/drafts', compact({ task_id, cursor })),
     listTaskTriggers: (params: { task_id?: string } = {}): Promise<ApiResult<{ items: TaskTriggerView[] }>> =>
       client.get('/v1/task-triggers', compact(params)),
-    listRuns: (params: { task_id?: string; workflow_id?: string; limit?: number; cursor?: string } = {}): Promise<ApiResult<{ items: RunSummary[]; next_cursor?: string | null }>> =>
-      client.get('/v1/runs', compact(params)),
+    listRuns: (params: { task_id?: string; workflow_id?: string; limit?: number; cursor?: string } = {}, signal?: AbortSignal): Promise<ApiResult<{ items: RunSummary[]; next_cursor?: string | null }>> =>
+      client.get('/v1/runs', compact(params), signal),
     getRun: (run_id: string, signal?: AbortSignal): Promise<ApiResult<RunSummary>> =>
       client.get('/v1/runs/get', { run_id }, signal),
-    listNodes: (run_id: string, limit?: number, cursor?: string, only?: 'attention'):
+    listNodes: (run_id: string, limit?: number, cursor?: string, only?: 'attention', signal?: AbortSignal):
     Promise<ApiResult<{ items: NodeRunView[]; has_more?: boolean; next_cursor?: string | null }>> =>
-      client.get('/v1/node-runs', { run_id, limit, cursor, only }),
+      client.get('/v1/node-runs', { run_id, limit, cursor, only }, signal),
     getNode: (node_run_id: string): Promise<ApiResult<NodeRunView>> =>
       client.get('/v1/node-runs/get', { node_run_id }),
-    listDecisions: (params: ListDecisionsParams = {}): Promise<ApiResult<Page<DecisionView>>> =>
-      client.get('/v1/decisions', compact(params)),
+    listDecisions: (params: ListDecisionsParams = {}, signal?: AbortSignal): Promise<ApiResult<Page<DecisionView>>> =>
+      client.get('/v1/decisions', compact(params), signal),
     // 记忆批次只读：面板不写记忆，也不发任何写命令。
     listMemoryBatches: (params: ListMemoryBatchesParams = {}): Promise<ApiResult<Page<MemoryBatchView>>> =>
       client.get('/v1/memory/batches', compact(params)),
@@ -73,9 +73,9 @@ export function createResourcesApi(client: ApiClient) {
       client.get('/v1/artifacts/get', { artifact_id }),
     getArtifactContent: (run_id: string, artifact_id: string, mode: ArtifactContentMode): Promise<ApiResult<ArtifactContentView>> =>
       client.get('/v1/artifacts/content', { run_id, artifact_id, mode }),
-    listRunArtifacts: (run_id: string, options: { cursor?: string; file_name?: string } = {}):
+    listRunArtifacts: (run_id: string, options: { cursor?: string; file_name?: string } = {}, signal?: AbortSignal):
     Promise<ApiResult<{ items: RunArtifact[]; has_more: boolean; next_cursor: string | null }>> =>
-      client.get('/v1/artifacts', { run_id, cursor: options.cursor, file_name: options.file_name }),
+      client.get('/v1/artifacts', { run_id, cursor: options.cursor, file_name: options.file_name }, signal),
     getAttestation: (attestation_id: string): Promise<ApiResult<AttestationView>> =>
       client.get('/v1/attestations/get', { attestation_id }),
     verifyLedger: (): Promise<ApiResult<LedgerVerify>> => client.get('/v1/ledger/verify'),

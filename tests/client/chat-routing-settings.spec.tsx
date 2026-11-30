@@ -2,7 +2,7 @@
 import { expect, it } from 'vitest'
 import { PanelHost } from '../../src/client/panel-host.tsx'
 import type { FetchLike } from '../../src/client/api/client.ts'
-import { ChatRoutingSettings } from '../../src/client/panel/chat-routing-settings.tsx'
+import { ChatRoutingSettings } from '../fixtures/legacy-admission/chat-routing-settings.tsx'
 import { createApiClient } from '../../src/client/api/client.ts'
 import { deferred, renderPanel } from './harness.ts'
 
@@ -10,7 +10,7 @@ function success(data: unknown) {
   return Response.json({ ok: true, schema_version: 1, as_of_seq: 0, data })
 }
 
-it('shows the profile preference only when the host reports native chat routing', async () => {
+it('never shows removed automatic routing even when a stale host advertises it', async () => {
   let supported = false
   const paths: string[] = []
   const fetcher: FetchLike = async (input) => {
@@ -28,14 +28,13 @@ it('shows the profile preference only when the host reports native chat routing'
     supported = true
     await view.rerender(<PanelHost key="supported" baseUrl="http://panel.test" fetcher={fetcher} initialRoute="settings" />)
     await view.flush()
-    expect((view.byRole('switch')[0] as HTMLInputElement).checked).toBe(true)
-    expect(view.text()).toContain('此 Desktop 用户的会话')
-    expect(view.text()).toContain('/orchestra 任务内容')
-    expect(view.findAll('h2')[0]?.textContent).toBe('聊天任务自动接管')
+    expect(view.byRole('switch')).toHaveLength(0)
+    expect(paths).not.toContain('/v1/settings/chat-routing')
+    expect(view.text()).not.toContain('聊天任务自动接管')
   } finally { view.unmount() }
 })
 
-it('waits for confirmed writes and can recover from an ambiguous save or invalid read', async () => {
+it('historical fixture: waits for confirmed writes and can recover from an ambiguous save or invalid read', async () => {
   const firstRead = deferred<Response>()
   const firstWrite = deferred<Response>()
   let read = 0

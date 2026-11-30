@@ -35,6 +35,9 @@ const STATUS: Readonly<Record<string, string>> = {
   cancelled: '已取消',
   timeout: '已超时',
   skipped: '已跳过',
+  proposed: '等待授权', evaluating: '正在评估', needs_human_approval: '等待人工授权', authorized: '已授权',
+  scheduled: '等待返工', executing: '正在返工', awaiting_review: '等待重新验收', accepted: '验收通过',
+  closed: '已完成', declined: '未批准', escalated: '等待人工处理',
   pending: '待处理',
   approval_pending: '待审批',
   acknowledged: '已接手',
@@ -49,7 +52,11 @@ const STATUS: Readonly<Record<string, string>> = {
 }
 
 const REASON: Readonly<Record<Lowercase<AnyOrchErrorCode>, string> & Record<string, string>> = {
+  development_preflight_failed: '研发前置检查失败。请在隔离测试宿主的实际用户下核对仓库所有权、固定基线和已批准程序，再创建合法新尝试。',
   agent_spawn_rejected: '宿主拒绝了这一步的执行会话。请核对来源会话、节点工具权限和执行模型后重试。',
+  development_receipt_missing_or_stale: '研发回执缺失、失效或结果不确定，需要核对当前执行证据。',
+  development_constraint_conflict: '研发授权与任务访问限制冲突。',
+  development_constraint_unproven: '不能证明保护范围与隔离研发相容。',
   execution_report_invalid: '执行会话返回了正文，但缺少可核验的完成报告。可在成果中查看已登记内容。',
   execution_preset_unavailable: '当前 DSH 没有插件所选的全权限预设。可在 Orchestra 设置中选择「跟随来源会话」后重试。',
   evidence_missing: '现有记录缺少完成核验所需的执行证据。',
@@ -63,6 +70,7 @@ const REASON: Readonly<Record<Lowercase<AnyOrchErrorCode>, string> & Record<stri
   verdict_unmet: '现有证据未能满足已登记的判定条件。',
   verdict_policy_unmet: '当前计划或结果未通过要求的检查。',
   verdict_unsupported: '当前环境暂无法按所需条件进行判断。',
+  chat_text_content_mismatch: '正文中的运算或结果与已批准的精确算术交付规则不一致。',
   chat_text_result_not_exported: '未找到此交付项由负责步骤提交的有效正文。',
   chat_text_producer_not_completed: '负责步骤尚未完成，已提交的说明不能作为最终交付。',
   artifact_not_registered: '没有找到验收要求的成果。',
@@ -71,6 +79,8 @@ const REASON: Readonly<Record<Lowercase<AnyOrchErrorCode>, string> & Record<stri
   artifact_below_minimum_bytes: '成果大小未达到验收规则的最低要求。',
   artifact_retain_until_expired: '成果在验收时已超过保留期限。',
   tool_evidence_missing: '没有找到验收指定步骤的工具执行记录。',
+  tool_command_hash_mismatch: '当前尝试没有与验收命令哈希一致的执行记录。',
+  acceptance_command_hash_invalid: '验收要求的命令哈希格式无效。',
   tool_exit_code_mismatch: '工具的实际退出结果与验收规则要求不符。',
   proposal_json_not_object: '现有计划记录无法用于验收。',
   proposal_json_unparsable: '现有计划记录无法用于验收。',
@@ -249,7 +259,7 @@ export function operatorReason(value: unknown): string {
     return status ? `步骤结束时的状态为「${status}」。` : UNKNOWN_REASON
   }
   if (isPlainReason(text)) return text
-  if (text.startsWith('执行条件未满足：')) return '计划列出了一项尚未满足的执行条件。请在计划的「确认前要了解的风险」查看该项及处理方式。'
+  if (text.startsWith('执行条件未满足：')) return '计划列出了一项尚未满足的执行条件。请在计划的「风险与处理方式」查看该项及处理方式。'
   return UNKNOWN_REASON
 }
 

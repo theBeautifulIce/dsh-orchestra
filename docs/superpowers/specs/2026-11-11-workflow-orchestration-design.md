@@ -240,7 +240,7 @@ WorkflowDefinition 结构：
 - title 1 到 80 字；流程 name 1 到 80 字。
 - position 的 x / y 是 0 到 20000 的整数，只作布局，不参与语义。
 - 单 trigger 入口；入口没有入边；全图可达；无环。
-- trigger 出度恰为 1；parallel / branch 出度至少 1；其他节点出度至多 1。
+- 出度纪律（R12h 候选同步 R12 的普通依赖图规则）：trigger / parallel / branch 出度至少 1；agent / approval 可有 0 条或多条出边；tool / policy / wait / subworkflow 出度至多 1。trigger、agent、approval 的多出边是无条件依赖，不等同 parallel 完成策略或 branch 路由。approval 后继仅在该节点绑定的人工决定有效批准且节点完成后可执行，拒绝、过期或未决不能释放依赖；不扩大执行权限。
 - branch 出边必须带 route：priority 0 到 999，或 default=true；同层 route 不许重复。
 - 边不许自环与重复；同一 from/to 只许一条。
 - seq 由 Kahn 拓扑序生成，同层按 node_id 升序。
@@ -436,7 +436,7 @@ side_effect_policy 三值：pure、compensable、irreversible。
 - 批一支持 human、session.event、cron；批二支持 webhook、file。
 - 入口契约定义来源类型、过滤、幂等键算法、失败策略、是否允许重复触发。
 - 触发失败进事件表，不开 run；同类连续三次失败上报核心大脑。
-- trigger 出度恰为 1；它是唯一入口，不允许有入边。
+- trigger 出度至少 1（R12 依赖图规则）；它是唯一入口，不允许有入边。
 - 外部适配器写外部必须命中 effect 原语，否则按 irreversible 并前置审批。
 
 ### 5.2 agent
@@ -1343,7 +1343,7 @@ artifact_hash 只指 GateArtifact 的锚点哈希：SHA256(canonical_json(artifa
 | WORKFLOW_NO_TRIGGER | 422 | 流程没有触发节点 |
 | WORKFLOW_MULTIPLE_TRIGGERS | 422 | 流程有多个触发节点 |
 | WORKFLOW_TRIGGER_HAS_INBOUND | 422 | 触发节点有入边 |
-| WORKFLOW_TRIGGER_FANOUT | 422 | 触发节点出度不是 1 |
+| WORKFLOW_TRIGGER_FANOUT | 422 | 触发节点缺少出边 |
 | WORKFLOW_NODE_FANOUT_INVALID | 422 | 节点出度不合规 |
 | WORKFLOW_NODE_UNREACHABLE | 422 | 节点从入口不可达 |
 | WORKFLOW_GRAPH_CYCLE | 422 | 全图有环 |

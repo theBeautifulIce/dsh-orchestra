@@ -1,6 +1,7 @@
+import { NATIVE_REVIEW_TIMEOUT_MS } from '../../src/core/execution-permissions.ts'
 import { expect, it, vi } from 'vitest'
 import { createDshJsonCompletion } from '../../src/executor/dsh-json.ts'
-import { semanticResponseNeedsCorrection } from '../../src/service/semantic-admission.ts'
+import { semanticResponseNeedsCorrection } from '../fixtures/legacy-admission/semantic-admission.ts'
 
 type Runtime = NonNullable<Parameters<typeof createDshJsonCompletion>[0]>
 const route = { provider: 'fixture', model: 'selected', reasoningEffort: 'low' }
@@ -189,7 +190,7 @@ it('extends the admission deadline only after text progress, then stops after fi
 })
 
 it.each([{ purpose: 'admission' as const, timeout: 60_000, code: 'OPERATION_TIMEOUT' },
-  { purpose: 'permission' as const, timeout: 8_000, code: 'SERVICE_UNAVAILABLE' }])(
+  { purpose: 'permission' as const, timeout: NATIVE_REVIEW_TIMEOUT_MS, code: 'SERVICE_UNAVAILABLE' }])(
   'stops an empty $purpose stream at its original deadline', async ({ purpose, timeout, code }) => {
     vi.useFakeTimers()
     const entered = Promise.withResolvers<void>()

@@ -46,6 +46,11 @@ it('sends authenticated task commands and cancels streams and planning when the 
   const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'dsh-app://app')
     expect(url.pathname).toBe('/api/orchestra.request')
+    if(url.searchParams.get('scope')==='task-center') {
+      expect(url.searchParams.get('sessionId')).toBeNull()
+      expect(new Headers(init?.headers).get('x-orchestra-request')).toBe('1')
+      return Response.json({ok:true,schema_version:1,as_of_seq:0,data:{items:[],decisions:[],next_cursor:null,decision_next_cursor:null,lane_counts:{running:0,attention:0,upcoming:0,finished:0},total:0,pending_decisions:0,workspaces:[],ledger_count:0,unavailable_ledgers:0,captured_at:'2026-11-27T00:00:00Z'}})
+    }
     expect(url.searchParams.get('workspaceId')).toBe(workspace.workspaceId)
     const sessionId = url.searchParams.get('sessionId')!
     expect([selectedRow.id, secondSession.id]).toContain(sessionId)
@@ -77,15 +82,18 @@ it('sends authenticated task commands and cancels streams and planning when the 
   vi.stubGlobal('fetch', fetcher)
   const view = await renderPanel(<DshLocalPanel sessions={sessions} workspaces={workspaces} />)
   try {
-    expect(view.text()).toContain('打开一个会话')
-    expect(fetcher).not.toHaveBeenCalled()
+    expect(view.text()).toContain('我的任务')
+    await view.flush()
+    expect(fetcher).toHaveBeenCalled()
     await act(async () => { sessions.list.set({ byId: {
       'session-test': selectedRow,
       'session-other': { id: 'session-other', retainedBy: { mainView: 1 } },
     } }) })
-    expect(view.text()).toContain('打开一个会话')
-    expect(fetcher).not.toHaveBeenCalled()
+    expect(view.text()).toContain('我的任务')
+    expect(streams.size).toBe(0)
     await act(async () => { sessions.list.set({ byId: { 'session-test': selectedRow } }) })
+    await view.flush()
+    await view.click(view.findAll('button').find(b=>b.textContent==='新建任务 / 来源工具')!)
     await view.flush()
     expect(streams.get(selectedRow.id)?.aborted).toBe(false)
 
@@ -119,6 +127,8 @@ it('sends authenticated task commands and cancels streams and planning when the 
       ok: false, schema_version: 1, as_of_seq: 1,
       error: { code: 'SERVICE_UNAVAILABLE', message: '旧会话错误', retryable: false },
     }, { status: 503 })))
+    await view.click(view.findAll('button').find(b=>b.textContent==='新建任务 / 来源工具')!)
+    await view.flush()
     await submitPlan('读新报告')
     expect(view.text()).toContain('新会话计划')
     expect(view.text()).not.toContain('旧会话错误')
@@ -126,7 +136,7 @@ it('sends authenticated task commands and cancels streams and planning when the 
       .searchParams.get('sessionId')).toBe(secondSession.id)
     await act(async () => { workspaces.list.set({ ...registered, archivedSessionIds: [secondSession.id] }) })
     expect(streams.get(secondSession.id)?.aborted).toBe(true)
-    expect(view.text()).toContain('打开一个会话')
+    expect(view.text()).toContain('我的任务')
   } finally {
     view.unmount()
     vi.unstubAllGlobals()
@@ -153,7 +163,7 @@ it('prefers an explicit adapter and returns to the one local panel when the adap
   const main = entries.get('main')!
   const view = await renderPanel(createElement(main))
   try {
-    expect(view.text()).toContain('打开一个会话')
+    expect(view.text()).toContain('我的任务')
     const service = createFakeService(() => ({ ok: true, data: { ok: true, phase: 'S6' } }))
     let remove!: () => void
     await act(async () => {
@@ -168,7 +178,7 @@ it('prefers an explicit adapter and returns to the one local panel when the adap
     expect(entries.get('main')).toBe(main)
     await act(async () => { remove() })
     await view.flush()
-    expect(view.text()).toContain('打开一个会话')
+    expect(view.text()).toContain('我的任务')
     expect(entries.get('main')).toBe(main)
   } finally {
     view.unmount()

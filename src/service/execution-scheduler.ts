@@ -18,7 +18,7 @@ export class ExecutionQueueFullError extends OrchError {
   }
 }
 
-export type ExecutionWorkflowScope = { runId: string; workflowId: string; nodeId: string }
+export type ExecutionWorkflowScope = { runId: string; workflowId: string; nodeId: string; workspaceKey?:string }
 type ResolveWorkflowLimits = (scope: ExecutionWorkflowScope) => { runLimit: number | null; nodeLimit: number | null }
 
 export type ExecutionTaskOptions = {
@@ -41,6 +41,8 @@ export type ExecutionStats = {
   // 正在跑且占着人工名额的任务数
   humanInFlight: number
   maxWaiting: number
+  // Only scoped handles expose the real shared authority cap.
+  authority?: { concurrency: number; maxWaiting: number; inFlight: number; waiting: number }
 }
 
 export type ExecutionScheduler = {
@@ -66,12 +68,26 @@ export type ConfigurableExecutionScheduler = ExecutionScheduler & {
   configureWorkflowLimits(resolve: ResolveWorkflowLimits): void
 }
 
+type Owner = {
+  id: number
+  accepting: boolean
+  draining: boolean
+  concurrency: number
+  maxWaiting: number
+  running: number
+  humanRunning: number
+  resolveLimits?: ResolveWorkflowLimits
+  closePromise?: Promise<void>
+  resolveClose?: () => void
+}
+
 type QueuedTask = {
+  owner: Owner
   human: boolean
   label: string
   nodeRunId?: string
   attempt?: number
-  workflow?: { scope: ExecutionWorkflowScope; nodeKey: string }
+  workflow?: { scope: ExecutionWorkflowScope; runKey: string; nodeKey: string }
   // 真正开跑的那一步
   invoke: () => Promise<unknown> | unknown
   resolve: (value: unknown) => void
@@ -104,7 +120,9 @@ class Scheduler {
   private humanRunning = 0
   private readonly runningByRun = new Map<string, number>()
   private readonly runningByWorkflowNode = new Map<string, number>()
-  private resolveWorkflowLimits?: ResolveWorkflowLimits
+  private readonly defaultOwner: Owner = {id:0,accepting:true,draining:false,concurrency:Infinity,maxWaiting:Infinity,running:0,humanRunning:0}
+  private readonly owners = new Set<Owner>()
+  private nextOwner = 1
   // 关闭状态：accepting=false 后新任务一律拒；draining=true 时队列继续跑完。
   private accepting = true
   private draining = false
@@ -145,18 +163,57 @@ class Scheduler {
     }
   }
 
-  isWaiting(nodeRunId: string): boolean {
-    return this.queue.some((task) => task.nodeRunId === nodeRunId)
+  isWaiting(nodeRunId: string): boolean { return this.isWaitingFor(this.defaultOwner, nodeRunId) }
+  cancelWaiting(nodeRunId: string, attempt: number): void { this.cancelFor(this.defaultOwner, nodeRunId, attempt) }
+  private isWaitingFor(owner: Owner, nodeRunId: string): boolean {
+    return this.queue.some(task => task.owner === owner && task.nodeRunId === nodeRunId)
   }
-
-  cancelWaiting(nodeRunId: string, attempt: number): void {
+  private cancelFor(owner: Owner, nodeRunId: string, attempt: number): void {
     for (let index = this.queue.length - 1; index >= 0; index--) {
       const task = this.queue[index]!
-      if (task.nodeRunId !== nodeRunId || task.attempt !== attempt) continue
+      if (task.owner !== owner || task.nodeRunId !== nodeRunId || task.attempt !== attempt) continue
       this.queue.splice(index, 1)
       task.reject(new OrchError('STALE_GENERATION', '本次步骤尝试已取消排队'))
     }
+    this.pump()
     this.settleClose()
+  }
+  private waitingFor(owner: Owner): number { return this.queue.reduce((n,t)=>n+Number(t.owner===owner),0) }
+  /** A service owns only its handle. The authority owns the physical queue and shutdown. */
+  openScope(): ConfigurableExecutionScheduler {
+    if (!this.accepting) throw new OrchError('SERVICE_UNAVAILABLE','调度器已关闭')
+    const owner: Owner = {id:this.nextOwner++,accepting:true,draining:false,concurrency:this.concurrencyLimit,
+      maxWaiting:this.maxWaiting,running:0,humanRunning:0}
+    this.owners.add(owner)
+    const root=this
+    return {
+      run<T>(fn:()=>Promise<T>|T,opts?:ExecutionTaskOptions){return root.runFor(owner,fn,opts)},
+      get inFlight(){return owner.running},get waiting(){return root.waitingFor(owner)},
+      get concurrency(){return owner.concurrency},get humanSlots(){return root.humanSlotLimit},
+      stats(){return {inFlight:owner.running,waiting:root.waitingFor(owner),concurrency:owner.concurrency,
+        humanSlots:root.humanSlotLimit,humanInFlight:owner.humanRunning,maxWaiting:owner.maxWaiting,
+        authority:{concurrency:root.concurrencyLimit,maxWaiting:root.maxWaiting,inFlight:root.running,waiting:root.queue.length}}},
+      isWaiting(nodeRunId){return root.isWaitingFor(owner,nodeRunId)},
+      cancelWaiting(nodeRunId,attempt){root.cancelFor(owner,nodeRunId,attempt)},
+      configureWorkflowLimits(resolve){owner.resolveLimits=resolve;root.pump();root.settleClose()},
+      setCapacity(capacity){
+        const concurrency=positive(capacity.concurrency,'concurrency'),maxWaiting=positive(capacity.maxWaiting,'max_waiting')
+        owner.concurrency=concurrency;owner.maxWaiting=maxWaiting;root.pump();root.settleClose()
+      },
+      close(opts={}){return root.closeOwner(owner,opts.drain!==false)},
+    }
+  }
+  private closeOwner(owner: Owner, drain: boolean): Promise<void> {
+    if(owner.closePromise)return owner.closePromise
+    owner.accepting=false;owner.draining=drain
+    owner.closePromise=new Promise<void>(resolve=>{owner.resolveClose=resolve})
+    if(!drain)for(let i=this.queue.length-1;i>=0;i--){
+      const t=this.queue[i]!
+      if(t.owner!==owner)continue
+      this.queue.splice(i,1);t.reject(new OrchError('SERVICE_UNAVAILABLE','来源调度已关闭，排队任务已取消'))
+    }
+    this.pump();this.settleClose()
+    return owner.closePromise
   }
 
   setCapacity(capacity: ExecutionCapacity): void {
@@ -169,31 +226,36 @@ class Scheduler {
   }
 
   configureWorkflowLimits(resolve: ResolveWorkflowLimits): void {
-    this.resolveWorkflowLimits = resolve
+    this.defaultOwner.resolveLimits = resolve
     this.pump()
     this.settleClose()
   }
 
-  run<T>(fn: () => Promise<T> | T, opts?: ExecutionTaskOptions): Promise<T> {
+  run<T>(fn: () => Promise<T> | T, opts?: ExecutionTaskOptions): Promise<T> { return this.runFor(this.defaultOwner,fn,opts) }
+  private runFor<T>(owner:Owner,fn:()=>Promise<T>|T,opts?:ExecutionTaskOptions):Promise<T> {
     return new Promise<T>((resolve, reject) => {
-      if (!this.accepting) {
+      if (!this.accepting || !owner.accepting) {
         reject(new OrchError('SERVICE_UNAVAILABLE', '调度器已关闭，先别排', { label: opts?.label ?? '' }))
         return
       }
       const scope = opts?.workflowScope ? { ...opts.workflowScope } : undefined
       const task: QueuedTask = {
+        owner,
         human: opts?.human === true,
         label: opts?.label ?? '',
         nodeRunId: opts?.nodeRunId,
         attempt: opts?.attempt,
-        workflow: scope && { scope, nodeKey: JSON.stringify([scope.workflowId, scope.nodeId]) },
+        workflow: scope && { scope, runKey:JSON.stringify([owner.id,scope.runId]), nodeKey: JSON.stringify([owner.id,scope.workspaceKey??null,scope.workflowId, scope.nodeId]) },
         invoke: fn,
         resolve: (value) => { resolve(value as T) },
         reject: (reason) => { reject(reason) },
       }
-      if (this.queue.length >= this.maxWaiting && !this.canStart(task)) {
-        this.log.warn('执行队列满了，拒掉这一件', { waiting: this.queue.length, maxWaiting: this.maxWaiting })
-        reject(new ExecutionQueueFullError(this.maxWaiting, this.queue.length))
+      const localWaiting=this.waitingFor(owner)
+      if ((this.queue.length >= this.maxWaiting || localWaiting >= owner.maxWaiting) && !this.canStart(task)) {
+        const globalFull=this.queue.length >= this.maxWaiting
+        const waiting=globalFull?this.queue.length:localWaiting,maxWaiting=globalFull?this.maxWaiting:owner.maxWaiting
+        this.log.warn('执行队列满了，拒掉这一件', { waiting, maxWaiting })
+        reject(new ExecutionQueueFullError(maxWaiting, waiting))
         return
       }
       this.queue.push(task)
@@ -222,6 +284,11 @@ class Scheduler {
 
   // 只在所有该收的都收完时兑现关闭 Promise：drain 模式要等队列清空，紧急模式只等在跑任务结束。
   private settleClose(): void {
+    for(const owner of this.owners){
+      if(!owner.accepting&&owner.running===0&&(!owner.draining||this.waitingFor(owner)===0)){
+        this.owners.delete(owner);owner.resolveClose?.();owner.resolveClose=undefined
+      }
+    }
     if (this.accepting || this.running > 0) return
     if (this.draining && this.queue.length > 0) return
     this.resolveClose?.()
@@ -229,17 +296,17 @@ class Scheduler {
   }
 
   private canStart(task: QueuedTask): boolean {
-    if (this.running >= this.concurrencyLimit || (task.human && this.humanRunning >= this.humanSlotLimit)) return false
-    if (!task.workflow || !this.resolveWorkflowLimits) return true
-    const { scope, nodeKey } = task.workflow
-    const { runLimit, nodeLimit } = this.resolveWorkflowLimits(scope)
-    return (runLimit === null || (this.runningByRun.get(scope.runId) ?? 0) < runLimit)
+    if (this.running >= this.concurrencyLimit || task.owner.running >= task.owner.concurrency || (task.human && this.humanRunning >= this.humanSlotLimit)) return false
+    if (!task.workflow || !task.owner.resolveLimits) return true
+    const { scope, runKey, nodeKey } = task.workflow
+    const { runLimit, nodeLimit } = task.owner.resolveLimits(scope)
+    return (runLimit === null || (this.runningByRun.get(runKey) ?? 0) < runLimit)
       && (nodeLimit === null || (this.runningByWorkflowNode.get(nodeKey) ?? 0) < nodeLimit)
   }
 
   private trackWorkflowTask(task: QueuedTask, delta: 1 | -1): void {
     if (!task.workflow) return
-    changeCount(this.runningByRun, task.workflow.scope.runId, delta)
+    changeCount(this.runningByRun, task.workflow.runKey, delta)
     changeCount(this.runningByWorkflowNode, task.workflow.nodeKey, delta)
   }
 
@@ -270,8 +337,8 @@ class Scheduler {
   // 跑一件任务：名额在答复调用方之前就还回去
   // 这样调用方拿到结果时看到的计数已经是收干净的样子（成功与抛错都一样）
   private async launch(task: QueuedTask): Promise<void> {
-    this.running += 1
-    if (task.human) this.humanRunning += 1
+    this.running += 1;task.owner.running+=1
+    if (task.human) {this.humanRunning += 1;task.owner.humanRunning+=1}
     this.trackWorkflowTask(task, 1)
     this.log.info('执行任务开跑', { label: task.label, inFlight: this.running, waiting: this.queue.length })
     let value: unknown = undefined
@@ -283,8 +350,8 @@ class Scheduler {
       failed = true
       failure = err
     }
-    this.running -= 1
-    if (task.human) this.humanRunning -= 1
+    this.running -= 1;task.owner.running-=1
+    if (task.human) {this.humanRunning -= 1;task.owner.humanRunning-=1}
     this.trackWorkflowTask(task, -1)
     this.pump()
     this.settleClose()
@@ -312,6 +379,14 @@ export function createExecutionScheduler(opts: {
     maxWaiting: opts.maxWaiting ?? DEFAULT_MAX_WAITING,
     log: opts.log ?? nullLogger,
   })
+}
+
+/** Profile-local physical queue; per-service handles cannot overwrite another
+ * resolver, cancel its attempts or close the authority. This does not merge ledgers. */
+export function createExecutionSchedulerPool(opts:{concurrency?:number;humanSlots?:number;maxWaiting?:number;log?:Logger}={}) {
+  const scheduler=new Scheduler({concurrency:opts.concurrency??DEFAULT_EXECUTION_CONCURRENCY,
+    humanSlots:opts.humanSlots??DEFAULT_HUMAN_SLOTS,maxWaiting:opts.maxWaiting??DEFAULT_MAX_WAITING,log:opts.log??nullLogger})
+  return {openScope:()=>scheduler.openScope(),stats:()=>scheduler.stats(),close:(options?:{drain?:boolean})=>scheduler.close(options)}
 }
 
 // 配置提供宿主默认值；S6 可以在运行时覆盖并发和排队上限。

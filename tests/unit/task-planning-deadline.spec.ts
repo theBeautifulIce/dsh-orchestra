@@ -26,7 +26,7 @@ it('honors a non-streaming extension timeout above the streaming idle limit with
       timeoutMs: 75_000, propose: async () => {}, workflowGenerator: generate,
     })
     const pending = planning.propose({ goal: '生成流程', requirements: [] }, 'user', '2026-11-20T00:00:00Z')
-    const result = expect(pending).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT', details: { boundary: 'maximum' } })
+    const result = expect(pending).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT', details: { boundary: 'maximum', planning_stage: 'workflow_generation' } })
     await vi.advanceTimersByTimeAsync(74_999)
     expect(signal.aborted).toBe(false)
     expect(generate.mock.calls[0]).toHaveLength(2)
@@ -135,7 +135,7 @@ it('snapshots old and new non-streaming requests independently and bounds an int
 it('keeps an idle and hard ceiling and passes caller cancellation through to the planner', async () => {
   vi.useFakeTimers()
   const waiting = () => new Promise<never>(() => {})
-  const idle = expect(callPlanningStage(waiting, undefined, messages)).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT', details: { boundary: 'inactivity' } })
+  const idle = expect(callPlanningStage(waiting, undefined, { ...messages, stage: 'plan_generation' })).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT', details: { boundary: 'inactivity', planning_stage: 'plan_generation' } })
   await vi.advanceTimersByTimeAsync(30_000)
   await idle
 

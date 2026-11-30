@@ -26,7 +26,8 @@ const proposalSchema = z.strictObject({
     before_node_id: key, instruction: z.string().trim().min(1).max(1500) })).max(2).default([]),
 })
 type Proposal = z.infer<typeof proposalSchema>
-export type ReworkPlanner = (input: unknown, signal: AbortSignal) => Promise<unknown>
+/** runId is trusted service metadata, not extracted from model input. */
+export type ReworkPlanner = (input: unknown, signal: AbortSignal, runId: string) => Promise<unknown>
 type PlanRow = { plan_hash: string; proposal_json: string; snapshot_json: string; revision: number; approved_by: string | null }
 function view(row: PlanRow) {
   return { plan_hash: row.plan_hash, revision: row.revision, proposal: proposalSchema.parse(JSON.parse(row.proposal_json)), approved_by: row.approved_by }
@@ -166,10 +167,13 @@ export function createReworkPlanningHost(db: Db, secret: string, planner?: Rewor
       if (inFlight.has(key) || inFlight.size >= 2) throw new OrchError('COMMAND_BUSY', '主脑正在规划，请稍后查看方案')
       inFlight.add(key)
       try {
-        const state = withReadTx(db, ({ tx }) => snapshot(tx, body.request_id, actor, body.expected_revision, now, secret, humanOnly))
+        const {state,runId} = withReadTx(db, ({ tx }) => ({
+          state:snapshot(tx, body.request_id, actor, body.expected_revision, now, secret, humanOnly),
+          runId:loadReworkRequest(tx,body.request_id).run_id,
+        }))
         const existing = db.raw.prepare('SELECT * FROM rework_local_plans WHERE request_id=? AND revision=?').get(body.request_id, body.expected_revision) as PlanRow | undefined
         const unchanged = existing?.snapshot_json === canonicalJson(state)
-        const proposal = unchanged ? view(existing).proposal : validatePlan(await callBoundedPlanner(planner, state), state)
+        const proposal = unchanged ? view(existing).proposal : validatePlan(await callBoundedPlanner(planner, state,runId), state)
         return withTx(db, tx => runIdempotentCommand(tx, receipt, () => {
           const current = snapshot(tx, body.request_id, actor, body.expected_revision, new Date().toISOString(), secret, humanOnly)
           const snapshotJson = canonicalJson(state)
@@ -214,13 +218,13 @@ export function createReworkPlanningHost(db: Db, secret: string, planner?: Rewor
 }
 
 /** Custom host adapters may ignore the abort signal; always free the service slot at the deadline. */
-export async function callBoundedPlanner(planner: ReworkPlanner, state: unknown, timeoutMs = 45_000) {
+export async function callBoundedPlanner(planner: ReworkPlanner, state: unknown, runId: string, timeoutMs = 45_000) {
   const abort = AbortSignal.timeout(timeoutMs)
   let rejectTimeout: () => void = () => {}
   const deadline = new Promise<never>((_, reject) => {
     rejectTimeout = () => reject(new OrchError('OPERATION_TIMEOUT', '主脑规划超时，请稍后重试或人工处理'))
     abort.addEventListener('abort', rejectTimeout, { once: true })
   })
-  try { return await Promise.race([planner(state, abort), deadline]) }
+  try { return await Promise.race([planner(state, abort,runId), deadline]) }
   finally { abort.removeEventListener('abort', rejectTimeout) }
 }

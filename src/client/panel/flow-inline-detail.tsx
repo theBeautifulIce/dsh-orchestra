@@ -1,0 +1,76 @@
+import { useEffect, useRef, useState } from 'react'
+import { taskDetailRead } from '../api/task-detail-read.ts'
+import type { ResourcesApi } from '../api/resources.ts'
+import type { NodeRunView, RunSummary, TaskSummary, RunArtifact, DecisionView } from '../api/types.ts'
+import type { ReworkItem } from '../api/rework.ts'
+import { ArtifactContent } from './artifact-content.tsx'
+import { nodeExecutionLabel } from './task-node-status.ts'
+import { operatorReason, operatorStatus } from '../../core/operator-language.ts'
+import { describeDecision } from '../../core/decision-display.ts'
+import { flowNodeFact } from '../../core/task-flow-summary.ts'
+import { formatTaskDate, runDuration } from './task-run-steps.tsx'
+
+type Tab='步骤'|'成果'|'待办与返工'|'技术信息'
+const TABS:Tab[]=['步骤','成果','待办与返工','技术信息']
+type Data={key?:string;run?:RunSummary;nodes?:NodeRunView[];artifacts?:RunArtifact[];decisions?:DecisionView[];rework?:ReworkItem[];next?:string|null;error?:string}
+/** One task, one detail surface. The graph stays above this component. The detail
+ * reads only its selected tab and never mounts the legacy task picker or another graph. */
+type Props={api:ResourcesApi;task:TaskSummary;reloadVersion:number;onManage?:(button:HTMLButtonElement,runId?:string)=>void;initialRunId?:string;originLabel?:string;readOnly?:boolean;initialTab?:Tab}
+// A task's identity is stable across its runs. A different API/ledger, task or
+// explicit receipt target is a different surface, so reset before rendering.
+// Do not issue even one request with a previous ledger's selected run.
+export function FlowInlineDetail(props:Props){
+ const {api,task,initialRunId,initialTab}=props
+ const [source,setSource]=useState({api,taskId:task.task_id,initialRunId,initialTab,generation:0})
+ if(source.api!==api||source.taskId!==task.task_id||source.initialRunId!==initialRunId||source.initialTab!==initialTab){
+  setSource({api,taskId:task.task_id,initialRunId,initialTab,generation:source.generation+1})
+  return null
+ }
+ return <FlowInlineDetailContent key={source.generation} {...props}/>
+}
+function FlowInlineDetailContent({api,task,reloadVersion,onManage,initialRunId,originLabel,readOnly,initialTab='步骤'}:Props){
+ const [tab,setTab]=useState<Tab>(initialTab),[runs,setRuns]=useState<RunSummary[]>([]),[runsNext,setRunsNext]=useState<string|null>(null),[runsError,setRunsError]=useState(false),[selectedRun,setRunId]=useState(initialRunId??''),[loadedData,setData]=useState<Data>({}),[loading,setLoading]=useState(true),[retry,setRetry]=useState(0),[paging,setPaging]=useState<{scope:string;cursor:string}>(),[artifactSelection,setArtifactSelection]=useState<{scope:string;id:string}>()
+ const [runsLoading,setRunsLoading]=useState(true)
+ const [verified,setVerified]=useState<RunSummary>()
+ // A heartbeat must not invalidate the response to an in-flight detail read.
+ const [refreshVersion,setRefreshVersion]=useState(reloadVersion)
+ useEffect(()=>{if(!loading&&refreshVersion!==reloadVersion)setRefreshVersion(reloadVersion)},[loading,refreshVersion,reloadVersion])
+ const runId=selectedRun||task.current_run_id||runs[0]?.run_id||''
+ const pageScope=JSON.stringify([task.task_id,runId,tab])
+ const cursor=paging?.scope===pageScope?paging.cursor:undefined
+ const setCursor=(value?:string)=>setPaging(value?{scope:pageScope,cursor:value}:undefined)
+ const detailKey=JSON.stringify([pageScope,cursor])
+ const data=loadedData.key===detailKey?loadedData:{}
+ const selectedArtifact=artifactSelection?.scope===detailKey?artifactSelection.id:undefined
+ const setSelectedArtifact=(id?:string)=>setArtifactSelection(id?{scope:detailKey,id}:undefined)
+ const runListGeneration=useRef(0)
+ useEffect(()=>{let active=true;const abort=new AbortController();const g=++runListGeneration.current;setRunsLoading(true);setLoadingRuns(false);setRunsError(false);void taskDetailRead('运行记录',signal=>api.listRuns({task_id:task.task_id,limit:50},signal),abort.signal).then(({data})=>{if(active&&g===runListGeneration.current){setRuns(data.items.filter(r=>r.task_id===task.task_id));setRunsNext(data.next_cursor??null)}}).catch(()=>{if(active){setRunsError(true);setRunsNext(null)}}).finally(()=>{if(active)setRunsLoading(false)});return()=>{active=false;abort.abort();runListGeneration.current++}},[api,task.task_id,retry,task.current_run_id,task.run_count])
+ useEffect(()=>{let live=true;const abort=new AbortController();setLoading(true);if(!runId){setData({key:detailKey});setVerified(undefined);setLoading(false);return}
+  let identityVerified=false
+  const get=async():Promise<Data>=>{
+   const run=(await taskDetailRead('运行详情',signal=>api.getRun(runId,signal),abort.signal)).data;if(run.task_id!==task.task_id||run.run_id!==runId)throw Error('运行归属不匹配')
+   identityVerified=true
+   if(live)setVerified(run)
+   if(tab==='步骤'){const r=await taskDetailRead('步骤',signal=>api.listNodes(runId,50,cursor,undefined,signal),abort.signal);if(r.data.items.some(n=>n.run_id!==runId)){identityVerified=false;throw Error('步骤归属不匹配')};return {run,nodes:r.data.items,next:r.data.next_cursor??null}}
+   if(tab==='成果'){const r=await taskDetailRead('成果',signal=>api.listRunArtifacts(runId,{cursor},signal),abort.signal);if(r.data.items.some(a=>a.run_id!==runId)){identityVerified=false;throw Error('成果归属不匹配')};return {run,artifacts:r.data.items,next:r.data.next_cursor??null}}
+   if(tab==='待办与返工'){const [d,r]=await taskDetailRead('待办与返工',signal=>Promise.all([api.listDecisions({run_id:runId,inbox:'human',limit:50,cursor},signal),api.listRework(runId,signal)]),abort.signal);if(d.data.items.some(item=>item.run_id!==runId)||r.data.items.some(item=>item.run_id!==runId)){identityVerified=false;throw Error('待办或返工归属不匹配')};return {run,decisions:d.data.items,rework:r.data.items,next:d.data.next_cursor??null}}
+   return {run}
+  };void get().then(value=>{if(live)setData({...value,key:detailKey})}).catch(e=>{if(live){if(!identityVerified)setVerified(undefined);setData({key:detailKey,error:e instanceof Error?e.message:'详情读取失败'})}}).finally(()=>{if(live)setLoading(false)});return()=>{live=false;abort.abort()}
+ },[api,task.task_id,runId,tab,refreshVersion,retry,cursor])
+ const changeTab=(t:Tab)=>{if(t===tab)return;setTab(t);setCursor(undefined);setData({});setSelectedArtifact(undefined)}
+ const steps=task.flow?.run_id===runId?task.flow.steps:[],facts=new Map(steps.map(s=>[s.node_run_id,flowNodeFact(s)])),run=verified?.run_id===runId&&verified.task_id===task.task_id?verified:undefined
+ const [loadingRuns,setLoadingRuns]=useState(false)
+ async function moreRuns(){if(!runsNext||loadingRuns||runsLoading)return;const generation=runListGeneration.current;setLoadingRuns(true);try{const r=await taskDetailRead('历史运行',signal=>api.listRuns({task_id:task.task_id,limit:50,cursor:runsNext},signal));if(generation!==runListGeneration.current)return;setRuns(old=>[...new Map([...old,...r.data.items.filter(x=>x.task_id===task.task_id)].map(x=>[x.run_id,x])).values()]);setRunsNext(r.data.next_cursor??null)}catch{if(generation===runListGeneration.current)setRunsError(true)}finally{if(generation===runListGeneration.current)setLoadingRuns(false)}}
+ return <section className="flow-inline" aria-label="单任务流程详情">
+  <div className="flow-inline-bar"><div className="flow-inline-tabs" role="group" aria-label="详情视图">{TABS.map(t=><button key={t} type="button" aria-pressed={tab===t} onClick={()=>changeTab(t)}>{t}</button>)}</div><div className="flow-inline-actions">{runId&&<label>运行 <select aria-label="选择运行" value={runId} onChange={e=>{if(e.target.value===runId)return;setRunId(e.target.value===task.current_run_id?'':e.target.value);setCursor(undefined);setData({});setSelectedArtifact(undefined)}}>{!runs.some(r=>r.run_id===runId)&&<option value={runId}>{runId===task.current_run_id?'当前运行':'已选历史运行'} · {runId.slice(-8)}</option>}{runs.map((r,i)=><option key={r.run_id} value={r.run_id}>{r.run_id===task.current_run_id?'当前运行':`历史运行 ${i+1}`} · {formatTaskDate(r.started_at??r.created_at)}</option>)}</select></label>}{selectedRun&&task.current_run_id&&<button type="button" onClick={()=>{setRunId('');setCursor(undefined);setData({});setSelectedArtifact(undefined)}}>跟随当前运行</button>}{runsNext&&<button type="button" disabled={loadingRuns||runsLoading} onClick={()=>void moreRuns()}>更多运行</button>}{onManage&&!readOnly&&<button type="button" className="flow-inline-manage" disabled={Boolean(runId&&!run)} onClick={e=>onManage(e.currentTarget,runId||undefined)}>办理任务</button>}</div></div>
+  <div className="flow-inline-facts">{originLabel&&<span>{originLabel}</span>}{readOnly&&<span>历史只读 · 执行授权不可用</span>}{run&&<><span>{operatorStatus(run.display_status||run.status)}</span>{runDuration(run.started_at,run.ended_at)&&<span>用时 {runDuration(run.started_at,run.ended_at)}</span>}<span>{run.workflow_version!=null?`固定版本 v${run.workflow_version}`:'固定版本未记录'}</span></>}{runsError&&<button type="button" onClick={()=>setRetry(n=>n+1)}>运行记录读取失败 · 重试</button>}</div>
+  {loading&&loadedData.key===detailKey&&runId&&<small role="status" className="flow-monitor-muted">正在刷新详情…</small>}
+  {(loadedData.key!==detailKey||(!runId&&runsLoading))?<p role="status" className="flow-monitor-muted">正在读取详情…</p>:data.error?<p role="alert" className="flow-monitor-warning">{data.error} <button type="button" onClick={()=>setRetry(n=>n+1)}>重试</button></p>:!runId?<p className="flow-monitor-muted">{runsError?'运行记录未能确认。':'尚未创建运行。'}</p>:<>
+   {tab==='步骤'&&<div className="flow-inline-table"><table><thead><tr><th>步骤 / 尝试</th><th>状态</th><th>说明</th><th>开始</th></tr></thead><tbody>{data.nodes?.map(n=><tr key={n.node_run_id}><td><strong>{n.title??n.node_id}</strong>{n.attempt>1&&<small>第 {n.attempt} 次</small>}{n.replacement_node_run_id&&<small>已被替换</small>}</td><td>{nodeExecutionLabel(n)}</td><td>{facts.get(n.node_run_id)??(n.hang_reason?operatorReason(n.hang_reason):n.recovery_uncertain?operatorReason(n.recovery_uncertain):'—')}</td><td>{n.started_at?formatTaskDate(n.started_at):'—'}</td></tr>)}</tbody></table>{!data.nodes?.length&&<p className="flow-monitor-muted">没有步骤记录。</p>}</div>}
+   {tab==='成果'&&<div className="flow-inline-results">{run?.delivery_checks?.items.map(c=><div className="flow-inline-check" key={c.result_id}><span>{c.title??c.planned_title??c.file_name??(c.kind==='artifact'?'文件交付':c.kind==='tool_evidence'?'工具核验':'会话正文交付')}</span><strong>{c.outcome==='failed'?'验收未通过':operatorStatus(c.outcome)}</strong>{c.outcome!=='passed'&&c.reason&&<small>{operatorReason(c.reason)}</small>}</div>)}{data.artifacts?.map(a=><div className="flow-inline-artifact" key={a.artifact_id}><button type="button" aria-expanded={selectedArtifact===a.artifact_id} onClick={()=>setSelectedArtifact(selectedArtifact===a.artifact_id?undefined:a.artifact_id)}>{a.title??a.file_name??'已登记成果'}</button><small>{a.size_bytes!=null?`${a.size_bytes} B`:''}{a.expired?' · 已过期':''}</small>{selectedArtifact===a.artifact_id&&<ArtifactContent api={api} artifact={a}/>}</div>)}{!data.artifacts?.length&&<p className="flow-monitor-muted">没有成果原件记录。</p>}</div>}
+   {tab==='待办与返工'&&<div className="flow-inline-results">{data.decisions?.map(d=><div className="flow-inline-check" key={d.decision_id}><span>{describeDecision(d).summary}</span><strong>{operatorStatus(d.status)}</strong>{d.resolution_unavailable_reason&&<small>{d.resolution_unavailable_reason}</small>}</div>)}{data.rework?.map(r=><div className="flow-inline-check" key={r.request_id}><span>{r.reason}</span><strong>{operatorStatus(r.status)}</strong><small>第 {r.round_no} 轮</small></div>)}{!data.decisions?.length&&!data.rework?.length&&<p className="flow-monitor-muted">没有待办或返工记录。</p>}</div>}
+   {tab==='技术信息'&&<dl className="flow-monitor-technical"><div><dt>任务编号</dt><dd>{task.task_id}</dd></div><div><dt>运行编号</dt><dd>{runId}</dd></div><div><dt>固定流程</dt><dd>{[task.flow?.run_id===runId?task.flow.workflow_name:undefined,run?.workflow_id,run?.workflow_version!=null?`v${run.workflow_version}`:null].filter(Boolean).join(' · ')||'未记录'}</dd></div><div><dt>启动时间</dt><dd>{run?.started_at?formatTaskDate(run.started_at):'未启动'}</dd></div></dl>}
+   {data.next&&<button type="button" className="flow-inline-more" onClick={()=>{setCursor(data.next??undefined);setSelectedArtifact(undefined)}}>下一页</button>}{cursor&&<button type="button" className="flow-inline-more" onClick={()=>setCursor(undefined)}>返回第一页</button>}
+  </>}
+ </section>
+}

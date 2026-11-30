@@ -23,10 +23,14 @@ import { definitionHashOf, type WorkflowCatalog } from '../workflows.ts'
 import { assertOperationId, requestHashOf, runIdempotentCommand } from './idempotency.ts'
 import type { WorkflowDefinition, WorkflowNodeDef } from '../../core/workflow-def.ts'
 import type { ToolRegistry } from '../../executor/tools.ts'
+import { localAuthorityScope, scopedOperationFields, assertLocalBoundSource } from '../local-task-authority.ts'
+import { assertLocalWorkflowAccess, bindLocalWorkflowSource, localWorkflowAccess, localSubworkflowAllowed, assertLocalPublishedClosure, assertArchivedWorkflowIdAvailable, assertEditableWorkflow } from '../local-workflow-directory.ts'
 
 export type WorkflowScope = 'reusable' | 'task_local'
 export type WorkflowStatus = 'active' | 'disabled'
 export type SetWorkflowStatusParams = {
+  /** Host-authenticated scope; never read from request JSON. */
+  localSourceScope?: string
   workflowId: string
   status: WorkflowStatus
   expectedStatus: WorkflowStatus
@@ -36,10 +40,12 @@ export type SetWorkflowStatusParams = {
 }
 
 export function setWorkflowStatus(tx: Tx, p: SetWorkflowStatusParams) {
+  assertLocalWorkflowAccess(tx,p.workflowId,p.localSourceScope)
+  assertEditableWorkflow(tx,p.workflowId)
   const operationId = assertOperationId(p.operationId)
   const kind = 'workflow.set_status'
-  const requestHash = requestHashOf(kind, { workflow_id: p.workflowId, status: p.status, expected_status: p.expectedStatus })
-  const { result, replayed } = runIdempotentCommand(tx, { kind, operationId, requestHash, now: p.now }, () => {
+  const requestHash = requestHashOf(kind, { workflow_id: p.workflowId, status: p.status, expected_status: p.expectedStatus, ...scopedOperationFields(tx,p.localSourceScope) })
+  const { result, replayed } = runIdempotentCommand(tx, { kind, operationId, requestHash, now: p.now,localSourceScope:p.localSourceScope }, () => {
     const row = readWorkflow(tx, p.workflowId)
     if (!row) throw new OrchError('WORKFLOW_NOT_FOUND', '工作流不存在')
     if (row.status !== p.expectedStatus) throw new OrchError('STALE_GENERATION', 'Workflow 状态已改变，请刷新后重试')
@@ -196,6 +202,8 @@ export function assertWorkflowUsable(tx: Tx, workflowId: string, ownerTaskId: st
 }
 
 export type CreateWorkflowParams = {
+  /** Host-authenticated scope; never read from request JSON. */
+  localSourceScope?: string
   workflowId: string
   name: string
   definition: unknown
@@ -206,6 +214,8 @@ export type CreateWorkflowParams = {
 }
 
 export function createWorkflow(tx: Tx, p: CreateWorkflowParams): { workflow_id: string; revision: number; validation: ValidationReport } {
+  const sourceScope = localAuthorityScope(tx,p.localSourceScope)
+  assertArchivedWorkflowIdAvailable(tx,p.workflowId)
   if (readWorkflow(tx, p.workflowId)) {
     throw new OrchError('WORKFLOW_VERSION_CONFLICT', '工作流已经存在', { workflow_id: p.workflowId })
   }
@@ -228,6 +238,7 @@ export function createWorkflow(tx: Tx, p: CreateWorkflowParams): { workflow_id: 
     throw new OrchError('PAYLOAD_SCHEMA_INVALID', 'reusable 工作流不能指定 owner_task_id', { workflow_id: p.workflowId })
   }
   if (scope === 'task_local') {
+    assertLocalBoundSource(tx,'task',ownerTaskId!,sourceScope)
     // owner 必须是服务端预留且还没被消费的任务：任意字符串不能当归属（审计 P2）
     const reserved = tx.get<{ task_id: string; status: string; current_run_id: string | null }>(
       'SELECT task_id, status, current_run_id FROM tasks WHERE task_id = ?', [ownerTaskId!],
@@ -243,6 +254,7 @@ export function createWorkflow(tx: Tx, p: CreateWorkflowParams): { workflow_id: 
     'INSERT INTO workflows (workflow_id, name, status, current_version, created_by, updated_by, created_at, updated_at, scope, owner_task_id) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)',
     [p.workflowId, p.name, 'active', p.actor, p.actor, p.now, p.now, scope, ownerTaskId],
   )
+  if (sourceScope) bindLocalWorkflowSource(tx,p.workflowId,sourceScope)
   saveDraft(tx, {
     workflowId: p.workflowId,
     revision: 1,
@@ -255,7 +267,7 @@ export function createWorkflow(tx: Tx, p: CreateWorkflowParams): { workflow_id: 
   return { workflow_id: p.workflowId, revision: 1, validation: toReport(saved.hints.errors) }
 }
 
-export type OpenDraftParams = { workflowId: string; baseVersion: number; actor: string; now: string }
+export type OpenDraftParams = { localSourceScope?: string; workflowId: string; baseVersion: number; actor: string; now: string }
 export type OpenDraftResult = {
   workflow_id: string
   revision: number
@@ -265,6 +277,8 @@ export type OpenDraftResult = {
 }
 
 export function openDraft(tx: Tx, p: OpenDraftParams): OpenDraftResult {
+  assertLocalWorkflowAccess(tx,p.workflowId,p.localSourceScope)
+  assertEditableWorkflow(tx,p.workflowId)
   const workflow = readWorkflow(tx, p.workflowId)
   if (!workflow) {
     throw new OrchError('WORKFLOW_NOT_FOUND', '工作流不存在', { workflow_id: p.workflowId })
@@ -319,6 +333,8 @@ export function openDraft(tx: Tx, p: OpenDraftParams): OpenDraftResult {
 }
 
 export type UpdateDraftParams = {
+  /** Host-authenticated scope; never read from request JSON. */
+  localSourceScope?: string
   workflowId: string
   revision: number
   definition: unknown
@@ -327,6 +343,8 @@ export type UpdateDraftParams = {
 }
 
 export function updateDraft(tx: Tx, p: UpdateDraftParams): { revision: number; changed: boolean; validation: ValidationReport } {
+  assertLocalWorkflowAccess(tx,p.workflowId,p.localSourceScope)
+  assertEditableWorkflow(tx,p.workflowId)
   const workflow = readWorkflow(tx, p.workflowId)
   if (!workflow) throw new OrchError('WORKFLOW_NOT_FOUND', '工作流不存在', { workflow_id: p.workflowId })
   const draft = readDraft(tx, p.workflowId)
@@ -371,6 +389,8 @@ export function updateDraft(tx: Tx, p: UpdateDraftParams): { revision: number; c
 }
 
 export type PublishParams = {
+  /** Host-authenticated scope; never read from request JSON. */
+  localSourceScope?: string
   workflowId: string
   revision: number
   baseVersion: number | null
@@ -417,12 +437,14 @@ export type WorkflowDraftTest = {
   order: { node_id: string; title: string; type: string }[]
 }
 
-export function countWorkflowCriticalApprovals(tx: Pick<Tx, 'get'>, workflowId: string): number {
+export function countWorkflowCriticalApprovals(tx: Pick<Tx, 'get'>, workflowId: string, localSourceScope?:string): number {
   return tx.get<{ count: number }>(`SELECT COUNT(*) AS count FROM decisions d JOIN runs r ON r.run_id = d.run_id
-    WHERE r.workflow_id = ? AND d.priority = 'critical' AND d.status IN ('pending','acknowledged','blocked_for_human')`, [workflowId])?.count ?? 0
+    WHERE r.workflow_id = ? AND d.priority = 'critical' AND d.status IN ('pending','acknowledged','blocked_for_human')
+    ${localSourceScope?'AND EXISTS(SELECT 1 FROM local_task_sources ts WHERE ts.task_id=r.task_id AND ts.source_scope=?)':''}`, [workflowId,...(localSourceScope?[localSourceScope]:[])])?.count ?? 0
 }
 
-export function getWorkflowDraftTest(tx: Pick<Tx, 'get'>, workflowId: string): WorkflowDraftTest | null {
+export function getWorkflowDraftTest(tx: Pick<Tx, 'get'>, workflowId: string, localSourceScope?:string): WorkflowDraftTest | null {
+  assertLocalWorkflowAccess(tx,workflowId,localSourceScope)
   const draft = readDraft(tx, workflowId)
   if (!draft || draft.published_version !== null) return null
   const row = latestDraftTest(tx, workflowId, draft.revision, JSON.parse(draft.doc_json) as WorkflowDoc)
@@ -455,13 +477,16 @@ function rehearsalOrder(doc: WorkflowDoc) {
   return order
 }
 
-export function testWorkflowDraft(tx: Tx, p: { workflowId: string; revision: number; now: string }, ctx: PublishContext, tools?: ToolRegistry): WorkflowDraftTest {
+export function testWorkflowDraft(tx: Tx, p: { workflowId: string; revision: number; now: string; localSourceScope?:string }, ctx: PublishContext, tools?: ToolRegistry): WorkflowDraftTest {
+  assertLocalWorkflowAccess(tx,p.workflowId,p.localSourceScope)
+  assertEditableWorkflow(tx,p.workflowId)
   const draft = readDraft(tx, p.workflowId)
   if (!draft || draft.published_version !== null || draft.revision !== p.revision) {
     throw new OrchError('WORKFLOW_REVISION_CONFLICT', '草稿已更新，请保存并刷新后再测试')
   }
   const doc = JSON.parse(draft.doc_json) as WorkflowDoc
-  const problems = [...validatePublishLayer(doc, ctx), ...checkDraftTools(doc, tools)]
+  const scoped = scopedPublishContext(tx,ctx,p.workflowId,p.localSourceScope)
+  const problems = [...validatePublishLayer(doc, scoped), ...checkDraftTools(doc, tools)]
   const order = problems.length === 0 ? rehearsalOrder(doc) : []
   if (problems.length === 0 && order.length !== doc.nodes.length) {
     problems.push({ path: '/nodes', code: 'WORKFLOW_GRAPH_CYCLE', message: '演练未能完成所有步骤' })
@@ -474,6 +499,8 @@ export function testWorkflowDraft(tx: Tx, p: { workflowId: string; revision: num
 }
 
 export function publishDraft(tx: Tx, p: PublishParams, ctx: PublishContext, policy: DraftTestPolicy = {}): PublishResult {
+  assertLocalWorkflowAccess(tx,p.workflowId,p.localSourceScope)
+  assertEditableWorkflow(tx,p.workflowId)
   if (isReleaseWorkflow(p.workflowId)) {
     policy.catalog?.requireWorkflowCapability?.(p.workflowId)
     throw new OrchError('FORBIDDEN', '内置发布流程只允许通过专用受信入口登记')
@@ -524,7 +551,8 @@ export function publishDraft(tx: Tx, p: PublishParams, ctx: PublishContext, poli
       }
     }
   }
-  const issues = [...validatePublishLayer(doc, ctx), ...(policy.requireTest || policy.tools ? checkDraftTools(doc, policy.tools) : [])]
+  const scoped = scopedPublishContext(tx,ctx,p.workflowId,p.localSourceScope)
+  const issues = [...validatePublishLayer(doc, scoped), ...(policy.requireTest || policy.tools ? checkDraftTools(doc, policy.tools) : [])]
   if (issues.length > 0) {
     throw new OrchError('WORKFLOW_VALIDATION_FAILED', '定义没有通过发布层校验', {
       errors: toReport(issues).errors,
@@ -577,6 +605,8 @@ export function createWorkflowCommand(
   tx: Tx,
   p: CreateWorkflowParams & { operationId: string },
 ): ReturnType<typeof createWorkflow> & { replayed: boolean } {
+  localAuthorityScope(tx,p.localSourceScope)
+  if (readWorkflow(tx,p.workflowId)) assertLocalWorkflowAccess(tx,p.workflowId,p.localSourceScope)
   assertOperationId(p.operationId)
   const requestHash = requestHashOf('workflow.create', {
     workflow_id: p.workflowId,
@@ -584,9 +614,10 @@ export function createWorkflowCommand(
     definition: p.definition,
     scope: p.scope ?? null,
     owner_task_id: p.ownerTaskId ?? null,
+    ...scopedOperationFields(tx,p.localSourceScope),
   })
   const { result, replayed } = runIdempotentCommand(tx, {
-    kind: 'workflow.create', operationId: p.operationId, requestHash, now: p.now,
+    kind: 'workflow.create', operationId: p.operationId, requestHash, now: p.now,localSourceScope:p.localSourceScope,
   }, () => createWorkflow(tx, p))
   return { ...result, replayed }
 }
@@ -595,13 +626,15 @@ export function openDraftCommand(
   tx: Tx,
   p: OpenDraftParams & { operationId: string },
 ): OpenDraftResult & { replayed: boolean } {
+  assertLocalWorkflowAccess(tx,p.workflowId,p.localSourceScope)
   assertOperationId(p.operationId)
   const requestHash = requestHashOf('workflow.open_draft', {
     workflow_id: p.workflowId,
     base_version: p.baseVersion,
+    ...scopedOperationFields(tx,p.localSourceScope),
   })
   const { result, replayed } = runIdempotentCommand(tx, {
-    kind: 'workflow.open_draft', operationId: p.operationId, requestHash, now: p.now,
+    kind: 'workflow.open_draft', operationId: p.operationId, requestHash, now: p.now,localSourceScope:p.localSourceScope,
   }, () => openDraft(tx, p))
   return { ...result, replayed }
 }
@@ -610,14 +643,16 @@ export function updateDraftCommand(
   tx: Tx,
   p: UpdateDraftParams & { operationId: string },
 ): ReturnType<typeof updateDraft> & { replayed: boolean } {
+  assertLocalWorkflowAccess(tx,p.workflowId,p.localSourceScope)
   assertOperationId(p.operationId)
   const requestHash = requestHashOf('workflow.update', {
     workflow_id: p.workflowId,
     revision: p.revision,
     definition: p.definition,
+    ...scopedOperationFields(tx,p.localSourceScope),
   })
   const { result, replayed } = runIdempotentCommand(tx, {
-    kind: 'workflow.update', operationId: p.operationId, requestHash, now: p.now,
+    kind: 'workflow.update', operationId: p.operationId, requestHash, now: p.now,localSourceScope:p.localSourceScope,
   }, () => updateDraft(tx, p))
   return { ...result, replayed }
 }
@@ -629,29 +664,48 @@ export function publishWorkflowCommand(
   ctx: PublishContext,
   policy?: DraftTestPolicy,
 ): PublishResult & { replayed: boolean } {
+  assertLocalWorkflowAccess(tx,p.workflowId,p.localSourceScope)
   assertOperationId(p.operationId)
   const requestHash = requestHashOf('workflow.publish', {
     workflow_id: p.workflowId,
     revision: p.revision,
     base_version: p.baseVersion,
     publish_note: p.note ?? null,
+    ...scopedOperationFields(tx,p.localSourceScope),
   })
   const { result, replayed } = runIdempotentCommand(tx, {
     kind: 'workflow.publish',
     operationId: p.operationId,
     requestHash,
-    now: p.now,
+    now: p.now,localSourceScope:p.localSourceScope,
   }, () => publishDraft(tx, p, ctx, policy))
   return { ...result, replayed }
 }
 
+/** Never let a caller-supplied publish context weaken the local root's
+ * workspace/task boundary. For standalone ledgers retain the original policy. */
+function scopedPublishContext(tx:Tx,ctx:PublishContext,workflowId:string,localSourceScope?:string):PublishContext {
+  const access=localWorkflowAccess(tx,localSourceScope)
+  if(!access.scope)return ctx
+  const owner=readWorkflow(tx,workflowId)?.owner_task_id??null
+  const allowed=(id:string,version:number)=>{
+    if(!localSubworkflowAllowed(tx,id,localSourceScope,owner))return false
+    try{assertLocalPublishedClosure(tx,{workflowId:id,version,sourceScope:access.scope,ownerTaskId:owner,rootDepth:1});return true}
+    catch(error){if(error instanceof OrchError)return false;throw error}
+  }
+  return {...ctx,
+    publishedVersions:(id,version)=>allowed(id,version)&&ctx.publishedVersions(id,version),
+    subworkflowOf:(id,version)=>allowed(id,version)?readVersionDoc(tx,id,String(version)):null}
+}
 /** 发布上下文：能力表取运行面节点类型，pin 校验与子流程递归都读已发布版本 */
-export function publishContextFor(tx: Tx, runtimeNodeTypes: ReadonlySet<string>): PublishContext {
+export function publishContextFor(tx: Tx, runtimeNodeTypes: ReadonlySet<string>, localSourceScope?:string, ownerTaskId?:string|null): PublishContext {
+  // Resolve before using this context, including for graphs with no children.
+  localWorkflowAccess(tx,localSourceScope)
   return {
     registeredNodeTypes: runtimeNodeTypes,
     publishedVersions: (workflowId, version) =>
-      tx.get<{ n: number }>('SELECT 1 AS n FROM workflow_versions WHERE workflow_id = ? AND version = ?', [workflowId, String(version)]) !== undefined,
-    subworkflowOf: (workflowId, version) => readVersionDoc(tx, workflowId, String(version)),
+      (ownerTaskId===undefined || localSubworkflowAllowed(tx,workflowId,localSourceScope,ownerTaskId)) && tx.get<{ n: number }>('SELECT 1 AS n FROM workflow_versions WHERE workflow_id = ? AND version = ?', [workflowId, String(version)]) !== undefined,
+    subworkflowOf: (workflowId, version) => (ownerTaskId===undefined || localSubworkflowAllowed(tx,workflowId,localSourceScope,ownerTaskId)) ? readVersionDoc(tx, workflowId, String(version)) : null,
   }
 }
 
@@ -666,7 +720,8 @@ export type WorkflowSummary = {
   draft_published_version: string | null
 }
 
-export function getWorkflow(tx: Tx, workflowId: string): WorkflowSummary {
+export function getWorkflow(tx: Tx, workflowId: string, localSourceScope?:string): WorkflowSummary {
+  assertLocalWorkflowAccess(tx,workflowId,localSourceScope)
   const workflow = readWorkflow(tx, workflowId)
   if (!workflow) throw new OrchError('WORKFLOW_NOT_FOUND', '工作流不存在', { workflow_id: workflowId })
   const draft = readDraft(tx, workflowId)
@@ -682,12 +737,12 @@ export function getWorkflow(tx: Tx, workflowId: string): WorkflowSummary {
   }
 }
 
-export function listWorkflows(tx: Tx, opts: { ownerTaskId?: string | null } = {}): WorkflowSummary[] {
+export function listWorkflows(tx: Tx, opts: { ownerTaskId?: string | null; localSourceScope?:string } = {}): WorkflowSummary[] {
+  const access=localWorkflowAccess(tx,opts.localSourceScope)
+  const owner=opts.ownerTaskId
   const rows = tx.all<{ workflow_id: string }>(
-    opts.ownerTaskId === undefined
-      ? 'SELECT workflow_id FROM workflows ORDER BY workflow_id'
-      : 'SELECT workflow_id FROM workflows WHERE owner_task_id = ? ORDER BY workflow_id',
-    opts.ownerTaskId === undefined ? [] : [opts.ownerTaskId],
+    'SELECT w.workflow_id FROM workflows w WHERE 1=1'+access.sql+(owner===undefined?'':' AND w.owner_task_id = ?')+' ORDER BY w.workflow_id',
+    [...access.params,...(owner===undefined?[]:[owner])],
   )
-  return rows.map((row) => getWorkflow(tx, row.workflow_id))
+  return rows.map(row=>getWorkflow(tx,row.workflow_id,opts.localSourceScope))
 }

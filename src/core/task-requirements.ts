@@ -1,9 +1,17 @@
 import { z } from 'zod'
+import { sha256Hex } from './canonical.ts'
+import { validWorkflowReference } from './task-workflow-pin.ts'
 
 const identifier = z.string().trim().min(1).max(128)
 const evidence = {
   source_message_id: identifier,
   quote: z.string().trim().min(1).max(2000),
+}
+// Optional display metadata: source-bound, never execution authority.
+export const workflowReferenceSchema = z.strictObject({ ...evidence, name: z.string().trim().min(1).max(120), version: z.string().regex(/^[1-9]\d{0,14}$/u).optional() })
+export const taskTitleCitationSchema = z.strictObject({ ...evidence, name: z.string().trim().min(1).max(200) })
+export function validTaskTitleCitation(sources: ReadonlyMap<string,string>, title: z.infer<typeof taskTitleCitationSchema>): boolean {
+  return Boolean(sources.get(title.source_message_id)?.includes(title.quote) && title.quote.includes(title.name))
 }
 const common = { id: identifier, ...evidence }
 const reviewer = z.discriminatedUnion('kind', [
@@ -112,7 +120,11 @@ export const taskRequirementSchema = z.discriminatedUnion('kind', [
   z.strictObject({ ...common, kind: z.literal('no_network') }),
   z.strictObject({ ...common, kind: z.literal('read_only') }),
   z.strictObject({ ...common, kind: z.literal('no_external_send') }),
+  // Real capability boundary: no task-facing tools/services outside the trusted internal orchestration path.
+  z.strictObject({ ...common, kind: z.literal('no_external_tools') }),
   z.strictObject({ ...common, kind: z.literal('preserve_input'), target: z.string().trim().min(1).max(500) }),
+  // A restriction, never a grant. The host must match its independently approved profile.
+  z.strictObject({ ...common, kind: z.literal('development_repair_budget'), max_repair_rounds: z.number().int().min(0).max(2) }),
   z.strictObject({ ...common, kind: z.literal('report_data_gap') }),
   z.strictObject({ ...common, kind: z.literal('no_extra_agents') }),
   z.strictObject({ ...common, kind: z.literal('approval_before'), scope: z.enum(['task', 'steps']),
@@ -145,10 +157,28 @@ export const storedRequirementsContractSchema = z.strictObject({
   sources: z.array(z.strictObject({ message_id: identifier, text: z.string().min(1).max(8000) })).min(1).max(20),
   constraints: z.array(taskRequirementSchema).max(40),
   timing: z.strictObject(evidence).optional(),
+  workflow_references: z.array(workflowReferenceSchema).min(1).max(20).optional(),
+  handoff: z.strictObject({ protocol:z.literal('orc-handoff-v1'), command_message_id:identifier,
+    snapshot_sha256:z.string().regex(/^[0-9a-f]{64}$/u), proposed_brief:z.string().min(1).max(2000),
+    references:z.array(z.strictObject({message_id:identifier,role:z.enum(['user','assistant']),text:z.string().min(1).max(8000),sha256:z.string().regex(/^[0-9a-f]{64}$/u)})).max(16),
+    omitted:z.number().int().nonnegative(),non_text:z.number().int().nonnegative(),task_title:taskTitleCitationSchema.optional() }).optional(),
 }).superRefine((contract, ctx) => {
   const sources = new Map(contract.sources.map(source => [source.message_id, source.text]))
   if (sources.size !== contract.sources.length) {
     ctx.addIssue({ code: 'custom', path: ['sources'], message: '需求来源消息不能重复' })
+  }
+  if (contract.workflow_references) {
+    if (contract.start_policy !== 'plan_only') ctx.addIssue({code:'custom',path:['start_policy'],message:'文字流程引用只供人工核对，不授予启动权'})
+    for (const [i, ref] of contract.workflow_references.entries()) {
+      if (!validWorkflowReference(sources,ref))
+        ctx.addIssue({code:'custom',path:['workflow_references',i],message:'文字流程引用必须绑定真实用户原文'})
+    }
+  }
+  if (contract.handoff) {
+    const h=contract.handoff
+    if (!sources.has(h.command_message_id)||new Set(h.references.map(r=>r.message_id)).size!==h.references.length||h.references.some(r=>r.message_id===h.command_message_id||sha256Hex(r.text)!==r.sha256||(r.role==='user'?sources.get(r.message_id)!==r.text:sources.has(r.message_id))))
+      ctx.addIssue({code:'custom',path:['handoff'],message:'交接原文引用与来源或指纹不一致'})
+    if(h.task_title&&!validTaskTitleCitation(sources,h.task_title))ctx.addIssue({code:'custom',path:['handoff','task_title'],message:'任务名称必须引用真实用户原文'})
   }
   const ids = new Set(contract.constraints.map(constraint => constraint.id))
   if (ids.size !== contract.constraints.length) {
@@ -211,7 +241,10 @@ export type RequirementsContract = z.infer<typeof requirementsContractSchema>
 export function requestedTaskTitle(contract: RequirementsContract | undefined): string | undefined {
   if (!contract) return
   const naming = /(?:^|[。！？；;，,\n])\s*(?:\/[^\s]+\s+)?(?:请(?:帮我)?\s*)?(?:(?:执行|创建|启动|新建)(?:一个|一项)?任务\s*|(?:将|把)?(?:本次)?任务(?:的)?(?:名称|标题|名)\s*(?:改为|设为|定为|为|[：:])\s*|(?:please\s+)?(?:run|start|create)\s+(?:a |the )?task\s+(?:named|called|titled)\s*)[「《“"]([^」》”"\r\n]{1,200})[」》”"]/giu
+  const cited = contract.handoff?.task_title
+  const titleSource = cited && validTaskTitleCitation(new Map(contract.sources.map(s=>[s.message_id,s.text])),cited) ? cited : undefined
   for (let i = contract.sources.length - 1; i >= 0; i--) {
+    if (titleSource?.source_message_id === contract.sources[i]!.message_id) return titleSource.name
     const names = new Set([...contract.sources[i]!.text.matchAll(naming)].map(match => match[1]!.trim()).filter(Boolean))
     if (names.size) return names.size === 1 ? [...names][0] : undefined
   }
@@ -234,8 +267,9 @@ export function mergeRequirementsContracts(previous: RequirementsContract, next:
     seen.add(comparable)
     constraints.push({ ...constraint, id: 'c' + (constraints.length + 1) })
   }
+  const workflow_references = [...new Map([...(previous.workflow_references ?? []), ...(next.workflow_references ?? [])].map(ref => [JSON.stringify(ref), ref] as const)).values()]
   const timing = previous.start_policy === 'plan_only' ? previous.timing : next.timing
   return requirementsContractSchema.parse({ version: 1,
     start_policy: previous.start_policy === 'plan_only' ? 'plan_only' : next.start_policy,
-    sources, constraints, ...(timing && { timing }) })
+    sources, constraints, ...(workflow_references.length && {workflow_references}), ...(timing && { timing }), ...(previous.handoff&&{handoff:previous.handoff}) })
 }

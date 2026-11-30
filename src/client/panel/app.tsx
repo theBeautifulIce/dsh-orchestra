@@ -18,7 +18,6 @@ import { MemoryPanel } from './memory-panel.tsx'
 import { SettingsScreen } from './settings-screen.tsx'
 import { ModelRoutingSettings } from './model-routing-settings.tsx'
 import { PlanningTimeoutSettings } from './planning-timeout-settings.tsx'
-import { ChatRoutingSettings } from './chat-routing-settings.tsx'
 import { CommandSettings } from './command-settings.tsx'
 import type { ClientCommandReservations } from '../dsh-command-reservations.ts'
 import { ExecutionPermissionSettings } from './execution-permission-settings.tsx'
@@ -43,7 +42,6 @@ export type PanelAppProps = {
   memoryProposalOnly?: boolean
   modelRoutingEnabled?: boolean
   planningTimeoutsEnabled?: boolean
-  nativeChatRoutingEnabled?: boolean
   nativeCommandSettingsEnabled?: boolean
   clientCommands?: ClientCommandReservations
   nativeExecutionPermissionsEnabled?: boolean
@@ -59,6 +57,10 @@ export type PanelAppProps = {
   reworkPlannerEnabled?: boolean
   initialRoute?: PanelRoute
   initialLocation?: PanelReceiptLocation
+  initialTaskId?: string
+  initialTaskAction?: TaskDetailScreenProps['initialAction']
+  focusOnly?: boolean
+  onExitFocus?: () => void
   workflowLaunchRequiresPlan?: boolean
   scopeLabel?: string
   runNotesEnabled?: boolean
@@ -92,9 +94,9 @@ export function PanelApp(props: PanelAppProps) {
   const triggerCommands = useMemo(() => createTaskTriggerCommands(client), [client])
   const writableTriggers = props.taskTriggersEnabled === true ? triggerCommands : undefined
   const [route, setRoute] = useState<PanelRoute>(props.initialLocation?.kind === 'decision' ? 'decisions' : props.initialRoute ?? 'tasks')
-  const [taskId, setTaskId] = useState<string | null>(props.initialLocation?.kind === 'task' ? props.initialLocation.taskId : null)
+  const [taskId, setTaskId] = useState<string | null>(props.initialLocation?.kind === 'task' ? props.initialLocation.taskId : props.initialLocation?.kind === 'decision' ? null : props.initialTaskId ?? null)
   const [taskRunId, setTaskRunId] = useState<string | undefined>(props.initialLocation?.kind === 'task' ? props.initialLocation.runId : undefined)
-  const [taskAction, setTaskAction] = useState<TaskDetailScreenProps['initialAction']>()
+  const [taskAction, setTaskAction] = useState<TaskDetailScreenProps['initialAction']>(props.initialTaskAction)
   const taskTrigger = useRef<HTMLElement | null>(null)
   const [workflowId, setWorkflowId] = useState<string | null>(null)
   const [decisionId, setDecisionId] = useState<string | undefined>(props.initialLocation?.kind === 'decision' ? props.initialLocation.decisionId : undefined)
@@ -213,7 +215,6 @@ export function PanelApp(props: PanelAppProps) {
 
   const showServiceStatus = props.additionalScreens?.settings == null
   const settingsSections = [
-    ...(props.nativeChatRoutingEnabled ? [{ id: 'chat-routing-title', label: '会话路由' }] : []),
     ...(props.nativeCommandSettingsEnabled ? [{ id: 'task-command-title', label: '任务命令' }] : []),
     ...(props.nativeExecutionPermissionsEnabled ? [{ id: 'execution-permissions-title', label: '执行权限' }] : []),
     ...(props.modelRoutingEnabled && plannerHeading ? [{ id: plannerHeading.id, label: '主脑模型' }] : []),
@@ -238,7 +239,7 @@ export function PanelApp(props: PanelAppProps) {
       reloadVersion={reloadVersion} onSnapshot={onSnapshot} />
     </div>
   } else if (route === 'decisions') {
-    screen = <DecisionInbox key={decisionId ?? 'all'} decisionId={decisionId} scopeLabel={props.scopeLabel} onShowAll={() => setDecisionId(undefined)}
+    screen = <DecisionInbox key={decisionId ?? 'all'} decisionId={decisionId} scopeLabel={props.scopeLabel} onShowAll={() => props.focusOnly ? props.onExitFocus?.() : setDecisionId(undefined)}
       rework={rework} reworkPlannerEnabled={props.reworkPlannerEnabled} api={api} commands={decisionCommands} reloadVersion={reloadVersion} onSnapshot={onSnapshot} />
   } else if (route === 'effects') {
     screen = <UnverifiedEffects api={api} client={client} reloadVersion={reloadVersion} onSnapshot={onSnapshot} onOpenDecision={openDecision} />
@@ -255,7 +256,6 @@ export function PanelApp(props: PanelAppProps) {
     screen = <section className="ops-page ops-settings-page"><header className="ops-page-header"><div>
       <h1>设置</h1><p className="ops-meta">管理会话、模型与执行方式，查看当前服务和记忆能力。</p>
     </div></header><div className="ops-settings-section">
-      {props.nativeChatRoutingEnabled && <ChatRoutingSettings client={client} reloadVersion={settingsReloadVersion} writable={writesEnabled.current} />}
       {props.nativeCommandSettingsEnabled && <CommandSettings client={client} reloadVersion={settingsReloadVersion} writable={writesEnabled.current} clientCommands={props.clientCommands} />}
       {props.nativeExecutionPermissionsEnabled && <ExecutionPermissionSettings client={client} reloadVersion={settingsReloadVersion} writable={writesEnabled.current} />}
       {props.modelRoutingEnabled && <ModelRoutingSettings client={client} reloadVersion={settingsReloadVersion} onSnapshot={onSnapshot}
@@ -289,6 +289,7 @@ export function PanelApp(props: PanelAppProps) {
 
   return <PanelShell
     activeRoute={route}
+    navigationHidden={props.focusOnly}
     onNavigate={(next) => { setDecisionId(undefined); setRoute(next); if (next !== 'tasks') setTaskId(null); if (next !== 'workflows') setWorkflowId(null) }}
     serviceConnected={props.serviceConnected}
     protocolMismatch={props.protocolMismatch}
@@ -296,15 +297,16 @@ export function PanelApp(props: PanelAppProps) {
     streamStatus={streamStatus}
     collaborationEnabled={props.collaborationEnabled}
     settingsSections={settingsSections}
-  >{screen}
+  >{props.focusOnly && route === 'tasks' ? null : screen}
     {taskId && <TaskDetailScreen rework={rework} modelEscalation={modelEscalation} reworkPlannerEnabled={props.reworkPlannerEnabled} key={taskId + ':' + (taskRunId ?? '')} api={api} taskId={taskId} initialRunId={taskRunId} initialAction={taskAction} onBack={() => {
       setTaskId(null)
+      if(props.focusOnly){props.onExitFocus?.();return}
       taskTrigger.current?.focus({ preventScroll: true })
     }} taskCommands={taskCommands} triggerCommands={writableTriggers} onArchiveChanged={() => setReloadVersion((version) => version + 1)}
       onOpenDecision={openDecision}
       notesClient={props.runNotesEnabled ? client : undefined}
       stopRun={props.runStopEnabled ? taskCommands.stopRun : undefined}
-      onOpenMemory={props.memoryEnabled ? () => { setTaskId(null); setRoute('memory') } : undefined}
+      onOpenMemory={props.memoryEnabled && !props.focusOnly ? () => { setTaskId(null); setRoute('memory') } : undefined}
       reloadVersion={reloadVersion} onSnapshot={onSnapshot} />}
   </PanelShell>
 }

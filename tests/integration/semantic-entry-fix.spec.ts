@@ -3,11 +3,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { createSemanticSession, interpretSemanticAdmission, semanticCorrectionHint, semanticResponseNeedsCorrection, SEMANTIC_INSTRUCTIONS,
-  type SemanticInput, type SemanticOutcome } from '../../src/service/semantic-admission.ts'
+  type SemanticInput, type SemanticOutcome } from '../fixtures/legacy-admission/semantic-admission.ts'
 import { createDshJsonCompletion } from '../../src/executor/dsh-json.ts'
-import { createDshSemanticInterpreter } from '../../src/executor/dsh-task-requirements.ts'
+import { createDshSemanticInterpreter } from '../fixtures/legacy-admission/semantic-interpreter.ts'
 import { fixedRosterIssue, requirementIssues } from '../../src/service/task-requirement-checks.ts'
-import { createSemanticDraftCheckpoints } from '../../src/service/semantic-draft-checkpoints.ts'
+import { createSemanticDraftCheckpoints } from '../fixtures/legacy-admission/semantic-draft-checkpoints.ts'
 import { requirementsContractSchema, storedRequirementsContractSchema, type RequirementsContract } from '../../src/core/task-requirements.ts'
 
 function input(text: string, message_id = 'u1'): SemanticInput { return { current: { message_id, text }, explicit: false } }
@@ -714,4 +714,16 @@ it.each(['held', 'plan_only', 'unclear'] as const)('an explicit %s supplement ov
     } } })
   } else expect(outcome).toMatchObject({ kind: timing === 'held' ? 'held' : 'clarify',
     draft: { timing, timing_source: { source_message_id: 'u2' } } })
+})
+
+it('admits a typed, cited zero repair boundary without clearing unrelated unresolved conditions',()=>{
+ const quote='本轮已批准的修复预算为零；实际首次验证失败即保留失败证据并收口，不得再修改或请求追加权限。'
+ const current=input('使用 orchestra_dev_parallel 第 1 版执行研发检查。'+quote)
+ const rule={id:'budget',kind:'development_repair_budget',source_message_id:'u1',quote,max_repair_rounds:0}
+ const workflow={name:'orchestra_dev_parallel',version:'1',source_message_id:'u1',quote:'orchestra_dev_parallel 第 1 版'}
+ const raw=task(current,{constraints:[rule],workflow})
+ expect(interpretSemanticAdmission(current,raw)).toMatchObject({kind:'ready',request:{requirements_contract:{constraints:[{kind:'development_repair_budget',max_repair_rounds:0}]}}})
+ expect(interpretSemanticAdmission(current,{...raw,constraints:[{...rule,max_repair_rounds:3}]})).toMatchObject({kind:'clarify'})
+ const missing=input(current.current.text+'必须先取得纸质色卡编号，当前缺少编号。')
+ expect(interpretSemanticAdmission(missing,task(missing,{constraints:[rule],workflow,unresolved:[{source_message_id:'u1',quote:'必须先取得纸质色卡编号，当前缺少编号。'}],missing:['constraints']}))).toMatchObject({kind:'clarify'})
 })

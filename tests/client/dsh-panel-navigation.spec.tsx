@@ -30,42 +30,31 @@ it('revalidates the exact run and decision before opening the scoped approval, w
     expect(url.searchParams.get('sessionId')).toBe('source')
     expect(url.searchParams.get('workspaceId')).toBe('work')
     const path = new URL(url.searchParams.get('path')!, 'http://fixture.test')
-    if (path.pathname === '/v1/runs/get') return response({ task_id: 'task', run_id: 'run' })
+    expect(path.pathname).toBe('/v1/local-task-center/origin')
+    expect(path.searchParams.get('run_id')).toBe('run')
+    expect(path.searchParams.get('task_id')).toBe('task')
     expect(path.searchParams.get('decision_id')).toBe('decision')
-    return response({ decision_id: 'decision', run_id: 'run', status: 'resolved' })
+    return response({ledger_id:'a'.repeat(64),workspace_id:'work',session_id:'source',source_state:'available'})
   })
   vi.stubGlobal('fetch', fetcher)
   try {
     await openPanelReceipt(target, context.sources, context.host, opened)
-    expect(fetcher).toHaveBeenCalledTimes(2)
+    expect(fetcher).toHaveBeenCalledTimes(1)
     expect(opened).toHaveBeenCalledWith(target)
     expect(context.host.layout.selectPanel).toHaveBeenCalledWith('dsh-orchestra')
   } finally { vi.unstubAllGlobals() }
 })
 
-it.each(['switched', 'archived', 'wrong-run', 'late-switch', 'superseded'] as const)
-('does not navigate on %s scope or stale ownership', async reason => {
-  const context = environment()
-  const opened = vi.fn()
-  if (reason === 'switched') context.switch()
-  if (reason === 'archived') context.archive()
-  const wait = deferred<Response>()
-  const fetcher = vi.fn(async () => {
-    if (reason === 'late-switch' || reason === 'superseded') return wait.promise
-    return response({ task_id: 'task', run_id: 'wrong' })
-  })
-  vi.stubGlobal('fetch', fetcher)
-  try {
-    const pending = openPanelReceipt(target, context.sources, context.host, opened)
-    const rejected = expect(pending).rejects.toThrow()
-    if (reason === 'late-switch') context.switch()
-    if (reason === 'superseded') context.control.abort()
-    wait.resolve(response({ task_id: 'task', run_id: 'run' }))
-    await rejected
-    expect(opened).not.toHaveBeenCalled()
-    expect(context.host.layout.selectPanel).not.toHaveBeenCalled()
-    if (reason === 'switched' || reason === 'archived') expect(fetcher).not.toHaveBeenCalled()
-  } finally { vi.unstubAllGlobals() }
+it.each(['switched','archived','late-switch'] as const)('keeps authorized receipt navigation independent of selection: %s', async reason=>{
+  const context=environment(),opened=vi.fn(),wait=deferred<Response>()
+  if(reason==='switched')context.switch()
+  if(reason==='archived')context.archive()
+  vi.stubGlobal('fetch',vi.fn(async()=>wait.promise))
+  try {const pending=openPanelReceipt(target,context.sources,context.host,opened);if(reason==='late-switch')context.switch();wait.resolve(response({ledger_id:'a'.repeat(64),workspace_id:'work',session_id:'source',source_state:reason==='archived'?'archived':'available'}));await pending;expect(opened).toHaveBeenCalledWith(target)}finally{vi.unstubAllGlobals()}
+})
+it.each(['wrong-run','superseded'] as const)('rejects unauthorized or canceled navigation: %s',async reason=>{
+  const context=environment(),opened=vi.fn(),wait=deferred<Response>();vi.stubGlobal('fetch',vi.fn(async()=>wait.promise))
+  try{const pending=openPanelReceipt(target,context.sources,context.host,opened);const rejected=expect(pending).rejects.toThrow();if(reason==='superseded')context.control.abort();wait.resolve(reason==='wrong-run'?Response.json({ok:false,schema_version:1,as_of_seq:0,error:{code:'FORBIDDEN',message:'通知任务归属不匹配',retryable:false}},{status:403}):response({ledger_id:'a'.repeat(64),workspace_id:'work',session_id:'source',source_state:'available'}));await rejected;expect(opened).not.toHaveBeenCalled();expect(context.host.layout.selectPanel).not.toHaveBeenCalled()}finally{vi.unstubAllGlobals()}
 })
 
 it('opens the exact decision detail on panel mount, including a previously resolved item', async () => {

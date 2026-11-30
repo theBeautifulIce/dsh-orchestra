@@ -539,8 +539,8 @@ it('候选重排提拔较早发布的相关流程，模型拒绝候选时生成�
   expect(second.owner_task_id).not.toBe(first.owner_task_id)
 })
 
-it('标记整个坐标对象及坐标分量无效的流程布局错误', async () => {
-  const { planning } = await boot(async (input) => proposalFor(input), undefined, {
+it('由宿主编译确定性布局：模型坐标无效不影响真实依赖及计划', async () => {
+  const { planning, db } = await boot(async input => proposalFor(input), undefined, {
     empty: true,
     workflowGenerator: async () => ({ ...reviewDoc, nodes: [
       { ...reviewDoc.nodes[0], position: null },
@@ -548,26 +548,31 @@ it('标记整个坐标对象及坐标分量无效的流程布局错误', async (
       { ...reviewDoc.nodes[2], position: { x: 0, y: 'top' } },
     ] }),
   })
-  await expect(planning.propose({ goal: '核对项目交付', requirements: [] }, 'host', now)).rejects.toMatchObject({
-    code: 'WORKFLOW_DEFINITION_INVALID',
-    details: { planning_issue: 'layout', fields: ['nodes.0.position', 'nodes.1.position.x', 'nodes.2.position.y'] },
-  })
+  const {view}=await planning.propose({ goal: '核对项目交付', requirements: ['保留系统证据'] }, 'host', now)
+  expect(view.quality.ready).toBe(true)
+  expect(view.proposal.steps.map(s=>[s.node_id,s.depends_on])).toEqual([['collect',[]],['verify',['collect']]])
+  expect(db.raw.prepare('SELECT COUNT(*) AS n FROM runs').get()).toEqual({n:0})
 })
 
-it('诊断字段截断后仍区分第 13 项为结构错误的流程', async () => {
-  const { planning } = await boot(async (input) => proposalFor(input), undefined, {
+it('忽略展示字段但拒绝真正结构错误，诊断指向真实字段', async () => {
+  const { planning,db } = await boot(async input => proposalFor(input), undefined, {
     empty: true,
     workflowGenerator: async () => ({ name: reviewDoc.name, nodes: [
       ...Array.from({ length: 6 }, (_, index) => ({ node_id: `draft_${index}`, position: { x: 'left', y: 'top' } })),
       { node_id: 'bad_type', type: 1 },
     ] }),
   })
-  const error = await planning.propose({ goal: '核对项目交付', requirements: [] }, 'host', now).catch((error: unknown) => error)
-  expect(error).toMatchObject({
-    code: 'WORKFLOW_DEFINITION_INVALID',
-    details: { fields: Array.from({ length: 6 }, (_, index) => [`nodes.${index}.position.x`, `nodes.${index}.position.y`]).flat() },
+  await expect(planning.propose({ goal: '核对项目交付', requirements: [] }, 'host', now)).rejects.toMatchObject({
+    code:'WORKFLOW_DEFINITION_INVALID',details:{fields:['nodes.6.type']}
   })
-  expect(error).not.toHaveProperty('details.planning_issue')
+  expect(db.raw.prepare('SELECT COUNT(*) AS n FROM runs').get()).toEqual({n:0})
+})
+
+it('显式入口缺少业务依赖时拒绝而非自动绕过审批',async()=>{
+  const {planning,db}=await boot(async input=>proposalFor(input),undefined,{empty:true,
+    workflowGenerator:async()=>({...reviewDoc,edges:reviewDoc.edges.filter(e=>e.to!=='verify')})})
+  await expect(planning.propose({goal:'核对项目交付',requirements:[]},'host',now)).rejects.toMatchObject({code:'WORKFLOW_DEFINITION_INVALID'})
+  for(const table of ['runs','task_plans','workflows'])expect(db.raw.prepare('SELECT COUNT(*) AS n FROM '+table).get()).toEqual({n:0})
 })
 
 it('模型返回未提供的新生成流程版本时拒绝持久化计划', async () => {
@@ -818,7 +823,7 @@ it('已启动计划不能放弃；失败的重新规划保留原草稿', async (
 
 it('面板调整原生会话草稿仍保留回报归属，放弃后规划状态不再显示待确认', async () => {
   const host = await boot(async () => valid())
-  const origin = { messageKey: 'message', requestKey: 'request', inputHash: 'original-input',
+  const origin = { sourceScope: 'workspace-session', messageKey: 'message', requestKey: 'request', inputHash: 'original-input',
     signal: new AbortController().signal, assertCurrent: () => {} }
   const original = (await host.planning!.proposeFromChat({ goal: '原会话任务', requirements: ['核验'] }, 'alice', now, origin)).view
   host.db.raw.prepare(`INSERT INTO chat_planning_progress(request_key,actor,scope,input_hash,stage,plan_id,updated_ms)
@@ -842,7 +847,7 @@ it('面板调整原生会话草稿仍保留回报归属，放弃后规划状态�
 it('material revision rebinds the native receipt, rejects stale starts and renews expired grants without orphan runs', async () => {
   const { planning, db } = await boot(async () => valid())
   const stamp = new Date().toISOString()
-  const origin = { messageKey: 'material-native-message', requestKey: 'material-native-request', inputHash: 'a'.repeat(64),
+  const origin = { sourceScope: 'workspace-session', messageKey: 'material-native-message', requestKey: 'material-native-request', inputHash: 'a'.repeat(64),
     signal: new AbortController().signal, assertCurrent() {} }
   const original = (await planning.proposeFromChat({ goal: '核对交付', requirements: ['工具验证'] }, 'owner', stamp, origin)).view
   const input = { operation_id: uuidv7(), plan_id: original.plan_id, content_hash: original.content_hash,
@@ -1171,7 +1176,7 @@ it.each(['plan_only', 'approval'] as const)('会话 %s 的限制进入哈希并�
   const host = await boot(async () => valid())
   const contract = mode === 'plan_only' ? requirementsContract([], 'plan_only')
     : requirementsContract([{ ...constraintBase('before', '启动前等我点头'), kind: 'approval_before', scope: 'task', reviewer: { kind: 'operator' } }])
-  const origin = { messageKey: uuidv7(), requestKey: uuidv7(), inputHash: 'b'.repeat(64), signal: new AbortController().signal, assertCurrent() {} }
+  const origin = { sourceScope: 'workspace-session', messageKey: uuidv7(), requestKey: uuidv7(), inputHash: 'b'.repeat(64), signal: new AbortController().signal, assertCurrent() {} }
   const { view } = await host.planning!.proposeFromChat({ goal: '核对', requirements: ['核验'], requirements_contract: contract }, 'owner', now, origin)
   expect(() => host.planning!.launchFromChat(view.plan_id, view.content_hash, 'owner', now, origin, false))
     .toThrow(expect.objectContaining({ code: 'CONFIRMATION_REQUIRED' }))
@@ -1419,4 +1424,36 @@ it('执行权限从已启动计划读取，子流程继承原限制，绑定被�
     tx.run("UPDATE runs SET task_id='different-task' WHERE run_id='permission-child'")
   })
   expect(() => readNativeExecutionPolicy(host.db, 'permission-child-node')).toThrow(expect.objectContaining({ code: 'FORBIDDEN' }))
+})
+
+it('历史无结构化契约的草稿修订不得直接提交预编译契约绕过原文迁移', async()=>{
+  const host=await boot(async()=>valid())
+  const original=(await host.planning!.propose({goal:'核对',requirements:['核验'],workflow_id:'review',workflow_version:'1'},'owner',now)).view
+  const interpret=vi.fn<NonNullable<TaskPlanningOptions['interpret']>>(async input=>({...input,requirements_contract:requirementsContract()}))
+  const current=createTaskPlanningHost(host.db,host.catalog,host.registry,{propose:async()=>valid(),interpret})
+  const input={goal:'核对更新',requirements:['核验'],revises:{plan_id:original.plan_id,content_hash:original.content_hash}}
+  await expect(current.propose({...input,requirements_contract:requirementsContract()},'owner',now)).rejects.toMatchObject({code:'CONFIRMATION_REQUIRED'})
+  expect(interpret).not.toHaveBeenCalled()
+  await expect(current.propose(input,'owner',now)).rejects.toMatchObject({code:'CONFIRMATION_REQUIRED'})
+  expect(interpret).toHaveBeenCalledOnce()
+  expect(host.db.raw.prepare('SELECT count(*) n FROM task_plans').get()?.n).toBe(1)
+})
+
+it('R12r shared planning rejects interpreter-added or changed fixed workflow before catalog use or generation', async()=>{
+  const propose=vi.fn(async()=>valid())
+  const workflowGenerator=vi.fn(async()=>reviewDoc)
+  const host=await boot(propose,undefined,{workflowGenerator,interpret:async input=>({...input,workflow_id:'review',workflow_version:'1',requirements_contract:requirementsContract()})})
+  await expect(host.planCommands.proposeTaskPlan('核对项目交付',[])).rejects.toMatchObject({code:'CONFIRMATION_MISMATCH'})
+  await expect(host.planCommands.proposeTaskPlan('核对项目交付',[],undefined,{workflow_id:'review',workflow_version:'2'})).rejects.toMatchObject({code:'CONFIRMATION_MISMATCH'})
+  expect(propose).not.toHaveBeenCalled();expect(workflowGenerator).not.toHaveBeenCalled()
+  expect(host.db.raw.prepare('SELECT COUNT(*) AS n FROM runs').get()).toMatchObject({n:0})
+})
+
+it('R12r explicit missing workflow or version never falls back to generation even when generation is available',async()=>{
+  const propose=vi.fn(async()=>valid()),workflowGenerator=vi.fn(async()=>reviewDoc)
+  const host=await boot(propose,undefined,{workflowGenerator})
+  for(const pin of [{workflow_id:'missing',workflow_version:'1'},{workflow_id:'review',workflow_version:'999'}])
+    await expect(host.planCommands.proposeTaskPlan('核对项目交付',[],undefined,pin)).rejects.toMatchObject({code:'WORKFLOW_NOT_PUBLISHED',details:{reason:'explicit_workflow_unavailable'}})
+  expect(propose).not.toHaveBeenCalled();expect(workflowGenerator).not.toHaveBeenCalled()
+  expect(host.db.raw.prepare('SELECT COUNT(*) AS n FROM runs').get()).toMatchObject({n:0})
 })

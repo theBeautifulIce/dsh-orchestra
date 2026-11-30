@@ -91,8 +91,9 @@ function dispatchFrame(frame: string, onEvent: (event: Invalidation) => void, on
   if (eventName !== 'invalidation' || data.length === 0) return true
   try {
     const value = JSON.parse(data.join('\n')) as Partial<Invalidation>
-    if (Number.isSafeInteger(value.seq) && typeof value.event_id === 'string' && typeof value.type === 'string') {
-      onEvent({ seq: value.seq as number, event_id: value.event_id, type: value.type })
+    if (Number.isSafeInteger(value.seq) && typeof value.event_id === 'string' && typeof value.type === 'string'
+      && (value.previous_seq===undefined||Number.isSafeInteger(value.previous_seq))) {
+      onEvent({ seq: value.seq as number, event_id: value.event_id, type: value.type, ...(value.previous_seq!==undefined&&{previous_seq:value.previous_seq}) })
     } else {
       onResyncRequired()
       return false

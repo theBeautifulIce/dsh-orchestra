@@ -11,7 +11,8 @@ import { validatePolicy, type PolicyCondition } from './policy.ts'
 
 export const WORKFLOW_DOC_MAX_BYTES = 1024 * 1024
 export const VALIDATION_LIMIT = 100
-export const SUBWORKFLOW_DEPTH_MAX = 2
+export { SUBWORKFLOW_MAX_DEPTH as SUBWORKFLOW_DEPTH_MAX } from './workflow-limits.ts'
+import { SUBWORKFLOW_MAX_DEPTH as SUBWORKFLOW_DEPTH_MAX, workflowAllowsMultipleSuccessors } from './workflow-limits.ts'
 
 export type ValidationIssue = { path: string; code: string; message: string }
 export type ValidationReport = { errors: ValidationIssue[]; truncated: boolean; total: number }
@@ -219,7 +220,7 @@ const outDegreeIssues = (doc: WorkflowDoc): ValidationIssue[] => {
     if (multi && degree < 1) {
       issues.push({ path: nodePath(doc, node.node_id), code: 'WORKFLOW_NODE_FANOUT_INVALID', message: node.type + ' 至少要有一条出边' })
     }
-    if (!multi && node.type !== 'agent' && degree > 1) {
+    if (!workflowAllowsMultipleSuccessors(node.type) && degree > 1) {
       issues.push({ path: nodePath(doc, node.node_id), code: 'WORKFLOW_NODE_FANOUT_INVALID', message: node.type + ' 最多只能有一条出边' })
     }
   }

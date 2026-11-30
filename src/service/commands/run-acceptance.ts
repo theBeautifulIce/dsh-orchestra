@@ -1,3 +1,5 @@
+import { developmentRule } from '../../core/development-contract.ts'
+import { currentDevelopmentNode, readDevelopmentPlan, validDevelopmentResult } from '../development-ledger.ts'
 // src/service/commands/run-acceptance.ts —— 交付验收阶段（审计 P1-05）
 //
 // 口径：执行终态与交付验收是两件事。
@@ -5,6 +7,7 @@
 // - 只写 run_acceptance_results 与 tasks.display_status；
 // - 绝不改写 runs.status / node_runs.status / events / artifacts / tool_executions；
 // - 没有已确认计划的任务（通用 Workflow Run）判 not_applicable，不写任何验收行。
+import { exactTextExpression, checkExactTextResult } from '../../core/exact-text-result.ts'
 import { readBoundText } from '../text-result.ts'
 import { nativeTextFormat } from '../native-text-capability.ts'
 import { canonicalJson, sha256Hex } from '../../core/canonical.ts'
@@ -57,6 +60,7 @@ type ToolRow = {
   node_run_id: string
   attempt: number
   tool: string
+  command_hash: string | null
   exit_code: number
   finished_at: string | null
 }
@@ -86,7 +90,7 @@ const ARTIFACT_LOOKUP = 'SELECT a.artifact_id AS artifact_id, a.sha256 AS sha256
   + " AND (CASE WHEN json_valid(a.evidence_index) THEN json_extract(a.evidence_index,'$.kind') END IS NOT 'orchestra.chat-text.v1')"
 
 const TOOL_LOOKUP = 'SELECT t.execution_id AS execution_id, t.node_run_id AS node_run_id, t.attempt AS attempt, '
-  + 't.tool AS tool, t.exit_code AS exit_code, t.finished_at AS finished_at '
+  + 't.tool AS tool, t.command_hash AS command_hash, t.exit_code AS exit_code, t.finished_at AS finished_at '
   + 'FROM tool_executions t JOIN node_runs n ON n.node_run_id = t.node_run_id '
   + 'WHERE n.run_id = ? AND n.node_id = ? AND t.tool = ? AND n.replacement_node_run_id IS NULL AND t.attempt=n.attempt ORDER BY t.tool_seq ASC'
 
@@ -142,6 +146,8 @@ function parseDeliverable(entry: unknown): ParsedDeliverable {
   else if (kind === 'artifact' && (typeof rule.minimum_bytes !== 'number' || !Number.isFinite(rule.minimum_bytes))) {
     parseError = 'acceptance_minimum_bytes_missing'
   } else if (kind === 'tool_evidence' && (typeof rule.tool !== 'string' || rule.tool === '')) parseError = 'acceptance_tool_missing'
+  else if (kind === 'tool_evidence' && rule.command_hash !== undefined
+    && (typeof rule.command_hash !== 'string' || !/^[0-9a-f]{64}$/u.test(rule.command_hash))) parseError = 'acceptance_command_hash_invalid'
   return { title, node_id: nodeId, kind, rule, parse_error: parseError }
 }
 
@@ -265,7 +271,16 @@ function evaluateToolEvidence(
       evidence: { tool, node_id: item.node_id, expected_exit_code: expectedExitCode, executions: 0 },
     }
   }
-  const matched = rows.find((row) => Number(row.exit_code) === expectedExitCode)
+  // Strict rules identify one exact command. Do not accept an older green result after a later red one.
+  const expectedHash = typeof item.rule.command_hash === 'string' ? item.rule.command_hash : undefined
+  const latest = expectedHash ? tx.get<{node_run_id: string}>(
+    'SELECT node_run_id FROM node_runs WHERE run_id=? AND node_id=? AND replacement_node_run_id IS NULL ORDER BY attempt DESC,seq DESC,node_run_id DESC LIMIT 1',
+    [runId,item.node_id]) : undefined
+  const current = expectedHash ? rows.filter(row => row.node_run_id === latest?.node_run_id && row.command_hash === expectedHash).at(-1) : undefined
+  if (expectedHash && !current) return { ...base, outcome: 'unverifiable', reason: 'tool_command_hash_mismatch',
+    evidence: { tool, node_id: item.node_id, expected_command_hash: expectedHash, executions: rows.length } }
+  const matched = expectedHash ? (current && current.exit_code === expectedExitCode ? current : undefined)
+    : rows.find((row) => Number(row.exit_code) === expectedExitCode)
   return {
     ...base,
     outcome: matched ? 'passed' : 'failed',
@@ -276,6 +291,7 @@ function evaluateToolEvidence(
       expected_exit_code: expectedExitCode,
       executions: rows.length,
       matched_execution_id: matched ? matched.execution_id : null,
+      ...(expectedHash ? { expected_command_hash: expectedHash, latest_execution_id: current?.execution_id ?? null } : {}),
       exit_codes: rows.map((row) => Number(row.exit_code)),
     },
   }
@@ -289,6 +305,7 @@ function evaluateDeliverable(
   deliverableKey: string,
   plan: PlanRow,
   index: number,
+  secret?: string,
 ): DeliverableResult {
   const ruleVersion = sha256Hex(canonicalJson(item.rule))
   if (item.parse_error !== null) {
@@ -303,15 +320,27 @@ function evaluateDeliverable(
       evidence: { rule: item.rule },
     }
   }
+  if (item.kind === 'artifact' && item.rule.development !== undefined) {
+    const base = { deliverable_key: deliverableKey, title: item.title, node_id: item.node_id, kind: 'artifact' as const, rule_version: ruleVersion }
+    try {
+      const rule = developmentRule(item.rule.development), approved = readDevelopmentPlan(tx, runId), node = currentDevelopmentNode(tx, runId, item.node_id)
+      const found = secret && rule && approved && node && canonicalJson(rule) === canonicalJson(approved.rules.get(item.node_id))
+        ? validDevelopmentResult(tx, secret, node, approved, now) : null
+      if (found?.receipt.outcome === 'failed') return { ...base, outcome: 'failed', reason: 'development_verification_failed', evidence: { receipt: found.ref, candidate: found.receipt.candidate, checks: found.receipt.checks, failure: found.receipt.reason } }
+      if (found?.receipt.outcome === 'passed' && node?.status === 'done') return { ...base, outcome: 'passed', reason: null, evidence: { artifact_id: found.ref.artifact_id, sha256: found.ref.sha256, node_run_id: node.node_run_id, base: rule!.base, candidate: found.receipt.candidate, tree: found.receipt.tree, repair_rounds: found.receipt.repair_rounds, patch: found.receipt.patch, checks: found.receipt.checks, logs: found.receipt.logs } }
+    } catch { /* Fail closed: a corrupted or obsolete receipt never falls back to generic artifact acceptance. */ }
+    return { ...base, outcome: 'unverifiable', reason: 'development_receipt_missing_or_stale', evidence: {} }
+  }
   if (item.kind === 'artifact') return evaluateArtifact(tx, runId, now, item, deliverableKey, ruleVersion)
   if (item.kind === 'chat/text_result') {
-    const file = readBoundText(tx, runId, item.node_id, plan.plan_id, plan.content_hash, index, now)
+    const assigned = exactTextExpression(JSON.parse(plan.proposal_json),item.node_id)
+    const file = readBoundText(tx, runId, item.node_id, plan.plan_id, plan.content_hash, index, now, assigned ? text=>checkExactTextResult(assigned,text) : undefined)
     const producer = tx.get<{ status: string }>(`SELECT status FROM node_runs
       WHERE run_id=? AND node_id=? AND replacement_node_run_id IS NULL ORDER BY attempt DESC,seq DESC LIMIT 1`, [runId, item.node_id])
     const completed = producer?.status === 'done'
     return { deliverable_key: deliverableKey, title: item.title, node_id: item.node_id, kind: item.kind,
-      rule_version: ruleVersion, outcome: file && completed ? 'passed' : 'unverifiable',
-      reason: !file ? 'chat_text_result_not_exported' : !completed ? 'chat_text_producer_not_completed' : null,
+      rule_version: ruleVersion, outcome: file?.content_verified === false ? 'failed' : file && completed ? 'passed' : 'unverifiable',
+      reason: !file ? 'chat_text_result_not_exported' : file.content_verified === false ? 'chat_text_content_mismatch' : !completed ? 'chat_text_producer_not_completed' : null,
       evidence: { title: item.title, ...file, producer_status: producer?.status ?? null } }
   }
   return evaluateToolEvidence(tx, runId, item, deliverableKey, ruleVersion)
@@ -321,7 +350,7 @@ function evaluateDeliverable(
  * 只读地评一遍交付物：不做任何写入。
  * 没有已确认计划的任务（通用 Workflow Run）判 not_applicable，plan_id / content_hash 为空。
  */
-export function evaluateRunAcceptance(tx: Tx, runId: string, now: string): RunAcceptanceReport {
+export function evaluateRunAcceptance(tx: Tx, runId: string, now: string, secret?: string): RunAcceptanceReport {
   const plan = tx.get<PlanRow>(PLAN_LOOKUP, [runId])
   if (!plan) return { outcome: 'not_applicable', plan_id: null, content_hash: null, results: [] }
   const parsed = parseDeliverables(plan.proposal_json)
@@ -330,7 +359,7 @@ export function evaluateRunAcceptance(tx: Tx, runId: string, now: string): RunAc
     return { outcome: 'unverifiable', plan_id: plan.plan_id, content_hash: plan.content_hash, results: [] }
   }
   const keys = deliverableKeys(parsed.items)
-  const results = parsed.items.map((item, index) => evaluateDeliverable(tx, runId, now, item, keys[index] ?? '', plan, index))
+  const results = parsed.items.map((item, index) => evaluateDeliverable(tx, runId, now, item, keys[index] ?? '', plan, index, secret))
   return { outcome: summarize(results), plan_id: plan.plan_id, content_hash: plan.content_hash, results }
 }
 
@@ -431,8 +460,8 @@ function updateTaskDisplay(tx: Tx, runId: string, outcome: AcceptanceSummary, no
  * 验收阶段入口：评一遍、落一行结论、按结论改任务展示状态。
  * 幂等：同一 run 重放只更新同一行结论，不新增行，也不碰任何执行事实。
  */
-export function applyRunAcceptance(tx: Tx, runId: string, now: string): RunAcceptanceReport {
-  const report = evaluateRunAcceptance(tx, runId, now)
+export function applyRunAcceptance(tx: Tx, runId: string, now: string, secret?: string): RunAcceptanceReport {
+  const report = evaluateRunAcceptance(tx, runId, now, secret)
   if (report.outcome === 'not_applicable' || report.plan_id === null || report.content_hash === null) return report
   persistResults(tx, runId, report.plan_id, report.content_hash, report.results, now)
   updateTaskDisplay(tx, runId, report.outcome, now)

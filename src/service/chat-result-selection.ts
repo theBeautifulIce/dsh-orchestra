@@ -19,7 +19,7 @@ export function chatResultPresentation(db: Db, runId: string) {
 
 /** This manifest is shared by the conversation links and subsequent ordinal reads. */
 export function acceptedChatResults(db: Db, run: { run_id: string; task_id: string; delivery_checks: RunDeliveryCheck[] },
-  scope: Scope, requestedNames: readonly string[], linksOnly = false): ChatArtifactLink[] {
+  scope: Scope, requestedNames: readonly string[], linksOnly = false, singleNamed?:string): ChatArtifactLink[] {
   const rank = (check: RunDeliveryCheck) => requestedNames.indexOf(titleKey(check.title ?? check.file_name ?? ''))
   const sorted = run.delivery_checks.filter(check => check.outcome === 'passed' && check.artifact_id
     && (check.kind === 'artifact' || check.kind === 'chat/text_result')).sort((a, b) => {
@@ -27,9 +27,13 @@ export function acceptedChatResults(db: Db, run: { run_id: string; task_id: stri
     return (left < 0 ? Infinity : left) - (right < 0 ? Infinity : right)
       || (a.item_index ?? Infinity) - (b.item_index ?? Infinity)
   })
+  // Never substitute a different internal artifact for the one explicitly requested.
+  // Ambiguous named results stay visible in the panel, not as a guessed chat link.
+  const selected=singleNamed&&linksOnly?sorted.filter(c=>titleKey(c.title??c.file_name??'')===singleNamed):sorted
+  if(singleNamed&&linksOnly&&selected.length!==1)return []
   const seen = new Set<string>()
   const links: ChatArtifactLink[] = []
-  for (const check of sorted) {
+  for (const check of selected) {
     const id = check.artifact_id!
     if (seen.has(id) || (linksOnly && requestedNames.length && rank(check) < 0
       && /(?:总结|汇总|摘要).{0,12}(?:链接|清单)|summary.{0,20}links/iu.test(check.title ?? ''))) continue

@@ -1,3 +1,6 @@
+import { isSourceBoundPlanning } from '../../core/source-bound-planning.ts'
+import { safeOrcFields, safeOrcIssueCodes, safePlanningTimeout, planningTimeoutText } from '../../core/diagnostic-fields.ts'
+import { buildPlanApprovalReview, reviewText } from '../../core/plan-approval-review.ts'
 import { PlanMaterialPanel, PlanMaterialList } from './plan-material-panel.tsx'
 import { PlanningProgressPanel } from './planning-progress.tsx'
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
@@ -12,9 +15,8 @@ import { COLOR, FONT_PX } from './tokens.ts'
 
 const checkLabels = {
   workflow: '流程版本', coverage: '目标覆盖', deliverables: '交付物验收',
-  tools: '工具可用及授权', dependencies: '执行依赖', risks: '风险及应对',
+  tools: '工具可用及授权', dependencies: '执行依赖', risks: '启动条件与运行风险',
 }
-const severityLabels = { low: '低风险', medium: '中风险', high: '高风险' }
 
 function requirementLabel(constraint: TaskRequirement): string {
   switch (constraint.kind) {
@@ -24,13 +26,15 @@ function requirementLabel(constraint: TaskRequirement): string {
     case 'no_network': return '执行工具不访问网络（模型服务连接不变）'
     case 'read_only': return '仅执行只读操作'
     case 'no_external_send': return '不通过执行工具向外发送内容'
+    case 'no_external_tools': return '不调用外部工具或服务（保留已授权内部协作与交付）'
     case 'no_extra_agents': return '由任务指定的代理执行，返工沿用原有角色'
     case 'report_data_gap': return '如实报告材料缺口，并完成可独立处理的工作'
     case 'preserve_input': return `保持输入材料不变：${constraint.target}`
+    case 'development_repair_budget': return `研发修复预算：${constraint.max_repair_rounds} 轮（必须与已批准宿主策略一致）`
     case 'approval_before': {
       const reviewer = constraint.reviewer.kind === 'named' ? constraint.reviewer.name : '当前操作人'
       return constraint.scope === 'task' ? `开始任务前由${reviewer}批准`
-        : `执行「${constraint.action}」前由${reviewer}批准`
+        : `${constraint.gate_name ? `审批「${constraint.gate_name}」：` : ''}执行「${constraint.action}」前由${reviewer}批准`
     }
   }
 }
@@ -38,20 +42,33 @@ function requirementLabel(constraint: TaskRequirement): string {
 function proposalFailure(error: unknown): string {
   if (error instanceof ApiError && error.code === 'OPERATION_TIMEOUT'
       && error.details && typeof error.details === 'object' && 'boundary' in error.details) {
-    if (error.details.boundary === 'inactivity') return '等待可用的规划回复超时。已保留输入，可以重试。'
-    if (error.details.boundary === 'maximum') return '规划已达到服务的处理时限。已保留输入，可以重试。'
+    const timeout=safePlanningTimeout(error.details)
+    if (timeout) {
+      const headline = timeout.boundary === 'inactivity' ? '等待可用的规划回复超时'
+        : timeout.boundary === 'maximum' ? '规划已达到服务的处理时限' : '整次规划请求达到时限'
+      return headline + (timeout.stage ? `（${planningTimeoutText(timeout)}）` : '')
+        + '。已保留输入，可以重试。请先核对规划时限和模型状态。'
+    }
+  }
+  if(error instanceof ApiError && error.details && typeof error.details==='object'){
+    const details=error.details as Record<string,unknown>
+    const fields=safeOrcFields(details.fields),codes=safeOrcIssueCodes(details.validation_codes)
+    return error.message+(fields.length?'（校验字段：'+fields.join('、')+'）':'')+(codes.length?'（校验类型：'+codes.join('、')+'）':'')
   }
   return error instanceof Error ? error.message : '暂未生成任务计划。'
 }
 
 function Brief({ plan }: { plan: TaskPlanView }) {
-  const { brief, proposal } = plan
-  return <div style={contentStyle}>
-    <div><strong>目标</strong><p style={descriptionStyle}>{brief.goal}</p></div>
-    {brief.requirements.length > 0 && <div><strong>必须满足</strong>
-      <ul style={listStyle}>{brief.requirements.map(({ id, text }) => <li key={id}>{text}</li>)}</ul></div>}
-    {brief.requirements_contract && <section aria-label="执行约束">
-      <strong>执行约束</strong>
+  const { brief } = plan
+  const sections=buildPlanApprovalReview(plan)
+  // Scope, deliverables and risks remain visible; only identity/verification metadata
+  // and the full step text live behind explicit expansion. No authority is changed.
+  return <div className="plan-approval-review" style={contentStyle}>
+    {sections.filter(section=>!section.technical&&section.title!=='目标与步骤').map(section=><section key={section.title} className="plan-approval-section" aria-label={section.title}>
+      <h3>{section.title}</h3><dl>{section.fields.filter(item=>item.label!=='用户限制'&&item.label!=='启动方式'&&item.label!=='计划绑定材料').map((item,i)=><div key={i}><dt>{reviewText(item.label)}</dt><dd>{reviewText(item.value)}</dd></div>)}</dl>
+    </section>)}
+    {brief.requirements_contract && <section className="plan-approval-section" aria-label="执行约束">
+      <h3>执行约束</h3>
       <p style={descriptionStyle}>{brief.requirements_contract.start_policy === 'plan_only'
         ? '本次只生成计划，后续执行需另行确认。' : '按已确认的执行条件开始任务。'}</p>
       {brief.requirements_contract.constraints.length > 0 && <ul style={listStyle}>
@@ -61,25 +78,11 @@ function Brief({ plan }: { plan: TaskPlanView }) {
         </li>)}
       </ul>}
     </section>}
-    <div><strong>交付物与验收条件</strong>
-      <ul style={listStyle}>
-        {proposal.deliverables.map(({ title, node_id, goal_ids, acceptance }, index) => <li key={index}>
-          {title}。
-          {acceptance.kind === 'artifact'
-            ? `交付文件「${acceptance.file_name}」，内容由你核对。`
-            : acceptance.kind === 'chat/text_result' ? '完成后在本次会话直接查看正文。' : '使用系统工具记录核对执行结果。'}
-          {/* 文件大小、退出码、目标编号和节点号留给核对用，不占人工阅读主线（P04）。 */}
-          <details style={detailStyle}><summary>技术依据</summary>
-            <p style={descriptionStyle}>节点 {node_id} · 目标 {goal_ids.join('、')}</p>
-            <p style={descriptionStyle}>{acceptance.kind === 'artifact'
-              ? `文件规则：至少 ${acceptance.minimum_bytes} 字节。`
-              : acceptance.kind === 'tool_evidence'
-                ? `工具规则：${acceptance.tool} 退出码为 ${acceptance.exit_code}。`
-                : '核对负责步骤提交的正文版本，内容由你审核。'}</p>
-          </details>
-        </li>)}
-      </ul>
-    </div>
+    {!isSourceBoundPlanning(plan.proposal.planning_protocol)&&<><section className="plan-approval-section" aria-label="目标与要求"><h3>目标与要求</h3><p>{brief.goal}</p>
+      {brief.requirements.length>0&&<ul style={listStyle}>{brief.requirements.map(r=><li key={r.id}>{r.text}</li>)}</ul>}
+    </section>
+    <details className="plan-approval-section"><summary>计划步骤 · {plan.proposal.steps.length} 步</summary><dl>{sections.find(section=>section.title==='目标与步骤')?.fields.filter(item=>item.label!=='目标'&&item.label!=='必须满足').map((item,i)=><div key={i}><dt>{reviewText(item.label)}</dt><dd>{reviewText(item.value)}</dd></div>)}</dl></details></>}
+    {sections.filter(section=>section.technical).map(section=><details key={section.title} className="plan-approval-section plan-approval-technical"><summary>{section.title} · 展开核对</summary><dl>{section.fields.map((item,i)=><div key={i}><dt>{reviewText(item.label)}</dt><dd>{reviewText(item.value)}</dd></div>)}</dl></details>)}
   </div>
 }
 
@@ -329,25 +332,17 @@ function TaskPlanFormBody({api,commands,onStarted,onOpenRun,workflowRequest,onCl
       </p>}
       {plan && <section style={contentStyle} aria-label="计划复核">
         <h2 style={headingStyle}>{plan.proposal.title}</h2>
-        <details style={detailStyle}><summary>固定流程版本</summary>
-          <p>{plan.proposal.workflow_id} · v{plan.proposal.workflow_version}</p>
-        </details>
         <Brief plan={plan} />
         <div>
           <strong>{plan.quality.ready ? '质量检查通过，待你确认' : '质量检查发现阻断项'}</strong>
+          {plan.proposal.engine_contract && plan.quality.checks.some(check => check.check === 'risks' && !check.passed) && <p style={descriptionStyle}>主脑报告的待核对条件不等于已证实的材料缺失。请仅核对实际缺口；固定审批、等待和检查结果在运行中处理。安全检查未通过时仍不能启动。</p>}
           {plan.quality.checks.filter(check => !check.passed).map(check => <div key={check.check}>
             {checkLabels[check.check]}需要调整
             <ul style={listStyle}>{check.issues.map(issue => <li key={issue}>{issue}</li>)}</ul>
           </div>)}
         </div>
-        {plan.proposal.risks.length > 0 && <section aria-label="确认前要了解的风险">
-          <strong>确认前要了解的风险</strong>
-          {plan.proposal.risks.map((risk, index) => <p key={index} style={descriptionStyle}>
-            {severityLabels[risk.severity]} · {risk.description}。{risk.mitigation}
-          </p>)}
-        </section>}
         <details>
-          <summary>步骤与模型建议</summary>
+          <summary>模型建议</summary>
           <ul style={listStyle}>{plan.proposal.steps.map((step, index) => <li key={index}>
             {step.description} · {MODEL_LEVELS[step.complexity].label}。{step.model_reason}
             <details style={detailStyle}><summary>技术依据</summary>

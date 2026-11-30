@@ -6,6 +6,7 @@ import { makeTx, withTx, type Db, type Tx } from '../infra/sqlite/driver.ts'
 import { loadNodeRun } from './commands/lease.ts'
 import { transitionNode } from './commands/node-state.ts'
 import { assertReworkExecutionAllowed } from './rework-runtime.ts'
+import { resolvePinnedNodeId } from './rework-extra-steps.ts'
 
 type Candidate = { node_run_id: string; action_generation: number; revision: number }
 const reason = 'model_assignment_unavailable'
@@ -15,7 +16,7 @@ export type ChatModelRecoveryChecks = Map<string, { attempts: number; retryAt?: 
 
 // The old pre-spawn event has no action_generation. Match the latest acquisition
 // immediately preceding that blocked transition and rule out any executor activity.
-function candidates(tx: Tx, actor: string, runId: string, now: string): Candidate[] {
+function candidates(tx: Tx, actor: string, sourceScope: string, runId: string, now: string): Candidate[] {
   return tx.all<Candidate>(`
     SELECT n.node_run_id, n.action_generation, n.revision
     FROM node_runs n JOIN runs r USING(run_id)
@@ -29,7 +30,7 @@ function candidates(tx: Tx, actor: string, runId: string, now: string): Candidat
       SELECT MAX(seq) FROM node_run_events WHERE node_run_id = n.node_run_id AND type = 'lease_acquired'
     )
     JOIN node_run_events v ON v.node_run_id = n.node_run_id AND v.seq = e.seq + 1 AND v.type = 'verify_human'
-    WHERE p.created_by = ? AND r.run_id = ? AND r.status = 'running' AND r.cancel_requested_at IS NULL
+    WHERE p.created_by = ? AND c.source_scope = ? AND r.run_id = ? AND r.status = 'running' AND r.cancel_requested_at IS NULL
       AND n.status = 'blocked_pre' AND n.node_type = 'agent' AND n.side_effect_policy = 'pure'
       AND n.hang_reason IS NULL AND n.recovery_uncertain IS NULL AND n.resume_state IS NULL
       AND n.blocked_decision_id IS NULL AND n.contradiction_decision_id IS NULL
@@ -51,7 +52,7 @@ function candidates(tx: Tx, actor: string, runId: string, now: string): Candidat
         AND (d.node_run_id IS NULL OR d.node_run_id = n.node_run_id)
         AND d.status IN ('pending','acknowledged','blocked_for_human'))
     ORDER BY n.seq
-  `, [actor, runId, reason, reason, requeued, now])
+  `, [actor, sourceScope, runId, reason, reason, requeued, now])
 }
 
 function candidateKey(node: Candidate): string {
@@ -60,14 +61,14 @@ function candidateKey(node: Candidate): string {
 
 /** Only temporary catalog failures are retried in the loaded conversation. */
 export async function recoverChatModelAssignment(db: Db, secret: string, routing: ModelRouting, input: {
-  actor: string; runId: string; signal: AbortSignal; checked: ChatModelRecoveryChecks; isCurrent(): boolean
+  actor: string; sourceScope: string; runId: string; signal: AbortSignal; checked: ChatModelRecoveryChecks; isCurrent(): boolean
   clock?: () => number
 }): Promise<{ resumed: number; retrying: string[] }> {
-  const { actor, runId, signal, checked, isCurrent, clock = Date.now } = input
+  const { actor, sourceScope, runId, signal, checked, isCurrent, clock = Date.now } = input
   const inactive = () => signal.aborted || !isCurrent()
   if (inactive()) return { resumed: 0, retrying: [] }
   const observedAt = clock()
-  const observed = candidates(makeTx(db.raw), actor, runId, new Date(observedAt).toISOString())
+  const observed = candidates(makeTx(db.raw), actor, sourceScope, runId, new Date(observedAt).toISOString())
   const pending = observed.filter((node) => {
     const check = checked.get(candidateKey(node))
     return !check || (check.retryAt !== undefined && check.retryAt <= observedAt)
@@ -77,30 +78,37 @@ export async function recoverChatModelAssignment(db: Db, secret: string, routing
   if (pending.length === 0) return { resumed: 0, retrying: retrying() }
   const keys = new Set(pending.map(candidateKey))
   for (const key of keys) checked.set(key, { attempts: (checked.get(key)?.attempts ?? 0) + 1 })
-  let catalogReady = false
-  try {
-    await routing.refresh?.(signal)
-    catalogReady = Boolean(routing.catalog?.()?.session_execution_model_ref)
-  } catch {
-    // Probe again after a delay if the native host could not read its model catalog.
+  const scheduleRetry = (key:string) => {
+    const check=checked.get(key)!
+    const delay=RETRY_DELAYS_MS[check.attempts-1]
+    if(delay!==undefined)check.retryAt=clock()+delay
   }
+  let refreshed = false
+  try { await routing.refresh?.(signal); refreshed=true } catch { /* bounded retry */ }
   if (inactive()) return { resumed: 0, retrying: [] }
-  if (!catalogReady) {
-    for (const key of keys) {
-      const check = checked.get(key)!
-      const delay = RETRY_DELAYS_MS[check.attempts - 1]
-      if (delay !== undefined) check.retryAt = clock() + delay
-    }
+  if (!refreshed) {
+    for (const key of keys) scheduleRetry(key)
     return { resumed: 0, retrying: retrying() }
   }
   const now = new Date(clock()).toISOString()
   const resumed = withTx(db, (tx) => {
     let resumed = 0
-    for (const node of candidates(tx, actor, runId, now)) {
+    for (const node of candidates(tx, actor, sourceScope, runId, now)) {
       if (!keys.has(candidateKey(node))) continue
       const id = node.node_run_id
       if (!chainIsIntact(secret, readChain(tx, id), readChainHead(tx, id), true)) continue
       const row = loadNodeRun(tx, id)
+      // A profile-scoped model catalog deliberately has no global default
+      // session. Probe the bound candidate, not the current UI source.
+      const run=tx.get<{task_id:string;workflow_id:string|null;workflow_version:string|null}>(
+        'SELECT task_id,workflow_id,CAST(workflow_version AS TEXT) AS workflow_version FROM runs WHERE run_id=?',[row.run_id])
+      if(!run)continue
+      try {
+        if(!routing.catalog?.({taskId:run.task_id,runId:row.run_id,nodeId:resolvePinnedNodeId(tx,id),nodeRunId:id,
+          attempt:row.attempt,actionGeneration:row.action_generation,workflowId:run.workflow_id,workflowVersion:run.workflow_version})?.session_execution_model_ref) {
+          scheduleRetry(candidateKey(node));continue
+        }
+      } catch { scheduleRetry(candidateKey(node));continue }
       let assignment
       try {
         assertReworkExecutionAllowed(tx, id)

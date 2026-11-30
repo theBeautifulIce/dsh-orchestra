@@ -1,3 +1,4 @@
+import { isLocalExecutionDenial, localPreflightDenialEligibility } from './local-execution-resources.ts'
 import { resolvePinnedNodeId } from './rework-extra-steps.ts'
 // src/service/dispatcher.ts —— 主脑派发：把 run 下排队的节点交给生产执行器（审计 F-01）
 // 评审 P1：agent 执行是长时间任务，不许占着写队列的名额；并发闸由装配层统一注入。
@@ -109,6 +110,8 @@ export type DispatchDeps = {
   db: Db
   secret: string
   runtime: RuntimeDeps
+  /** Host-owned durable task origin check for every node kind before any dispatch. */
+  authorizeNode?: (nodeRunId: string, attempt: number) => void
   // 装配层注入的「已经过调度」的执行函数；注入后 dispatcher 不再自己排一次队
   executeNode?: (p: RunNodeParams) => Promise<RunNodeResult>
   // 老装配（没有 scheduler）可以直接给完整执行器依赖，由 dispatcher 自己调 runNode
@@ -120,13 +123,13 @@ export type DispatchDeps = {
   executionLimits?: Pick<RunNodeParams, 'actionTimeoutMs' | 'startupTimeoutMs' | 'verifyTimeoutMs'>
 }
 
-type DispatchRow = { node_run_id: string; node_id: string; seq: number; attempt: number }
+type DispatchRow = { node_run_id: string; node_id: string; seq: number; attempt: number; action_generation: number }
 type DispatchCandidate = DispatchRow & { has_extra_step: 0 | 1; parent_node_run_id: string | null }
 type DispatchSelection = { rows: DispatchCandidate[]; settled: DispatchOutcome[] }
 
 function selectReadyNodes(deps: DispatchDeps, p: DispatchParams, submitted?: ReadonlySet<string>): DispatchSelection | undefined {
   const all = deps.db.raw.prepare(
-    `SELECT n.node_run_id,n.node_id,n.seq,n.attempt,n.parent_node_run_id,
+    `SELECT n.node_run_id,n.node_id,n.seq,n.attempt,n.action_generation,n.parent_node_run_id,
       EXISTS (SELECT 1 FROM rework_extra_steps e WHERE e.run_id=n.run_id AND e.node_id=n.node_id) AS has_extra_step
       FROM node_runs n WHERE n.run_id=? AND n.status='queued' ORDER BY n.seq ASC`,
   ).all(p.runId) as DispatchCandidate[]
@@ -307,6 +310,7 @@ async function dispatchOne(
   }
   let control: ControlNodeConfig | null
   try {
+    deps.authorizeNode?.(row.node_run_id, row.attempt)
     control = resolveControlConfig(deps, p, row)
   } catch (err) {
     // 配置解析失败是这一行的确定性错误：留在 queued 会让 run 永远收不了口，直接按失败收口
@@ -324,6 +328,7 @@ async function dispatchOne(
       nodeRunId: row.node_run_id,
       nodeId: row.node_id,
       attempt: Number(row.attempt),
+      queuedGeneration: row.action_generation,
       input: spec.input ?? {},
       outputSchema: spec.outputSchema ?? {},
       tools: spec.tools,
@@ -357,6 +362,8 @@ async function dispatchOne(
     }
   } catch (err) {
     if (retryOnQueueFull && err instanceof ExecutionQueueFullError) throw err
+    if (isLocalExecutionDenial(err)) return outcomeForSettlement(
+      settleLocalExecutionDenial(deps,p,row,err),row,err.message,err.code)
     return {
       node_run_id: row.node_run_id,
       node_id: row.node_id,
@@ -389,19 +396,23 @@ type RunBinding = {
 export function failQueuedNode(
   deps: Pick<DispatchDeps, 'db' | 'secret'>,
   p: DispatchParams,
-  row: { node_run_id: string; attempt: number },
+  row: { node_run_id: string; attempt: number; action_generation?:number },
   reason: string,
   code: string,
 ): DispatchSettlement {
   try {
     return inTx(deps.db, (tx): DispatchSettlement => {
+      if(row.action_generation!==undefined){
+        const current=tx.get<{status:string;attempt:number;action_generation:number}>('SELECT status,attempt,action_generation FROM node_runs WHERE node_run_id=?',[row.node_run_id])
+        if(current&&(current.attempt!==row.attempt||current.action_generation!==row.action_generation))return {kind:'already_moved',currentStatus:current.status}
+      }
       applyTransition(tx, deps.secret, {
         nodeRunId: row.node_run_id,
         from: ['queued'],
         to: 'failed',
         // 派发期确定性错误走 liveness 的失败边，并显式点名，避免借控制节点的出口
         ruleId: 'M-48',
-        attempt: row.attempt,
+        attempt: row.attempt, actionGeneration:row.action_generation,
         now: p.now,
         context: { hasToolCall: false, cancelResult: null, hangReason: null, sideEffectVerifiedNone: true },
         patch: { side_effect_policy: 'pure', side_effect_verified_none: 1 },
@@ -418,6 +429,19 @@ export function failQueuedNode(
     if (current !== null && current !== 'queued') return { kind: 'already_moved', currentStatus: current }
     return { kind: 'storage_error', error: err, persistedStatus: current === null ? 'unknown' : current }
   }
+}
+
+/** A live source can disappear while waiting in the scheduler. Settle only
+ * the same, still queued attempt; never manufacture zero-effect evidence for
+ * an acquired attempt. Explicit permission failure is visible and recoverable
+ * by the existing authorized retry/rework flow, not automatic replay. */
+export function settleLocalExecutionDenial(
+  deps:Pick<DispatchDeps,'db'|'secret'>,p:DispatchParams,row:{node_run_id:string;attempt:number;action_generation?:number},error:OrchError,
+):DispatchSettlement {
+  const eligible=localPreflightDenialEligibility(deps.db,p.runId,row.node_run_id,row.attempt,row.action_generation)
+  if(eligible.kind==='unbound')return {kind:'storage_error',error:new OrchError('FORBIDDEN','节点与运行不匹配'),persistedStatus:'unknown'}
+  if(eligible.kind==='moved')return {kind:'already_moved',currentStatus:eligible.status}
+  return failQueuedNode(deps,p,row,error.message,error.code)
 }
 
 /** 把收口结果翻译成派发结果：applied→failed，already_moved→skipped，storage_error→显式失败 */
@@ -714,7 +738,7 @@ async function dispatchToolNode(deps: DispatchDeps, p: DispatchParams, row: Disp
   if (spec.tools.length > 0) return { ...ref, status: 'skipped', reason: '工具命令只能来自发布版本', error_code: 'TOOL_NOT_ALLOWED' }
   if (!deps.executeNode && !deps.executor) return { ...ref, status: 'waiting', reason: 'tool_host_unavailable', error_code: 'EVIDENCE_SOURCE_UNAVAILABLE' }
   const params: RunNodeParams = {
-    standaloneTool: true, nodeRunId: row.node_run_id, nodeId: row.node_id, attempt: row.attempt, tools: [], input: {}, outputSchema: {},
+    standaloneTool: true, nodeRunId: row.node_run_id, nodeId: row.node_id, attempt: row.attempt, queuedGeneration:row.action_generation, tools: [], input: {}, outputSchema: {},
     now: p.now, ownerEpoch: p.ownerEpoch ?? deps.db.epoch, leaseTtlMs: p.leaseTtlMs ?? DEFAULT_LEASE_TTL_MS,
     leaseRenewIntervalMs: p.leaseRenewIntervalMs, ...deps.executionLimits,
   }
@@ -726,6 +750,8 @@ async function dispatchToolNode(deps: DispatchDeps, p: DispatchParams, row: Disp
     return { ...ref, status: outcome.final_status === 'done' ? 'done' : 'failed', reason: outcome.reason, evidence_source: outcome.evidence?.source }
   } catch (error) {
     if (retryOnQueueFull && error instanceof ExecutionQueueFullError) throw error
+    if (isLocalExecutionDenial(error)) return outcomeForSettlement(
+      settleLocalExecutionDenial(deps,p,row,error),row,error.message,error.code)
     return settleSynchronousError(deps, p, row, error)
   }
 }
@@ -807,7 +833,7 @@ function dispatchApprovalNode(
       assertNodeRunReadyInTx(tx, deps.runtime, nodeRunId)
       const decisionId = 'dec_' + uuidv7()
       openDecision(tx, { decisionId, runId: p.runId, nodeRunId, kind: 'pre_execution', approver: 'human', contentHash: hash,
-        payload: { node_type: 'approval', target_summary: approval.config.prompt, on_timeout: approval.config.on_timeout },
+        payload: { node_type: 'approval', target_summary: approval.config.prompt, on_timeout: approval.config.on_timeout, required_evidence: [] },
         createdAt: p.now, expiresAt: new Date(Date.parse(p.now) + 24 * 60 * 60 * 1000).toISOString(),
       })
       tx.run("UPDATE node_runs SET side_effect_policy='pure', side_effect_verified_none=1 WHERE node_run_id=?", [nodeRunId])
@@ -824,7 +850,7 @@ function dispatchApprovalNode(
 function startSynchronousNode(tx: Tx, deps: DispatchDeps, p: DispatchParams, row: DispatchRow): void {
   const nodeRunId = row.node_run_id
   acquireNodeRunInTx(tx, deps.runtime, {
-    nodeRunId,
+    nodeRunId, attempt:row.attempt, queuedGeneration:row.action_generation,
     ownerEpoch: p.ownerEpoch ?? deps.db.epoch,
     leaseTtlMs: p.leaseTtlMs ?? DEFAULT_LEASE_TTL_MS,
     now: p.now,

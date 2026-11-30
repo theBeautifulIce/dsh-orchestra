@@ -1,5 +1,9 @@
+import { PLANNING_EVIDENCE_EVENT, withPlanningEvidence } from '../core/planning-evidence.ts'
+import { DEV_PREFIX } from '../core/development-contract.ts'
+import { safePlanningTimeout } from '../core/diagnostic-fields.ts'
 import { z } from 'zod'
 import { withTx } from '../infra/sqlite/driver.ts'
+import { appendEvent } from '../infra/db/ledger.ts'
 import { visitChatReports } from './chat-report-isolation.ts'
 import { createChatReportPump } from './chat-report-pump.ts'
 import { beginPlanningProgress, advancePlanning } from './chat-planning-progress.ts'
@@ -12,16 +16,17 @@ import { ORCHESTRA_MESSAGE_SOURCE } from '../core/dsh-message-source.ts'
 import { requestedTaskTitle } from '../core/task-requirements.ts'
 import { OrchError } from '../core/errors.ts'
 import { chatArtifactLink, chatAttentionLink, chatResultExcerpts, receiptLocation, type ChatArtifactLink, type ChatAttentionLink } from '../core/receipt-location.ts'
-import { describeDecision, decisionActionLabel } from '../core/decision-display.ts'
+import { describeDecision, decisionReviewSubject, decisionActionLabel } from '../core/decision-display.ts'
 import { executionCompletionSchema } from '../core/execution-completion.ts'
 import { uuidv7 } from '../core/ids.ts'
 import type { serveDshOrchestra } from '../index.ts'
-import { chatRun, chatRunByTitle, findChatPlan, latestDeliveredChatRun, pendingChatReports, reportChatRun, type ChatTaskOrigin } from './chat-task-receipts.ts'
+import { chatRun, chatRunByTitle, findChatPlan, findChatReceipt, latestDeliveredChatRun, pendingChatReports, reportChatRun, type ChatTaskOrigin } from './chat-task-receipts.ts'
 import { completedChatTextRefs, previewPublications, readChatArtifactContent, readChatTextPreviews } from './chat-text-previews.ts'
 import { acceptedChatResults, chatResultPresentation, isHostResourceRead, previousResultRequest, selectChatResults } from './chat-result-selection.ts'
-import { orchestraCommand, explicitNotesRequest } from './chat-task-intent.ts'
-import { createSemanticSession, type SemanticDraftCheckpoints, type SemanticInput, type SemanticRequest } from './semantic-admission.ts'
-import { resolveSemanticWorkflow } from './semantic-workflow.ts'
+import { explicitNotesRequest } from './chat-task-intent.ts'
+import { parseOrcCommand,captureOrcHandoff,requiresHandoffReview,safeOrcFields,safeOrcIssueCodes,orcRunState,type OrcCommand,type HandoffSnapshot,type OrcFailure,type OrcFailurePhase } from '../core/command-handoff.ts'
+import type { HandoffResult } from './command-handoff.ts'
+import { DEFAULT_TASK_COMMAND } from '../core/task-command.ts'
 import { chatDecisionTitle, chatText, describeChatOutcome, describeChatRun, isChatErrorReason, isChatPlanningIssue, type ChatOutcome } from './chat-display.ts'
 import { readOutstandingFiles } from './chat-expected-files.ts'
 import { attachChatDeliveryPreviews, listChatDeliveryReviews } from './chat-delivery-review.ts'
@@ -29,6 +34,7 @@ import { pendingReworkTree } from './rework-inbox-tree.ts'
 import type { ChatModelRecoveryChecks } from './chat-model-recovery.ts'
 import { isRunTerminal } from './commands/run-close.ts'
 import { operatorStopState, readOperatorRunStop, requestOperatorRunStop } from './operator-run-stop.ts'
+import { readStopDecisionSummary } from './queries/stop-decisions.ts'
 import { isSettledPeerExchange } from './run-coordination.ts'
 import { findRunArtifactIdsByName, getArtifact, listRunArtifacts } from './queries/artifacts.ts'
 import { getDecisionSnapshot, listDecisions } from './queries/decisions.ts'
@@ -36,6 +42,7 @@ import { listNodes, readRunNodeDisplay } from './queries/nodes.ts'
 import { withReadTx } from './queries/read-tx.ts'
 import { getRun } from './queries/runs.ts'
 import { getTaskSummary } from './queries/tasks.ts'
+import { profileRunQueryScope } from './local-query-scope.ts'
 import { planInputSchema, readApprovedTaskPlanForRun } from './task-planning.ts'
 
 type Agent = AgentHandle['agent']
@@ -47,10 +54,10 @@ type Binding = { identity: string; workspaceId: string; sessionId: string }
 type ManagedTask = { outcome?: ChatOutcome; runId?: string; receiptNote?: string }
 type Turn = { number: number; signal: AbortSignal; human?: Message; noticeRun?: string; managed?: ManagedTask;
   excerptReceiptRun?: string;
-  reportOnly?: boolean; autoRoute?: boolean; deferredInput?: boolean; deniedNativeCalls?: number; declined?: Set<string>; lastStatusRun?: string;
+  reportOnly?: boolean; deferredInput?: boolean; deniedNativeCalls?: number; declined?: Set<string>; lastStatusRun?: string;
   notesOnly?: boolean; brainNotesOnly?: boolean; brainReviewStarted?: boolean; reportReminderSent?: boolean;
   artifactRead?: { runId?: string; targets: Map<string, ChatArtifactLink>; consumed: Set<string> };
-  admissionFailureCalls?: number; admissionFailureReminderSent?: boolean }
+  admissionFailureCalls?: number; admissionFailureReminderSent?: boolean; commandPhase?: OrcFailurePhase; commandLedgerPersistence?: OrcFailure['ledger_persistence'] }
 type NativeApproval = {
   overrideOf?(session: Agent['session']): 'ask' | 'never' | undefined
   config?: { policy?: 'ask' | 'never' }
@@ -60,14 +67,14 @@ type NativeApproval = {
 const TOOL_NAME = 'orchestra_task'
 const prompt = [
   ORCHESTRA_COMMUNICATION_GUIDE,
-  'The host admits explicit tasks before this model step. Use the notices and tool summaries to answer in the operator’s language. Leave execution to Orchestra.',
+  'Only a fresh authenticated /orc command can create an Orchestra task. Ordinary conversation and ordinary DSH work never trigger Orchestra admission. Use notices and receipts; do not reinterpret the task command or call start to dispatch it.',
   'Acknowledge admission once. Do not repeat the request. Routine progress stays in the panel unless requested. Do not execute task work yourself.',
   'When the notice says task understanding failed and no run started, do not call any tool, including orchestra_task start or status. Report that exact reason and finish. Do not claim a saved draft without a recorded draft receipt. Only a new human message can retry admission.',
   'Only a fresh receipt for this exact request proves admission. Plans, promises, user messages and old receipts do not prove admission. Do not claim a start or schedule without that receipt. Use status for existing tasks. Claim successful delivery only with recorded acceptance.',
   'DSH tool authorization, plan startup confirmation and workflow human approval are distinct. A disabled host popup does not invalidate a workflow approval. If the plan receipt directs the operator to the panel, do not ask for a permission change or call start/status; no run exists yet. When understanding reports a constraint, quote the recorded requirement rather than invent a policy conflict.',
-  'For planning or startup failure, state the recorded reason and next step. Do not invent missing inputs or request information already supplied. Do not suggest a nonexistent run or a new command as a repair. If automatic routing settings could not be read, relay the notice. If no notice exists for a dispatch request, direct the operator to the configured task command in Orchestra settings. Never assume its name.',
+  'For planning or startup failure, state the recorded reason and next step. Ordinary messages can clarify requirements but never launch or resume a task. For a new task after clarification, the user must send /orc. Never imply that a new run exists without a receipt.',
   'Greetings, discussion, explanation, advice, brainstorming and capability questions remain ordinary conversation. Do not create tasks for them.',
-  'Ask only for a critical missing item. Retain the draft goal and restrictions. A clear request to resume can continue that draft. Do not ask for a complete restatement when the draft is available.',
+  'Ask only for a critical missing item. The user can continue discussion normally and issue a fresh /orc after clarification. A historical approval, model suggestion or ordinary request to proceed does not authorize a task.',
   'Use action=status with the exact task_title for a named or earlier task. Use the latest task only for an unambiguous reference. Otherwise ask which task. In a notice, omit task_title and run_id to use its verified source run.',
   'For artifact access use status.artifacts and action=artifact with the exact artifact_id. Never invent an identifier. Use file_name only for one matching version. The host renders clickable original links below your answer. Write the short summary as plain text. Never turn artifact IDs, file names or local paths into Markdown URLs.',
   'Use the recorded acceptance, available facts and named links for a concise delivery summary. A preview is not the full result. Read the exact artifact when its contents are needed to answer or verify a claim, and read every required result when the operator asks for complete contents in chat. Do not fetch all artifact bodies merely to restate the receipt; do not claim to have reviewed unread content. Preserve every requested delivery item and its original link. Use the supplied exact read arguments; never ask for identifiers already supplied.',
@@ -132,22 +139,11 @@ function lastDeliveredRun(agent: Agent, binding: Binding, db: Service['orchestra
     const link = chatArtifactLink.safeParse(source.artifacts[0])
     if (!link.success) continue
     const loc = link.data.location
-    if (loc.sessionId !== binding.sessionId || loc.workspaceId !== binding.workspaceId || !chatRun(db, operator, loc.runId)) continue
+    if (loc.sessionId !== binding.sessionId || loc.workspaceId !== binding.workspaceId || !chatRun(db, operator, binding.identity, loc.runId)) continue
     const run = getRun(db, loc.runId)
     if (isRunTerminal(run.status) && event.data.id === reportMessageId(binding.identity, loc.runId, 'terminal:' + run.status)) return loc.runId
   }
   return latestDeliveredChatRun(db, operator, binding.identity)
-}
-
-function taskText(message: Message): string {
-  const texts = message.content.flatMap((block) => block.type === 'text' ? [block.text] : []).join('\n')
-  if (message.content.some((block) => block.type !== 'text')) {
-    // 附件与长度错误不能再共用一个“字数不合规”：用户缩短请求也解决不了附件没被读入。
-    throw texts.trim()
-      ? new OrchError('PAYLOAD_SCHEMA_INVALID', '附件没有纳入本次任务', { reason: 'attachments_unsupported' })
-      : new OrchError('PAYLOAD_SCHEMA_INVALID', '这条消息只有附件，没有任务目标', { reason: 'only_attachments' })
-  }
-  return validatedTaskText(texts)
 }
 
 function validatedTaskText(text: string): string {
@@ -162,7 +158,13 @@ function validatedTaskText(text: string): string {
 function errorReceipt(error: unknown): Extract<ChatOutcome, { state: 'error' }> {
   if (!(error instanceof OrchError)) return { state: 'error', code: 'SERVICE_UNAVAILABLE', retryable: true }
   const { planning_issue, reason } = error.details
+  const validation_fields=safeOrcFields(error.details.fields)
+  const validation_codes=safeOrcIssueCodes(error.details.validation_codes)
+  const planning_timeout=error.code==='OPERATION_TIMEOUT'?safePlanningTimeout(error.details):undefined
   return { state: 'error', code: error.code, retryable: error.retryable,
+    ...(validation_fields.length&&{validation_fields}),
+    ...(validation_codes.length&&{validation_codes}),
+    ...(planning_timeout&&{planning_timeout}),
     ...(isChatPlanningIssue(planning_issue) && { planning_issue }),
     ...(isChatErrorReason(reason) && { reason }) }
 }
@@ -179,16 +181,21 @@ function noticeMessage(id: Message['id'], display: ReturnType<typeof describeCha
 }
 
 function isAdmissionFailure(outcome: ChatOutcome | undefined): outcome is Extract<ChatOutcome, { state: 'error' }> {
-  return outcome?.state === 'error' && outcome.reason?.startsWith('semantic_') === true
+  return outcome?.state === 'error' && (outcome.diagnostic ? outcome.diagnostic.run_state==='not_started' : outcome.reason?.startsWith('semantic_') === true)
 }
 
 function failedAdmission(turn: Turn | undefined) {
   const outcome = turn?.managed?.outcome
   return turn?.human && !turn.noticeRun && !turn.reportOnly && !turn.deferredInput && !turn.managed?.runId
-    && isAdmissionFailure(outcome) ? outcome : undefined
+    && outcome?.state === 'error' && (outcome.diagnostic || isAdmissionFailure(outcome)) ? outcome : undefined
 }
 
-const ADMISSION_FAILED_REMINDER = '本次任务理解失败，尚未启动任何新运行。请直接向用户说明已有通知中的具体原因和下一步。不要调用任何工具、查询不存在的运行或猜测 start 参数。只有新的真人消息才能重试。不要声称已有草稿，除非有实际草稿回执。'
+const ADMISSION_FAILED_REMINDER = '本次任务理解失败，尚未启动任何新运行。请直接向用户说明已有通知中的具体原因和下一步。不要调用任何工具、查询不存在的运行或猜测 start 参数。只有新的真人 /orc 命令才能重试。不要声称已有草稿，除非有实际草稿回执。'
+
+const ADMISSION_UNCERTAIN_REMINDER = '本次请求的状态需要核验。请向用户说明已返回的真实原因、请求编号和核验方式；不要假定没有运行，不要调用工具猜测旧任务或重复启动。'
+function admissionFailureReminder(outcome: Extract<ChatOutcome, {state: 'error'}>) {
+  return outcome.diagnostic?.run_state === 'check_receipt' ? ADMISSION_UNCERTAIN_REMINDER : ADMISSION_FAILED_REMINDER
+}
 
 function admissionNotice(outcome: ChatOutcome, receiptNote?: string): Message {
   // Show a failed admission immediately, even if the source model never finishes.
@@ -196,6 +203,17 @@ function admissionNotice(outcome: ChatOutcome, receiptNote?: string): Message {
   if (receiptNote) display.body += '\n' + receiptNote
   return noticeMessage(uuidv7() as Message['id'], display, [], [], isAdmissionFailure(outcome)
     || (outcome.state === 'plan_ready' && outcome.approval_channel === 'panel'))
+}
+
+/** A plan-ready receipt is authoritative for this request. The source model
+ * may summarize it, but must not invent missing inputs or issue a new task. */
+function admissionMessages(outcome: ChatOutcome, receiptNote?: string): Message[] {
+  const messages = [admissionNotice(outcome, receiptNote)]
+  if (outcome.state === 'plan_ready') messages.push({ id: uuidv7(), role: 'user',
+    source: { kind: ORCHESTRA_MESSAGE_SOURCE, form: 'report_instruction' },
+    content: [{ type: 'text', text: '本轮已有已保存且通过质量校验的待确认计划回执，尚未启动。仅准确转述本回执和下一步确认方式；不要重新规划、发起工具操作、执行任务或要求回执中没有的补充材料。原始任务中已给出的字面项目就是输入。若回执要求核对纠错约束，必须保留核对要求。' }],
+  } as unknown as Message)
+  return messages
 }
 
 function describeBlocking(db: Service['orchestra']['db'], runId: string) {
@@ -287,12 +305,17 @@ function describeFailedSteps(db: Service['orchestra']['db'], runId: string) {
   })
 }
 
-function describeRun(service: Service, runId: string, operator: string, includeText = true) {
+function readChatRunScope(db: Service['orchestra']['db'], runId: string, binding: Binding) {
+  return withReadTx(db, ({ tx }) => profileRunQueryScope(tx, runId, binding.identity))
+}
+type ChatRunScope = ReturnType<typeof readChatRunScope>
+
+function describeRun(service: Service, runId: string, operator: string, scope: ChatRunScope, includeText = true) {
   const { db } = service.orchestra
   const run = getRun(db, runId, { includeAcceptanceArtifactIds: true })
   const terminal = isRunTerminal(run.status)
   const delivery_checks = run.delivery_checks?.items ?? []
-  const decisions = terminal ? [] : listDecisions(db, { run_id: runId, humanInbox: true, limit: 12 }).items.map((decision) => ({
+  const decisions = terminal ? [] : listDecisions(db, { ...scope, run_id: runId, humanInbox: true, limit: 12 }).items.map((decision) => ({
     decision_id: decision.decision_id, revision: decision.current_revision, kind: decision.kind,
     title: decision.target_summary, expires_at: decision.expires_at, choices: decision.allowed_resolutions,
     reason: decision.resolution_unavailable_reason, required_evidence: decision.required_evidence,
@@ -310,7 +333,7 @@ function describeRun(service: Service, runId: string, operator: string, includeT
   } catch { return [] } })()
   const partial = !terminal && (coordination.length > 0 || blocking.some(node => node.action_required))
   const presentation = partial || (terminal && delivery_checks.some(check => check.outcome === 'passed' && check.artifact_id))
-    ? chatResultPresentation(db, runId) : { names: [], linksOnly: false }
+    ? chatResultPresentation(db, runId) : { names: [], linksOnly: false, singleNamed: undefined }
   const completedRefs = partial && !presentation.linksOnly ? completedChatTextRefs(db, runId) : []
   const nativeApprovals = terminal ? [] : withReadTx(db, ({ tx }) => (service.pendingNativeApprovals?.(runId) ?? []).map(approval => {
     const node = tx.get<{ run_id: string; node_id: string }>('SELECT run_id,node_id FROM node_runs WHERE node_run_id=?', [approval.nodeRunId])
@@ -320,6 +343,7 @@ function describeRun(service: Service, runId: string, operator: string, includeT
   return {
     run_id: runId, task_id: run.task_id, title: run.task_title, status: run.status, terminal,
     counts: run.counts, settling: run.settling, delivery_checks, presentation,
+    ...(run.status==='cancelled' && {decision_summary:readStopDecisionSummary(db,runId)}),
     ...(task?.current_run_id === runId ? { acceptance: task.delivery_acceptance, goal_met: task.goal_met } : {}),
     completedRefs, text_results: !includeText || presentation.linksOnly ? [] : terminal ? readChatTextPreviews(db, runId, delivery_checks)
       : previewPublications(db, runId, completedRefs),
@@ -387,7 +411,7 @@ function describeArtifacts(db: Service['orchestra']['db'], runId: string, accept
 /** Only accepted, exact versions become durable result links. Labels do not authorize reads. */
 function describeChatArtifacts(db: Service['orchestra']['db'], run: ReturnType<typeof describeRun>, binding: Binding) {
   return acceptedChatResults(db, run, { workspaceId: binding.workspaceId, sessionId: binding.sessionId },
-    run.presentation.names, run.presentation.linksOnly)
+    run.presentation.names, run.presentation.linksOnly, run.presentation.singleNamed)
 }
 
 /** DSH passes output.render to the model, not the private serialized output.text field. */
@@ -408,8 +432,8 @@ function artifactFromName(db: Service['orchestra']['db'], runId: string, name: s
   return matches[0]!
 }
 
-function decisionFromTitle(db: Service['orchestra']['db'], runId: string, title: string): string {
-  const { items, next_cursor } = listDecisions(db, { run_id: runId, humanInbox: true, limit: 100 })
+function decisionFromTitle(db: Service['orchestra']['db'], runId: string, title: string, scope: ChatRunScope): string {
+  const { items, next_cursor } = listDecisions(db, { ...scope, run_id: runId, humanInbox: true, limit: 100 })
   const matches = items.filter((item) => chatDecisionTitle(item.target_summary, item.kind) === title
     || describeDecision(item).title === title || item.kind === 'startup_unknown' && title === '启动状态待确认')
   if (next_cursor || matches.length > 1) throw new OrchError('RESOLUTION_NOT_AVAILABLE', '请在面板打开具体的待办')
@@ -451,7 +475,7 @@ function chatReviewFields(service: Service, runId: string, decision: ReturnType<
     consequence = '登记你的签认，保留影响未核实的结论。'
   }
   return { task: getRun(db, runId).task_title, step, reason,
-    operation: (approved ? '批准' : '拒绝') + '「' + title + '」', consequence }
+    operation: (approved ? '批准' : '拒绝') + '「' + (decision.kind === 'pre_execution' && boundNode?.node_type === 'approval' ? decisionReviewSubject(decision) ?? title : title) + '」', consequence }
 }
 
 function nextReport(view: ReturnType<typeof describeRun>, previous: string | null) {
@@ -493,11 +517,11 @@ export function installNativeChat(host: Context, options: {
   serviceFor(binding: Binding): Promise<Service>
   acquireService?(binding: Binding): Promise<{ service: Service; release(): void }>
   hasService(binding: Binding): boolean
-  draftCheckpoints?: SemanticDraftCheckpoints
-  autoRouteEnabled?(binding: Binding, agent: Agent): boolean | Promise<boolean>
-  commandName?(binding: Binding, agent: Agent): string | Promise<string>
+  assertNewIntakeAllowed?():Promise<void>
+  replayLegacy?(binding:Binding,origin:ChatTaskOrigin,command:string|undefined):Promise<ChatOutcome|undefined>
   assertCommandAvailable?(binding: Binding, agent: Agent, name: string, signal: AbortSignal): Promise<void>
-  interpret?(input: SemanticInput, agent: Agent, signal: AbortSignal, assertCurrent: () => void): Promise<unknown>
+  handoff?(snapshot:HandoffSnapshot,agent:Agent,signal:AbortSignal,assertCurrent:()=>void):Promise<HandoffResult>
+  recordCommandFailure?(diagnostic:OrcFailure):void
 }) {
   // Retain the local service across planner, approval and session-flush awaits.
   const acquire = async (binding: Binding) => options.acquireService
@@ -510,9 +534,20 @@ export function installNativeChat(host: Context, options: {
   const issued = new WeakMap<Agent, Map<string, string>>()
   const sessions = new Map<Agent, Binding>()
   const cursors = new WeakMap<Agent, number>()
-  const semanticSessions = new WeakMap<Agent, ReturnType<typeof createSemanticSession>>()
   const checkedModelRecovery = new WeakMap<Agent, ChatModelRecoveryChecks>()
   const operations = new Map<string, Promise<unknown>>()
+  const commandInputs = new Map<string,string>()
+  function commandFailure(error:unknown,phase:OrcFailurePhase,request_key:string,ledger_persistence?:OrcFailure['ledger_persistence']):Extract<ChatOutcome,{state:'error'}> {
+    const outcome=errorReceipt(error)
+    const diagnostic:OrcFailure={request_key,phase,code:outcome.code,validation_fields:outcome.validation_fields??[],
+      ...(outcome.validation_codes?.length&&{validation_codes:outcome.validation_codes}),
+      ...(outcome.planning_timeout&&{planning_timeout:outcome.planning_timeout}),
+      ...(outcome.reason&&{reason:outcome.reason}),...(outcome.planning_issue&&{planning_issue:outcome.planning_issue}),
+      run_state:orcRunState(phase),persistence:options.recordCommandFailure?'journal':'session_only',
+      ...(ledger_persistence&&{ledger_persistence})}
+    try { options.recordCommandFailure?.(diagnostic) } catch { diagnostic.persistence='write_failed' }
+    return {...outcome,diagnostic}
+  }
   let reportPump: ReturnType<typeof createChatReportPump<Agent,Binding>> | undefined
   const respond = (data: unknown, summary: string, preview = '') => ({
     text: JSON.stringify(data), summary, preview,
@@ -598,13 +633,14 @@ export function installNativeChat(host: Context, options: {
       // The failed admission card is already visible. Give the model one
       // reporting opportunity, then end a repeated tool loop. Do not discard
       // fresh human input, a queued turn, or a notice from another run.
-      if (failedAdmission(previous) && !messages.length && !agent.inbox.nextTurn.length && !agent.inbox.nextStep?.length) {
+      const failure = failedAdmission(previous)
+      if (failure && !messages.length && !agent.inbox.nextTurn.length && !agent.inbox.nextStep?.length) {
         if (previous.admissionFailureReminderSent && (previous.admissionFailureCalls ?? 0) >= 2) return { kind: 'reject' }
         if ((previous.admissionFailureCalls ?? 0) >= 1 && !previous.admissionFailureReminderSent) {
           previous.admissionFailureReminderSent = true
           const reminder = { id: uuidv7(), role: 'user',
             source: { kind: ORCHESTRA_MESSAGE_SOURCE, form: 'report_instruction' },
-            content: [{ type: 'text', text: ADMISSION_FAILED_REMINDER }] } as unknown as Message
+            content: [{ type: 'text', text: admissionFailureReminder(failure) }] } as unknown as Message
           return { ...result, messages: [...result.messages, reminder] }
         }
       }
@@ -645,62 +681,62 @@ export function installNativeChat(host: Context, options: {
     } : out
     if (!state.human) return result
     const text = state.human.content.flatMap((block) => block.type === 'text' ? [block.text] : []).join('\n')
-    let command: string | undefined
-    let commandName = 'orchestra'
+    let command: OrcCommand | undefined
+    const commandName=DEFAULT_TASK_COMMAND
     const actionSignal = AbortSignal.any([signal, options.signal])
     const assertCurrent = () => {
       actionSignal.throwIfAborted()
       if (!isCurrent(agent, binding, state)) throw new OrchError('FORBIDDEN', '原会话或工作区授权已改变')
     }
+    const commandRequestKey=sha256Hex(JSON.stringify([binding.identity,nativeOwnerRequest(state.human)]))
     if (text.trimStart().startsWith('/')) {
+      state.commandPhase='command_parse'
       try {
-        commandName = await options.commandName?.(binding, agent) ?? 'orchestra'
-        command = orchestraCommand(text, commandName)
+        command=parseOrcCommand(text)
+        if(!command)return settle(result)
+        state.commandPhase='command_check'
         assertCurrent()
-        // An inactive alias or another host command belongs to the host. It
-        // must not fall through to automatic task interpretation.
-        if (command === undefined) return settle(result)
         await options.assertCommandAvailable?.(binding, agent, commandName, actionSignal)
         assertCurrent()
       } catch (error) {
+        const outcome=commandFailure(error,state.commandPhase??'command_parse',commandRequestKey)
         actionSignal.throwIfAborted()
         if (!isCurrent(agent, binding, state)) return settle(result)
-        const outcome = { state: 'command_unavailable' as const,
-          message: error instanceof OrchError ? error.message : '无法检查任务命令。请在 Orchestra 设置中重新读取并检查命令。' }
         state.managed = { outcome }
         return settle({ ...result, messages: [...result.messages, admissionNotice(outcome)] })
       }
     }
     const origin: ChatTaskOrigin = {
+      sourceScope: binding.identity,
       messageKey: sha256Hex(JSON.stringify([binding.identity, state.human.id])),
       requestKey: sha256Hex(JSON.stringify([binding.identity, nativeOwnerRequest(state.human)])),
       inputHash: sha256Hex(JSON.stringify(state.human.content)), signal: actionSignal, assertCurrent,
     }
-    const session = semanticSessions.get(agent) ?? createSemanticSession(options.draftCheckpoints)
-    semanticSessions.set(agent, session)
-    const acknowledge = async (receipt: ChatTaskOrigin) => {
-      // Cleanup is secondary to a durable plan. An interrupted cleanup can be retried on a later authenticated turn.
-      try { await session.acknowledgeLaunch(binding.identity, receipt) }
-      catch (error) {
-        if (!(error instanceof OrchError) || error.code !== 'STALE_GENERATION') return '正式计划已登记，重开会话时会再次核对暂缓草稿。'
-      }
-    }
-    try {
-      const replay = await replayTask(binding, origin, command)
+    // Historical receipts are replayed for the exact authenticated command only.
+    // Plain chat never opens a semantic draft, replays a launch, or starts a service for admission.
+    if(command)try {
+      state.commandPhase='replay'
+      const replay = await replayTask(binding, origin, command.body)
       assertCurrent()
       if (replay) {
-        const receiptNote = await acknowledge(origin)
-        assertCurrent()
         state.managed = { outcome: replay, ...(replay.state === 'started' ? { runId: replay.run_id } : {}) }
         sessions.set(agent, binding)
         reportPump?.schedule(agent)
-        return settle({ ...result, messages: [...result.messages, admissionNotice(replay, receiptNote)] })
+        return settle({ ...result, messages: [...result.messages, ...admissionMessages(replay)] })
       }
     } catch (error) {
+      const outcome=commandFailure(error,'replay',origin.requestKey)
       actionSignal.throwIfAborted()
       if (!isCurrent(agent, binding, state)) return settle(result)
-      state.managed = { outcome: errorReceipt(error) }
+      state.managed = { outcome }
       return settle({ ...result, messages: [...result.messages, admissionNotice(state.managed.outcome!)] })
+    }
+    // Legacy option syntax may only return an already registered receipt above.
+    // Refuse a fresh request before allocating a plan, writer or handoff call.
+    if (command?.legacyOptions) {
+      const outcome=commandFailure(new OrchError('PAYLOAD_SCHEMA_INVALID','任务交办只需 /orc 和任务内容',{reason:'orc_flag_invalid',fields:['flags']}),'command_parse',origin.requestKey)
+      state.managed={outcome}
+      return settle({ ...result, messages: [...result.messages, admissionNotice(outcome)] })
     }
     const notesRequest = command === undefined ? explicitNotesRequest(text) : undefined
     if (notesRequest) {
@@ -708,34 +744,15 @@ export function installNativeChat(host: Context, options: {
       else state.brainNotesOnly = true
       return settle(result)
     }
-    if (command === '') {
-      const outcome = { state: 'usage' as const, command: commandName, message: `使用 /${commandName} 任务内容单次派单。` }
+    if (command && !command.body) {
+      const outcome = { state: 'usage' as const, command: commandName, message: `使用 /${commandName} 任务内容；也可以先讨论，再发送 /${commandName} 开始做吧。` }
       state.managed = { outcome }
       return settle({ ...result, messages: [...result.messages, admissionNotice(outcome)] })
     }
-    const readRouting = async () => await options.autoRouteEnabled?.(binding, agent) !== false
     if (command === undefined && isHostResourceRead(text)) return settle(result)
     const selector = command === undefined && text.length <= 2000 && state.human.content.every(block => block.type === 'text')
       && previousResultRequest(text)
-    if (command === undefined && !selector) {
-      try {
-        state.autoRoute = await readRouting()
-        if (!state.autoRoute) {
-          await semanticSessions.get(agent)?.clear()
-          return settle(result)
-        }
-      } catch (error) {
-        signal.throwIfAborted()
-        state.managed = { outcome: errorReceipt(error) }
-        return settle({ ...result, messages: [...result.messages, noticeMessage(uuidv7() as Message['id'], {
-          heading: 'Orchestra 无法读取自动接管设置',
-          body: '请检查 Orchestra 的会话设置，或使用设置中当前的「任务命令」单次派单。',
-        })] })
-      }
-    }
-    // The host retains ordinary attachment and long-form conversations. These inputs are
-    // outside the text-only dispatch contract and must not lose their existing host tools.
-    if (command === undefined && (text.trim().length > 2000 || state.human.content.some(block => block.type !== 'text'))) return settle(result)
+    if (command === undefined && !selector) return settle(result)
     if (selector) {
       const read: NonNullable<Turn['artifactRead']> = { targets: new Map(), consumed: new Set() }
       state.artifactRead = read
@@ -751,7 +768,7 @@ export function installNativeChat(host: Context, options: {
               const run = getRun(db, runId, { includeAcceptanceArtifactIds: true })
               const checks = run.delivery_checks?.items ?? []
               const presentation = chatResultPresentation(db, runId)
-              const links = acceptedChatResults(db, { ...run, delivery_checks: checks }, binding, presentation.names, presentation.linksOnly)
+              const links = acceptedChatResults(db, { ...run, delivery_checks: checks }, binding, presentation.names, presentation.linksOnly, presentation.singleNamed)
               // Include unavailable items in the ordering so a missing second report can never turn the third into the second.
               const names = presentation.names.length ? presentation.names : checks
                 .filter(item => item.kind === 'artifact' || item.kind === 'chat/text_result')
@@ -778,72 +795,35 @@ export function installNativeChat(host: Context, options: {
         content: [{ type: 'text', text: instruction }] } as unknown as Message
       return settle({ ...result, messages: [...result.messages, message] })
     }
+    if(!command)return settle(result)
     const managed: ManagedTask = {}
+    state.managed=managed
     try {
-      const goal = command === undefined ? taskText(state.human) : validatedTaskText(command)
+      state.commandPhase='input'
+      validatedTaskText(command.body)
       if (state.human.content.some(block => block.type !== 'text')) {
         throw new OrchError('PAYLOAD_SCHEMA_INVALID', '附件没有纳入本次任务', { reason: 'attachments_unsupported' })
       }
-      const admission = await session.admit({ identity: binding.identity, requestId: nativeOwnerRequest(state.human)!,
-        hash: fingerprint(state.human), input: { current: { message_id: state.human.id, text: goal }, explicit: command !== undefined },
-        launchOrigin: { messageKey: origin.messageKey, requestKey: origin.requestKey, inputHash: origin.inputHash },
-        hasPlan: async saved => Boolean(await replayTask(binding, { ...origin, ...saved }, undefined)),
-        signal: actionSignal, assertCurrent }, async (input, lifetime, current) => {
-        if (!options.interpret) throw new OrchError('SERVICE_UNAVAILABLE', '此会话暂时无法解释任务，请检查当前模型后重试')
-        return options.interpret(input, agent, lifetime, current)
-      })
-      assertCurrent()
-      if (command === undefined && !await readRouting()) {
-        await session.clear()
-        return settle(result)
-      }
-      assertCurrent()
-      if (admission.kind === 'conversation') return settle(result)
-      if (admission.kind === 'notes' || admission.kind === 'brain_notes') {
-        if (admission.kind === 'notes') state.notesOnly = true
-        else state.brainNotesOnly = true
-        return settle(result)
-      }
-      state.managed = managed
-      if (admission.kind === 'held') managed.outcome = { state: 'task_held', message: admission.message }
-      else if (admission.kind === 'clarify') managed.outcome = { state: 'clarification_required', message: admission.message,
-        ...(admission.invalidReply && { validation_failed: true }) }
-      else if (admission.kind === 'discarded') managed.outcome = { state: 'draft_discarded', message: '已放弃这项草稿。' }
-      else if (admission.kind === 'ready') {
-        try {
-          const dispatch = admission.launchOrigin ? { ...origin, ...admission.launchOrigin } : origin
-          const existing = dispatch.requestKey !== origin.requestKey ? await replayTask(binding, dispatch, undefined) : undefined
-          const outcome = existing ?? await startTask(agent, binding, state, state.human, dispatch, admission.request)
-          managed.outcome = outcome
-          if (outcome.state === 'started') managed.runId = outcome.run_id
-          else session.retainUnstarted(nativeOwnerRequest(state.human)!, fingerprint(state.human))
-          if (admission.launchOrigin) managed.receiptNote = await acknowledge(dispatch)
-          assertCurrent()
-          if (existing) {
-            managed.receiptNote = ['已找回此前登记的正式计划。这个回执沿用原计划的目标和限制，后续改动可在原计划中处理。', managed.receiptNote].filter(Boolean).join('\n')
-            sessions.set(agent, binding)
-            reportPump?.schedule(agent)
-          }
-        } catch (error) {
-          session.retainUnstarted(nativeOwnerRequest(state.human)!, fingerprint(state.human))
-          throw error
-        }
-      }
-    } catch (error) {
+      state.commandPhase='snapshot'
+      const snapshot=captureOrcHandoff(agent.session.snapshotEvents(),state.human.id,command,laterHumans.map(m=>m.id))
+      const outcome=await startTask(agent,binding,state,state.human,origin,command,snapshot)
+      managed.outcome=outcome
+      if(outcome.state==='started')managed.runId=outcome.run_id
+    } catch(error) {
+      const outcome=commandFailure(error,state.commandPhase??'input',origin.requestKey,state.commandLedgerPersistence)
       actionSignal.throwIfAborted()
-      if (!isCurrent(agent, binding, state)) return settle(result)
-      state.managed = managed
-      managed.outcome = errorReceipt(error)
+      if(!isCurrent(agent,binding,state))return settle(result)
+      managed.outcome=outcome
     }
     if (!managed.outcome) return settle(result)
-    return settle({ ...result, messages: [...result.messages, admissionNotice(managed.outcome, managed.receiptNote)] })
+    return settle({ ...result, messages: [...result.messages, ...admissionMessages(managed.outcome, managed.receiptNote)] })
   })
   host.on('session/event', (session, event) => {
     if (event.type !== 'turn/end') return
     const agent = host.agents.get(session.id)
     if (agent && turns.get(agent)?.number === event.data.turn) turns.delete(agent)
   })
-  host.on('agent/disposed', ({ agent }) => { turns.delete(agent); sessions.delete(agent); reportPump?.forget(agent); semanticSessions.get(agent)?.reset() })
+  host.on('agent/disposed', ({ agent }) => { turns.delete(agent); sessions.delete(agent); reportPump?.forget(agent) })
   host.on('agent/created', ({ agent }) => { track(agent); return undefined })
   for (const agent of host.agents.list()) track(agent)
   host.systemPrompt.section({
@@ -877,14 +857,21 @@ export function installNativeChat(host: Context, options: {
     try { return await running } finally { operations.delete(key) }
   }
   const replayTask = async (binding: Binding, origin: ChatTaskOrigin, command: string | undefined): Promise<ChatOutcome | undefined> => {
+    const inFlight=commandInputs.get(origin.requestKey)
+    if(inFlight!==undefined){
+      if(inFlight!==origin.inputHash)throw new OrchError('OPERATION_ID_CONFLICT','同一任务命令已绑定不同内容')
+      const pending=operations.get(origin.requestKey)
+      if(pending){const outcome=await pending as ChatOutcome;origin.assertCurrent();return outcome}
+    }
+    const historical=await options.replayLegacy?.(binding,origin,command)
+    if(historical)return historical
     if (!options.hasService(binding)) return
     const lease = await acquire(binding)
     try {
       origin.assertCurrent()
       const { service } = lease
       const db = service.orchestra.db
-      const receipt = db.raw.prepare('SELECT input_hash FROM chat_task_receipts WHERE message_key=? OR request_key=?')
-        .get(origin.messageKey, origin.requestKey)
+      const receipt = findChatReceipt(db, origin)
       const progress = db.raw.prepare('SELECT actor,scope,input_hash,stage FROM chat_planning_progress WHERE request_key=?').get(origin.requestKey)
       // Older explicit commands hashed their body. Accept that exact legacy input for replay only.
       const storedHash = receipt?.input_hash ?? progress?.input_hash
@@ -893,8 +880,11 @@ export function installNativeChat(host: Context, options: {
         throw new OrchError('OPERATION_ID_CONFLICT', '这条请求已经绑定了不同的规划内容')
       }
       const planId = findChatPlan(db, origin)
-      if (!planId) return
-      const { view } = service.planning.get(planId, options.operator)
+      if (!planId) {
+        if(progress) return {state:'clarification_required',message:'此命令已登记但没有可启动的计划。请在确认原请求结果后发送新的 /orc。'}
+        return
+      }
+      const { view } = (service.planningForSource?.(binding.identity)??service.planning).get(planId, options.operator,binding.identity)
       if (view.launch) {
         const replay = { state: 'started' as const, title: view.proposal.title, ...view.launch, replayed: true,
           steps: view.proposal.steps.map(step => ({ node_id: step.node_id, depends_on: step.depends_on, description: step.description })).slice(0, 12),
@@ -902,55 +892,117 @@ export function installNativeChat(host: Context, options: {
         return replay
       }
       if (db.raw.prepare('SELECT 1 FROM task_plan_draft_end WHERE plan_id=? AND successor_id IS NULL').get(view.plan_id)) {
-        return { state: 'draft_discarded', message: '这份草稿已放弃。可用一条新消息提出新的任务。' }
+        return { state: 'draft_discarded', message: '这份草稿已放弃。发送新的 /orc 可以提出新任务。' }
       }
       if (!view.quality.ready) return { state: 'quality_blocked', plan_id: view.plan_id, title: view.proposal.title,
         issues: view.quality.checks.flatMap(check => check.issues).slice(0, 12) }
       if (progress?.stage === 'declined') return { state: 'launch_declined', plan_id: view.plan_id, title: view.proposal.title }
-      return { state: 'plan_ready', plan_id: view.plan_id, title: view.proposal.title }
+      return { state: 'plan_ready', plan_id: view.plan_id, title: view.proposal.title, ...(view.brief.requirements_contract?.workflow_references?.length&&{workflow_reference_review:true}) }
     } finally { lease.release() }
   }
   const startTask = (agent: Agent, binding: Binding, turn: Turn, human: Message, origin: ChatTaskOrigin,
-    request: SemanticRequest) => {
-    if (!nativeOwnerRequest(human)) throw new OrchError('FORBIDDEN', '后台进度和历史消息不能发起任务')
+    command:OrcCommand,snapshot:HandoffSnapshot) => {
+    const actualCommand = parseOrcCommand(human.content.flatMap(b=>b.type==='text'?[b.text]:[]).join('\n'))
+    if (!nativeOwnerRequest(human)||!actualCommand||actualCommand.legacyOptions||command.legacyOptions||JSON.stringify(actualCommand)!==JSON.stringify(command)||snapshot.current.message_id!==human.id||snapshot.current.text!==command.body) throw new OrchError('FORBIDDEN', '只有当前真人 /orc 命令及其交接合同可以发起会话任务')
     if (human.content.some(block => block.type !== 'text')) {
       throw new OrchError('PAYLOAD_SCHEMA_INVALID', '单次编排命令需要文字任务内容', { reason: 'attachments_unsupported' })
     }
-    const goal = validatedTaskText(request.goal)
+    const initialGoal = validatedTaskText(command.body)
     const { signal, assertCurrent } = origin
+    const inFlight=commandInputs.get(origin.requestKey)
+    if(inFlight!==undefined&&inFlight!==origin.inputHash)throw new OrchError('OPERATION_ID_CONFLICT','同一任务命令已绑定不同内容')
+    commandInputs.set(origin.requestKey,origin.inputHash)
     return once(origin.requestKey, async () => {
+      try {
+      turn.commandPhase='profile'
+      await options.assertNewIntakeAllowed?.()
+      assertCurrent()
+      const historical=await options.replayLegacy?.(binding,origin,undefined)
+      if(historical)return historical
+      turn.commandPhase='service'
       const lease = await acquire(binding)
       const { service } = lease
       try {
         assertCurrent()
+        turn.commandPhase='journal'
         const progress = { request:origin.requestKey, actor:options.operator, scope:binding.identity, hash:origin.inputHash }
         withTx(service.orchestra.db,tx => {
           beginPlanningProgress(tx,progress,Date.now())
-          tx.run("UPDATE chat_planning_progress SET stage='planning',updated_ms=? WHERE request_key=? AND plan_id IS NULL AND stage IN ('failed','cancelled')",
+          tx.run("UPDATE chat_planning_progress SET stage='planning',updated_ms=? WHERE request_key=? AND plan_id IS NULL AND stage IN ('failed','cancelled','blocked')",
             [Date.now(),origin.requestKey])
           tx.run('UPDATE chat_planning_progress SET title=? WHERE request_key=? AND actor=?',
-            [goal.slice(0,200),origin.requestKey,options.operator])
+            [initialGoal.slice(0,200),origin.requestKey,options.operator])
         })
+        return await withPlanningEvidence({source_scope:binding.identity,request_key:origin.requestKey,entry:'orc'},
+          payload=>withTx(service.orchestra.db,tx=>appendEvent(tx,{type:PLANNING_EVIDENCE_EVENT,payload})),async()=>{
+        let phase: 'handoff'|'workflow'|'proposal'|'approval'|'launch'|'record_started' = 'handoff'
+        turn.commandPhase=phase
+        const workflowPinPresent=false
+        let workflowReferencePresent=false
+        let ownedPlanId: string | undefined
         try {
-          const { view } = await service.planning.proposeFromChat(
-            { goal, requirements: request.requirements, requirements_contract: request.requirements_contract,
-              ...resolveSemanticWorkflow(service.orchestra.db, request.workflow) },
+          if(!options.handoff)throw new OrchError('SERVICE_UNAVAILABLE','当前宿主未装配命令交接服务')
+          const handoff=await options.handoff(snapshot,agent,signal,assertCurrent)
+          assertCurrent()
+          if(handoff.kind==='clarify'){
+            const fields=safeOrcFields(handoff.fields)
+            let persistence:OrcFailure['ledger_persistence']='not_recorded'
+            try {
+              persistence=withTx(service.orchestra.db,tx=>{
+                const changed=advancePlanning(tx,progress,'blocked',null,Date.now())
+                if(!changed)return 'not_recorded' as const
+                appendEvent(tx,{type:'chat.planning_failed',payload:{request_key:progress.request,phase:'handoff',stage:'blocked',code:'CONFIRMATION_REQUIRED',reason:handoff.reason,validation_fields:fields}})
+                return 'recorded' as const
+              })
+            } catch { persistence='write_failed' }
+            const outcome=commandFailure(new OrchError('CONFIRMATION_REQUIRED','交接待核对',{reason:handoff.reason,fields}),'handoff',origin.requestKey,persistence)
+            return {state:'clarification_required' as const,message:handoff.message,diagnostic:outcome.diagnostic}
+          }
+          const request=handoff.request
+          const correctedFields=safeOrcFields(handoff.corrected_fields)
+          if(correctedFields.length) {
+            if(request.requirements_contract.start_policy!=='plan_only')throw new OrchError('CONFIRMATION_MISMATCH','交接纠错需要重新确认计划',{reason:'handoff_correction_changed',fields:correctedFields})
+            withTx(service.orchestra.db,tx=>appendEvent(tx,{type:'chat.handoff_corrected',payload:{request_key:progress.request,phase:'handoff',validation_fields:correctedFields,start_policy:'plan_only'}}))
+          }
+          workflowReferencePresent=Boolean(request.requirements_contract.workflow_references?.length)
+          if(request.requirements_contract.handoff?.snapshot_sha256!==snapshot.snapshot_sha256||request.requirements_contract.handoff.command_message_id!==human.id||(command.planOnly&&request.requirements_contract.start_policy!=='plan_only'))throw new OrchError('CONFIRMATION_MISMATCH','交接合同与当前命令快照不一致',{reason:'handoff_contract_invalid',fields:['handoff','plan_only']})
+          const goal=validatedTaskText(request.goal)
+          phase='workflow'
+          turn.commandPhase=phase
+          phase = 'proposal'
+          turn.commandPhase=phase
+          const { view } = await (service.planningForSource?.(binding.identity)??service.planning).proposeFromChat(
+            { goal, requirements: request.requirements, requirements_contract: request.requirements_contract },
             options.operator, new Date().toISOString(), origin)
+          ownedPlanId = view.plan_id
           if (!view.quality.ready) {
-            withTx(service.orchestra.db,tx => advancePlanning(tx,progress,'blocked',null,Date.now()))
+            withTx(service.orchestra.db,tx => {
+              const changed=advancePlanning(tx,progress,'blocked',null,Date.now())
+              if(changed) appendEvent(tx,{type:'chat.planning_failed',payload:{request_key:progress.request,phase:'quality',stage:'blocked',code:'VERDICT_POLICY_UNMET',reason:'plan_quality_blocked',plan_id:view.plan_id,
+                failed_checks:view.quality.checks.filter(check=>!check.passed).map(check=>({check:check.check,issue_count:check.issues.length})),workflow_pin_present:workflowPinPresent,workflow_reference_present:workflowReferencePresent}})
+            })
             return { state: 'quality_blocked' as const, plan_id: view.plan_id, title: view.proposal.title,
               issues: view.quality.checks.flatMap((check) => check.issues).slice(0, 12) }
           }
           if (request.requirements_contract.start_policy === 'plan_only') {
             withTx(service.orchestra.db, tx => advancePlanning(tx, progress, 'approval', null, Date.now()))
-            return { state: 'plan_ready' as const, plan_id: view.plan_id, title: view.proposal.title }
+            return { state: 'plan_ready' as const, plan_id: view.plan_id, title: view.proposal.title, ...(view.brief.requirements_contract?.workflow_references?.length&&{workflow_reference_review:true as const}), ...(correctedFields.length&&{corrected_fields:correctedFields}) }
           }
           const popupUnavailable = !nativeApprovalFor(agent)
-          const launch = (approved: boolean) => {
+          const assertPlanBinding = () => {
+            assertCurrent()
             if (findChatPlan(service.orchestra.db, origin) !== view.plan_id) {
               throw new OrchError('CONFIRMATION_MISMATCH', '本次计划已更新，请重新核对', { reason: 'plan_updated' })
             }
-            return service.planning.launchFromChat(
+            const ending = service.orchestra.db.raw.prepare('SELECT successor_id FROM task_plan_draft_end WHERE plan_id=?').get(view.plan_id)
+            if (ending) throw new OrchError('CONFIRMATION_MISMATCH', '本次计划已调整或放弃，请核对当前计划',
+              { reason: ending.successor_id === null ? 'plan_discarded' : 'plan_updated' })
+          }
+          const launch = (approved: boolean) => {
+            phase = 'launch'
+            turn.commandPhase=phase
+            assertPlanBinding()
+            return (service.planningForSource?.(binding.identity)??service.planning).launchFromChat(
               view.plan_id, view.content_hash, options.operator, new Date().toISOString(), origin, approved, popupUnavailable,
             )
           }
@@ -962,26 +1014,36 @@ export function installNativeChat(host: Context, options: {
               withTx(service.orchestra.db, tx => advancePlanning(tx, progress, 'approval', null, Date.now()))
               return { state: 'plan_ready' as const, plan_id: view.plan_id, title: view.proposal.title, approval_channel: 'panel' as const }
             }
+            phase = 'approval'
+            turn.commandPhase=phase
             const definition = service.orchestra.catalog.get(view.proposal.workflow_id, view.proposal.workflow_version)
             const hasApprovalStep = definition.nodes.some((node) => node.type === 'approval')
             const hasEffects = definition.nodes.some((node) => node.side_effect_policy === 'irreversible' || node.side_effect_policy === 'compensable')
             const reason = formatChatApproval({
               task: view.proposal.title, step: '启动前确认（整项任务）',
-              reason: hasEffects ? '计划包含可能影响外部环境的操作，启动前需要你确认。'
+              reason: requiresHandoffReview(view.brief.requirements_contract?.handoff) ? '请一次核对本次交接、原文引用、执行范围和完整计划。历史建议不构成授权。' : view.proposal.workflow_id.startsWith(DEV_PREFIX) ? '计划包含隔离代码修改和本机验证，请核对下方具体范围、命令及风险。' : hasEffects ? '计划包含可能影响外部环境的操作，启动前需要你确认。'
                 : hasApprovalStep ? '计划包含人工审批步骤，启动前需要你确认这份计划。'
                   : '计划包含需要确认的流程控制步骤。',
               operation: `批准启动这份计划，共 ${view.proposal.steps.length} 个步骤。`,
               consequence: hasApprovalStep ? '按计划启动，流程里的人工审批仍须单独处理。' : '按这份计划创建并开始本次运行。',
-              planSteps: view.proposal.steps.map((step) => step.description),
-              deliverables: view.proposal.deliverables.map(item => item.title),
-              planVersion: view.plan_id + ' / ' + view.content_hash,
+              plan: view,
             })
-            if (!await approveOnce(turn, view.plan_id, undefined, agent, reason, signal)) {
-              withTx(service.orchestra.db,tx => advancePlanning(tx,progress,'declined',null,Date.now()))
-              return { state: 'launch_declined' as const, plan_id: view.plan_id, title: view.proposal.title }
-            }
-            started = launch(true)
+            const approved = await approveOnce(turn, view.plan_id, undefined, agent, reason, signal)
+            // Both answers are bound to the plan displayed by the old popup.
+            // A denial must not mark a replacement draft declined. A concurrent
+            // launch of this exact plan is a receipt, never another launch.
+            assertPlanBinding()
+            if (!approved) {
+              const current = (service.planningForSource?.(binding.identity)??service.planning).get(view.plan_id, options.operator, binding.identity).view
+              if (current.launch) started = { ...current.launch, replayed: true }
+              else {
+                withTx(service.orchestra.db,tx => advancePlanning(tx,progress,'declined',null,Date.now()))
+                return { state: 'launch_declined' as const, plan_id: view.plan_id, title: view.proposal.title }
+              }
+            } else started = launch(true)
           }
+          phase = 'record_started'
+          turn.commandPhase=phase
           withTx(service.orchestra.db,tx => advancePlanning(tx,progress,'started',started.run_id,Date.now()))
           sessions.set(agent, binding)
           reportPump?.schedule(agent)
@@ -989,12 +1051,40 @@ export function installNativeChat(host: Context, options: {
             steps: view.proposal.steps.map((step) => ({ node_id: step.node_id, depends_on: step.depends_on, description: step.description })).slice(0, 12),
             deliverables: view.proposal.deliverables.map((item) => item.title).slice(0, 12) }
         } catch (error) {
-          const stage = error instanceof OrchError && error.details.reason === 'plan_updated'
-            ? 'approval' : signal.aborted ? 'cancelled' : 'failed'
-          withTx(service.orchestra.db,tx => advancePlanning(tx,progress,stage,null,Date.now()))
+          const failure = errorReceipt(error)
+          const stale = failure.reason === 'plan_updated' || failure.reason === 'plan_discarded'
+          const stage = signal.aborted ? 'cancelled' : 'failed'
+          // Do not overwrite a successor's progress, even when the old popup
+          // throws rather than answering. Preserve the original error if its
+          // secondary diagnostic transaction fails; the profile journal and
+          // source-session receipt can still explain that failure accurately.
+          turn.commandPhase=phase
+          try {
+            turn.commandLedgerPersistence = withTx(service.orchestra.db,tx => {
+              const row = tx.get<{plan_id: string | null; stage: string}>('SELECT plan_id,stage FROM chat_planning_progress WHERE request_key=? AND actor=? AND scope=? AND input_hash=?',
+                [progress.request,progress.actor,progress.scope,progress.hash])
+              if (!row) return 'not_recorded' as const
+              const changed = !stale && row.plan_id === (ownedPlanId ?? null)
+                && advancePlanning(tx,progress,stage,null,Date.now()) > 0
+              const fields=failure.validation_fields??[]
+              const diagnostic={request_key:progress.request,phase,stage:changed?stage:row.stage,progress_advanced:changed,code:failure.code,
+                ...(fields.length && {validation_fields:fields}),
+                ...(failure.validation_codes?.length && {validation_codes:failure.validation_codes}),
+                ...(failure.planning_timeout && {planning_timeout:failure.planning_timeout}),
+                reason:failure.reason??null,planning_issue:failure.planning_issue??null,
+                workflow_pin_present:workflowPinPresent,workflow_reference_present:workflowReferencePresent,error_class:error instanceof OrchError?'orchestra':'unexpected'}
+              appendEvent(tx,{type:'chat.planning_failed',payload:diagnostic})
+              if(failure.reason?.startsWith('development_')&&error instanceof OrchError)
+                appendEvent(tx,{type:'development.admission_rejected',payload:{...diagnostic,
+                  constraint_id:error.details.constraint_id,constraint_kind:error.details.constraint_kind}})
+              return 'recorded' as const
+            })
+          } catch { turn.commandLedgerPersistence='write_failed' }
           throw error
         }
+        })
       } finally { lease.release() }
+      } finally { commandInputs.delete(origin.requestKey) }
     })
   }
   const execute = async (raw: unknown, exec: ToolExecution) => {
@@ -1046,8 +1136,9 @@ export function installNativeChat(host: Context, options: {
       const taskTitle = input.action === 'status' || input.action === 'stop' || input.action === 'artifact' ? input.task_title : undefined
       const selectedRun = scopedRun ?? requestedRun ?? (input.action === 'status' ? undefined : turn.lastStatusRun)
       if (input.action !== 'status' && !selectedRun && !taskTitle) throw new OrchError('NOT_FOUND', '请先查看对应任务的状态')
-      const runId = taskTitle && !scopedRun ? chatRunByTitle(db, options.operator, taskTitle) : chatRun(db, options.operator, selectedRun)
+      const runId = taskTitle && !scopedRun ? chatRunByTitle(db, options.operator, binding.identity, taskTitle) : chatRun(db, options.operator, binding.identity, selectedRun)
       if (!runId) throw new OrchError('NOT_FOUND', '当前会话没有对应的编排运行')
+      const scope = readChatRunScope(db, runId, binding)
       if (scopedTaskLookup && getRun(db, runId).task_id !== requestedRun)
         throw new OrchError('FORBIDDEN', '任务回报仅能访问来源运行')
       if (scopedRun && taskTitle && getRun(db, runId).task_title !== taskTitle) {
@@ -1058,7 +1149,7 @@ export function installNativeChat(host: Context, options: {
         if (sourceTitle !== taskTitle) throw new OrchError('FORBIDDEN', '任务回报仅能访问来源运行')
       }
       if (input.action === 'status') {
-        const run = describeRun(service, runId, options.operator)
+        const run = describeRun(service, runId, options.operator, scope)
         const artifact_links = describeChatArtifacts(db, run, binding)
         const result = { ...run, nodes: describeNodes(db, runId), artifact_links,
           ...(run.presentation.linksOnly && { original_titles: artifact_links.map(link => link.title) }),
@@ -1117,7 +1208,7 @@ export function installNativeChat(host: Context, options: {
           throw new OrchError('FORBIDDEN', '只有操作人明确查询时才可读取运行便条')
         }
         if (!service.runNotes) throw new OrchError('SERVICE_UNAVAILABLE', '本宿主尚未提供运行便条')
-        const notes = service.runNotes.listChatShared(runId, options.operator, input.before_seq)
+        const notes = service.runNotes.listChatShared(runId, options.operator, binding.identity, input.before_seq)
         return { notes }
       }
       if (input.action === 'review_brain_notes') {
@@ -1126,9 +1217,9 @@ export function installNativeChat(host: Context, options: {
         }
         if (!service.reviewBrainNotes) throw new OrchError('SERVICE_UNAVAILABLE', '本宿主未提供主脑专属便条审阅')
         turn.brainReviewStarted = true
-        return { brain_review: await service.reviewBrainNotes(agent, runId, options.operator, signal, assertCurrent) }
+        return { brain_review: await service.reviewBrainNotes(agent, runId, options.operator, binding.identity, signal, assertCurrent) }
       }
-      const decisionId = input.decision_id ?? decisionFromTitle(db, runId, input.decision_title!)
+      const decisionId = input.decision_id ?? decisionFromTitle(db, runId, input.decision_title!, scope)
       const { item: decision } = getDecisionSnapshot(db, decisionId)
       if (decision.run_id !== runId || (turn.noticeRun && input.resolution !== 'approved')) {
         throw new OrchError('FORBIDDEN', '该裁决不属于当前会话的待确认运行，或需要原有核验证据')
@@ -1188,9 +1279,10 @@ export function installNativeChat(host: Context, options: {
   host.tools.guard((execution) => {
     const turn = execution.agent && turns.get(execution.agent)
     if (!turn || execution.name === TOOL_NAME) return
-    if (failedAdmission(turn)) {
+    const failure = failedAdmission(turn)
+    if (failure) {
       turn.admissionFailureCalls = (turn.admissionFailureCalls ?? 0) + 1
-      return ADMISSION_FAILED_REMINDER
+      return admissionFailureReminder(failure)
     }
     if (turn.brainNotesOnly) return '此回合只可定位任务和审阅主脑便条。'
     if (turn.artifactRead) return '这是对已交付原件的查阅，请使用本轮给出的原件读取回执。'
@@ -1269,7 +1361,7 @@ export function installNativeChat(host: Context, options: {
         if (agent && turn && binding && failed && isCurrent(agent, binding, turn) && !execution.signal.aborted) {
           turn.admissionFailureCalls = (turn.admissionFailureCalls ?? 0) + 1
           const receipt = respondOutcome(failed, 'start')
-          return { ...receipt, summary: receipt.summary + '\n' + ADMISSION_FAILED_REMINDER }
+          return { ...receipt, summary: receipt.summary + '\n' + admissionFailureReminder(failed) }
         }
         const result = await execute(input, execution)
         if ('state' in result) return respondOutcome(result, action)
@@ -1313,16 +1405,17 @@ export function installNativeChat(host: Context, options: {
     try {
       if (options.signal.aborted || !sameBinding(agent, binding)) return
       reportPump?.watch(agent,service.orchestra.db)
-      const receipts = pendingChatReports(service.orchestra.db, options.operator, cursors.get(agent) ?? 0, 16)
+      const receipts = pendingChatReports(service.orchestra.db, options.operator, binding.identity, cursors.get(agent) ?? 0, 16)
       cursors.set(agent, receipts.length === 16 ? receipts.at(-1)!.cursor : 0)
       const checked = checkedModelRecovery.get(agent) ?? new Map()
       checkedModelRecovery.set(agent, checked)
       await visitChatReports(receipts, () => !options.signal.aborted && sameBinding(agent, binding), async (receipt) => {
         const isCurrent = () => sameBinding(agent, binding)
-        const retrying = await service.recoverChatModelAssignment?.({ actor: options.operator, runId: receipt.run_id, signal: options.signal,
+        const scope = readChatRunScope(service.orchestra.db, receipt.run_id, binding)
+        const retrying = await service.recoverChatModelAssignment?.({ actor: options.operator, sourceScope: binding.identity, runId: receipt.run_id, signal: options.signal,
           checked, isCurrent }).catch(() => undefined)
         if (options.signal.aborted || !isCurrent()) return 'stop'
-        const facts = describeRun(service, receipt.run_id, options.operator, false)
+        const facts = describeRun(service, receipt.run_id, options.operator, scope, false)
         const view = retrying?.length ? { ...facts,
           blocking: facts.blocking.filter(({ node_run_id }) => !retrying.includes(node_run_id)) } : facts
         const priorKey = receipt.reported_key?.startsWith('delivered:') ? receipt.reported_key.slice('delivered:'.length) : null
@@ -1331,7 +1424,7 @@ export function installNativeChat(host: Context, options: {
           || options.signal.aborted || !sameBinding(agent, binding)) return
         const { key, notify } = report
         if (!notify) {
-          reportChatRun(service.orchestra.db, receipt.run_id, 'delivered:' + key)
+          reportChatRun(service.orchestra.db, options.operator, binding.identity, receipt.run_id, 'delivered:' + key)
           return
         }
         const id = reportMessageId(binding.identity, receipt.run_id, key)
@@ -1393,8 +1486,8 @@ export function installNativeChat(host: Context, options: {
               return parsed.success && parsed.data.location.runId === receipt.run_id && parsed.data.location.sessionId === binding.sessionId
                 && parsed.data.location.workspaceId === binding.workspaceId
             })
-          reportChatRun(service.orchestra.db, receipt.run_id, 'delivered:' + key,
-            hasOriginals ? { identity: binding.identity, seq: consumedAtCheckpoint.seq } : undefined)
+          reportChatRun(service.orchestra.db, options.operator, binding.identity, receipt.run_id, 'delivered:' + key,
+            hasOriginals ? consumedAtCheckpoint.seq : undefined)
         }
       })
     } finally { lease.release() }

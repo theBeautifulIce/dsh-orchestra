@@ -1,3 +1,4 @@
+import { bindDevelopmentProposal, developmentPlanningGuide, createDevelopmentHost, type DevelopmentPort } from './service/development-host.ts'
 import { expireMaterials } from './service/plan-materials.ts'
 import { rememberManualDispatchSpecs, resolveManualReworkSpecs } from './service/rework-dispatch-specs.ts'
 import { configureReceiptRetention } from './service/receipt-retention.ts'
@@ -6,9 +7,16 @@ import type { Context } from '@deepseek-ai/cordis'
 // src/index.ts —— DSH 插件入口 + 生产装配（规格 12.5 行 1088-1092）
 import { existsSync, realpathSync, statSync } from 'node:fs'
 import { OrchError } from './core/errors.ts'
-import { openDb, withTx, type Db } from './infra/sqlite/driver.ts'
+import { openDb, withTx, makeTx, type Db } from './infra/sqlite/driver.ts'
 import { applySteps, defaultMigrationsDir, loadSteps } from './infra/db/migrate.ts'
 import { bumpEpoch, openServiceDb } from './infra/db/open.ts'
+import { assertLocalLedgerStartup, claimLocalLedgerStartup, type LedgerOrigin } from './service/local-task-ownership.ts'
+import { assertLocalProfileLedgerStartup, claimLocalProfileLedgerStartup, assertLocalProfileLedgerReady, assertNotProfileLedgerStartup, type LocalProfileAuthority } from './service/local-profile-authority.ts'
+import { requireProfileActivation } from './service/engine-v2-cutover.ts'
+import type { WorkflowDefinition } from './core/workflow-def.ts'
+import { bindProvenLegacyChatScopes } from './service/chat-task-receipts.ts'
+import { adoptProvenLocalLegacyAuthority, assertLocalNodeAuthority } from './service/local-task-authority.ts'
+import { createLocalExecutionResourceRouter, createLocalSourceResourceRouter, isLocalExecutionDenial, type LocalExecutionResources, type LocalExecutionResourceResolver, type LocalSourceResourceResolver } from './service/local-execution-resources.ts'
 import { acquireDbLock } from './infra/lock.ts'
 import { nullLogger, type Logger } from './infra/logger.ts'
 import { WorkflowCatalog } from './service/workflows.ts'
@@ -42,7 +50,7 @@ import { inspectEffectEvidence, resolveEffect } from './service/commands/effects
 import { recoverChatModelAssignment } from './service/chat-model-recovery.ts'
 import { resumeFromBlockedPre } from './service/commands/nodes.ts'
 import { confirmStartup } from './service/commands/confirm-start.ts'
-import { dispatchRun } from './service/dispatcher.ts'
+import { dispatchRun, settleLocalExecutionDenial } from './service/dispatcher.ts'
 import { runStandaloneToolNode } from './executor/run-tool-node.ts'
 import { MEMORY_WORKFLOW_ID } from './service/commands/memory.ts'
 import { resolveWorkflowBranch } from './service/branch-routing.ts'
@@ -85,7 +93,7 @@ import { createDshExecutor, createDshPlanningCallback } from './executor/dsh-hos
 import { createDshPrivateNotes } from './executor/dsh-private-notes.ts'
 import { createDshTaskRequirements } from './executor/dsh-task-requirements.ts'
 import { readNativeExecutionPolicy } from './service/native-execution-policy.ts'
-import { resolveSemanticWorkflow } from './service/semantic-workflow.ts'
+import { recordNativeReview } from './service/native-review-receipt.ts'
 import { createCollaborationHost, type CollaborationHost } from './service/collaboration.ts'
 import { createRunNotes, type RunNotes } from './service/run-notes.ts'
 import { callDshCollaboration } from './service/dsh-collaboration.ts'
@@ -125,6 +133,20 @@ export async function serveDshOrchestra(options: Omit<Parameters<typeof serveOrc
 }) {
   const { dsh, dshPlanner, tools, ...serviceOptions } = options
   let plannerDb: Db | undefined
+  let development: DevelopmentPort | undefined
+  let resourceRouter: ReturnType<typeof createLocalExecutionResourceRouter> | undefined
+  const localResources = () => {
+    if(!serviceOptions.localExecutionResources)return undefined
+    if(!plannerDb)throw new OrchError('SERVICE_UNAVAILABLE','执行上下文账本尚未就绪')
+    return resourceRouter??=createLocalExecutionResourceRouter(plannerDb,serviceOptions.localExecutionResources,serviceOptions.localLedgerOrigin)
+  }
+  const resourcesForNode = (nodeRunId:string) => localResources()?.forNode(nodeRunId)
+  const projectSourceForNode = (nodeRunId:string) => serviceOptions.localExecutionResources
+    ? resourcesForNode(nodeRunId)!.projectContext : serviceOptions.projectContext
+  const developmentPort = () => {
+    if (!plannerDb) throw new OrchError('SERVICE_UNAVAILABLE', '研发执行账本尚未就绪')
+    return development ??= createDevelopmentHost(plannerDb, serviceOptions.secret, projectSourceForNode)
+  }
   let collaboration: CollaborationHost | undefined
   let runNotes: RunNotes | undefined
   let coordination: RunCoordination | undefined
@@ -132,7 +154,29 @@ export async function serveDshOrchestra(options: Omit<Parameters<typeof serveOrc
   type NativeApproval = { requestId: string; nodeRunId: string; executorSessionId: string; tool: string; mode: 'brain' | 'user' }
   const nativeApprovals = new Map<string, NativeApproval>()
   const privateNotes = serviceOptions.phase === 'S6' && dshPlanner ? createDshPrivateNotes(dsh.context.llm) : undefined
+  let reviewModel: Parameters<typeof createDshPlanningCallback>[0]['model'] | undefined
   const host = createDshExecutor({ ...dsh,
+    resolveNativeReviewModel(parent,signal) {
+      const selected=reviewModel
+      return selected===undefined ? parent.model.current() : typeof selected==='function' ? selected(parent,signal) : selected
+    },
+    onNativeReview(receipt) {
+      if(!plannerDb)throw new OrchError('SERVICE_UNAVAILABLE','主脑审核账本尚未就绪')
+      // Re-resolve the authoritative resource before recording the exact attempt.
+      if(serviceOptions.localExecutionResources)resourcesForNode(receipt.node_run_id)
+      recordNativeReview(plannerDb,serviceOptions.secret,receipt)
+    },
+    ...(serviceOptions.localExecutionResources ? {
+      parentForNode(nodeRunId:string) { try { return resourcesForNode(nodeRunId)?.native?.parent() } catch (e) { if(e instanceof OrchError && e.code === 'FORBIDDEN') return undefined; throw e } },
+      sessionExecutionModelRefForNode(nodeRunId:string) { try { return resourcesForNode(nodeRunId)?.native?.modelRef() } catch (e) { if(e instanceof OrchError && e.code === 'FORBIDDEN') return undefined; throw e } },
+    } : {}),
+    ...(serviceOptions.phase === 'S6' ? { development: {
+      role: (nodeRunId) => developmentPort().role(nodeRunId),
+      preflight: (nodeRunId, signal) => developmentPort().preflight(nodeRunId, signal),
+      settlement: binding => developmentPort().settlement?.(binding) ?? null,
+      call: (binding, input, signal, assertCurrent) => developmentPort().call(binding, input, signal, assertCurrent),
+      release: (binding) => development?.release(binding),
+    } satisfies DevelopmentPort } : {}),
     nativeToolPolicyForNode(nodeRunId) {
       if (!plannerDb) throw new OrchError('SERVICE_UNAVAILABLE', '执行权限账本尚未就绪')
       return readNativeExecutionPolicy(plannerDb, nodeRunId)
@@ -164,7 +208,8 @@ export async function serveDshOrchestra(options: Omit<Parameters<typeof serveOrc
       const [binding, request, assertAttempt, capture] = args
       return runNotes.captureBrain(binding, request, () => {
         assertAttempt()
-        if (serviceOptions.projectContext && !serviceOptions.projectContext.isAuthorized()) {
+        const source=projectSourceForNode(binding.node_run_id)
+        if (source && !source.isAuthorized()) {
           throw new OrchError('FORBIDDEN', '主脑便条需要当前已授权的工作区会话')
         }
       }, capture)
@@ -195,29 +240,79 @@ export async function serveDshOrchestra(options: Omit<Parameters<typeof serveOrc
         return typeof fallback === 'function' ? fallback(parent, signal) : fallback
       }
     }
-    const generateWorkflow = planner && createDshPlanningCallback(planner, 'workflow')
-    // 同一个流程生成回调既接给服务端入口，也接给规划侧：没有可复用的合适流程时，规划侧自动生成任务专属流程
-    const workflowGenerator = generateWorkflow ? (input: { goal: string }, signal: AbortSignal, onProgress?: () => void) =>
-      generateWorkflow({ ...input, tools: tools.registry.list().filter((tool) => tool.capability === 'read_only').map((tool) => tool.name) }, signal, onProgress) : undefined
+    reviewModel = planner?.model
+    type DshPlanner = NonNullable<typeof planner>
+    const buildTaskPlanning = (selected: DshPlanner, registry: typeof tools.registry,
+      projectContext: ProjectContextSource | undefined, sourceScope?: string, assertSource?:()=>void): TaskPlanningOptions => {
+      const generateWorkflow = createDshPlanningCallback(selected,'workflow')
+      const workflowGenerator: NonNullable<TaskPlanningOptions['workflowGenerator']> = (input,signal,onProgress) =>
+        generateWorkflow({ ...input, tools: registry.list().filter(tool=>tool.capability==='read_only').map(tool=>tool.name) },signal,onProgress)
+      return {
+        ...(sourceScope&&{localSourceScope:()=>sourceScope}), ...(assertSource&&{assertCurrentSource:assertSource}),
+        propose:createDshPlanningCallback(selected),
+        ...(serviceOptions.phase==='S6'&&dsh.executionPermissionMode?{
+          developmentPlanningGuide:brief=>developmentPlanningGuide(projectContext,brief),
+          bindDevelopment:(brief,proposal,workflowHash,launch,workflow)=>bindDevelopmentProposal(projectContext,brief,proposal,workflowHash,launch,workflow),
+        }:{}),
+        interpret:createDshTaskRequirements({...selected,isAuthorized:()=>projectContext?.isAuthorized()!==false}),
+        streamProgress:true, workflowGenerator, workflowStreamProgress:true,
+      }
+    }
+    let sourceRouter:ReturnType<typeof createLocalSourceResourceRouter>|undefined
+    const resourcesForSource = (scope:string) => {
+      if(!plannerDb||!serviceOptions.localSourceResources)throw new OrchError('SERVICE_UNAVAILABLE','规划来源尚未就绪')
+      sourceRouter??=createLocalSourceResourceRouter(plannerDb,serviceOptions.localSourceResources,serviceOptions.localLedgerOrigin)
+      return sourceRouter(scope)
+    }
+    const legacyScope=serviceOptions.localLedgerOrigin?.identity
+    const taskPlanning = planner && buildTaskPlanning(planner,tools.registry,serviceOptions.projectContext,legacyScope,
+      legacyScope&&serviceOptions.localSourceResources?()=>{resourcesForSource(legacyScope)}:undefined)
+    const workflowGenerator=taskPlanning?.workflowGenerator
+    const scopedPlanningOptions=new WeakMap<LocalExecutionResources,TaskPlanningOptions>()
+    const sourcePlanning = planner&&serviceOptions.localSourceResources ? (scope:string) => {
+      const resources=resourcesForSource(scope)
+      const native=resources.native
+      if(!native)throw new OrchError('FORBIDDEN','任务来源缺少原生规划上下文')
+      return {resources, createOptions:()=>{
+        let built=scopedPlanningOptions.get(resources)
+        if(!built){built=buildTaskPlanning({...planner,parent:native.parent},resources.registry,resources.projectContext,scope,()=>{
+          if(resourcesForSource(scope)!==resources)throw new OrchError('FORBIDDEN','规划期间来源资源已更换')
+        });scopedPlanningOptions.set(resources,built)}
+        return built
+      }}
+    } : undefined
+    const reworkPlanner:ReworkPlanner|undefined = planner ? (()=>{
+      const fallback=createDshPlanningCallback(planner,'rework')
+      const scoped=new WeakMap<LocalExecutionResources,ReturnType<typeof createDshPlanningCallback>>()
+      return async (input,signal,runId)=>{
+        const router=localResources()
+        if(!router)return fallback(input,signal)
+        const resources=router.forRun(runId), native=resources.native
+        if(!native)throw new OrchError('FORBIDDEN','任务来源缺少原生返工上下文')
+        let callback=scoped.get(resources)
+        if(!callback){callback=createDshPlanningCallback({...planner,parent:native.parent},'rework');scoped.set(resources,callback)}
+        const result=await callback(input,signal)
+        signal.throwIfAborted()
+        if(router.forRun(runId)!==resources)throw new OrchError('FORBIDDEN','返工规划期间来源资源已更换')
+        return result
+      }
+    })() : undefined
     const service = await serveOrchestra({
       ...serviceOptions,
       plannerModelConfigurable: dshPlanner?.useModelRoutingSettings === true,
-      ...(planner ? { reworkPlanner: createDshPlanningCallback(planner, 'rework') } : {}),
-      ...(planner ? { planning: {
-        propose: createDshPlanningCallback(planner),
-        interpret: createDshTaskRequirements({ ...planner,
-          isAuthorized: () => serviceOptions.projectContext?.isAuthorized() !== false,
-          resolveWorkflow: hint => {
-            if (!plannerDb) throw new OrchError('SERVICE_UNAVAILABLE', '流程目录尚未就绪')
-            return resolveSemanticWorkflow(plannerDb, hint)!
-          },
-        }),
-        streamProgress: true,
-        ...(workflowGenerator ? { workflowGenerator, workflowStreamProgress: true } : {}),
-      } } : {}),
+      ...(reworkPlanner ? { reworkPlanner } : {}),
+      ...(taskPlanning?{planning:taskPlanning}:{}),
+      ...(sourcePlanning?{sourcePlanning}:{}),
       ...(workflowGenerator ? { workflowGenerator, workflowGeneratorStreamProgress: true } : {}),
       workflowHelpersAvailable: true,
       executor: { ...tools, bridge: host.bridge, modelRouting: host.modelRouting },
+      initializeHost(ports) {
+        plannerDb=ports.orchestra.db
+        collaboration=ports.collaboration
+        runNotes=ports.runNotes
+        coordination=ports.coordination
+        if(ports.rework)installed={db:ports.orchestra.db,feedback:ports.rework}
+      },
     })
     plannerDb = service.orchestra.db
     collaboration = service.collaboration
@@ -225,19 +320,21 @@ export async function serveDshOrchestra(options: Omit<Parameters<typeof serveOrc
     coordination = service.coordination
     if (service.rework) installed = { db: service.orchestra.db, feedback: service.rework }
     const reviewBrainNotes = planner && privateNotes ? async (
-      agent: NonNullable<ReturnType<typeof planner.parent>>, run: string, actor: string, signal: AbortSignal,
+      agent: NonNullable<ReturnType<typeof planner.parent>>, run: string, actor: string, sourceScope: string, signal: AbortSignal,
       assertOrigin: () => void,
     ) => {
+      const source = serviceOptions.localSourceResources ? resourcesForSource(sourceScope) : undefined
       const assertCurrent = () => {
         signal.throwIfAborted()
         assertOrigin()
-        if (planner.parent() !== agent || dsh.context.agents.get(agent.session.id) !== agent
-          || (serviceOptions.projectContext && !serviceOptions.projectContext.isAuthorized())) {
+        if ((source ? resourcesForSource(sourceScope)!==source || source.native?.parent()!==agent : planner.parent()!==agent)
+          || dsh.context.agents.get(agent.session.id) !== agent
+          || (!source && serviceOptions.projectContext && !serviceOptions.projectContext.isAuthorized())) {
           throw new OrchError('FORBIDDEN', '主脑便条需要当前运行的来源工作区会话')
         }
       }
       if (!runNotes) throw new OrchError('SERVICE_UNAVAILABLE', '运行便条服务尚未就绪')
-      return runNotes.reviewBrain(run, actor, assertCurrent, (bodies, assertSnapshot) => privateNotes.review(
+      return runNotes.reviewBrain(run, actor, sourceScope, assertCurrent, (bodies, assertSnapshot) => privateNotes.review(
         (lifetime) => typeof planner.model === 'function' ? planner.model(agent, lifetime) : planner.model,
         bodies, signal, assertSnapshot))
     } : undefined
@@ -295,6 +392,18 @@ export type OrchestraOptions = {
   /** Set by the production DSH executor that implements bounded node assistants. */
   workflowHelpersAvailable?: boolean
   dbFile: string
+  /** Trusted host-only, single-source v1 provenance; never a request argument. */
+  localLedgerOrigin?: LedgerOrigin
+  /** Trusted shared profile owner, mutually exclusive with a legacy source. */
+  localProfileAuthority?: LocalProfileAuthority
+  /** Internal cutover and recovery preparation under the profile writer lock. */
+  initializeLocalProfile?: (db:Db, validateDefinition:(def:WorkflowDefinition)=>void)=>Promise<void>
+  /** Host-only routing of resources by immutable task origin. */
+  localExecutionResources?: LocalExecutionResourceResolver
+  /** Resolve resources before a new task is created, from a registered source. */
+  localSourceResources?: LocalSourceResourceResolver
+  /** Host-supplied live source verifier for the private profile HTTP gateway. */
+  assertLocalProfileHttpSource?: (scope: string) => void
   secret: string
   phase: Phase
   trial?: TrialOptions
@@ -330,6 +439,8 @@ export type Orchestra = {
   release?: ReturnType<typeof createReleaseWorkflowHost>
   // 执行中取消的进程内注册表：账本记取消事实，这里把 AbortSignal 送到对应的 runNode
   cancels: ExecutionCancels
+  /** Same trusted router used by both manual and automatic dispatch. */
+  localExecutionResourceRouter?: ReturnType<typeof createLocalExecutionResourceRouter>
   close: () => void
 }
 
@@ -349,6 +460,17 @@ export function createOrchestra(opts: OrchestraOptions & { db?: Db }, proof?: sy
   const configPath = opts.configPath ?? 'orchestra.config.json'
   if (existsSync(configPath)) configureReceiptRetention(db, loadConfig(configPath).retention)
   applySteps(db, loadSteps(defaultMigrationsDir()))
+  if (opts.localProfileAuthority) {
+    assertLocalProfileLedgerReady(db,opts.localProfileAuthority,opts.secret)
+    requireProfileActivation(makeTx(db.raw),opts.localProfileAuthority,opts.secret)
+  }
+  if (opts.localLedgerOrigin) {
+    const origin = opts.localLedgerOrigin
+    withTx(db, tx => {
+      bindProvenLegacyChatScopes(tx, origin.identity)
+      adoptProvenLocalLegacyAuthority(tx, origin, opts.secret)
+    })
+  }
   if (opts.trial && opts.phase !== 'S6') throw new OrchError('FORBIDDEN', '试用圈仅在 S6 开放')
   const trial = opts.trial ? bindTrialHost(db, opts.trial, opts.executor?.runner.root) : undefined
   const registry = opts.executor?.registry
@@ -386,9 +508,16 @@ export function createOrchestra(opts: OrchestraOptions & { db?: Db }, proof?: sy
     : undefined
   const agents = executor ? (executor.agents ?? bridgeHostAgentFactory(executor.bridge)) : null
   const cancels = new ExecutionCancels()
+  const localExecutionResourceRouter=opts.localExecutionResources?createLocalExecutionResourceRouter(db,opts.localExecutionResources,opts.localLedgerOrigin):undefined
+  const sharedContexts=new WeakMap<ProjectContextSource,ReturnType<typeof createRunSharedContext>>()
+  const scopedSharedContext=(source:ProjectContextSource)=>{
+    let current=sharedContexts.get(source)
+    if(!current){current=createRunSharedContext(db,source);sharedContexts.set(source,current)}
+    return current
+  }
   const sharedContext = opts.phase === 'S6' && opts.projectContext ? createRunSharedContext(db, opts.projectContext) : undefined
   const executorDeps: RunNodeDeps | null = executor && agents
-    ? { runtime, db, secret: opts.secret, ...executor, agents, modelEscalation, sharedContext, ...(spillDir ? { spillDir } : {}) }
+    ? { runtime, db, secret: opts.secret, ...executor, agents, modelEscalation, sharedContext, developmentSource: opts.projectContext, ...(spillDir ? { spillDir } : {}) }
     : null
   // 节点执行只有一个底层实现；调度只在装配层包一次（S2 第三十七轮 P0-01）。
   const executeNode = async (p: RunNodeParams): Promise<RunNodeResult> => {
@@ -400,9 +529,19 @@ export function createOrchestra(opts: OrchestraOptions & { db?: Db }, proof?: sy
     }
     const signal = cancels.register(p.nodeRunId, p.attempt)
     try {
+      // Validate the captured queued attempt before handing it to any executor.
+      if(p.queuedGeneration!==undefined){
+        const current=db.raw.prepare('SELECT status,attempt,action_generation FROM node_runs WHERE node_run_id=?').get(p.nodeRunId) as {status:string;attempt:number;action_generation:number}|undefined
+        if(!current||current.status!=='queued'||current.attempt!==p.attempt||current.action_generation!==p.queuedGeneration)throw new OrchError('STALE_GENERATION','排队的节点代际已经变化')
+      }
+      // Validate the persisted task origin before handing any attempt to an executor.
+      if (opts.localLedgerOrigin) assertLocalNodeAuthority(db, p.nodeRunId, opts.localLedgerOrigin, p.attempt)
+      const resources=localExecutionResourceRouter?.forNode(p.nodeRunId,p.attempt)
+      const scopedDeps=resources?{registry:resources.registry,runner:resources.runner,developmentSource:resources.projectContext,
+        sharedContext:opts.phase==='S6'?scopedSharedContext(resources.projectContext):undefined}:{}
       const actionTimeoutMs = executionCapacitySettings?.actionTimeoutMs() ?? p.actionTimeoutMs
       const execute = p.standaloneTool ? runStandaloneToolNode : runNode
-      return await execute({ ...executorDeps, cancelSignal: signal }, { ...p, actionTimeoutMs })
+      return await execute({ ...executorDeps, ...scopedDeps, cancelSignal: signal }, { ...p, actionTimeoutMs })
     } finally {
       cancels.release(p.nodeRunId, p.attempt)
     }
@@ -412,11 +551,11 @@ export function createOrchestra(opts: OrchestraOptions & { db?: Db }, proof?: sy
   const executeScheduled = (p: RunNodeParams): Promise<RunNodeResult> => {
     const enqueuedAt = performance.now()
     const workflowScope = workflowConcurrencySettings && !p.releaseCheckCwd ? withReadTx(db, ({ tx }) => {
-      const row = tx.get<{runId:string; workflowId:string; node_type:string}>(
-        'SELECT n.run_id AS runId,r.workflow_id AS workflowId,n.node_type FROM node_runs n JOIN runs r USING(run_id) WHERE n.node_run_id=?',
+      const row = tx.get<{runId:string; workflowId:string; node_type:string;workspace_id:string|null;workspace_path:string|null}>(
+        'SELECT n.run_id AS runId,r.workflow_id AS workflowId,n.node_type,src.workspace_id,src.workspace_path FROM node_runs n JOIN runs r USING(run_id) LEFT JOIN local_task_sources ts USING(task_id) LEFT JOIN local_execution_sources src USING(source_scope) WHERE n.node_run_id=?',
         [p.nodeRunId])
       if (!row || !row.workflowId || row.node_type !== 'agent' || isReleaseWorkflow(row.workflowId)) return undefined
-      return { runId: row.runId, workflowId: row.workflowId, nodeId: resolvePinnedNodeId(tx, p.nodeRunId) }
+      return { runId: row.runId, workflowId: row.workflowId, nodeId: resolvePinnedNodeId(tx, p.nodeRunId), ...(row.workspace_id&&row.workspace_path&&{workspaceKey:JSON.stringify([row.workspace_id,row.workspace_path])}) }
     }) : undefined
     return runThroughScheduler(opts.scheduler, () => {
       const waitedMs = Math.floor(performance.now() - enqueuedAt)
@@ -484,20 +623,21 @@ export function createOrchestra(opts: OrchestraOptions & { db?: Db }, proof?: sy
     // S4：四个写命令都收 operation_id，业务与回执同笔；actor 由路由层的认证主体传入
     createWorkflow: (b) => inTx(db, (tx) => createWorkflowCommand(tx, {
       workflowId: b.workflowId, name: b.name, definition: b.definition, scope: b.scope,
-      ownerTaskId: b.ownerTaskId, actor: b.actor, now: b.now, operationId: b.operationId,
+      ownerTaskId: b.ownerTaskId, actor: b.actor, now: b.now, operationId: b.operationId, localSourceScope:b.localSourceScope,
     })),
     openWorkflowDraft: (b) => inTx(db, (tx) => openDraftCommand(tx, {
-      workflowId: b.workflowId, baseVersion: b.baseVersion, actor: b.actor, now: b.now, operationId: b.operationId,
+      workflowId: b.workflowId, baseVersion: b.baseVersion, actor: b.actor, now: b.now, operationId: b.operationId, localSourceScope:b.localSourceScope,
     })),
     updateWorkflowDraft: (b) => inTx(db, (tx) => updateDraftCommand(tx, {
       workflowId: b.workflowId, revision: b.revision, definition: b.definition,
-      actor: b.actor, now: b.now, operationId: b.operationId,
+      actor: b.actor, now: b.now, operationId: b.operationId, localSourceScope:b.localSourceScope,
     })),
     testWorkflowDraft: (b) => {
       requireCapability(opts.phase, 'workflow_publish')
-      return inTx(db, (tx) => testWorkflowDraft(tx, b, publishContextFor(tx, RUNTIME_NODE_TYPES), opts.executor?.registry))
+      const registry = b.localSourceScope && opts.localSourceResources ? createLocalSourceResourceRouter(db,opts.localSourceResources,opts.localLedgerOrigin)(b.localSourceScope).registry : opts.executor?.registry
+      return inTx(db, (tx) => testWorkflowDraft(tx, b, publishContextFor(tx, RUNTIME_NODE_TYPES,b.localSourceScope), registry))
     },
-    getWorkflowDraftTest: (workflowId) => withReadTx(db, ({ tx }) => getWorkflowDraftTest(tx, workflowId)),
+    getWorkflowDraftTest: (workflowId,scope) => withReadTx(db, ({ tx }) => getWorkflowDraftTest(tx, workflowId,scope)),
     setWorkflowStatus: (b) => {
       requireCapability(opts.phase, 'workflow_publish')
       return inTx(db, (tx) => setWorkflowStatus(tx, b))
@@ -505,10 +645,11 @@ export function createOrchestra(opts: OrchestraOptions & { db?: Db }, proof?: sy
     // 发布从 S4 起才许（规格 2.4）：闸门装在命令装配层，HTTP 与内部调用都绕不过
     publishWorkflow: (b) => {
       requireCapability(opts.phase, 'workflow_publish')
+      const registry = b.localSourceScope && opts.localSourceResources ? createLocalSourceResourceRouter(db,opts.localSourceResources,opts.localLedgerOrigin)(b.localSourceScope).registry : opts.executor?.registry
       const out = inTx(db, (tx) => publishWorkflowCommand(tx, {
       workflowId: b.workflowId, revision: b.revision, baseVersion: b.baseVersion, note: b.note,
-      actor: b.actor, now: b.now, operationId: b.operationId,
-    }, publishContextFor(tx, RUNTIME_NODE_TYPES), { requireTest: phaseIndex(opts.phase) >= phaseIndex('S5'), tools: opts.executor?.registry, catalog }))
+      actor: b.actor, now: b.now, operationId: b.operationId, localSourceScope:b.localSourceScope,
+    }, publishContextFor(tx, RUNTIME_NODE_TYPES,b.localSourceScope), { requireTest: phaseIndex(opts.phase) >= phaseIndex('S5'), tools: registry, catalog }))
       // 发布成功 = 当前进程立即可跑：目录同步注册，哈希不符会当场抛（审计 P1-1）
       catalog.adopt(out.definition, out.definition_hash)
       return out
@@ -664,7 +805,8 @@ export function createOrchestra(opts: OrchestraOptions & { db?: Db }, proof?: sy
     },
     dispatch: async (b, progress) => {
       assertOrdinaryRun(b.runId)
-      if (registry && ['S5','S6'].includes(opts.phase)) inTx(db, tx => rememberManualDispatchSpecs(tx, opts.secret, catalog, registry, b.runId, b.nodes, b.now))
+      const runRegistry=localExecutionResourceRouter?.forRun(b.runId).registry??registry
+      if (runRegistry && ['S5','S6'].includes(opts.phase)) inTx(db, tx => rememberManualDispatchSpecs(tx, opts.secret, catalog, runRegistry, b.runId, b.nodes, b.now))
       // policy、branch、approval、wait 和 subworkflow 不依赖宿主执行器。
       // tool 在 dispatcher 中检查只读宿主能否承接；parallel 使用已发布的组配置。
       const agentNodes = db.raw.prepare(
@@ -677,6 +819,10 @@ export function createOrchestra(opts: OrchestraOptions & { db?: Db }, proof?: sy
         db,
         secret: opts.secret,
         runtime,
+        ...(opts.localLedgerOrigin||localExecutionResourceRouter ? { authorizeNode: (nodeRunId: string, attempt: number) => {
+          if(opts.localLedgerOrigin)assertLocalNodeAuthority(db,nodeRunId,opts.localLedgerOrigin,attempt)
+          localExecutionResourceRouter?.forNode(nodeRunId,attempt)
+        } } : {}),
         ...(executorDeps ? { executor: executorDeps, executeNode: executeScheduled } : {}),
         executionLimits,
         catalog,
@@ -695,10 +841,12 @@ export function createOrchestra(opts: OrchestraOptions & { db?: Db }, proof?: sy
       if (!opts.executor) {
         throw new OrchError('EVIDENCE_SOURCE_UNAVAILABLE', '执行器没有装配，不能跑节点', { nodeRunId: b.nodeRunId })
       }
-      const out = await executeScheduled({
+      const original=db.raw.prepare('SELECT run_id,action_generation FROM node_runs WHERE node_run_id=? AND attempt=?').get(b.nodeRunId,b.attempt) as {run_id:string;action_generation:number}|undefined
+      let out:RunNodeResult
+      try { out = await executeScheduled({
         nodeRunId: b.nodeRunId,
         nodeId: b.nodeId,
-        attempt: b.attempt,
+        attempt: b.attempt, queuedGeneration:original?.action_generation,
         input: b.input ?? {},
         outputSchema: b.outputSchema ?? {},
         tools: b.tools,
@@ -707,7 +855,18 @@ export function createOrchestra(opts: OrchestraOptions & { db?: Db }, proof?: sy
         leaseTtlMs: b.leaseTtlMs ?? DEFAULT_LEASE_TTL_MS,
         leaseRenewIntervalMs: b.leaseRenewIntervalMs,
         ...executionLimits,
-      })
+      }) } catch(error) {
+        if(isLocalExecutionDenial(error)) {
+          const row=original
+          if(row){
+            const settlement=settleLocalExecutionDenial({db,secret:opts.secret},{runId:row.run_id,nodes:{},now:b.now},
+              {node_run_id:b.nodeRunId,attempt:b.attempt,action_generation:row.action_generation},error)
+            if(settlement.kind==='storage_error')throw settlement.error
+            if(settlement.kind==='applied')inTx(db,tx=>{closeRun(tx,opts.secret,row.run_id,b.now)})
+          }
+        }
+        throw error
+      }
       // 单节点入口也要收口：run 下所有节点都终态且无活跃 decision 时写运行终态。
       const row = db.raw.prepare('SELECT run_id FROM node_runs WHERE node_run_id = ?').get(b.nodeRunId) as { run_id?: string } | undefined
       if (row?.run_id) inTx(db, (tx) => { closeRun(tx, opts.secret, row.run_id!, b.now) })
@@ -726,6 +885,7 @@ export function createOrchestra(opts: OrchestraOptions & { db?: Db }, proof?: sy
     release,
     trial,
     cancels,
+    ...(localExecutionResourceRouter&&{localExecutionResourceRouter}),
     close: () => { db.raw.close() },
   }
 }
@@ -740,8 +900,24 @@ export async function openServiceOrchestra(opts: OrchestraOptions): Promise<{
   let orchestra: Orchestra | null = null
   let db: Db | null = null
   try {
-    const epoch = bumpEpoch(opts.dbFile)
+    const origin = opts.localLedgerOrigin
+    const profile = opts.localProfileAuthority
+    if(origin&&profile)throw new OrchError('FORBIDDEN','旧会话账本与全局所有权不可混用')
+    if(profile)assertLocalProfileLedgerStartup(opts.dbFile,profile,opts.secret)
+    else {
+      assertNotProfileLedgerStartup(opts.dbFile)
+      if(origin)assertLocalLedgerStartup(opts.dbFile,origin,opts.secret)
+    }
+    const epoch = bumpEpoch(opts.dbFile, profile ? tx=>claimLocalProfileLedgerStartup(tx,profile,opts.secret)
+      : origin ? tx => claimLocalLedgerStartup(tx, origin, opts.secret) : undefined)
     db = openServiceDb(opts.dbFile, epoch)
+    if(profile){
+      if(!opts.initializeLocalProfile)throw new OrchError('FORBIDDEN','全局写者缺少可信切换初始化端口')
+      applySteps(db,loadSteps(defaultMigrationsDir()))
+      const validator=new WorkflowCatalog(opts.phase)
+      await opts.initializeLocalProfile(db,def=>validator.validateDefinition(def))
+      requireProfileActivation(makeTx(db.raw),profile,opts.secret)
+    }
     orchestra = createOrchestra({ ...opts, db }, ORCHESTRA_LOCK_PROOF)
     return {
       orchestra,
@@ -775,10 +951,15 @@ export async function serveOrchestra(opts: OrchestraOptions & {
   listTasks: ServerDeps['listTasks']
   listEvents: ServerDeps['listEvents']
   appendLedgerEvent: ServerDeps['appendLedgerEvent']
+  /** Internal host port binding before any recovery or HTTP acceptance. */
+  initializeHost?: (ports:{orchestra:Orchestra;collaboration?:CollaborationHost;rework?:ReworkHost;runNotes?:RunNotes;coordination?:RunCoordination})=>void
+  /** A trusted resource generation and its source-specific planning callbacks. */
+  sourcePlanning?: (scope:string)=>{resources:LocalExecutionResources;createOptions:()=>TaskPlanningOptions}
 }): Promise<{ orchestra: Orchestra; endpoint: string; controlPipe?: string; collaboration?: CollaborationHost; rework?: ReworkHost; runNotes?: RunNotes; coordination?: RunCoordination;
-    planning: TaskPlanningHost; planningSettings?: PlanningSettingsHost;
+    planning: TaskPlanningHost; planningForSource?: (scope:string)=>TaskPlanningHost; planningSettings?: PlanningSettingsHost;
     recoverChatModelAssignment?: (input: Parameters<typeof recoverChatModelAssignment>[3]) => Promise<string[]>;
     close: () => Promise<void> }> {
+  if (opts.localProfileAuthority && (opts.phase!=='S6'||!opts.initializeLocalProfile||!opts.resolveHttpHuman||!opts.assertLocalProfileHttpSource||!opts.localExecutionResources||!opts.localSourceResources||!opts.sourcePlanning)) throw new OrchError('FORBIDDEN','统一任务服务缺少宿主授权、切换或执行端口')
   const log = opts.log ?? nullLogger
   // 并发闸在生产装配这一层建：配置里的 execution.concurrency 与 human_slots 在这里真正生效。
   // 配置读不到时退回默认定值（并发 3、人工名额 1），不让一个可选配置文件挡住服务启动。
@@ -810,11 +991,12 @@ export async function serveOrchestra(opts: OrchestraOptions & {
     : undefined
   const triggerResolver = taskTriggers ? opts.resolveTriggerNodeSpecs : undefined
   const registry = opts.executor?.registry
+  const runRegistry=(runId:string)=>orchestra.localExecutionResourceRouter?.forRun(runId).registry??registry
   const planResolver = registry && (opts.phase === 'S5' || opts.phase === 'S6')
-    ? (run: Parameters<typeof resolveApprovedPlanNodeSpecs>[3]) => resolveApprovedPlanNodeSpecs(orchestra.db, orchestra.catalog, registry, run)
+    ? (run: Parameters<typeof resolveApprovedPlanNodeSpecs>[3]) => resolveApprovedPlanNodeSpecs(orchestra.db, orchestra.catalog, runRegistry(run.run_id)!, run)
     : undefined
   const manualResolver = registry && ['S5','S6'].includes(opts.phase)
-    ? (run: Parameters<typeof resolveManualReworkSpecs>[4]) => resolveManualReworkSpecs(orchestra.db, opts.secret, orchestra.catalog, registry, run)
+    ? (run: Parameters<typeof resolveManualReworkSpecs>[4]) => resolveManualReworkSpecs(orchestra.db, opts.secret, orchestra.catalog, runRegistry(run.run_id)!, run)
     : undefined
   const triggerDispatch = (triggerResolver || planResolver || manualResolver) && createTriggerDispatchPump(
     orchestra.db,
@@ -857,6 +1039,7 @@ export async function serveOrchestra(opts: OrchestraOptions & {
   })
   let server: Awaited<ReturnType<typeof startServer>>
   let planning: TaskPlanningHost
+  let planningForSource: ((scope:string)=>TaskPlanningHost)|undefined
   let planningSettings: PlanningSettingsHost | undefined
   try {
     if (opts.planning) requireCapability(opts.phase, 'panel')
@@ -874,21 +1057,38 @@ export async function serveOrchestra(opts: OrchestraOptions & {
       automatic_workflow: branch(taskOptions?.workflowGenerator, taskOptions?.workflowStreamProgress),
       standalone_workflow: branch(opts.workflowGenerator, opts.workflowGeneratorStreamProgress),
     }, taskOptions?.timeoutMs)
-    planning = createTaskPlanningHost(orchestra.db, orchestra.catalog, opts.executor?.registry, taskOptions,
-      modelSettings ? async () => {
-        await modelSettings.refresh?.()
-        return modelSettings.planningProfiles()
-      } : undefined, planningSettings?.snapshot)
+    const planningProfiles = modelSettings ? async () => {
+      await modelSettings.refresh?.()
+      return modelSettings.planningProfiles()
+    } : undefined
+    planning = createTaskPlanningHost(orchestra.db, orchestra.catalog, opts.executor?.registry, taskOptions,planningProfiles,planningSettings?.snapshot)
+    if(opts.sourcePlanning){
+      const hosts=new WeakMap<LocalExecutionResources,TaskPlanningHost>()
+      planningForSource=(scope:string)=>{
+        const bound=opts.sourcePlanning!(scope)
+        // A single-source service must use the same planner on chat and HTTP;
+        // otherwise a second facade would double the native planning limit.
+        if(opts.localLedgerOrigin?.identity===scope)return planning
+        const previous=hosts.get(bound.resources)
+        if(previous)return previous
+        const childOptions={...bound.createOptions(),...(modelSettings&&{availablePlanningTiers:()=>modelSettings.availablePlanningTiers({sessionModelRef:bound.resources.native?.modelRef()})}),runtimeNodeTypes:RUNTIME_NODE_TYPES}
+        const child=createTaskPlanningHost(orchestra.db,orchestra.catalog,bound.resources.registry,childOptions,planningProfiles,planningSettings?.snapshot,false)
+        hosts.set(bound.resources,child)
+        return child
+      }
+    }
     if (opts.memory) {
       requireCapability(opts.phase, 'memory')
       memory = createMemoryHost(orchestra.db, opts.secret, opts.memory, (error) => {
         log.error('记忆运行推进失败', { code: error instanceof OrchError ? error.code : 'INTERNAL_ERROR' })
       })
     }
+    opts.initializeHost?.({orchestra,collaboration,rework,runNotes,coordination})
     server = await startServer({
       secret: opts.secret,
       preferNamedPipe: opts.preferNamedPipe,
       resolveHttpHuman: opts.resolveHttpHuman,
+      ...(opts.localProfileAuthority&&opts.assertLocalProfileHttpSource&&{localProfileHttp:{db:orchestra.db,assertCurrent:opts.assertLocalProfileHttpSource}}),
       runNotes, coordination,
       stopOperatorRun: opts.phase === 'S6' ? (taskId, runId, operator, now) => {
         withReadTx(orchestra.db, ({ tx }) => requireReviewOperator(tx, opts.secret, operator, runId, true))
@@ -900,12 +1100,12 @@ export async function serveOrchestra(opts: OrchestraOptions & {
       listTasks: opts.listTasks,
       listEvents: opts.listEvents,
       queries: {
-        listEvents: (fromSeq, limit) => listEventPage(orchestra.db, { fromSeq, limit }),
+        listEvents: (fromSeq, limit, localSourceScope) => listEventPage(orchestra.db, { fromSeq, limit,localSourceScope }),
         listEventHistory: (params) => listEventHistory(orchestra.db, params),
         listExecutionHistory: (params) => listExecutionHistory(orchestra.db, params),
-        listTaskSummaries: (params) => listTaskSummaries(orchestra.db, params),
+        listTaskSummaries: (params) => listTaskSummaries(orchestra.db, params, isWaitingForExecution),
         getTaskSummary: (taskId, now, actor) => getTaskSummarySnapshot(orchestra.db, taskId, now, actor),
-        getWorkspaceOverview: () => getWorkspaceOverview(orchestra.db, Boolean(orchestra.release)),
+        getWorkspaceOverview: (scope) => getWorkspaceOverview(orchestra.db, Boolean(orchestra.release),scope),
         listRuns: (query) => listRuns(orchestra.db, query),
         getRun: (runId) => getRun(orchestra.db, runId),
         listNodes: (runId, limit, cursor, only) => listNodes(orchestra.db, runId, limit, isWaitingForExecution, cursor, only),
@@ -919,8 +1119,8 @@ export async function serveOrchestra(opts: OrchestraOptions & {
         getEvidence: (evidenceId) => getEvidenceSnapshot(orchestra.db, opts.secret, evidenceId),
         verifyLedger: () => verifyLedgerSnapshot(orchestra.db, opts.secret),
         listWorkflows: (params) => listWorkflowQuery(orchestra.db, params),
-        getWorkflow: (workflowId) => getWorkflowSnapshot(orchestra.db, workflowId),
-        getWorkflowVersion: (workflowId, version) => getWorkflowVersionSnapshot(orchestra.db, workflowId, version),
+        getWorkflow: (workflowId,scope) => getWorkflowSnapshot(orchestra.db, workflowId,scope),
+        getWorkflowVersion: (workflowId, version,scope) => getWorkflowVersionSnapshot(orchestra.db, workflowId, version,scope),
         getOperation: (operationId, now) => getOperationSnapshot(orchestra.db, operationId, now),
         listUnverifiedEffects: (params) => listUnverifiedEffects(orchestra.db, params),
         inspectEffectEvidence: (nodeRunId) => inspectEffectEvidence(orchestra.db, opts.secret, nodeRunId),
@@ -933,7 +1133,7 @@ export async function serveOrchestra(opts: OrchestraOptions & {
       },
       memory,
       memoryProposalOnly: () => Boolean(memory) && (memoryDecisionAccess() === 'proposal_only' || (opts.phase === 'S6' && !opts.resolveHttpHuman)),
-      planning,
+      planning, planningForSource,
       planningSettings,
       executionCapacitySettings: orchestra.executionCapacitySettings,
       workflowConcurrencySettings: orchestra.workflowConcurrencySettings,
@@ -941,6 +1141,7 @@ export async function serveOrchestra(opts: OrchestraOptions & {
       rework, delivery, localPlanning, inspection, modelEscalation,
       modelSettings,
       workflowGenerator: opts.workflowGenerator,
+      ...(opts.localProfileAuthority&&opts.sourcePlanning&&{workflowGeneratorForSource:(scope:string)=>opts.sourcePlanning!(scope).createOptions().workflowGenerator}),
       workflowGeneratorStreamProgress: opts.workflowGeneratorStreamProgress,
       taskTriggers,
       taskTriggersWritable: opts.taskTriggersWritable,
@@ -961,6 +1162,7 @@ export async function serveOrchestra(opts: OrchestraOptions & {
     controlPipe: server.controlPipe,
     runNotes, coordination,
     planning,
+    planningForSource,
     collaboration,
     rework,
     planningSettings,

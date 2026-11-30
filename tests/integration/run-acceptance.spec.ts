@@ -325,6 +325,25 @@ describe('交付验收阶段', () => {
     expect(taskRow(db, created.task_id).display_status).toBe('交付验收失败')
   })
 
+  it('strict command hash rejects stale successful execution and unrelated commands', () => {
+    const { db } = freshLedger()
+    const catalog = catalogFor(db, 'wf-strict-tool')
+    const created = createRun(db, catalog, {taskTitle:'固定命令验收',workflowId:'wf-strict-tool',workflowVersion:'1',now:NOW})
+    const hash = 'a'.repeat(64)
+    const unrelated = 'b'.repeat(64)
+    seedPlan(db,{planId:'plan-strict',taskId:created.task_id,runId:created.run_id,deliverables:[
+      {...toolDeliverable('测试','test'),acceptance:{kind:'tool_evidence',tool:'test',exit_code:0,command_hash:hash}},
+    ]})
+    const nr = nodeRunId(db,created.run_id,'n1')
+    const seed = (seq: number, exitCode: number, commandHash: string) => {
+      seedToolExecution(db,{nodeRunId:nr,tool:'test',exitCode,toolSeq:seq})
+      withTx(db,tx=>tx.run('UPDATE tool_executions SET command_hash=? WHERE node_run_id=? AND tool_seq=?',[commandHash,nr,seq]))
+    }
+    seed(0,0,hash); seed(1,1,hash); seed(2,0,unrelated)
+    expect(finishRun(db,created.run_id,'done')).toBe('succeeded')
+    expect(acceptanceRows(db,created.run_id)[0]).toMatchObject({outcome:'failed',reason:'tool_exit_code_mismatch'})
+  })
+
   it('AC4 工具证据：退出码非 0 判 failed，退出码 0 且节点正确判 passed', () => {
     const { db } = freshLedger()
     const catalog = catalogFor(db, 'wf-tool')

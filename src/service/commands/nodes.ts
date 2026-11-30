@@ -1,3 +1,4 @@
+import { developmentCompletionAllowed } from '../development-ledger.ts'
 // src/service/commands/nodes.ts —— 单条 CAS 迁移执行器（S3 Task 2，规格 4.3/4.4）
 import { OrchError } from '../../core/errors.ts'
 import { canTransition, TERMINAL_STATUSES, TRANSITIONS, type NodeStatus, type TransitionContext, type TransitionRule } from '../../core/state-machine.ts'
@@ -128,6 +129,10 @@ export type TransitionRequest = {
  */
 export function applyTransition(tx: Tx, secret: string, req: TransitionRequest): void {
   if (['started','done'].includes(req.to)) assertReworkExecutionAllowed(tx,req.nodeRunId,req.to === 'done')
+  if (req.to === 'done') {
+    const dev = tx.get<{run_id:string;node_id:string;node_run_id:string;node_type:string}>(`SELECT n.run_id,n.node_id,n.node_run_id,n.node_type FROM node_runs n JOIN runs r USING(run_id) WHERE n.node_run_id=? AND n.node_type='agent' AND substr(r.workflow_id,1,14)='orchestra_dev_'`,[req.nodeRunId])
+    if (dev && !developmentCompletionAllowed(tx,secret,dev,req.now)) throw new OrchError('VERDICT_POLICY_UNMET','研发节点缺少当前有效的宿主回执')
+  }
   if (req.ruleId === 'M-66' && !tx.get("SELECT 1 FROM rework_impacts i JOIN rework_requests r USING(request_id) WHERE i.node_run_id=? AND i.released_at IS NULL AND r.status = 'authorized'", [req.nodeRunId])) throw new OrchError('FORBIDDEN','rework invalidation requires persisted authority')
   if (req.from.length === 0) {
     throw new OrchError('STALE_GENERATION', '迁移缺少来源状态', { nodeRunId: req.nodeRunId })

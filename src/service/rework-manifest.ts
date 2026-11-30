@@ -1,4 +1,6 @@
+import { DEV_PREFIX, reservedDevelopmentArtifact } from '../core/development-contract.ts'
 import { z } from 'zod'
+import { developmentFileReworkKind } from './development-ledger.ts'
 import { canonicalJson, sha256Hex } from '../core/canonical.ts'
 import { OrchError } from '../core/errors.ts'
 import type { Tx } from '../infra/sqlite/driver.ts'
@@ -43,9 +45,21 @@ function bytesFor(tx: ReadTx, runId: string, entry: ReworkFile, now: string) {
   return found
 }
 
+/** Stop before requesting/scheduling a generic file replacement. Managed
+ * development repairs need new host receipts and a new candidate, not copied files. */
+export function assertOrdinaryFileReworkTarget(tx:ReadTx,runId:string,nodeRunId:string):void{
+  const kind=developmentFileReworkKind(tx,runId,nodeRunId)
+  if(kind==='unverified')throw new OrchError('CONFIRMATION_MISMATCH','受控研发计划或目标无法核对，不能创建普通文件返工')
+  if(kind==='managed')throw new OrchError('FORBIDDEN','受控研发节点须重新生成候选及宿主回执；普通文件返工不支持此节点。请使用已批准的研发修复预算或重新规划研发任务。')
+}
 export function validateFileManifest(tx: ReadTx, runId: string, nodeRunId: string,
   sourceId: string, input: ReworkFileManifest, now: string): ReworkFileManifest {
+  assertOrdinaryFileReworkTarget(tx,runId,nodeRunId)
   const manifest=reworkFileManifestSchema.parse(input)
+  if (tx.get<{workflow_id:string|null}>('SELECT workflow_id FROM runs WHERE run_id=?',[runId])?.workflow_id?.startsWith(DEV_PREFIX)
+    && (manifest.originals.some(x=>reservedDevelopmentArtifact(x.file_name)&&x.action!=='revise') || manifest.attachments.some(reservedDevelopmentArtifact))) {
+    throw new OrchError('FORBIDDEN','研发回执、补丁和测试日志须按新尝试重新生成，不得复制、删除或作为普通附件')
+  }
   const current=latestReworkFiles(tx,runId,nodeRunId)
   const same=(a: ReworkFile,b: ReworkFile)=>a.artifact_id===b.artifact_id && a.sha256===b.sha256 && a.file_name===b.file_name
   if (new Set(manifest.originals.map(x=>x.file_name)).size!==manifest.originals.length

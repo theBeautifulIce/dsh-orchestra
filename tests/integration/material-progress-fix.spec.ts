@@ -7,10 +7,10 @@ it('材料跨会话/过期与进度重投：真实 SQLite 事务', () => {
  const db=openDb(':memory:')
  try {
   db.raw.exec("CREATE TABLE runs(run_id TEXT PRIMARY KEY); INSERT INTO runs VALUES('run-a')")
-  db.raw.exec(`CREATE TABLE chat_task_receipts(request_key TEXT,input_hash TEXT,plan_id TEXT);
+  db.raw.exec(`CREATE TABLE chat_task_receipts(request_key TEXT,input_hash TEXT,plan_id TEXT,source_scope TEXT);
     CREATE TABLE task_plans(plan_id TEXT,created_by TEXT,launch_operation_id TEXT);
     CREATE TABLE start_run_operations(operation_id TEXT,run_id TEXT);
-    INSERT INTO chat_task_receipts VALUES ('req','h','p');
+    INSERT INTO chat_task_receipts VALUES ('req','h','p','s');
     INSERT INTO task_plans VALUES ('p','A','o');
     INSERT INTO start_run_operations VALUES ('o','run-a');`)
   db.raw.exec(readFileSync(new URL('../fixtures/entry-materials.sql',import.meta.url),'utf8'));db.raw.exec(readFileSync(new URL('../fixtures/entry-progress.sql',import.meta.url),'utf8'))

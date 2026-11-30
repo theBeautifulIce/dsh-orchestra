@@ -5,6 +5,8 @@ import { createApiClient } from '../../src/client/api/client.ts'
 import { createResourcesApi } from '../../src/client/api/resources.ts'
 import { TaskListScreen } from '../../src/client/panel/tasks-screen.tsx'
 import { TaskDetailScreen } from '../../src/client/panel/task-detail-screen.tsx'
+import type { FlowStep, TaskFlowSummary } from '../../src/core/task-flow-summary.ts'
+import type { NodeRunView } from '../../src/client/api/types.ts'
 import { createFakeService, deferred, nodeRunView, page, renderPanel, runSummary, taskSummary, type FakeReply } from './harness.ts'
 
 const names = ['销售复核', '成本核对', '库存抽样', '客户反馈', '合规检查', '交付时效', '合同抽查', '付款汇总', '异常排查', '证据整理']
@@ -77,10 +79,28 @@ it('expands one card lazily and refreshes ten named steps without duplicating ol
   } finally { view.unmount() }
 })
 
-it('shows the real ten-way fan-out, join, and live queue with one selected run read per view', async () => {
+it('shows ten-way fan-out in the global projection, then the exact pinned graph on demand and the live queue', async () => {
   const unavailable = deferred<FakeReply>()
+  const toFlow = (runId: string, nodes: NodeRunView[]): TaskFlowSummary => {
+    const steps: FlowStep[] = nodes.map(node => ({
+      node_run_id: node.node_run_id, run_id: node.run_id, node_id: node.node_id,
+      title: node.title ?? node.node_id, node_type: node.node_type, attempt: node.attempt,
+      status: node.status, status_label: node.status_label,
+      execution_state: node.execution_state ?? node.status,
+      depends_on: node.depends_on, waiting_on: node.waiting_on,
+      started_at: node.started_at, heartbeat_at: node.heartbeat_at, updated_at: node.updated_at,
+      parent_node_run_id: null,
+    }))
+    return { run_id: runId, steps, total: steps.length, omitted: 0, as_of_seq: 1, captured_at: main.updated_at }
+  }
+  const otherStep = nodeRunView({ run_id: 'other-run', node_run_id: 'other-step', node_id: 'other',
+    title: '另一任务的当前步骤', status: 'queued', execution_state: 'ready', depends_on: [] })
   const service = createFakeService(({ path, params }) => {
-    if (path === '/v1/tasks') return { ok: true, data: page([main, other]) }
+    if (path === '/v1/tasks') return { ok: true, data: params.get('flow') === '1'
+      ? { ...page([{ ...main, flow: toFlow('main-run', [...branches, join]) },
+        { ...other, flow: toFlow('other-run', [otherStep]) }]), lane_counts: { running: 1, upcoming: 1 } }
+      : page([main, other]) }
+    if (path === '/v1/runs') return { ok: true, data: page([runSummary({ task_id: main.task_id, run_id: 'main-run', workflow_version: 2 })]) }
     if (path === '/v1/runs/get') return { ok: true, data: runSummary({ task_id: main.task_id, run_id: 'main-run', workflow_version: 2 }) }
     if (path === '/v1/workflows/versions/get') return { ok: true, data: { definition: outline } }
     if (path === '/v1/node-runs') return params.get('run_id') === 'other-run' ? unavailable.promise
@@ -98,12 +118,30 @@ it('shows the real ten-way fan-out, join, and live queue with one selected run r
     await view.flush()
     await view.click(button('流程'))
     await view.flush()
-    const graph = view.container.querySelector('[aria-label="流程步骤依赖"]')!
-    expect(graph.textContent).toContain('同层 10 步')
-    expect(graph.textContent).toContain('分支至 ' + names.join('、'))
-    expect(graph.textContent).toContain('汇合，依赖 ' + names.join('、'))
-    expect(view.findAll('line[data-edge-to="join"]')).toHaveLength(10)
-    expect(service.calls.find(({ path }) => path === '/v1/workflows/versions/get')?.params.get('version')).toBe('2')
+    // Opening the monitoring page is a batch read; do not silently fall back to per-run detail calls.
+    expect(service.calls.some(({ path, params }) => path === '/v1/tasks' && params.get('flow') === '1')).toBe(true)
+    const mainFlow = view.container.querySelector('[data-flow-task="main"]')!
+    expect(mainFlow.querySelectorAll('[data-flow-node]')).toHaveLength(11)
+    expect(mainFlow.querySelectorAll('[data-flow-edge]')).toHaveLength(10)
+    expect(mainFlow.querySelectorAll('[data-flow-edge$=":join"]')).toHaveLength(10)
+    expect(mainFlow.textContent).toContain('汇总审核')
+    expect(mainFlow.querySelectorAll('[data-flow-node][data-tone="active"]')).toHaveLength(3)
+    expect([...mainFlow.querySelectorAll('[data-flow-node]')].filter(node => node.textContent?.includes('等待执行位'))).toHaveLength(7)
+    expect(view.container.querySelector('[data-flow-task="other"]')?.textContent).toContain('另一任务的当前步骤')
+    expect(service.calls.filter(({ path }) => ['/v1/node-runs', '/v1/runs/get', '/v1/workflows/versions/get'].includes(path))).toEqual([])
+    // Expand one task, not a second task picker or duplicate graph. Preserve the fan-out above.
+    const expand = [...mainFlow.querySelectorAll('button')].find(node => node.textContent === '查看完整流程')!
+    await view.click(expand)
+    await view.flush()
+    const detail = mainFlow.querySelector('[aria-label="单任务流程详情"]')!
+    expect(detail).not.toBeNull()
+    expect(detail.querySelectorAll('tbody tr')).toHaveLength(14)
+    for(const name of names) expect(detail.textContent).toContain(name)
+    expect(detail.textContent).toContain('汇总审核')
+    expect(detail.textContent).toContain('固定版本 v2')
+    expect(detail.querySelector('[aria-label="流程步骤依赖"]')).toBeNull()
+    expect(detail.querySelector('nav[aria-label="选择任务查看流程"]')).toBeNull()
+    expect(mainFlow.querySelectorAll('[data-flow-edge$=":join"]')).toHaveLength(10)
     expect(service.calls.filter(({ path }) => path === '/v1/node-runs')).toHaveLength(1)
 
     await view.click(button('队列'))

@@ -6,7 +6,7 @@ import { isArtifactFileName } from './artifact-store.ts'
  * 新增格式只改这里，避免三个入口各列一张黑名单而后走偏（D01）。
  */
 export const nativeTextLimits = { files: 8, bytes: 64 * 1024 } as const
-const supported = new Set(['md', 'markdown', 'txt', 'csv', 'tsv', 'json', 'jsonl', 'log'])
+const supported = new Set(['md', 'markdown', 'txt', 'csv', 'tsv', 'json', 'jsonl', 'log', 'patch', 'diff'])
 
 export function nativeTextFormats(): string[] {
   return [...supported].map((ext) => '.' + ext)

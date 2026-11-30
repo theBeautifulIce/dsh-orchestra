@@ -8,22 +8,19 @@ import { installLocalDshHost, localDshHostConfig } from '../../src/service/local
 import { createNativeCommandSettings } from '../../src/service/native-command-settings.ts'
 import { normalizeTaskCommandName } from '../../src/core/task-command.ts'
 
-it('persists a canonical command with CAS and rejects corrupt preferences', async () => {
-  const profile = await mkdtemp(join(tmpdir(), 'orchestra-command-store-'))
-  try {
-    const first = createNativeCommandSettings(profile)
-    expect(first.read()).toEqual({ name: 'orchestra', revision: 0 })
-    expect(normalizeTaskCommandName(' /Run-2 ')).toBe('run-2')
-    for (const value of ['', '/go extra', '//go', '2go', '执行', 'a'.repeat(33)]) expect(normalizeTaskCommandName(value)).toBeUndefined()
-    expect(first.save({ name: 'go', expected_revision: 0 })).toEqual({ name: 'go', revision: 1 })
-    const restarted = createNativeCommandSettings(profile)
-    expect(restarted.read()).toEqual({ name: 'go', revision: 1 })
-    expect(restarted.save({ name: 'go', expected_revision: 1 })).toEqual({ name: 'go', revision: 1 })
-    expect(() => first.save({ name: 'next', expected_revision: 0 })).toThrow('已更新')
-    expect(() => first.save({ name: '/bad', expected_revision: 1 })).toThrow('格式无效')
-    await writeFile(join(profile, 'orchestra', 'chat-settings.sqlite'), 'broken')
-    expect(() => restarted.read()).toThrow('无法读取')
-  } finally { await rm(profile, { recursive: true, force: true }) }
+it('uses a fixed command, rejects legacy alias writes and retains stored settings',async()=>{
+ const profile=await mkdtemp(join(tmpdir(),'orchestra-command-store-'))
+ try{
+   const settings=createNativeCommandSettings(profile)
+   expect(settings.read()).toEqual({name:'orc',revision:0})
+   expect(normalizeTaskCommandName(' /Run-2 ')).toBe('run-2')
+   for(const value of ['', '/go extra','//go','2go','执行','a'.repeat(33)])expect(normalizeTaskCommandName(value)).toBeUndefined()
+   expect(()=>settings.save({name:'go',expected_revision:0})).toThrow('格式无效')
+   expect(settings.save({name:'orc',expected_revision:0})).toEqual({name:'orc',revision:0})
+   expect(()=>settings.save({name:'orc',expected_revision:1})).toThrow('已更新')
+   await writeFile(join(profile,'orchestra','chat-settings.sqlite'),'broken')
+   expect(()=>settings.read()).toThrow('无法读取')
+ }finally{await rm(profile,{recursive:true,force:true})}
 })
 
 it('checks live host commands and user skills before saving, without opening task ledgers', async () => {
@@ -59,20 +56,19 @@ it('checks live host commands and user skills before saving, without opening tas
   try {
     await plugin.await()
     await expect.poll(() => typeof fetch).toBe('function')
-    expect(await (await request()).json()).toMatchObject({ data: { name: 'orchestra', revision: 0, check: { available: true } } })
-    expect(await (await request({ name: 'help' }, true)).json()).toMatchObject({ data: { available: false, conflicts: [{ kind: 'host_command' }] } })
-    expect(await (await request({ name: 'brief' }, true)).json()).toMatchObject({ data: { available: false, conflicts: [{ kind: 'skill' }] } })
-    expect(await (await request({ name: 'hidden' }, true)).json()).toMatchObject({ data: { available: true } })
-    expect((await request({ name: 'help', expected_revision: 0 })).status).toBe(409)
-    expect((await request({ name: 'bad task', expected_revision: 0 })).status).toBe(400)
-    expect((await request({ name: 'go', expected_revision: 0 }, false, 'human', { 'sec-fetch-site': 'cross-site' })).status).toBe(403)
-    expect((await request({ name: 'go', expected_revision: 0 }, false, 'missing')).status).toBe(403)
-    expect(await (await request({ name: 'go', expected_revision: 0 })).json()).toMatchObject({ data: { name: 'go', revision: 1 } })
-    expect(await (await request(undefined, false, 'other')).json()).toMatchObject({ data: { name: 'go', revision: 1 } })
-    expect((await request({ name: 'next', expected_revision: 0 })).status).toBe(409)
-    commandNames.push('next')
-    expect((await request({ name: 'next', expected_revision: 1 })).status).toBe(409)
-    expect(createNativeCommandSettings(profile).read()).toEqual({ name: 'go', revision: 1 })
+    expect(await (await request()).json()).toMatchObject({data:{name:'orc',revision:0,check:{available:true}}})
+    for(const name of ['help','brief','hidden','go'])expect((await request({name},true)).status).toBe(403)
+    commandNames.push('orc')
+    expect(await (await request({name:'orc'},true)).json()).toMatchObject({data:{available:false,conflicts:[{kind:'host_command'}]}})
+    expect((await request({name:'orc',expected_revision:0})).status).toBe(409)
+    commandNames.pop()
+    expect((await request({name:'bad task',expected_revision:0})).status).toBe(400)
+    expect((await request({name:'orc',expected_revision:0},false,'human',{'sec-fetch-site':'cross-site'})).status).toBe(403)
+    expect((await request({name:'orc',expected_revision:0},false,'missing')).status).toBe(403)
+    expect((await request({name:'go',expected_revision:0})).status).toBe(403)
+    expect(await (await request({name:'orc',expected_revision:0})).json()).toMatchObject({data:{name:'orc',revision:0}})
+    expect(await (await request(undefined,false,'other')).json()).toMatchObject({data:{name:'orc',revision:0}})
+    expect(createNativeCommandSettings(profile).read()).toEqual({name:'orc',revision:0})
     archivedSessionIds.push('human')
     expect((await request()).status).toBe(403)
     expect(serve).not.toHaveBeenCalled()

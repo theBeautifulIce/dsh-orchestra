@@ -153,6 +153,7 @@ export function WorkflowListScreen({ api, onSelectWorkflow, reloadVersion = 0, o
             </p><details><summary>查看登记明细</summary><p>流程编号 <code>{workflow.workflow_id}</code> · 范围 <code>{workflow.scope}</code> · 状态 <code>{workflow.status}</code></p></details></td>
           <td><WorkflowStatusBadge status={workflow.status} /></td>
           <td>{workflow.current_version === null ? '未发布' : `v${workflow.current_version}`}
+            {workflow.readonly_publication && <p className="ops-meta">历史等价发布 · 只读复用</p>}
             {workflow.has_draft && <p className="ops-meta">草稿 · 修订 {workflow.draft_revision ?? '未知'}</p>}</td>
           <td className="ops-number">{workflow.node_count ?? '未知'}</td>
           <td className="ops-number">{workflow.active_task_count}</td>

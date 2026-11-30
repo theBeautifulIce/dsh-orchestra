@@ -3,7 +3,8 @@ import { OrchError } from '../core/errors.ts'
 import { appendEvent } from '../infra/db/ledger.ts'
 import { withTx, type Db, type Tx } from '../infra/sqlite/driver.ts'
 
-export const ARTIFACT_MAX_BYTES = 8 * 1024 * 1024
+import { ARTIFACT_MAX_BYTES } from '../core/artifact-limits.ts'
+export { ARTIFACT_MAX_BYTES } from '../core/artifact-limits.ts'
 const EVIDENCE_INDEX_MAX_BYTES = 16 * 1024
 const UNSAFE_FILE_NAME = /[\u0000-\u001f\u007f<>:"/\\|?*\u202a-\u202e\u2066-\u2069]/u
 const RESERVED_FILE_NAME = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i

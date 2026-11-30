@@ -1,3 +1,4 @@
+import { profileQueryScope, profileEventPredicate } from '../local-query-scope.ts'
 // 事件分页：seq 升序、单页强一致、跨页不承诺同一快照；limit 上限 200（规格 8.3 行 637）
 import { OrchError } from '../../core/errors.ts'
 import { type Db } from '../../infra/sqlite/driver.ts'
@@ -7,12 +8,13 @@ import { describeEvent } from './execution-history.ts'
 export const EVENTS_LIMIT_MAX = 200
 const attention = `(type IN ('executor.model_rejected','task.trigger_skipped','memory.apply.outcome_unknown',
     'decision.blocked','rework.dispatch_blocked','rework.recovery_blocked')
+  OR CASE WHEN type='approval.native_review' AND LENGTH(payload_redacted)<=512000 AND json_valid(payload_redacted) THEN json_extract(payload_redacted,'$.decision') IN ('deny','ask') ELSE 0 END
   OR CASE WHEN type = 'run.terminal' AND LENGTH(payload_redacted) <= 512000 AND json_valid(payload_redacted)
     THEN json_extract(payload_redacted,'$.outcome') IN ('failed','failed_with_unverified','succeeded_with_unverified','orphaned')
       OR json_extract(payload_redacted,'$.status') IN ('failed','failed_with_unverified','succeeded_with_unverified','orphaned')
     ELSE 0 END)`
 
-export function listEventHistory(db: Db, opts: { beforeSeq?: number; runId?: string; taskId?: string; limit?: number; filter?: string }) {
+export function listEventHistory(db: Db, opts: { localSourceScope?:string; beforeSeq?: number; runId?: string; taskId?: string; limit?: number; filter?: string }) {
   const limit = opts.limit ?? 40
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new OrchError('RANGE_TOO_LARGE', '活动记录每页 1 到 100 条')
   const before = opts.beforeSeq ?? Number.MAX_SAFE_INTEGER
@@ -23,6 +25,8 @@ export function listEventHistory(db: Db, opts: { beforeSeq?: number; runId?: str
   return withReadTx(db, ({ tx, as_of_seq }) => {
     const conditions = ['seq < ?']
     const params: unknown[] = [before]
+    const scope=profileQueryScope(tx,opts.localSourceScope)
+    if(scope){conditions.push(profileEventPredicate(scope));params.push(scope,scope)}
     if (opts.runId) {
       conditions.push('run_id = ?')
       params.push(opts.runId)
@@ -56,7 +60,7 @@ export function listEventHistory(db: Db, opts: { beforeSeq?: number; runId?: str
   })
 }
 
-export function listEvents(db: Db, opts: { fromSeq?: number; limit?: number }): { rows: unknown[]; as_of_seq: number } {
+export function listEvents(db: Db, opts: { localSourceScope?:string; fromSeq?: number; limit?: number }): { rows: unknown[]; as_of_seq: number } {
   const limit = opts.limit ?? 50
   if (!Number.isInteger(limit) || limit < 1) throw new OrchError('PAYLOAD_SCHEMA_INVALID', 'limit 要是正整数', { limit })
   if (limit > EVENTS_LIMIT_MAX) {
@@ -64,11 +68,18 @@ export function listEvents(db: Db, opts: { fromSeq?: number; limit?: number }): 
   }
   const from = opts.fromSeq ?? 0
   return withReadTx(db, ({ tx, as_of_seq }) => {
+    const scope=profileQueryScope(tx,opts.localSourceScope)
     const rows = tx.all(
       'SELECT seq, event_id, type, occurred_at, boot_id, monotonic_ns, run_id, node_run_id, decision_id, payload_redacted, payload_ref '
-      + 'FROM events WHERE seq > ? ORDER BY seq ASC LIMIT ?',
-      [from, limit],
+      + 'FROM events WHERE seq > ?'+(scope?' AND '+profileEventPredicate(scope):'')+' ORDER BY seq ASC LIMIT ?',
+      [from,...(scope?[scope,scope]:[]),limit],
     )
+    // A scoped page may skip unrelated global events; each visible event carries
+    // the preceding visible cursor from THIS page, not a fabricated ledger event.
+    if(scope){
+      let previous=from
+      return {rows:rows.map(value=>{const row=value as {seq:number};const out={...row,previous_seq:previous};previous=row.seq;return out}),as_of_seq}
+    }
     return { rows, as_of_seq }
   })
 }

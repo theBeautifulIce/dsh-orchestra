@@ -1,3 +1,4 @@
+import { currentProfileOperationScope, assertProfileOperationAccess, assertProfileReceiptNotScoped, bindProfileOperation } from '../local-profile-operations.ts'
 // 命令幂等与回执（规格 6.2 步骤 10、8.4；S4 计划 Task 9）
 //
 // 回执与业务在同一笔事务里写：先登记 running，业务成功后再改 applied 并落 receipt_json。
@@ -48,14 +49,17 @@ export const requestHashOf = (kind: string, payload: unknown): string => sha256H
 
 export function runIdempotentCommand<T>(
   tx: Tx,
-  p: { kind: string; operationId: string; requestHash: string; now: string; legacyRequestHash?: string; beforeApply?: () => void },
+  p: { kind: string; operationId: string; requestHash: string; now: string; legacyRequestHash?: string; beforeApply?: () => void; localSourceScope?:string },
   apply: () => T,
 ): { result: T; replayed: boolean } {
+  const sourceScope=currentProfileOperationScope(tx,p.operationId,p.localSourceScope)
   const existing = tx.get<InboxRow>(
     'SELECT operation_id, kind, request_hash, status, receipt_json, completed_at, receipt_expired_at FROM inbox WHERE operation_id = ?',
     [p.operationId],
   )
   if (existing) {
+    if(sourceScope)assertProfileOperationAccess(tx,p.operationId,sourceScope)
+    else assertProfileReceiptNotScoped(tx,p.operationId)
     // 过期判断放在回执存在性之前：sweep 清掉 receipt_json 后仍必须回 OPERATION_EXPIRED，
     // 否则会掉进下面的通用分支被误报成 OPERATION_ID_CONFLICT（审计 P2）
     if (receiptExpired(existing, Date.parse(p.now), receiptRetention(tx.raw).receiptMs)) {
@@ -89,6 +93,7 @@ export function runIdempotentCommand<T>(
     'INSERT INTO inbox (kind, operation_id, request_hash, status, created_at) VALUES (?, ?, ?, ?, ?)',
     [p.kind, p.operationId, p.requestHash, 'running', p.now],
   )
+  if(sourceScope)bindProfileOperation(tx,p.operationId,sourceScope)
   const result = apply()
   const receipt: CommandReceipt = {
     operation_id: p.operationId,

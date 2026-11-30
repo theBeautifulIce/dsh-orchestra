@@ -3,6 +3,7 @@ import type { ListTasksParams, ResourcesApi } from '../api/resources.ts'
 import type { TaskNextAction, TaskSummary } from '../api/types.ts'
 import { TASK_LANES, type TaskLane } from '../../core/task-workspace.ts'
 import { TaskFlowView } from './task-flow-view.tsx'
+import { TaskFlowOverview } from './task-flow-overview.tsx'
 import { TaskPlanForm, type WorkflowPlanRequest } from './task-plan-form.tsx'
 import { TaskStartForm } from './task-start-form.tsx'
 import type { TaskCommands } from '../api/task-commands.ts'
@@ -163,6 +164,7 @@ export function TaskListScreen({ api, onSelectTask, selectedTaskId, reloadVersio
   }, [reloadVersion])
 
   const [visiblePages, setVisiblePages] = useState(1)
+  const flowMode = view === 'flow' && !filter.archived
   useEffect(() => {
     let current = true
     async function readWindow() {
@@ -173,8 +175,9 @@ export function TaskListScreen({ api, onSelectTask, selectedTaskId, reloadVersio
       let cursor: string | undefined
       let counts: Partial<Record<TaskLane, number>> = {}
       let waterline = 0
-      for (let page=0; current && page<visiblePages; page++) {
-        const r = await api.listTasks({ ...filter, limit:50, cursor })
+      // Automatically load the active window (bounded to 100 tasks); history can be loaded explicitly.
+      for (let page=0; current && (page<visiblePages || (flowMode && page<5 && [...all.values()].filter(t => t.lane && t.lane !== 'finished').length < (counts.running ?? 0)+(counts.attention ?? 0)+(counts.upcoming ?? 0))); page++) {
+        const r = await api.listTasks({ ...filter, limit: flowMode ? 20 : 50, cursor, ...(flowMode ? { flow: '1' } : {}) })
         if (!current) return
         if (page===0) counts = (r.data as {lane_counts?: typeof counts}).lane_counts ?? {}
         waterline = page===0 ? r.as_of_seq : Math.min(waterline,r.as_of_seq)
@@ -193,7 +196,7 @@ export function TaskListScreen({ api, onSelectTask, selectedTaskId, reloadVersio
     void readWindow().catch(() => { if (current) setError(true) })
       .finally(() => { if (current) setLoading(false) })
     return () => { current = false }
-  }, [api,filter,visiblePages,reload,onSnapshot])
+  }, [api,filter,visiblePages,reload,onSnapshot,flowMode])
 
   function updateFilter(next: Partial<ListTasksParams>) {
     setVisiblePages(1)
@@ -285,7 +288,7 @@ export function TaskListScreen({ api, onSelectTask, selectedTaskId, reloadVersio
       </form>
       <button type="button" onClick={refresh} disabled={loading} style={quietButtonStyle}>{loading ? '正在更新…' : '刷新'}</button>
       {!filter.archived && <div className="task-view-group" role="group" aria-label="任务视图">
-        {TASK_VIEWS.map(({ id, label }) => <button type="button" key={id} aria-pressed={view === id} onClick={() => setView(id)}>{label}</button>)}
+        {TASK_VIEWS.map(({ id, label }) => <button type="button" key={id} aria-pressed={view === id} onClick={() => { if (id !== view && (id === 'flow' || view === 'flow')) { setVisiblePages(1); setNextCursor(null) } setView(id) }}>{label}</button>)}
       </div>}
     </div>
 
@@ -311,10 +314,12 @@ export function TaskListScreen({ api, onSelectTask, selectedTaskId, reloadVersio
       </section>)}
     </div>}</TaskBoardScroll>}
     {items.length > 0 && (filter.archived || view === 'list') && <TaskTable tasks={items} archived={Boolean(filter.archived)} selectedTaskId={selectedTaskId} onSelect={onSelectTask} />}
-    {items.length > 0 && !filter.archived && (view === 'flow' || view === 'queue') &&
-      <TaskFlowView reworkEnabled={reworkEnabled} api={api} tasks={items} onOpenTask={onSelectTask} reloadVersion={reload} queue={view === 'queue'} />}
+    {items.length > 0 && flowMode && <TaskFlowOverview api={api} tasks={items} onOpenTask={onSelectTask}
+      reloadVersion={reload} reworkEnabled={reworkEnabled} refreshing={loading} failed={error} hasMore={Boolean(nextCursor)} laneCounts={laneCounts} scopeLabel={scopeLabel} />}
+    {items.length > 0 && !filter.archived && view === 'queue' &&
+      <TaskFlowView reworkEnabled={reworkEnabled} api={api} tasks={items} onOpenTask={onSelectTask} reloadVersion={reload} queue />}
     {nextCursor && !error && <div style={{ display: 'flex', justifyContent: 'center' }}>
-      <button type="button" disabled={loading} onClick={() => setVisiblePages(n=>n+1)} style={buttonStyle}>加载更多</button>
+      <button type="button" disabled={loading} onClick={() => setVisiblePages(n=>flowMode ? Math.max(n,Math.ceil(items.length/20))+1 : n+1)} style={buttonStyle}>加载更多</button>
     </div>}
   </section>
 }

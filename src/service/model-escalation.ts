@@ -194,7 +194,7 @@ export function createModelEscalationHost(db: Db, secret: string, profiles: Prof
       if (prior?.fingerprint === state.fingerprint && prior.decided_at <= now && prior.expires_at > now) {
         return withTx(db, (tx) => runIdempotentCommand(tx, receipt, () => prior).result)
       }
-      const parsed = opinionSchema.safeParse(await callBoundedPlanner(planner, state.input, successor ? 8_000 : 45_000))
+      const parsed = opinionSchema.safeParse(await callBoundedPlanner(planner, state.input,body.run_id, successor ? 8_000 : 45_000))
       if (!parsed.success) throw new OrchError('PAYLOAD_SCHEMA_INVALID', '主脑模型诊断不符合约定结构')
       const opinion = parsed.data
       const known = new Set(state.input.facts.map((item) => item.id))

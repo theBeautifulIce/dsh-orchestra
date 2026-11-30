@@ -1,9 +1,11 @@
 import { operatorReason } from './operator-language.ts'
+import { reviewText } from './plan-approval-review.ts'
 
 /** Human-readable explanations only. The service remains the authority for available actions. */
 export type DecisionDisplaySource = {
   kind: string
   payload?: unknown
+  workflow_approval?: boolean
   target_summary?: string | null
   allowed_resolutions?: readonly string[] | null
   required_evidence?: readonly string[] | null
@@ -91,6 +93,16 @@ const ACTION_CONSEQUENCES: Readonly<Record<string, string>> = {
   uphold_decision: '保留原处理决定，不采用这次有冲突的回报。',
 }
 
+/** A workflow approval prompt is a concrete business decision, not an error code. */
+export function isWorkflowApproval(decision: DecisionDisplaySource): boolean {
+  return decision.kind === 'pre_execution' && (decision.workflow_approval ?? (decision.payload !== null && typeof decision.payload === 'object'
+      && 'node_type' in decision.payload && decision.payload.node_type === 'approval'))
+}
+export function decisionReviewSubject(decision: DecisionDisplaySource): string | null {
+  if (!decision.target_summary) return null
+  return isWorkflowApproval(decision) ? reviewText(decision.target_summary) || null : operatorReason(decision.target_summary)
+}
+
 function lookup<T>(values: Readonly<Record<string, T>>, key: string): T | undefined {
   return Object.hasOwn(values, key) ? values[key] : undefined
 }
@@ -106,6 +118,8 @@ export function decisionActionLabel(decision: DecisionDisplaySource, resolution:
 }
 
 export function decisionActionConsequence(decision: DecisionDisplaySource, resolution: string): string {
+  if (isWorkflowApproval(decision) && resolution === 'approved') return '通过本项流程审批；依赖此审批的后续步骤按既有授权继续。'
+  if (isWorkflowApproval(decision) && resolution === 'rejected') return '本项审批失败；依赖它的步骤不能按此批准继续。'
   if (decision.kind === 'rule_ambiguous' && resolution === 'approved') return '按你选择的分支继续流程。请先选择后续分支。'
   if (decision.kind === 'abandon_ack' && resolution === 'approved') return '记录你接受相关步骤的影响尚未核实。不会将未核实的影响改为已核实。'
   if (decision.kind === 'abandon_ack' && resolution === 'rejected') return '恢复对原执行的观察，继续等待结果。不会重新执行任务。'
@@ -116,7 +130,7 @@ export function decisionActionConsequence(decision: DecisionDisplaySource, resol
 }
 
 export function describeDecision(decision: DecisionDisplaySource): DecisionExplanation & { expiry: string } {
-  const explanation = lookup(EXPLANATIONS, decision.kind) ?? {
+  const explanation = (isWorkflowApproval(decision) ? { title:'流程审批', summary:'此业务步骤需要你作出决定。', reason:'流程在此节点等待你的决定。', evidenceGuidance:'核对本项具体要求及相关成果；批准仅针对这一审批。' } : lookup(EXPLANATIONS, decision.kind)) ?? {
     title: '待确认事项', summary: '这项处理的说明暂不可用。',
     reason: '请先查看任务详情与执行记录，确认需要处理的内容。',
     evidenceGuidance: '当前记录未列出核验材料。请先核对任务详情，不要推测执行结果。',
@@ -131,7 +145,7 @@ export function describeDecision(decision: DecisionDisplaySource): DecisionExpla
     ? `这一步已达到${observation.timeout_ms ? ` ${Math.ceil(observation.timeout_ms / 1000)} 秒` : ''}执行时限，最终结果仍待确认。`
     : null
   const summary = timeoutSummary ?? (recovery && leaseLost ? '本次执行的工具授权已失效，最终结果仍待确认。'
-    : decision.target_summary ? operatorReason(decision.target_summary) : explanation.summary)
+    : decisionReviewSubject(decision) ?? explanation.summary)
   const title = recovery && timedOut ? '执行超时，等待处理' : recovery && leaseLost ? '执行授权失效，等待处理' : explanation.title
   const reason = recovery && timedOut
     ? `${observed ? '记录显示本次执行已开始。' : ''}系统已停止新的工具调用，继续等待原执行回报。请选择后续处理方式。`

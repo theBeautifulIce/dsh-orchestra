@@ -6,6 +6,7 @@ import { withReadTx, type ReadCtx, type ReadTx } from './read-tx.ts'
 import type { EffectVerdict } from '../../executor/tools.ts'
 import { dependencyReadiness, pinnedRunTopology, readRunBinding, runPredecessors } from '../run-readiness.ts'
 import { reworkBlocksNode } from '../rework-runtime.ts'
+import { flowDevelopmentFact, flowShowsBlockReason, type FlowStep } from '../../core/task-flow-summary.ts'
 
 export const NODE_TERMINAL = [
   'done', 'failed', 'timeout', 'abandoned_unverified', 'failed_with_unverified', 'orphaned', 'superseded',
@@ -246,6 +247,54 @@ function readExecutionStates(tx: ReadTx, runId: string, isWaiting?: (nodeRunId: 
       return state('waiting_dependencies', readiness.waitingPreds)
     }
     return state(isWaiting?.(row.node_run_id) ? 'waiting_capacity' : 'ready')
+  }
+}
+
+/** Use the same persisted state projection as the detail/queue views, without reading heavy evidence bodies. */
+export function readFlowStepProjector(tx: ReadTx, runId: string, isWaiting?: (nodeRunId: string) => boolean) {
+  const { nodes } = readRunNodeDisplay(tx, runId)
+  const state = readExecutionStates(tx, runId, isWaiting)
+  const additions = new Map(tx.all<{node_id: string; before_node_id: string}>(
+    'SELECT node_id,before_node_id FROM rework_extra_steps WHERE run_id=? ORDER BY created_at,node_id',[runId])
+    .map((row,index) => [row.node_id, `返工新增步骤 ${index+1}${nodes.get(row.before_node_id)?.title ? ` · ${nodes.get(row.before_node_id)!.title} 前` : ''}`]))
+  const facts = new Map<string, ReturnType<typeof flowDevelopmentFact>>()
+  const reasons = new Map<string,string>()
+  const ended = new Map<string,string>()
+  const events=tx.all<{node_run_id:string;type:string;payload:string;created_at:string;terminal:number}>(`WITH observed AS (SELECT e.node_run_id,e.type,e.payload,e.seq,e.created_at,
+    CASE WHEN e.type='status_changed' AND json_valid(e.payload) THEN CASE WHEN n.status IN ('done','failed','timeout','orphaned','superseded','failed_with_unverified','abandoned_unverified') AND json_extract(e.payload,'$.to')=n.status THEN 1 ELSE 0 END ELSE 0 END AS terminal FROM node_runs n JOIN node_run_events e USING(node_run_id)
+    WHERE n.run_id=? AND n.replacement_node_run_id IS NULL
+      AND e.type IN ('development.receipt','development.repair_required','development.blocked','status_changed')
+      AND CASE WHEN json_valid(e.payload) THEN
+        CASE WHEN e.type='development.receipt' THEN json_extract(e.payload,'$.receipt.attempt')=n.attempt AND json_extract(e.payload,'$.receipt.action_generation')=n.action_generation
+        WHEN e.type='status_changed' THEN json_extract(e.payload,'$.attempt')=n.attempt AND (json_extract(e.payload,'$.action_generation') IS NULL OR json_extract(e.payload,'$.action_generation')=n.action_generation) AND (json_extract(e.payload,'$.verify_human.reason') IS NOT NULL OR (n.status IN ('done','failed','timeout','orphaned','superseded','failed_with_unverified','abandoned_unverified') AND json_extract(e.payload,'$.to')=n.status))
+        ELSE json_extract(e.payload,'$.attempt')=n.attempt AND json_extract(e.payload,'$.action_generation')=n.action_generation END END
+    ), latest AS (SELECT *,ROW_NUMBER() OVER(PARTITION BY node_run_id,type,terminal ORDER BY seq DESC) AS rn FROM observed) SELECT node_run_id,type,payload,created_at,terminal FROM latest WHERE rn=1 ORDER BY node_run_id,seq DESC`,[runId])
+  for(const e of events){
+    if(e.type==='status_changed'){
+      if(e.terminal===1&&typeof e.created_at==='string'&&Number.isFinite(Date.parse(e.created_at)))ended.set(e.node_run_id,e.created_at)
+      if(!reasons.has(e.node_run_id)){try{const reason=JSON.parse(e.payload).verify_human?.reason;if(typeof reason==='string')reasons.set(e.node_run_id,reason.slice(0,160))}catch{/* ignore invalid display data */}}
+    }else if(!facts.has(e.node_run_id))facts.set(e.node_run_id,flowDevelopmentFact(e.type,e.payload))
+  }
+  return (row: NodeRow & { parent_node_run_id: string | null; branch_skipped?: number }): FlowStep => {
+    const projection = state(row)
+    const id = String(row.node_id)
+    const label = row.branch_skipped === 1 ? '分支未选中' : wasCancelled(row) ? '已取消' : NODE_LABEL[row.status] ?? row.status
+    const execution_state=row.branch_skipped === 1 ? 'skipped' : projection.execution_state ?? row.status
+    const showReason=flowShowsBlockReason({status:row.status,execution_state,node_type:String(row.node_type)})
+    return {
+      node_run_id: row.node_run_id, run_id: row.run_id, node_id: id,
+      title: nodes.get(id)?.title || additions.get(id) || `步骤 ${Number(row.seq ?? 0) || '?'}`,
+      node_type: String(row.node_type), attempt: Number(row.attempt), status: row.status,
+      status_label: label, execution_state,
+      ...(projection.depends_on !== undefined ? { depends_on: projection.depends_on } : {}),
+      ...(projection.waiting_on !== undefined ? { waiting_on: projection.waiting_on } : {}),
+      started_at: typeof row.started_at === 'string' ? row.started_at : null,
+      ...(ended.get(row.node_run_id)?{ended_at:ended.get(row.node_run_id)!}:{}),
+      heartbeat_at: typeof row.heartbeat_at === 'string' ? row.heartbeat_at : null,
+      updated_at: String(row.updated_at), parent_node_run_id: row.parent_node_run_id,
+      ...(facts.get(row.node_run_id)?{development:facts.get(row.node_run_id)}:{}),
+      ...(showReason&&reasons.get(row.node_run_id)?{block_reason:reasons.get(row.node_run_id)}:{}),
+    }
   }
 }
 

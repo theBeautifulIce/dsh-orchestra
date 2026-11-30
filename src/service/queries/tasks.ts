@@ -1,3 +1,5 @@
+import { CURRENT_SOURCE_BOUND_PLANNING } from '../../core/source-bound-planning.ts'
+import { profileQueryScope, profileTaskPredicate, profileRunPredicate, profileCursorFilter } from '../local-query-scope.ts'
 import { OrchError } from '../../core/errors.ts'
 import { readReleaseGateCard, type ReleaseGateCardState } from '../release-workflow.ts'
 import { TASK_LANES, type TaskLane, type TaskOrigin } from '../../core/task-workspace.ts'
@@ -7,7 +9,9 @@ import { UNVERIFIED_EFFECT_OCCURRED } from '../../infra/db/unverified-effects.ts
 import { reviewFilesForDoneAttempt } from '../review-manifest.ts'
 import { decodeCursor, encodeCursor, makeCursor } from './cursor.ts'
 import { attentionWeight, deriveAttention, maxSideEffectLevel, DELIVERY_ACCEPTANCE, type Attention, type DeliveryAcceptance, type SideEffectLevel } from './attention.ts'
-import { withReadTx, type ReadTx } from './read-tx.ts'
+import { withReadTx, type ReadCtx, type ReadTx } from './read-tx.ts'
+import { FLOW_PAGE_LIMIT, readTaskFlowSummaries } from './task-flow.ts'
+import type { TaskFlowSummary } from '../../core/task-flow-summary.ts'
 
 const TASKS_LIMIT_MAX = 100
 
@@ -46,8 +50,11 @@ export type TaskSummary = {
   delivery_acceptance?: DeliveryAcceptance
   cancelled_without_delivery?: boolean
   goal_met?: boolean
+  text_content_unverified?: boolean
   /** 当前操作者最能推进这件事的那一个动作（T01/T02/T10）。 */
   next_action?: TaskNextAction
+  /** Present only for the requested active flow page; absent is not a successful read. */
+  flow?: TaskFlowSummary
 }
 
 /** 验收结论取值由 SQL 汇总；脏数据一律回落到 not_applicable，视图不因它崩。 */
@@ -61,6 +68,8 @@ function deliveryAcceptanceOf(value: unknown): DeliveryAcceptance {
 export type ListTaskParams = {
   /** 只由已认证的服务请求传入。 */
   actor?: string
+  /** Trusted host source; not a client filter. */
+  localSourceScope?: string
   status?: string
   attention?: Attention
   query?: string
@@ -72,6 +81,7 @@ export type ListTaskParams = {
   limit?: number
   cursor?: string
   now?: number
+  flow?: boolean
 }
 
 type TaskRow = Record<string, unknown> & {
@@ -150,7 +160,7 @@ function taskSummary(row: TaskRow, now: number): TaskSummary {
     current_run_status: currentRunStatus,
     delivery_acceptance: deliveryAcceptance,
     ...(cancelledWithoutDelivery ? { cancelled_without_delivery: true } : {}),
-    goal_met: goalMet,
+    ...(row.text_content_unverified===1 ? {text_content_unverified:true,...(!goalMet&&{goal_met:false})} : {goal_met:goalMet}),
   }
 }
 
@@ -208,6 +218,11 @@ const TASK_SUMMARY_SELECT = `SELECT t.task_id, t.title, t.workflow_id, t.workflo
       ON plan.launch_operation_id = o.operation_id WHERE o.task_id = t.task_id AND o.run_id = t.current_run_id) THEN 'pending'
     ELSE 'not_applicable'
   END AS delivery_acceptance,
+  CASE WHEN EXISTS (SELECT 1 FROM start_run_operations o JOIN task_plans plan ON plan.launch_operation_id=o.operation_id
+    WHERE o.run_id=t.current_run_id AND CASE WHEN json_valid(plan.proposal_json) THEN json_extract(plan.proposal_json,'$.planning_protocol') END='${CURRENT_SOURCE_BOUND_PLANNING}')
+    AND EXISTS(SELECT 1 ${RUN_ACCEPTANCE} AND a.kind='chat/text_result' AND a.outcome='passed'
+      AND CASE WHEN json_valid(a.evidence_json) THEN json_extract(a.evidence_json,'$.evidence.content_verified') END IS NOT 1)
+    THEN 1 ELSE 0 END AS text_content_unverified,
   (SELECT COUNT(*) ${OPEN_DECISIONS}) AS open_decision_count,
   (SELECT MIN(d.created_at) ${OPEN_DECISIONS}) AS oldest_open_decision_at,
   (SELECT COUNT(*) ${DELIVERY_REVIEWS}) AS delivery_review_count,
@@ -239,33 +254,40 @@ export type WorkspaceOverview = {
   release_gate?: ReleaseGateCardState
 }
 
-export function getWorkspaceOverview(db: Db, includeRelease = false): { item: WorkspaceOverview; as_of_seq: number } {
+export function getWorkspaceOverview(db: Db, includeRelease = false, localSourceScope?:string): { item: WorkspaceOverview; as_of_seq: number } {
   return withReadTx(db, (ctx) => {
+    const scope=profileQueryScope(ctx.tx,localSourceScope)
     const lanes: WorkspaceOverview['lanes'] = { upcoming: 0, running: 0, attention: 0, finished: 0 }
     const counts = ctx.tx.all<{ lane: TaskLane; count: number }>(
-      'SELECT lane, COUNT(*) AS count FROM task_attention_order WHERE archived = 0 GROUP BY lane')
+      'SELECT lane, COUNT(*) AS count FROM task_attention_order WHERE archived = 0'
+        +(scope?' AND '+profileTaskPredicate(scope,'task'):'')+' GROUP BY lane',scope?[scope]:[])
     for (const row of counts) lanes[row.lane] = row.count
-    const decisions = ctx.tx.get<{ count: number }>('SELECT COUNT(*) AS count FROM human_decision_inbox')
-    const effects = ctx.tx.get<{ count: number }>('SELECT COUNT(*) AS count FROM node_runs n WHERE ' + UNVERIFIED_EFFECT_OCCURRED)
+    const decisions = ctx.tx.get<{ count: number }>('SELECT COUNT(*) AS count FROM human_decision_inbox'+(scope?' WHERE '+profileRunPredicate(scope,'inbox'):''),scope?[scope]:[])
+    const effects = ctx.tx.get<{ count: number }>('SELECT COUNT(*) AS count FROM node_runs n WHERE ' + UNVERIFIED_EFFECT_OCCURRED
+      +(scope?' AND '+profileRunPredicate(scope,'effect'):''),scope?[scope]:[])
     return { item: { lanes, open_decisions: decisions?.count ?? 0, unverified_effects: effects?.count ?? 0,
-      ...(includeRelease ? { release_gate: readReleaseGateCard(ctx.tx) } : {}) }, as_of_seq: ctx.as_of_seq }
+      ...(includeRelease && !scope ? { release_gate: readReleaseGateCard(ctx.tx) } : {}) }, as_of_seq: ctx.as_of_seq }
   })
 }
 
-export function listTaskSummaries(db: Db, params: ListTaskParams = {}):
+export function listTaskSummaries(db: Db, params: ListTaskParams = {}, isWaiting?: (nodeRunId: string) => boolean):
 { items: TaskSummary[]; next_cursor: string | null; lane_counts: Partial<Record<TaskLane, number>>; as_of_seq: number } {
-  const limit = params.limit ?? 50
-  if (!Number.isInteger(limit) || limit < 1) throw new OrchError('PAYLOAD_SCHEMA_INVALID', 'limit 要是正整数', { limit })
-  if (limit > TASKS_LIMIT_MAX) throw new OrchError('RANGE_TOO_LARGE', '一次最多要 ' + String(TASKS_LIMIT_MAX) + ' 条', { limit })
-  const filter = {
+  const requestedLimit = params.limit ?? 50
+  const limit = params.flow ? Math.min(requestedLimit, FLOW_PAGE_LIMIT) : requestedLimit
+  if (!Number.isInteger(requestedLimit) || requestedLimit < 1) throw new OrchError('PAYLOAD_SCHEMA_INVALID', 'limit 要是正整数', { limit: requestedLimit })
+  if (requestedLimit > TASKS_LIMIT_MAX) throw new OrchError('RANGE_TOO_LARGE', '一次最多要 ' + String(TASKS_LIMIT_MAX) + ' 条', { limit: requestedLimit })
+  const baseFilter = {
     actor: params.actor ?? null, status: params.status ?? null, attention: params.attention ?? null, query: params.query ?? null,
     lane: params.lane ?? null, trigger_kind: params.trigger_kind ?? null, archived: params.archived === true,
     updated_from: params.updated_from ?? null, updated_before: params.updated_before ?? null,
   }
   return withReadTx(db, (ctx) => {
     const now = params.now ?? Date.now()
+    const scope=profileQueryScope(ctx.tx,params.localSourceScope)
+    const filter=profileCursorFilter(baseFilter,scope)
     const where = ['archived = ?']
     const values: unknown[] = [filter.archived ? 1 : 0]
+    if(scope){where.push(profileTaskPredicate(scope,'task'));values.push(scope)}
     if (filter.status) { where.push('status = ?'); values.push(filter.status) }
     if (filter.attention) { where.push('attention_weight = ?'); values.push(attentionWeight(filter.attention)) }
     if (filter.lane) { where.push('lane = ?'); values.push(filter.lane) }
@@ -306,6 +328,13 @@ export function listTaskSummaries(db: Db, params: ListTaskParams = {}):
     const hasMore = rows.length > limit
     const page = hasMore ? rows.slice(0, limit) : rows
     const items = attachNextActions(ctx.tx, page.map((row) => taskSummary(row, now)), params.actor, now)
+    if (params.flow) {
+      const flows = readTaskFlowSummaries(ctx, items, now, isWaiting)
+      for (const item of items) {
+        const flow = flows.get(item.task_id)
+        if (flow) item.flow = flow
+      }
+    }
     const last = page[page.length - 1]
     const nextCursor = hasMore && last
       ? encodeCursor(makeCursor('tasks', filter, `${last.sort_weight}\t${last.sort_at}`, last.task_id, ctx.as_of_seq, now))
@@ -444,12 +473,15 @@ function pendingFile(reviewSetJson: string | null, acceptedJson: string | null):
   return pending ?? null
 }
 
+/** Read a task from the caller's existing snapshot, including actionable facts. */
+export function getTaskSummaryInReadTx(ctx: ReadCtx, taskId: string, now: number, actor?: string): { item: TaskSummary; as_of_seq: number } {
+  const row = ctx.tx.get<TaskRow>(TASK_PAGE_START + 'task_id = ?) ' + TASK_SUMMARY_SELECT, [taskId])
+  if (!row) throw new OrchError('NOT_FOUND', '没找到这个任务', { task_id: taskId })
+  return { item: attachNextActions(ctx.tx, [taskSummary(row, now)], actor, now)[0]!, as_of_seq: ctx.as_of_seq }
+}
+
 export function getTaskSummarySnapshot(db: Db, taskId: string, now = Date.now(), actor?: string): { item: TaskSummary; as_of_seq: number } {
-  return withReadTx(db, (ctx) => {
-    const row = ctx.tx.get<TaskRow>(TASK_PAGE_START + 'task_id = ?) ' + TASK_SUMMARY_SELECT, [taskId])
-    if (!row) throw new OrchError('NOT_FOUND', '没找到这个任务', { task_id: taskId })
-    return { item: attachNextActions(ctx.tx, [taskSummary(row, now)], actor, now)[0]!, as_of_seq: ctx.as_of_seq }
-  })
+  return withReadTx(db, ctx => getTaskSummaryInReadTx(ctx, taskId, now, actor))
 }
 
 export function getTaskSummary(db: Db, taskId: string, now = Date.now()): TaskSummary {

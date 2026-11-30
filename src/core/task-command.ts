@@ -1,5 +1,5 @@
 /** Command names use DSH's public command grammar. The slash is presentation. */
-export const DEFAULT_TASK_COMMAND = 'orchestra'
+export const DEFAULT_TASK_COMMAND = 'orc'
 export const TASK_COMMAND_NAME_RE = /^[a-z][a-z0-9_-]{0,31}$/u
 
 export function normalizeTaskCommandName(value: string): string | undefined {

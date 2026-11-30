@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
-import { isOrdinaryChat, orchestraCommand, explicitNotesRequest } from '../../src/service/chat-task-intent.ts'
+import { isOrdinaryChat, orchestraCommand } from '../fixtures/legacy-admission/chat-task-intent.ts'
+import { explicitNotesRequest } from '../../src/service/chat-task-intent.ts'
 
 it('only exact acknowledgments skip semantic interpretation', () => {
   expect(isOrdinaryChat('收到！')).toBe(true)

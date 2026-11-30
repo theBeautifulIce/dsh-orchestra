@@ -82,7 +82,7 @@ export function createReworkInspectionHost(db: Db, secret: string, rework: Rewor
       if (inFlight.has(target)||inFlight.size>=2) throw new OrchError('COMMAND_BUSY','主脑正在检查成果，请稍后查看结果')
       inFlight.add(target)
       try {
-        const parsed = inspectionOutput.safeParse(await callBoundedPlanner(planner,state))
+        const parsed = inspectionOutput.safeParse(await callBoundedPlanner(planner,state,body.run_id))
         if (!parsed.success) throw new OrchError('PAYLOAD_SCHEMA_INVALID','主脑检查意见不符合检查契约')
         const opinion = parsed.data
         return withTx(db,tx=>runIdempotentCommand(tx,receipt,()=>{

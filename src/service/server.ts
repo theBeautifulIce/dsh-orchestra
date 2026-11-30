@@ -9,6 +9,9 @@ import type { SetTaskArchive } from './commands/task-archive.ts'
 import { taskTriggerCreateSchema, taskTriggerEnabledSchema, taskTriggerEventSchema, type TaskTriggerHost } from './task-triggers.ts'
 import { type Logger, nullLogger } from '../infra/logger.ts'
 import { WriteQueue } from './write-queue.ts'
+import { authorizeLocalProfileHttp, type LocalProfileHttpGateway } from './local-profile-http.ts'
+import { withLocalProfileOperation } from './local-profile-operations.ts'
+import { profileCursorFilter } from './local-query-scope.ts'
 import { callPlanningStage } from './task-planning.ts'
 import { planningSettingsSchema, planningTimeoutDefaults, withPlanningBudget, type PlanningSettingsHost } from './planning-settings.ts'
 import { executionCapacitySettingsSchema, type ExecutionCapacitySettingsHost } from './execution-capacity-settings.ts'
@@ -66,12 +69,15 @@ import type { ToolPolicy } from '../executor/session.ts'
 import { openWindowsControlPipe } from './windows-control-pipe.ts'
 
 /** Host-owned verification of a human session on this request. Use authenticated host context. */
-export type ResolveHttpHuman = (request: IncomingMessage) => { id: string } | null | Promise<{ id: string } | null>
+export type HttpHuman = { id: string; sourceScope?: string; assertCurrent?:()=>void }
+export type ResolveHttpHuman = (request: IncomingMessage) => HttpHuman | null | Promise<HttpHuman | null>
 
 export type ServerDeps = {
   secret: string
   preferNamedPipe?: boolean
   resolveHttpHuman?: ResolveHttpHuman
+  /** Private trusted host port. Profile requests cannot bypass this gateway. */
+  localProfileHttp?: LocalProfileHttpGateway
   runNotes?: RunNotes
   stopOperatorRun?: (taskId: string, runId: string, human: string, now: string) => OperatorStopReceipt
   coordination?: RunCoordination
@@ -92,6 +98,7 @@ export type ServerDeps = {
   memory?: MemoryHost
   memoryProposalOnly?: () => boolean
   planning?: TaskPlanningHost
+  planningForSource?: (scope: string) => TaskPlanningHost
   collaboration?: CollaborationHost
   rework?: ReworkHost
   delivery?: ReturnType<typeof createDeliveryReviewHost>
@@ -102,6 +109,7 @@ export type ServerDeps = {
   taskTriggers?: TaskTriggerHost
   taskTriggersWritable?: boolean
   workflowGenerator?: (input: { goal: string }, signal: AbortSignal, onProgress?: () => void) => Promise<unknown>
+  workflowGeneratorForSource?: (scope:string)=>ServerDeps['workflowGenerator']
   workflowGeneratorStreamProgress?: boolean
   planningSettings?: PlanningSettingsHost
   executionCapacitySettings?: ExecutionCapacitySettingsHost
@@ -109,14 +117,14 @@ export type ServerDeps = {
 }
 
 export type ServerQueries = {
-  listEvents: (fromSeq: number, limit: number) => { rows: unknown[]; as_of_seq: number }
+  listEvents: (fromSeq: number, limit: number, localSourceScope?: string) => { rows: unknown[]; as_of_seq: number }
   listEventHistory: (params: Parameters<typeof listEventHistory>[1]) => ReturnType<typeof listEventHistory>
   listExecutionHistory: (params: Parameters<typeof listExecutionHistory>[1]) => ReturnType<typeof listExecutionHistory>
   listTaskSummaries: (params: ListTaskParams) =>
     { items: TaskSummary[]; next_cursor: string | null; lane_counts?: Partial<Record<string, number>>; as_of_seq: number }
   getTaskSummary: (taskId: string, now: number, actor?: string) => { item: TaskSummary; as_of_seq: number }
-  getWorkspaceOverview: () => { item: WorkspaceOverview; as_of_seq: number }
-  listRuns: (opts: { task_id?: string; workflow_id?: string; limit?: number; cursor?: string }) => {
+  getWorkspaceOverview: (localSourceScope?: string) => { item: WorkspaceOverview; as_of_seq: number }
+  listRuns: (opts: { localSourceScope?: string; task_id?: string; workflow_id?: string; limit?: number; cursor?: string }) => {
     items: RunSummary[]; next_cursor?: string | null; as_of_seq: number
   }
   getRun: (runId: string) => RunSummary
@@ -136,8 +144,8 @@ export type ServerQueries = {
   inspectEffectEvidence: (nodeRunId: string) => ReturnType<typeof inspectEffectEvidence>
   listMemoryBatches: (params: ListMemoryBatchesParams) => MemoryBatchPage
   listWorkflows: (params: ListWorkflowParams) => { items: WorkflowListItem[]; next_cursor: string | null; as_of_seq: number }
-  getWorkflow: (workflowId: string) => { item: WorkflowView; as_of_seq: number }
-  getWorkflowVersion: (workflowId: string, version: number) => { item: WorkflowVersionView; as_of_seq: number }
+  getWorkflow: (workflowId: string, localSourceScope?: string) => { item: WorkflowView; as_of_seq: number }
+  getWorkflowVersion: (workflowId: string, version: number, localSourceScope?: string) => { item: WorkflowVersionView; as_of_seq: number }
   getOperation: (operationId: string, now: number) => { item: OperationRow; as_of_seq: number }
 }
 
@@ -165,8 +173,8 @@ export type NodeCommands = {
   createWorkflow: (body: CreateWorkflowParams & { operationId: string }) => unknown
   openWorkflowDraft: (body: OpenDraftParams & { operationId: string }) => unknown
   updateWorkflowDraft: (body: UpdateDraftParams & { operationId: string }) => unknown
-  testWorkflowDraft: (body: { workflowId: string; revision: number; now: string }) => WorkflowDraftTest
-  getWorkflowDraftTest: (workflowId: string) => WorkflowDraftTest | null
+  testWorkflowDraft: (body: { workflowId: string; revision: number; now: string; localSourceScope?: string }) => WorkflowDraftTest
+  getWorkflowDraftTest: (workflowId: string, localSourceScope?: string) => WorkflowDraftTest | null
   setWorkflowStatus: (body: SetWorkflowStatusParams) => unknown
   publishWorkflow: (body: PublishParams & { operationId: string }) => unknown
   reserveTask: (body: { title: string; actor: string; now: string; operationId: string }) => unknown
@@ -386,11 +394,42 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
     const bound = deps.phase === 'S6' ? await deps.resolveHttpHuman?.(req) : undefined
     const human = () => authenticatedHuman(deps, serviceActor, bound)
     const actor = bound ? human().id : serviceActor
+    const profile = deps.localProfileHttp
+    // Parse once before authorization, then validate the same object with the
+    // endpoint schema. Never accept a source/proof field from the JSON body.
+    const raw = profile && req.method === 'POST' ? await readJsonBody(req) : undefined
+    const method = req.method ?? ''
+    const authorize = () => {
+      if(!profile)return undefined
+      bound?.assertCurrent?.()
+      return authorizeLocalProfileHttp(profile, bound?.sourceScope, method, url, raw)
+    }
+    if (profile) human()
+    const localSourceScope = authorize()
+    const scopeFields = localSourceScope ? {localSourceScope} : {}
+    const requestBody = () => profile ? Promise.resolve(raw) : readJsonBody(req)
+    const operationId = raw && typeof raw === 'object' && 'operation_id' in raw && typeof raw.operation_id === 'string'
+      ? raw.operation_id : undefined
+    const runWrite = <T>(fn: () => T | Promise<T>): Promise<T> => queue.run(() => {
+      if (!profile || !localSourceScope) return fn()
+      authorize() // Recheck live authority and immutable target after queue wait.
+      return withLocalProfileOperation(profile.db,localSourceScope,operationId,fn,()=>{authorize()})
+    })
+    const runAsyncWrite = <T>(fn: () => Promise<T>): Promise<T> => {
+      if (!profile || !localSourceScope) return fn()
+      authorize()
+      return withLocalProfileOperation(profile.db,localSourceScope,operationId,fn,()=>{authorize()})
+    }
+    // Source identity is obtained from the authenticated host proof, never from the request payload.
+    if (deps.planningForSource && (url.pathname === '/v1/task-plans' || url.pathname.startsWith('/v1/task-plans/'))) {
+      if (!bound?.sourceScope) throw new OrchError('FORBIDDEN', '缺少可信规划来源')
+      deps = { ...deps, planning: deps.planningForSource(bound.sourceScope) }
+    }
     if (req.method === 'POST' && url.pathname === '/v1/runs/stop' && deps.phase === 'S6' && deps.stopOperatorRun && deps.resolveHttpHuman) {
       const stop = deps.stopOperatorRun
       const operator = human().id
-      const input = parseBody(operatorStopInput, await readJsonBody(req), '停止这次运行')
-      const result = await queue.run(() => stop(input.task_id, input.run_id, operator, requestNow))
+      const input = parseBody(operatorStopInput, await requestBody(), '停止这次运行')
+      const result = await runWrite(() => stop(input.task_id, input.run_id, operator, requestNow))
       sendJson(res, 200, okEnvelope(deps.asOfSeq(), result))
       return
     }
@@ -403,8 +442,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
         return
       }
       if (req.method === 'POST') {
-        const input = await readJsonBody(req)
-        const result = await queue.run(() => deps.coordination!.acknowledge(run,actorId,input))
+        const input = await requestBody()
+        const result = await runWrite(() => deps.coordination!.acknowledge(run,actorId,input))
         sendJson(res,200,okEnvelope(deps.asOfSeq(),result))
         return
       }
@@ -418,8 +457,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
       }
       if (req.method === 'POST') {
         const actorId = human().id
-        const body = parseBody(runNoteHumanInput, await readJsonBody(req), '添加运行便条')
-        const result = await queue.run(() => notes.addHuman(body, actorId))
+        const body = parseBody(runNoteHumanInput, await requestBody(), '添加运行便条')
+        const result = await runWrite(() => notes.addHuman(body, actorId))
         sendJson(res, 200, okEnvelope(deps.asOfSeq(), result))
         return
       }
@@ -431,7 +470,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
         return
       }
       if (req.method === 'POST') {
-        const body = parseBody(modelEscalationInput, await readJsonBody(req), '主脑诊断节点模型')
+        const body = parseBody(modelEscalationInput, await requestBody(), '主脑诊断节点模型')
         const result = await deps.modelEscalation.assess(body, human().id, requestNow)
         sendJson(res, 200, okEnvelope(deps.asOfSeq(), result))
         return
@@ -439,8 +478,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
     }
 
     if (req.method === 'POST' && deps.inspection && url.pathname === '/v1/rework/inspect') {
-      const body = parseBody(reworkInspectionInput, await readJsonBody(req), '主脑检查指定成果')
-      const result = await deps.inspection.inspect(body, human().id, requestNow)
+      const body = parseBody(reworkInspectionInput, await requestBody(), '主脑检查指定成果')
+      const result = await runAsyncWrite(() => deps.inspection!.inspect(body, human().id, requestNow))
       sendJson(res, 200, okEnvelope(deps.asOfSeq(), result))
       return
     }
@@ -461,16 +500,16 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
       return
     }
     if (req.method === 'POST' && deps.rework && url.pathname === '/v1/rework/request') {
-      const body = parseBody(reworkRequestSchema, await readJsonBody(req), '提出成果修改意见')
+      const body = parseBody(reworkRequestSchema, await requestBody(), '提出成果修改意见')
       const reviewer = human().id
-      const result = await queue.run(() => deps.rework!.request(body, reviewer, requestNow))
+      const result = await runWrite(() => deps.rework!.request(body, reviewer, requestNow))
       sendJson(res, 200, okEnvelope(deps.asOfSeq(), result))
       return
     }
     if (req.method === 'POST' && deps.rework && url.pathname === '/v1/rework/review') {
       const reviewer = human().id
-      const body = parseBody(reworkReviewSchema, await readJsonBody(req), '审核成果修改')
-      const result = await queue.run(() => deps.rework!.review(body, reviewer, requestNow))
+      const body = parseBody(reworkReviewSchema, await requestBody(), '审核成果修改')
+      const result = await runWrite(() => deps.rework!.review(body, reviewer, requestNow))
       sendJson(res, 200, okEnvelope(deps.asOfSeq(), result))
       return
     }
@@ -481,8 +520,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
     }
     if (req.method === 'POST' && deps.delivery && url.pathname === '/v1/rework/hold') {
       const reviewer = human().id
-      const body = parseBody(deliveryHoldSchema, await readJsonBody(req), '设置人工成果留验')
-      const result = await queue.run(() => deps.delivery!.change(body, reviewer, requestNow))
+      const body = parseBody(deliveryHoldSchema, await requestBody(), '设置人工成果留验')
+      const result = await runWrite(() => deps.delivery!.change(body, reviewer, requestNow))
       sendJson(res, 200, okEnvelope(deps.asOfSeq(), result))
       return
     }
@@ -497,15 +536,15 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
       return
     }
     if (req.method === 'POST' && deps.localPlanning && url.pathname === '/v1/rework/plan') {
-      const body = parseBody(localPlanInput, await readJsonBody(req), '生成局部返工方案')
-      const result = await deps.localPlanning.propose(body, human().id, requestNow)
+      const body = parseBody(localPlanInput, await requestBody(), '生成局部返工方案')
+      const result = await runAsyncWrite(() => deps.localPlanning!.propose(body, human().id, requestNow))
       sendJson(res, 200, okEnvelope(deps.asOfSeq(), result))
       return
     }
     if (req.method === 'POST' && deps.localPlanning && url.pathname === '/v1/rework/plan/approve') {
       const reviewer = human().id
-      const body = parseBody(localPlanApproval, await readJsonBody(req), '批准局部返工方案')
-      const result = await queue.run(() => deps.localPlanning!.approve(body, reviewer, requestNow))
+      const body = parseBody(localPlanApproval, await requestBody(), '批准局部返工方案')
+      const result = await runWrite(() => deps.localPlanning!.approve(body, reviewer, requestNow))
       sendJson(res, 200, okEnvelope(deps.asOfSeq(), result))
       return
     }
@@ -518,8 +557,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
     }
     if (req.method === 'POST' && url.pathname === '/v1/settings/planning-timeouts' && deps.planningSettings) {
       const editor = human().id
-      const body = parseBody(planningSettingsSchema, await readJsonBody(req), '保存规划时限')
-      const result = await queue.run(() => deps.planningSettings!.save(body, editor, requestNow))
+      const body = parseBody(planningSettingsSchema, await requestBody(), '保存规划时限')
+      const result = await runWrite(() => deps.planningSettings!.save(body, editor, requestNow))
       sendJson(res, 200, okEnvelope(deps.asOfSeq(), result))
       return
     }
@@ -533,8 +572,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
         return
       }
       if (req.method === 'POST') {
-        const body = parseBody(workflowConcurrencySchema, await readJsonBody(req), '保存 Workflow 并发')
-        const result = await queue.run(() => deps.workflowConcurrencySettings!.save(body, editor, requestNow))
+        const body = parseBody(workflowConcurrencySchema, await requestBody(), '保存 Workflow 并发')
+        const result = await runWrite(() => deps.workflowConcurrencySettings!.save(body, editor, requestNow))
         sendJson(res, 200, okEnvelope(deps.asOfSeq(), result))
         return
       }
@@ -548,8 +587,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
       }
       if (req.method === 'POST') {
         const editor = human().id
-        const body = parseBody(executionCapacitySettingsSchema, await readJsonBody(req), '保存执行与排队设置')
-        const result = await queue.run(() => deps.executionCapacitySettings!.save(body, editor, requestNow))
+        const body = parseBody(executionCapacitySettingsSchema, await requestBody(), '保存执行与排队设置')
+        const result = await runWrite(() => deps.executionCapacitySettings!.save(body, editor, requestNow))
         sendJson(res, 200, okEnvelope(deps.asOfSeq(), result))
         return
       }
@@ -561,9 +600,9 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
       return
     }
     if (req.method === 'POST' && url.pathname === '/v1/settings/model-routing' && deps.modelSettings) {
-      const body = parseBody(modelRoutingSettingsSchema, await readJsonBody(req), '保存模型分配')
+      const body = parseBody(modelRoutingSettingsSchema, await requestBody(), '保存模型分配')
       await deps.modelSettings.refresh?.()
-      const result = await queue.run(() => deps.modelSettings!.save(body, actor, requestNow))
+      const result = await runWrite(() => deps.modelSettings!.save(body, actor, requestNow))
       sendJson(res, 200, okEnvelope(deps.asOfSeq(), result))
       return
     }
@@ -578,22 +617,22 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
       return
     }
     if (req.method === 'POST' && url.pathname === '/v1/collaboration/scopes' && deps.collaboration) {
-      const body = parseBody(collaborationScopeSchema, await readJsonBody(req), '建立协作范围')
-      const result = await queue.run(() => deps.collaboration!.createScope(body, actor, requestNow))
+      const body = parseBody(collaborationScopeSchema, await requestBody(), '建立协作范围')
+      const result = await runWrite(() => deps.collaboration!.createScope(body, actor, requestNow))
       sendJson(res, 200, okEnvelope(deps.asOfSeq(), result))
       return
     }
     if (req.method === 'POST' && url.pathname === '/v1/collaboration/review' && deps.collaboration) {
       const reviewer = human().id
-      const body = parseBody(collaborationReviewSchema, await readJsonBody(req), '处理核验请求')
-      const result = await queue.run(() => deps.collaboration!.review(body, reviewer, requestNow))
+      const body = parseBody(collaborationReviewSchema, await requestBody(), '处理核验请求')
+      const result = await runWrite(() => deps.collaboration!.review(body, reviewer, requestNow))
       sendJson(res, 200, okEnvelope(deps.asOfSeq(), result))
       return
     }
     if (req.method === 'POST' && url.pathname === '/v1/collaboration/reassign' && deps.collaboration) {
       const reviewer = human().id
-      const body = parseBody(collaborationReassignSchema, await readJsonBody(req), '重新指派核验')
-      const result = await queue.run(() => deps.collaboration!.reassignVerification(body, reviewer, requestNow))
+      const body = parseBody(collaborationReassignSchema, await requestBody(), '重新指派核验')
+      const result = await runWrite(() => deps.collaboration!.reassignVerification(body, reviewer, requestNow))
       sendJson(res, 200, okEnvelope(deps.asOfSeq(), result))
       return
     }
@@ -603,14 +642,14 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
       return
     }
     if (req.method === 'POST' && url.pathname === '/v1/task-plans/materials' && deps.planning) {
-      const input=parseBody(materialGrantSchema,await readJsonBody(req),'为这份计划授权材料')
-      const result=await queue.run(()=>deps.planning!.grantMaterials(input,actor,requestNow))
+      const input=parseBody(materialGrantSchema,await requestBody(),'为这份计划授权材料')
+      const result=await runWrite(()=>deps.planning!.grantMaterials(input,actor,requestNow))
       sendJson(res,200,okEnvelope(deps.asOfSeq(),result))
       return
     }
     if (req.method === 'POST' && url.pathname === '/v1/task-plans/materials/revoke' && deps.planning) {
-      const input=parseBody(materialRevokeSchema,await readJsonBody(req),'撤回材料授权')
-      const result=await queue.run(()=>deps.planning!.revokeMaterial(input,actor))
+      const input=parseBody(materialRevokeSchema,await requestBody(),'撤回材料授权')
+      const result=await runWrite(()=>deps.planning!.revokeMaterial(input,actor))
       sendJson(res,200,okEnvelope(deps.asOfSeq(),result))
       return
     }
@@ -635,21 +674,21 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
       return
     }
     if (req.method === 'POST' && url.pathname === '/v1/task-plans' && deps.planning) {
-      const input = parseBody(planInputSchema, await readJsonBody(req), '任务规划目标')
+      const input = parseBody(planInputSchema, await requestBody(), '任务规划目标')
       const planning = deps.planning
       const { view, as_of_seq } = await withPlanningResponse(res, (signal) => planning.propose(input, actor, requestNow, signal))
       sendJson(res, 200, okEnvelope(as_of_seq, view))
       return
     }
     if (req.method === 'POST' && url.pathname === '/v1/task-plans/discard' && deps.planning) {
-      const input = parseBody(draftReferenceSchema, await readJsonBody(req), '放弃未启动计划')
-      const result = await queue.run(() => deps.planning!.discard(input, actor, requestNow))
+      const input = parseBody(draftReferenceSchema, await requestBody(), '放弃未启动计划')
+      const result = await runWrite(() => deps.planning!.discard(input, actor, requestNow))
       sendJson(res, 200, okEnvelope(deps.asOfSeq(), result))
       return
     }
     if (req.method === 'POST' && url.pathname === '/v1/task-plans/confirm' && deps.planning) {
-      const input = parseBody(planConfirmSchema, await readJsonBody(req), '任务计划确认')
-      const result = await queue.run(() => deps.planning!.confirm(input, actor, requestNow))
+      const input = parseBody(planConfirmSchema, await requestBody(), '任务计划确认')
+      const result = await runWrite(() => deps.planning!.confirm(input, actor, requestNow))
       sendJson(res, 200, okEnvelope(deps.asOfSeq(), result))
       return
     }
@@ -660,25 +699,25 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
       return
     }
     if (req.method === 'POST' && url.pathname === '/v1/task-triggers' && deps.taskTriggers) {
-      const body = parseBody(taskTriggerCreateSchema, await readJsonBody(req), '登记任务触发规则')
-      const item = await queue.run(() => deps.taskTriggers!.create(body, actor, requestNow))
+      const body = parseBody(taskTriggerCreateSchema, await requestBody(), '登记任务触发规则')
+      const item = await runWrite(() => deps.taskTriggers!.create(body, actor, requestNow))
       sendJson(res, 200, okEnvelope(deps.asOfSeq(), item))
       return
     }
     if (req.method === 'POST' && url.pathname === '/v1/task-triggers/enabled' && deps.taskTriggers) {
-      const body = parseBody(taskTriggerEnabledSchema, await readJsonBody(req), '切换任务触发规则')
-      const item = await queue.run(() => deps.taskTriggers!.setEnabled(body, actor, requestNow))
+      const body = parseBody(taskTriggerEnabledSchema, await requestBody(), '切换任务触发规则')
+      const item = await runWrite(() => deps.taskTriggers!.setEnabled(body, actor, requestNow))
       sendJson(res, 200, okEnvelope(deps.asOfSeq(), item))
       return
     }
     if (req.method === 'POST' && url.pathname === '/v1/task-triggers/event' && deps.taskTriggers) {
-      const body = parseBody(taskTriggerEventSchema, await readJsonBody(req), '接收任务触发事件')
-      const result = await queue.run(() => deps.taskTriggers!.emit(body, actor, requestNow))
+      const body = parseBody(taskTriggerEventSchema, await requestBody(), '接收任务触发事件')
+      const result = await runWrite(() => deps.taskTriggers!.emit(body, actor, requestNow))
       sendJson(res, 200, okEnvelope(deps.asOfSeq(), result))
       return
     }
     if (req.method === 'GET' && url.pathname === '/v1/workspace/overview' && deps.queries) {
-      const result = deps.queries.getWorkspaceOverview()
+      const result = deps.queries.getWorkspaceOverview(localSourceScope)
       sendJson(res, 200, okEnvelope(result.as_of_seq, result.item))
       return
     }
@@ -699,7 +738,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
           throw new OrchError('PAYLOAD_SCHEMA_INVALID', '任务筛选值无效')
         }
         const result = deps.queries.listTaskSummaries({
-          actor,
+          ...scopeFields, actor,
           limit: Math.min(intParam(url, 'limit', 50), 100),
           cursor: stringParam(url, 'cursor', 4096),
           status: stringParam(url, 'status', 64),
@@ -707,6 +746,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
           attention: attentionRaw as Attention | undefined,
           lane: lane as TaskLane | undefined, trigger_kind: trigger as TaskOrigin | 'unknown' | undefined,
           archived: archive === '1', updated_from: from, updated_before: before,
+          ...(url.searchParams.get('flow') === '1' ? { flow: true } : {}),
           now: Date.parse(requestNow),
         })
         sendJson(res, 200, okEnvelope(result.as_of_seq, {
@@ -719,8 +759,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
       return
     }
     if (req.method === 'POST' && url.pathname === '/v1/tasks/archive' && deps.commands?.setTaskArchive) {
-      const body = parseBody(taskArchiveSchema, await readJsonBody(req), '归档或取回任务')
-      const result = await queue.run(() => deps.commands!.setTaskArchive!(body, actor, requestNow))
+      const body = parseBody(taskArchiveSchema, await requestBody(), '归档或取回任务')
+      const result = await runWrite(() => deps.commands!.setTaskArchive!(body, actor, requestNow))
       sendJson(res, 200, okEnvelope(deps.asOfSeq(), result))
       return
     }
@@ -733,7 +773,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
     if (req.method === 'GET' && url.pathname === '/v1/runs' && deps.queries) {
       const taskId = stringParam(url, 'task_id', 256)
       const workflowId = stringParam(url, 'workflow_id', 128)
-      const result = deps.queries.listRuns({ task_id: taskId, workflow_id: workflowId,
+      const result = deps.queries.listRuns({ ...scopeFields, task_id: taskId, workflow_id: workflowId,
         limit: Math.min(intParam(url, 'limit', 50), 100), cursor: stringParam(url, 'cursor', 4096) })
       sendJson(res, 200, okEnvelope(result.as_of_seq, { items: result.items, next_cursor: result.next_cursor ?? null }))
       return
@@ -794,6 +834,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
       const inbox = stringParam(url, 'inbox', 16)
       if (inbox !== undefined && inbox !== 'human') throw new OrchError('PAYLOAD_SCHEMA_INVALID', '未知的审批收件箱')
       const result = deps.queries.listDecisions({
+        ...scopeFields,
         run_id: stringParam(url, 'run_id', 256),
         status: stringParam(url, 'status', 64),
         humanInbox: inbox === 'human',
@@ -811,6 +852,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
     }
     if (req.method === 'GET' && url.pathname === '/v1/memory/batches' && deps.queries?.listMemoryBatches) {
       const result = deps.queries.listMemoryBatches({
+        ...scopeFields,
         task_id: stringParam(url, 'task_id', 256),
         limit: intParam(url, 'limit', 50),
         cursor: stringParam(url, 'cursor', 4096),
@@ -820,13 +862,13 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
       return
     }
     if (req.method === 'POST' && url.pathname === '/v1/memory/runs/start' && deps.memory) {
-      const body = parseBody(memoryStartSchema, await readJsonBody(req), '启动记忆整理')
-      const out = await queue.run(() => deps.memory!.start({ ...body, now: requestNow }))
+      const body = parseBody(memoryStartSchema, await requestBody(), '启动记忆整理')
+      const out = await runWrite(() => deps.memory!.start({ ...body, now: requestNow }))
       sendJson(res, 200, okEnvelope(deps.asOfSeq(), out))
       return
     }
     if (req.method === 'POST' && url.pathname === '/v1/memory/recovery/inspect' && deps.memory) {
-      const body = parseBody(memoryInspectSchema, await readJsonBody(req), '核对记忆写入')
+      const body = parseBody(memoryInspectSchema, await requestBody(), '核对记忆写入')
       // The adapter call awaits the writer outside the global write queue. Recovery verifies the scope again in its final transaction.
       const out = await deps.memory.inspect(body.batch_id)
       sendJson(res, 200, okEnvelope(deps.asOfSeq(), out))
@@ -834,8 +876,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
     }
     if (req.method === 'POST' && url.pathname === '/v1/memory/recovery/resolve' && deps.memory) {
       const approver = human()
-      const body = parseBody(memoryRecoverySchema, await readJsonBody(req), '恢复记忆写入')
-      const out = await queue.run(() => deps.memory!.resolve(approver, body))
+      const body = parseBody(memoryRecoverySchema, await requestBody(), '恢复记忆写入')
+      const out = await runWrite(() => deps.memory!.resolve(approver, body))
       sendJson(res, 200, okEnvelope(deps.asOfSeq(), out))
       return
     }
@@ -856,6 +898,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
     }
     if (req.method === 'GET' && url.pathname === '/v1/effects/unverified' && deps.queries) {
       const result = deps.queries.listUnverifiedEffects({
+        ...scopeFields,
         run_id: stringParam(url, 'run_id', 256),
         limit: Math.min(intParam(url, 'limit', 50), 100),
         cursor: stringParam(url, 'cursor', 4096),
@@ -874,7 +917,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
       return
     }
     if (req.method === 'GET' && url.pathname === '/v1/activity' && deps.queries) {
-      const { as_of_seq, ...data } = deps.queries.listEventHistory({ runId: stringParam(url, 'run_id', 256), taskId: stringParam(url, 'task_id', 256),
+      const { as_of_seq, ...data } = deps.queries.listEventHistory({ ...scopeFields, runId: stringParam(url, 'run_id', 256), taskId: stringParam(url, 'task_id', 256),
         beforeSeq: intParam(url, 'before_seq', Number.MAX_SAFE_INTEGER), limit: Math.min(intParam(url, 'limit', 40), 100), filter: stringParam(url, 'filter', 24) })
       sendJson(res, 200, okEnvelope(as_of_seq, data))
       return
@@ -882,19 +925,20 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
     if (req.method === 'GET' && url.pathname === '/v1/events') {
       // 游标与 from_seq 二选一；游标按 kind=events、无过滤条件绑定（规格 8.3 行 638）
       const rawCursor = url.searchParams.get('cursor')
+      const filter = profileCursorFilter({},localSourceScope)
       if (rawCursor !== null && url.searchParams.has('from_seq')) {
         throw new OrchError('PAYLOAD_SCHEMA_INVALID', 'cursor 与 from_seq 只能指定其中一个')
       }
       const fromSeq = rawCursor === null
         ? intParam(url, 'from_seq', 0)
-        : Number(decodeCursor(rawCursor, 'events', {}).last_key)
+        : Number(decodeCursor(rawCursor, 'events', filter).last_key)
       if (!Number.isInteger(fromSeq) || fromSeq < 0) throw new OrchError('CURSOR_EXPIRED', '游标里的位置不合法', { cursor: rawCursor })
       const limit = Math.min(intParam(url, 'limit', 100), 200)
-      const result = deps.queries?.listEvents(fromSeq, limit)
+      const result = deps.queries?.listEvents(fromSeq, limit, localSourceScope)
       const rows = result?.rows ?? deps.listEvents(fromSeq, limit)
       const last = rows.length === 0 ? null : (rows[rows.length - 1] as { seq?: number }).seq
       const asOfSeq = result?.as_of_seq ?? deps.asOfSeq()
-      const nextCursor = typeof last === 'number' ? encodeCursor(makeCursor('events', {}, String(last), '', asOfSeq)) : null
+      const nextCursor = typeof last === 'number' ? encodeCursor(makeCursor('events', filter, String(last), '', asOfSeq)) : null
       sendJson(res, 200, okEnvelope(asOfSeq, { items: rows, next_cursor: nextCursor }))
       return
     }
@@ -907,7 +951,10 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
       if (!Number.isSafeInteger(initialSeq) || initialSeq < 0) {
         throw new OrchError('PAYLOAD_SCHEMA_INVALID', 'Last-Event-ID 必须是非负整数', { last_event_id: rawSeq })
       }
-      startEventStream(req, res, (afterSeq, limit) => deps.queries!.listEvents(afterSeq, limit), initialSeq)
+      startEventStream(req, res, (afterSeq, limit) => {
+        authorize() // Revocation also closes an existing subscription.
+        return deps.queries!.listEvents(afterSeq, limit, localSourceScope)
+      }, initialSeq, Boolean(localSourceScope))
       return
     }
     // 恢复不确定的节点：宿主面板查这里，确认后走 resolve（评审 P2-4）
@@ -916,30 +963,31 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
       return
     }
     if (req.method === 'POST' && url.pathname === '/v1/recovery/resolve' && deps.commands) {
-      const body = parseBody(recoveryResolveSchema, await readJsonBody(req), '确认恢复不确定')
-      const out = await queue.run(() => deps.commands!.resolveRecoveryUncertain({ ...body, now: requestNow }))
+      const body = parseBody(recoveryResolveSchema, await requestBody(), '确认恢复不确定')
+      const out = await runWrite(() => deps.commands!.resolveRecoveryUncertain({ ...body, now: requestNow }))
       sendJson(res, 200, okEnvelope(deps.asOfSeq(), out))
       return
     }
     if (req.method === 'POST' && url.pathname === '/v1/workflows/load' && deps.commands) {
       // 定义哈希按整个 body 算：schema 用 looseObject，未知键原样传下去
-      const body = parseBody(workflowLoadSchema, await readJsonBody(req), '加载工作流')
-      const out = await queue.run(() => deps.commands!.loadWorkflow(body))
+      const body = parseBody(workflowLoadSchema, await requestBody(), '加载工作流')
+      const out = await runWrite(() => deps.commands!.loadWorkflow(body))
       sendJson(res, 200, okEnvelope(deps.asOfSeq(), out))
       return
     }
     // —— S4 工作流命令：写命令一律要求 operation_id，actor 只取认证主体 ——
     if (req.method === 'POST' && url.pathname === '/v1/tasks/reserve' && deps.commands) {
-      const body = parseBody(taskReserveSchema, await readJsonBody(req), '预留任务')
-      const out = await queue.run(() => deps.commands!.reserveTask({
+      const body = parseBody(taskReserveSchema, await requestBody(), '预留任务')
+      const out = await runWrite(() => deps.commands!.reserveTask({
         title: body.title, actor, now: requestNow, operationId: body.operation_id,
       }))
       sendJson(res, 200, okEnvelope(deps.asOfSeq(), out))
       return
     }
     if (req.method === 'POST' && url.pathname === '/v1/workflows' && deps.commands) {
-      const body = parseBody(workflowCreateCommandSchema, await readJsonBody(req), '创建工作流')
-      const out = await queue.run(() => deps.commands!.createWorkflow({
+      const body = parseBody(workflowCreateCommandSchema, await requestBody(), '创建工作流')
+      const out = await runWrite(() => deps.commands!.createWorkflow({
+        ...scopeFields,
         workflowId: body.workflow_id, name: body.name, definition: body.definition,
         scope: body.scope,
         actor, now: requestNow, operationId: body.operation_id,
@@ -948,8 +996,9 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
       return
     }
     if (req.method === 'POST' && url.pathname === '/v1/workflows/open-draft' && deps.commands) {
-      const body = parseBody(workflowOpenDraftCommandSchema, await readJsonBody(req), '打开草稿')
-      const out = await queue.run(() => deps.commands!.openWorkflowDraft({
+      const body = parseBody(workflowOpenDraftCommandSchema, await requestBody(), '打开草稿')
+      const out = await runWrite(() => deps.commands!.openWorkflowDraft({
+        ...scopeFields,
         workflowId: body.workflow_id, baseVersion: body.base_version,
         actor, now: requestNow, operationId: body.operation_id,
       }))
@@ -957,8 +1006,9 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
       return
     }
     if (req.method === 'POST' && url.pathname === '/v1/workflows/update' && deps.commands) {
-      const body = parseBody(workflowUpdateCommandSchema, await readJsonBody(req), '更新草稿')
-      const out = await queue.run(() => deps.commands!.updateWorkflowDraft({
+      const body = parseBody(workflowUpdateCommandSchema, await requestBody(), '更新草稿')
+      const out = await runWrite(() => deps.commands!.updateWorkflowDraft({
+        ...scopeFields,
         workflowId: body.workflow_id, revision: body.revision, definition: body.definition,
         actor, now: requestNow, operationId: body.operation_id,
       }))
@@ -966,22 +1016,24 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
       return
     }
     if (req.method === 'GET' && url.pathname === '/v1/workflows/generate/capability') {
-      sendJson(res, 200, okEnvelope(deps.asOfSeq(), { enabled: Boolean(deps.workflowGenerator) }))
+      sendJson(res, 200, okEnvelope(deps.asOfSeq(), { enabled: Boolean(localSourceScope&&deps.workflowGeneratorForSource?deps.workflowGeneratorForSource(localSourceScope):deps.workflowGenerator) }))
       return
     }
-    if (req.method === 'POST' && url.pathname === '/v1/workflows/generate' && deps.workflowGenerator) {
-      const body = parseBody(workflowGenerateSchema, await readJsonBody(req), '生成 Workflow 草稿')
-      const generate = deps.workflowGenerator
+    if (req.method === 'POST' && url.pathname === '/v1/workflows/generate') {
+      const generate = localSourceScope&&deps.workflowGeneratorForSource?deps.workflowGeneratorForSource(localSourceScope):deps.workflowGenerator
+      if(!generate)throw new OrchError('SERVICE_UNAVAILABLE','工作流生成未配置')
+      const body = parseBody(workflowGenerateSchema, await requestBody(), '生成 Workflow 草稿')
       const budget = deps.planningSettings?.snapshot() ?? {
         workflow: planningTimeoutDefaults.workflow_seconds * 1000, idle: planningTimeoutDefaults.idle_seconds * 1000,
         stage: planningTimeoutDefaults.stage_seconds * 1000, request: planningTimeoutDefaults.request_seconds * 1000,
       }
       const proposed = await withPlanningResponse(res, (caller) => withPlanningBudget(budget.request, caller, (active) => callPlanningStage(
         (signal, onProgress) => onProgress ? generate(body, signal, onProgress) : generate(body, signal), active,
-        { timeout: '主脑没有在时限内生成流程', failure: '主脑暂时未能生成流程' },
+        { timeout: '主脑没有在时限内生成流程', failure: '主脑暂时未能生成流程', stage: 'workflow_generation' },
         deps.workflowGeneratorStreamProgress ? budget.stage : budget.workflow,
         deps.workflowGeneratorStreamProgress ? budget.idle : null,
       )))
+      authorize()
       const saved = validateSaveLayer(fitGeneratedWorkflowLayout(proposed))
       if (!saved.saved || saved.report.errors.length > 0 || saved.saved.scope === 'task_local') {
         throw new OrchError('WORKFLOW_VALIDATION_FAILED', '生成的可复用 Workflow 草稿结构不合法', { errors: saved.report.errors })
@@ -991,19 +1043,20 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
     }
     if (req.method === 'GET' && url.pathname === '/v1/workflows/test' && deps.commands) {
       const workflowId = stringParam(url, 'workflow_id', 256) ?? ''
-      const result = deps.commands.getWorkflowDraftTest(workflowId)
+      const result = deps.commands.getWorkflowDraftTest(workflowId,localSourceScope)
       sendJson(res, 200, okEnvelope(deps.asOfSeq(), result))
       return
     }
     if (req.method === 'POST' && url.pathname === '/v1/workflows/test' && deps.commands) {
-      const body = parseBody(workflowTestSchema, await readJsonBody(req), '流程结构与模拟流转测试')
-      const result = await queue.run(() => deps.commands!.testWorkflowDraft({ workflowId: body.workflow_id, revision: body.revision, now: requestNow }))
+      const body = parseBody(workflowTestSchema, await requestBody(), '流程结构与模拟流转测试')
+      const result = await runWrite(() => deps.commands!.testWorkflowDraft({ ...scopeFields, workflowId: body.workflow_id, revision: body.revision, now: requestNow }))
       sendJson(res, 200, okEnvelope(deps.asOfSeq(), result))
       return
     }
     if (req.method === 'POST' && url.pathname === '/v1/workflows/status' && deps.commands) {
-      const body = parseBody(workflowStatusSchema, await readJsonBody(req), '更新 Workflow 状态')
-      const out = await queue.run(() => deps.commands!.setWorkflowStatus({
+      const body = parseBody(workflowStatusSchema, await requestBody(), '更新 Workflow 状态')
+      const out = await runWrite(() => deps.commands!.setWorkflowStatus({
+        ...scopeFields,
         workflowId: body.workflow_id, status: body.status, expectedStatus: body.expected_status,
         actor, now: requestNow, operationId: body.operation_id,
       }))
@@ -1011,8 +1064,9 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
       return
     }
     if (req.method === 'POST' && url.pathname === '/v1/workflows/publish' && deps.commands) {
-      const body = parseBody(workflowPublishCommandSchema, await readJsonBody(req), '发布工作流')
-      const out = await queue.run(() => deps.commands!.publishWorkflow({
+      const body = parseBody(workflowPublishCommandSchema, await requestBody(), '发布工作流')
+      const out = await runWrite(() => deps.commands!.publishWorkflow({
+        ...scopeFields,
         workflowId: body.workflow_id, revision: body.revision, baseVersion: body.base_version,
         note: body.publish_note ?? null, actor, now: requestNow, operationId: body.operation_id,
       }))
@@ -1021,7 +1075,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
     }
     if (req.method === 'GET' && url.pathname === '/v1/workflows/get' && deps.queries) {
       const workflowId = stringParam(url, 'workflow_id', 256) ?? ''
-      const out = deps.queries.getWorkflow(workflowId)
+      const out = deps.queries.getWorkflow(workflowId,localSourceScope)
       sendJson(res, 200, okEnvelope(out.as_of_seq, out.item))
       return
     }
@@ -1033,6 +1087,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
     }
     if (req.method === 'GET' && url.pathname === '/v1/workflows' && deps.queries) {
       const out = deps.queries.listWorkflows({
+        ...scopeFields,
         owner_task_id: stringParam(url, 'owner_task_id', 256),
         status: stringParam(url, 'status', 64),
         scope: stringParam(url, 'scope', 32),
@@ -1055,7 +1110,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
       const workflowId = stringParam(url, 'workflow_id', 256) ?? ''
       const version = intParam(url, 'version', 0)
       if (version < 1) throw new OrchError('PAYLOAD_SCHEMA_INVALID', 'version 必须是正整数', { version })
-      const out = deps.queries.getWorkflowVersion(workflowId, version)
+      const out = deps.queries.getWorkflowVersion(workflowId, version,localSourceScope)
       sendJson(res, 200, okEnvelope(out.as_of_seq, out.item))
       return
     }
@@ -1066,8 +1121,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
       return
     }
     if (req.method === 'POST' && url.pathname === '/v1/runs/start' && deps.commands) {
-      const body = parseBody(startRunSchema, await readJsonBody(req), '起运行')
-      const out = await queue.run(() => deps.commands!.startRun({
+      const body = parseBody(startRunSchema, await requestBody(), '起运行')
+      const out = await runWrite(() => deps.commands!.startRun({
         taskId: body.task_id,
         taskTitle: body.taskTitle,
         workflowId: body.workflowId,
@@ -1085,8 +1140,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
     }
     if (req.method === 'POST' && url.pathname === '/v1/decisions/acknowledge' && deps.commands) {
       const approver = human()
-      const body = parseBody(acknowledgeDecisionSchema, await readJsonBody(req), '确认收到决定')
-      const out = await queue.run(() => deps.commands!.acknowledgeDecision({
+      const body = parseBody(acknowledgeDecisionSchema, await requestBody(), '确认收到决定')
+      const out = await runWrite(() => deps.commands!.acknowledgeDecision({
         decisionId: body.decisionId, revision: body.revision, operationId: body.operation_id,
         actor: approver, now: requestNow,
       }))
@@ -1095,9 +1150,9 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
     }
     if (req.method === 'POST' && url.pathname === '/v1/decisions/resolve' && deps.commands) {
       const approver = human()
-      const body = parseBody(resolveDecisionSchema, await readJsonBody(req), '裁决收口')
+      const body = parseBody(resolveDecisionSchema, await requestBody(), '裁决收口')
       const audit = { operationId: body.operation_id, decisionId: body.decisionId, actorId: approver.id }
-      const out = await queue.run(() => deps.commands!.resolveDecision({
+      const out = await runWrite(() => deps.commands!.resolveDecision({
         decisionId: body.decisionId,
         revision: body.revision,
         resolution: body.resolution,
@@ -1121,8 +1176,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
     }
     if (req.method === 'POST' && url.pathname === '/v1/effects/resolve' && deps.commands) {
       const approver = human()
-      const body = parseBody(effectResolveSchema, await readJsonBody(req), '副作用结算')
-      const out = await queue.run(() => deps.commands!.resolveEffect({
+      const body = parseBody(effectResolveSchema, await requestBody(), '副作用结算')
+      const out = await runWrite(() => deps.commands!.resolveEffect({
         basis: body.basis,
         nodeRunId: body.node_run_id,
         runId: body.run_id ?? null,
@@ -1142,8 +1197,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
       return
     }
     if (req.method === 'POST' && url.pathname === '/v1/runs' && deps.commands) {
-      const body = parseBody(createRunSchema, await readJsonBody(req), '创建 run')
-      const out = await queue.run(() => deps.commands!.createRun({
+      const body = parseBody(createRunSchema, await requestBody(), '创建 run')
+      const out = await runWrite(() => deps.commands!.createRun({
         taskTitle: body.taskTitle,
         workflowId: body.workflowId,
         workflowVersion: body.workflowVersion,
@@ -1154,7 +1209,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
       return
     }
     if (req.method === 'POST' && url.pathname === '/v1/runs/dispatch' && deps.commands) {
-      const body = parseBody(dispatchSchema, await readJsonBody(req), '派发节点')
+      const body = parseBody(dispatchSchema, await requestBody(), '派发节点')
       // 派发是长时间跑的 agent 执行，不占写队列的名额：写队列一满就拒，
       // 排队里的续租会被饿死（租约过期 → 节点被判失败）。并发上限由 ExecutionScheduler 管，
       // 里面的数据库写照旧走 withTx 单写者串行（第二次意见 P1）。
@@ -1170,8 +1225,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
       return
     }
     if (req.method === 'POST' && url.pathname === '/v1/node-runs/lease' && deps.commands) {
-      const body = parseBody(leaseSchema, await readJsonBody(req), '拿租约')
-      const out = await queue.run(() => deps.commands!.acquireLease({
+      const body = parseBody(leaseSchema, await requestBody(), '拿租约')
+      const out = await runWrite(() => deps.commands!.acquireLease({
         nodeRunId: body.nodeRunId, ownerEpoch: body.ownerEpoch,
         leaseTtlMs: body.leaseTtlMs, now: requestNow,
       }))
@@ -1179,16 +1234,16 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
       return
     }
     if (req.method === 'POST' && url.pathname === '/v1/node-runs/renew' && deps.commands) {
-      const body = parseBody(renewSchema, await readJsonBody(req), '续租')
-      const out = await queue.run(() => deps.commands!.renewLease({
+      const body = parseBody(renewSchema, await requestBody(), '续租')
+      const out = await runWrite(() => deps.commands!.renewLease({
         nodeRunId: body.nodeRunId, leaseTtlMs: body.leaseTtlMs, now: requestNow,
       }))
       sendJson(res, 200, okEnvelope(deps.asOfSeq(), out))
       return
     }
     if (req.method === 'POST' && url.pathname === '/v1/node-runs/report' && deps.commands) {
-      const body = parseBody(reportSchema, await readJsonBody(req), '上报节点')
-      const out = await queue.run(() => deps.commands!.report({
+      const body = parseBody(reportSchema, await requestBody(), '上报节点')
+      const out = await runWrite(() => deps.commands!.report({
         nodeRunId: body.nodeRunId, attempt: body.attempt,
         report: body.report, expectedStatus: body.expectedStatus,
         generation: body.generation, decision: body.decision, now: requestNow,
@@ -1197,7 +1252,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
       return
     }
     if (req.method === 'POST' && url.pathname === '/v1/node-runs/run' && deps.commands) {
-      const body = parseBody(runNodeSchema, await readJsonBody(req), '执行节点')
+      const body = parseBody(runNodeSchema, await requestBody(), '执行节点')
       // 同上：执行节点是长时间任务，不占写队列名额（第二次意见 P1）
       const out = await deps.commands!.runNode({
         nodeRunId: body.nodeRunId, nodeId: body.nodeId, attempt: body.attempt,
@@ -1213,8 +1268,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
     }
     if (req.method === 'POST' && url.pathname === '/v1/node-runs/confirm-start' && deps.commands) {
       const approver = human()
-      const body = parseBody(confirmStartSchema, await readJsonBody(req), '确认启动')
-      const out = await queue.run(() => deps.commands!.confirmStart({
+      const body = parseBody(confirmStartSchema, await requestBody(), '确认启动')
+      const out = await runWrite(() => deps.commands!.confirmStart({
         nodeRunId: body.nodeRunId,
         attempt: body.attempt,
         attested: body.attested,
@@ -1225,8 +1280,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
       return
     }
     if (req.method === 'POST' && url.pathname === '/v1/node-runs/cancel' && deps.commands) {
-      const body = parseBody(cancelSchema, await readJsonBody(req), '取消节点')
-      const out = await queue.run(() => deps.commands!.cancel({
+      const body = parseBody(cancelSchema, await requestBody(), '取消节点')
+      const out = await runWrite(() => deps.commands!.cancel({
         nodeRunId: body.nodeRunId, attempt: body.attempt, revision: body.revision,
         cancelResult: body.cancelResult, now: requestNow, graceMs: body.graceMs,
         extendDeadlineMs: body.extendDeadlineMs,
@@ -1235,8 +1290,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
       return
     }
     if (req.method === 'POST' && url.pathname === '/v1/compensations/start' && deps.commands) {
-      const body = parseBody(compensateStartSchema, await readJsonBody(req), '开始补偿')
-      const out = await queue.run(() => deps.commands!.startCompensation({
+      const body = parseBody(compensateStartSchema, await requestBody(), '开始补偿')
+      const out = await runWrite(() => deps.commands!.startCompensation({
         nodeRunId: body.nodeRunId,
         attempt: body.attempt,
         descriptor: body.descriptor,
@@ -1246,8 +1301,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
       return
     }
     if (req.method === 'POST' && url.pathname === '/v1/compensations/settle' && deps.commands) {
-      const body = parseBody(compensateSettleSchema, await readJsonBody(req), '收口补偿')
-      const out = await queue.run(() => deps.commands!.settleCompensation({
+      const body = parseBody(compensateSettleSchema, await requestBody(), '收口补偿')
+      const out = await runWrite(() => deps.commands!.settleCompensation({
         compensationId: body.compensationId,
         state: body.state,
         evidence: body.evidence,
@@ -1258,8 +1313,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
       return
     }
     if (req.method === 'POST' && url.pathname === '/v1/wait/events' && deps.commands) {
-      const body = parseBody(waitEventSchema, await readJsonBody(req), '等待事件')
-      const out = await queue.run(() => deps.commands!.wakeOnEvent({
+      const body = parseBody(waitEventSchema, await requestBody(), '等待事件')
+      const out = await runWrite(() => deps.commands!.wakeOnEvent({
         runId: body.runId,
         eventType: body.eventType,
         payload: body.payload,
@@ -1270,8 +1325,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
       return
     }
     if (req.method === 'POST' && url.pathname === '/v1/runs/cancel' && deps.commands) {
-      const body = parseBody(cancelRunSchema, await readJsonBody(req), '取消运行')
-      const out = await queue.run(() => deps.commands!.cancelRun({
+      const body = parseBody(cancelRunSchema, await requestBody(), '取消运行')
+      const out = await runWrite(() => deps.commands!.cancelRun({
         runId: body.runId,
         cancelResult: body.cancelResult,
         graceMs: body.graceMs,
@@ -1282,12 +1337,12 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
       return
     }
     if (req.method === 'POST' && url.pathname === '/v1/ledger/events') {
-      const body = parseBody(ledgerEventSchema, await readJsonBody(req), '写账本事件')
+      const body = parseBody(ledgerEventSchema, await requestBody(), '写账本事件')
       if (String(body.type).startsWith('run.note_') || String(body.idempotencyKey ?? '').startsWith('run-note-')) {
         throw new OrchError('FORBIDDEN', '运行便条账本事件只由便条服务记录')
       }
       if (body.type === 'decision.command_audited') throw new OrchError('FORBIDDEN', '裁决审计只由命令处理器记录')
-      const out = await queue.run(() => deps.appendLedgerEvent(body, serviceActor))
+      const out = await runWrite(() => deps.appendLedgerEvent(body, serviceActor))
       sendJson(res, 200, okEnvelope(out.seq, { seq: out.seq, event_id: out.event_id, actor: serviceActor }))
       return
     }
@@ -1301,6 +1356,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
 }
 
 export async function startServer(deps: ServerDeps): Promise<{ endpoint: string; controlPipe?: string; close: () => Promise<void>; server: Server }> {
+  if(deps.localProfileHttp&&(deps.phase!=='S6'||!deps.resolveHttpHuman||!deps.queries||!deps.planningForSource))throw new OrchError('FORBIDDEN','统一任务 HTTP 服务缺少认证查询或规划端口')
   const queue = deps.queue ?? new WriteQueue(1000, deps.log ?? nullLogger)
   const streams = new Set<ServerResponse>()
   const server = createServer((req, res) => {

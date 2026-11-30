@@ -5,7 +5,7 @@ it('只在可用本机根会话提供选单，选中只插入原生草稿，空�
   let source: Parameters<NativeOrchestraSlashContext['inputTriggers']['registerSource']>[0] | undefined
   const remove = vi.fn()
   let active = true
-  let name = 'orchestra'
+  let name = 'orc'
   let revision = 0
   let conflict = false
   let archivedSessionIds: readonly string[] = ['archived']
@@ -19,7 +19,7 @@ it('只在可用本机根会话提供选单，选中只插入原生草稿，空�
   }, fetcher)
   const session = { sessionId: 'human' }
   const signal = new AbortController().signal
-  const query = { query: 'orche', position: 'leading', signal }
+  const query = { query: 'or', position: 'leading', signal }
   try {
     expect(source).toMatchObject({ name: 'dsh-orchestra', trigger: '/' })
     expect(await source!.candidates({ sessionId: 'child' }, query)).toEqual([])
@@ -27,21 +27,22 @@ it('只在可用本机根会话提供选单，选中只插入原生草稿，空�
     expect(await source!.candidates({ sessionId: 'missing' }, query)).toEqual([])
     expect(fetcher).not.toHaveBeenCalled()
     const [candidate] = await source!.candidates(session, query)
-    expect(candidate).toMatchObject({ name: 'orchestra', hint: '任务内容' })
+    expect(candidate).toMatchObject({ name: 'orc', hint: '任务内容' })
     expect(fetcher).toHaveBeenCalledWith('/api/orchestra.request?workspaceId=work&sessionId=human&path=%2Fv1%2Fsettings%2Ftask-command',
       expect.objectContaining({ credentials: 'same-origin', redirect: 'error' }))
-    expect(source!.onPick({ session, position: 'leading', candidate: candidate! })).toEqual({ text: '/orchestra ' })
-    expect(await source!.matchEnter(session, '/orchestra 整理月报', signal)).toBeUndefined()
+    expect(source!.onPick({ session, position: 'leading', candidate: candidate! })).toEqual({ text: '/orc ' })
+    expect(await source!.matchEnter(session, '/orc 整理月报', signal)).toBeUndefined()
     expect(fetcher).toHaveBeenCalledTimes(2)
-    expect((await source!.matchEnter(session, '/orchestra', signal))?.claim.submit()).toEqual({ kind: 'success', text: '用法：/orchestra 任务内容' })
+    expect((await source!.matchEnter(session, '/orc', signal))?.claim.submit()).toEqual({ kind: 'success', text: '用法：/orc 任务内容（也可引用前面的讨论）' })
     name = 'go'; revision = 1
     expect(await source!.candidates(session, query)).toEqual([])
-    expect(await source!.candidates(session, { ...query, query: 'g' })).toMatchObject([{ name: 'go' }])
-    expect(await source!.matchEnter(session, '/orchestra', signal)).toBeUndefined()
-    expect((await source!.matchEnter(session, '/go', signal))?.claim.submit()).toEqual({ kind: 'success', text: '用法：/go 任务内容' })
-    conflict = true
     expect(await source!.candidates(session, { ...query, query: 'g' })).toEqual([])
-    await expect(source!.matchEnter(session, '/go 整理周报', signal)).rejects.toThrow('冲突')
+    expect(await source!.matchEnter(session, '/orchestra', signal)).toBeUndefined()
+    expect(await source!.matchEnter(session, '/go', signal)).toBeUndefined()
+    name = 'orc'; revision = 2
+    conflict = true
+    expect(await source!.candidates(session, { ...query, query: 'or' })).toEqual([])
+    await expect(source!.matchEnter(session, '/orc 整理周报', signal)).rejects.toThrow('冲突')
     active = false
     expect(await source!.candidates(session, query)).toEqual([])
     archivedSessionIds = ['human']

@@ -51,7 +51,8 @@ export function WorkflowCanvas({ api, workflowId, onBack, onOpenRun, reloadVersi
   }, [api, workflowId, retry, reloadVersion, onSnapshot])
 
   const status = workflow?.workflow.status
-  const changeable = status === 'active' || status === 'disabled'
+  const readonlyPublication=workflow?.workflow.readonly_publication===true
+  const changeable = !readonlyPublication && (status === 'active' || status === 'disabled')
   const action = status === 'active' ? '停用' : '启用'
   const reload = () => setRetry((value) => value + 1)
   async function changeStatus() {
@@ -76,6 +77,7 @@ export function WorkflowCanvas({ api, workflowId, onBack, onOpenRun, reloadVersi
         {workflow && <div className="ops-actions ops-meta">
           <WorkflowStatusBadge status={workflow.workflow.status} />
           <span>{workflow.current ? `已发布 v${workflow.current.version}` : '未发布'}</span>
+          {readonlyPublication && <span>历史等价发布 · 可运行，不可直接编辑；如需修改请新建独立流程</span>}
           {workflow.draft && <span className="ops-status" data-tone="info">草稿 · 修订 {workflow.draft.revision}</span>}
           {workflow.workflow.node_count !== null && <span>{workflow.workflow.node_count} 步</span>}
           <span>{workflow.workflow.active_task_count} 个活跃任务</span>
@@ -103,7 +105,7 @@ export function WorkflowCanvas({ api, workflowId, onBack, onOpenRun, reloadVersi
       <div hidden={view !== 'design'}>
         <div className="ops-stack">
           {(!commands || !workflow.draft) && <DefinitionPanel definition={workflow.draft?.definition ?? workflow.current?.definition ?? null} />}
-          {commands && <WorkflowEditor commands={commands} workflow={workflow} onRefresh={reload} snapshotStale={failed} />}
+          {commands && !readonlyPublication && <WorkflowEditor commands={commands} workflow={workflow} onRefresh={reload} snapshotStale={failed} />}
           {!commands && (workflow.validation.errors.length > 0 || workflow.validation.warnings.length > 0) &&
             <section className="ops-surface ops-inset" aria-label="检查结果">
               <IssueGroup title="需要修正" issues={workflow.validation.errors} tone="error" />

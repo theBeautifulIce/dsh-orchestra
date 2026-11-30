@@ -1,3 +1,4 @@
+import { withPlanningEvidence, inPlanningPhase } from '../../src/core/planning-evidence.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import { expect, it, vi } from 'vitest'
 import { createDshExecutor, createDshPlanningCallback, MODEL_CATALOG_TIMEOUT_MS } from '../../src/executor/dsh-host.ts'
@@ -94,7 +95,7 @@ it.each([
   const dispose = vi.fn(async () => {})
   const create = vi.fn(async (options: { agentOptions: typeof route & { maxTokens: number } }) => {
     expect(options.agentOptions.maxTokens).toBe(8192)
-    const agent = { session: { snapshotEvents: () => [...events] }, whenIdle: async () => {},
+    const agent = { session: { id:'planning-child',snapshotEvents: () => [...events] }, whenIdle: async () => {},
       followup(message: { content: { text: string }[] }) {
         prompts.push(message.content[0]!.text)
         const first = prompts.length === 1
@@ -114,7 +115,9 @@ it.each([
   const parent = { session: { id: 'parent', header: { cwd: process.cwd() } }, ctx: { agents: { create } } } as unknown as Parent
   const context = { agents: { get: () => parent }, llm: { listModels: async () => [{ id: route.model }],
     resolveModelInfo: async () => ({ reasoning: { efforts: [{ id: 'high' }] } }) } } as unknown as Context
-  const result = createDshPlanningCallback({ context, parent: () => parent, model: route }, purpose)({ goal: 'fixture input marker' })
+  const receipts: Record<string,unknown>[]=[]
+  const result = withPlanningEvidence({source_scope:'fixture',request_key:'request',entry:'orc'},record=>receipts.push(record),()=>
+    inPlanningPhase('plan_generation',()=>createDshPlanningCallback({ context, parent: () => parent, model: route }, purpose)({ goal: 'fixture input marker' })))
   if (followup === 'success' || followup === 'reused_header') await expect(result).resolves.toEqual({ complete: true })
   else if (followup === 'wrong_route' || followup === 'wrong_initial_route' || followup === 'no_initial_header') {
     await expect(result).rejects.toMatchObject({ code: 'PROTOCOL_VERSION_MISMATCH' })
@@ -123,6 +126,12 @@ it.each([
   expect(create).toHaveBeenCalledTimes(1)
   expect(dispose).toHaveBeenCalledTimes(1)
   expect(prompts).toHaveLength(purpose === 'rework' || followup === 'wrong_initial_route' || followup === 'no_initial_header' ? 1 : 2)
+  expect(receipts.filter(r=>r.event==='child_bound')).toEqual([expect.objectContaining({child_session_id:'planning-child',parent_session_id:'parent'})])
+  expect(receipts.filter(r=>r.event==='turn_submitted')).toHaveLength(prompts.length)
+  expect(receipts.filter(r=>r.event==='child_snapshot')).toHaveLength(1)
+  expect(receipts.filter(r=>r.event==='call_settled')).toHaveLength(1)
+  expect(receipts.at(-1)).toMatchObject({event:'trace_closed',recording_failures:0})
+  expect(JSON.stringify(receipts)).not.toContain('fixture input marker')
   if (prompts.length > 1) {
     expect(prompts[1]).not.toContain('fixture input marker')
     expect(prompts[1]).not.toContain('stale')
@@ -164,13 +173,19 @@ it('keeps built-in coordination in both planning prompts while offline or worksp
   expect(toolSchemas).not.toHaveBeenCalled()
   expect(listSkills).not.toHaveBeenCalled()
   expect(prompts).toHaveLength(2)
+  // Required conditions are reported, not converted into an automatic retry directive.
+  // This shared contract applies to both workflow and plan, under either restriction.
+  const expectCoordinationCondition = (prompt: string) => {
+    expect(prompt).toContain('可独立完成的工作在无人回复时继续，说明沟通缺口。')
+    expect(prompt).toContain('只在实际缺少必需条件时记录未满足条件。')
+    expect(prompt).not.toContain('只在实际缺少必需条件时安排重试')
+    expect(prompt).toMatch(/任务已由宿主强制执行的限制本身不是能力缺口/u)
+  }
   for (const prompt of prompts) {
     expect(prompt).toMatch(/内部协作信箱 orchestra_coordination[^。\n]*。它独立于 native_tools 和固定命令/u)
     expect(prompt).toMatch(/同行沟通在现有节点内完成，保留并行职责和正式成果依赖/u)
     expect(prompt).toContain('仅为转述无需增派汇总代理。需要跨分支核算、复核或有指定汇总角色时保留该节点。')
-    expect(prompt).toMatch(/可独立完成的工作在无人回复时继续/u)
-    expect(prompt).toMatch(/只在实际缺少必需条件时安排重试/u)
-    expect(prompt).toMatch(/任务已由宿主强制执行的限制本身不是能力缺口/u)
+    expectCoordinationCondition(prompt)
     expect(prompt).not.toContain('host_capabilities=')
     expect(prompt).toContain('按原参数重发一次检验去重')
   }
@@ -184,7 +199,9 @@ it('keeps built-in coordination in both planning prompts while offline or worksp
   await createDshPlanningCallback(options, 'plan')({ ...restricted, workflows: [] })
   expect(toolSchemas).not.toHaveBeenCalled()
   expect(listSkills).not.toHaveBeenCalled()
+  expect(prompts).toHaveLength(4)
   for (const prompt of prompts.slice(2)) {
+    expectCoordinationCondition(prompt)
     expect(prompt).toContain('禁止读取工作区')
     expect(prompt).not.toContain('host_capabilities=')
     expect(prompt).not.toContain(PUBLIC_READ_TOOL)

@@ -1,7 +1,8 @@
 // 流程画布的纯逻辑：九种节点类型、定义读写、连线规则、按拓扑整理。
 // 规则与 src/core/workflow-doc.ts 的保存层/发布层对齐：前端不产生服务端会拒的图。
-// 这里只 import type（编译期擦除），不会把 zod 打进客户端包。
+// 共用无依赖出度规则，不把 zod 打进客户端包。
 import type { WorkflowDocNodeType } from '../../core/workflow-doc.ts'
+import { workflowAllowsMultipleSuccessors } from '../../core/workflow-limits.ts'
 
 /** 九种节点类型（规格 8.5 行 657 的「九种节点」）。 */
 export const CANVAS_NODE_TYPES = [
@@ -25,8 +26,8 @@ export const NODE_TYPE_LABEL: Record<string, string> = {
   subworkflow: '子流程',
 }
 
-/** branch / parallel 可以有多条出边，其余节点最多一条。 */
-export const MULTI_OUT_TYPES: ReadonlySet<string> = new Set(['branch', 'parallel'])
+/** 与发布层共享出度规则；只有 branch 出边带 route。 */
+export const MULTI_OUT_TYPES: ReadonlySet<string> = new Set(CANVAS_NODE_TYPES.filter(workflowAllowsMultipleSuccessors))
 
 /** position 的取值范围与 PositionSchema 一致。 */
 export const POSITION_MAX = 20000

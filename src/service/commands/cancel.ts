@@ -7,6 +7,7 @@ import { isTerminal } from '../../core/state-machine.ts'
 import { deadlineFromAnchors, deadlineFromSample, type ClockProvider } from '../../core/clock.ts'
 import { loadNodeRun } from './lease.ts'
 import { applyTransition } from './nodes.ts'
+import { nodeCancellationResult } from './cancel-before-dispatch.ts'
 import { cancelWait } from './wait.ts'
 
 export type CancelResult = 'interrupted' | 'not_interruptible' | 'already_stopped' | 'unknown'
@@ -51,6 +52,7 @@ export function applyCancel(tx: Tx, secret: string, params: CancelParams): Cance
   // 还没派发就取消：直接作废，不进围栏、不产生新 attempt（审计 N-08）。
   // 这条必须先于不可逆检查：queued/leased 的不可逆节点尚未执行，作废不会掩盖已发生的副作用。
   if (row.status === 'queued' || row.status === 'leased') {
+    const result = nodeCancellationResult(tx,params.nodeRunId,params.cancelResult)
     applyTransition(tx, secret, {
       nodeRunId: params.nodeRunId,
       from: ['queued', 'leased'],
@@ -62,17 +64,17 @@ export function applyCancel(tx: Tx, secret: string, params: CancelParams): Cance
       allowHung: true,
       patch: {
         cancel_requested_at: params.now,
-        cancel_result: params.cancelResult,
+        cancel_result: result,
         lease_id: null,
         lease_expires_at: null,
       },
     })
     appendNodeRunEvent(tx, secret, params.nodeRunId, 'cancel_before_dispatch', {
-      cancel_result: params.cancelResult,
+      cancel_result: result,
       from: row.status,
       to: 'superseded',
     })
-    return { cancel_result: params.cancelResult, next_status: 'superseded', fence_state: null, reason: 'cancelled_before_dispatch' }
+    return { cancel_result: result, next_status: 'superseded', fence_state: null, reason: 'cancelled_before_dispatch' }
   }
   // 纯控制节点（wait/subworkflow）没有宿主执行实例：取消即收口，
   // 不能先立围栏再等一个永远不会回来的执行器。判据是 node_type，不是副作用等级：

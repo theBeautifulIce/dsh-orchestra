@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { canonicalJson, sha256Hex } from '../core/canonical.ts'
-import { reworkFileManifestSchema, readFileManifest, readReworkFiles, validateFileManifest, resolveReworkResults, materializeReworkPreserved } from './rework-manifest.ts'
+import { assertOrdinaryFileReworkTarget, reworkFileManifestSchema, readFileManifest, readReworkFiles, validateFileManifest, resolveReworkResults, materializeReworkPreserved } from './rework-manifest.ts'
 import { advanceReview } from './review-manifest.ts'
 import { OrchError } from '../core/errors.ts'
 import { uuidv7 } from '../core/ids.ts'
@@ -173,6 +173,7 @@ function schedule(tx: Tx, secret: string, row: ReworkRequest, now: string, appro
   if (row.budget_remaining <= 0 || row.round_no > row.max_rounds)
     throw new OrchError('FORBIDDEN', '返工预算或轮数已耗尽，需人工处理')
   if (!Number.isSafeInteger(workUnits) || workUnits < 1 || workUnits > row.budget_remaining) throw new OrchError('FORBIDDEN','局部方案的执行工作量超过剩余返工预算')
+  assertOrdinaryFileReworkTarget(tx,row.run_id,row.target_node_run_id)
   artifact(tx, row.run_id, row.target_node_run_id, row.source_artifact_id, row.source_artifact_hash, now)
   const manifest = readFileManifest(row.file_manifest_json)
   if (manifest) validateFileManifest(tx, row.run_id, row.target_node_run_id, row.source_artifact_id, manifest, now)
@@ -232,6 +233,7 @@ export function createReworkHost(db: Db, secret: string, options: {clock?: Clock
       if (source.run_id !== target.run_id || source.node_id === target.node_id || !seen.has(source.node_id))
         throw new OrchError('FORBIDDEN', 'Agent 只能反馈当前运行中有依赖关系的上游成果')
     }
+    assertOrdinaryFileReworkTarget(tx,body.run_id,target.node_run_id)
     artifact(tx, body.run_id, target.node_run_id, body.source_artifact_id, body.source_artifact_hash, now)
     evidence(tx, secret, actor, body.evidence_ids)
     if (body.verification_request_id) {

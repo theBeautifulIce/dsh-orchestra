@@ -1,7 +1,8 @@
+import { isLocalExecutionDenial, type LocalExecutionDenial } from './local-execution-resources.ts'
 import { MANUAL_REWORK_ELIGIBLE, recordManualDispatchBlock } from './rework-dispatch-specs.ts'
 import { OrchError } from '../core/errors.ts'
 import { withTx, type Db } from '../infra/sqlite/driver.ts'
-import { failQueuedNode, type DispatchProgress, type NodeSpec } from './dispatcher.ts'
+import { failQueuedNode, settleLocalExecutionDenial, type DispatchProgress, type NodeSpec } from './dispatcher.ts'
 import { closeRun } from './commands/run-close.ts'
 import { markTriggerDispatched, markTriggerResolveFailed } from './task-triggers.ts'
 
@@ -37,10 +38,12 @@ function resolveFailureReason(error: unknown): string {
 }
 
 /** 运行期权限被撤：这类阻断必须变成用户看得见的状态，不能只留一行日志 */
-const PERMISSION_DENIED_CODES = new Set(['TOOL_NOT_ALLOWED', 'TOOL_NOT_REGISTERED', 'RUN_TOOL_NOT_READ_ONLY'])
+const PERMISSION_DENIED_CODE_VALUES = ['TOOL_NOT_ALLOWED', 'TOOL_NOT_REGISTERED', 'RUN_TOOL_NOT_READ_ONLY'] as const
+const PERMISSION_DENIED_CODES: ReadonlySet<string> = new Set(PERMISSION_DENIED_CODE_VALUES)
+type PermissionDeniedError = LocalExecutionDenial | (OrchError & { readonly code: typeof PERMISSION_DENIED_CODE_VALUES[number] })
 
-function isPermissionDenied(error: unknown): error is OrchError {
-  return error instanceof OrchError && PERMISSION_DENIED_CODES.has(error.code)
+function isPermissionDenied(error: unknown): error is PermissionDeniedError {
+  return isLocalExecutionDenial(error) || (error instanceof OrchError && PERMISSION_DENIED_CODES.has(error.code))
 }
 
 export function createTriggerDispatchPump(
@@ -67,10 +70,12 @@ export function createTriggerDispatchPump(
     if (!secret) return
     try {
       const queued = db.raw.prepare(
-        "SELECT node_run_id, attempt FROM node_runs WHERE run_id = ? AND status = 'queued'",
-      ).all(run.run_id) as Array<{ node_run_id: string; attempt: number }>
+        "SELECT node_run_id, attempt, action_generation FROM node_runs WHERE run_id = ? AND status = 'queued'",
+      ).all(run.run_id) as Array<{ node_run_id: string; attempt: number; action_generation:number }>
       for (const row of queued) {
-        const settlement = failQueuedNode({ db, secret }, { runId: run.run_id, nodes: {}, now: clock() }, row, error.message, error.code)
+        const params = { runId: run.run_id, nodes: {}, now: clock() }
+        const settlement = isLocalExecutionDenial(error) ? settleLocalExecutionDenial({ db, secret }, params, row, error)
+          : failQueuedNode({ db, secret }, params, row, error.message, error.code)
         if (settlement.kind === 'storage_error') onError(settlement.error)
       }
       withTx(db, (tx) => { closeRun(tx, secret, run.run_id, clock()) })

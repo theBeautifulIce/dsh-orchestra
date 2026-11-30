@@ -1,8 +1,9 @@
+// Historical fixture only: retired commandless task admission, never packaged or called by production.
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { canonicalJson, hmacSha256Hex } from '../core/canonical.ts'
-import { OrchError } from '../core/errors.ts'
-import { hasServiceMeta, openDb, withTx } from '../infra/sqlite/driver.ts'
+import { canonicalJson, hmacSha256Hex } from '../../../src/core/canonical.ts'
+import { OrchError } from '../../../src/core/errors.ts'
+import { hasServiceMeta, openDb, withTx } from '../../../src/infra/sqlite/driver.ts'
 import type { SemanticDraft, SemanticDraftCheckpoints } from './semantic-admission.ts'
 
 // This profile-local store is independent of execution services and workspaces.

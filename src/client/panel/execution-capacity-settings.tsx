@@ -99,6 +99,7 @@ export function ExecutionCapacitySettings({ client, reloadVersion = 0, onSnapsho
     </header>
     <form className="execution-capacity-form" noValidate onSubmit={(event) => { event.preventDefault(); void save(false) }}>
       <p>设置应用于当前会话。调低容量会保留已运行和已排队的节点。新时限从节点实际开始执行时采用。</p>
+      {saved?.authority && <p>Desktop 共享执行上限 {saved.authority.concurrency} 个节点、排队上限 {saved.authority.maxWaiting}；当前会话设置不能超过共享资源的实际可用容量。</p>}
       {saved && draft && fields.map(({ key, label, unit, scale, help }) => <div className="execution-capacity-row" key={key}>
         <label htmlFor={`execution-capacity-${key}`}>{label}</label>
         <input id={`execution-capacity-${key}`} className="ops-field" type="number" min={1}

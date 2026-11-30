@@ -12,6 +12,8 @@ import { requireTrialFlow } from './trial-circles.ts'
 import { requestHashOf, runIdempotentCommand } from './commands/idempotency.ts'
 import { isReleaseWorkflow, RELEASE_WORKFLOW_ID } from '../core/wf-release-v1.ts'
 import { releaseRunAuthority } from './release-authority.ts'
+import { localAuthorityScope, scopedOperationFields, localBoundSource, bindLocalTaskSource, assertLocalBoundSource } from './local-task-authority.ts'
+import { assertLocalPublishedClosure } from './local-workflow-directory.ts'
 
 export type Autonomy = 'autonomous' | 'assisted' | 'supervised'
 export const AUTONOMY_LEVELS: readonly Autonomy[] = ['autonomous', 'assisted', 'supervised']
@@ -32,6 +34,8 @@ export type CreateRunParams = {
   startedBy?: string
   // 任务专属工作流的归属声明：用 task_local 工作流时必须与登记的 owner 一致
   ownerTaskId?: string | null
+  // Trusted service context only; never accepted from HTTP or model arguments.
+  localSourceScope?: string
   // 预留任务号：方向 A——先由服务端生成可信 task_id，再以它为 owner 建 task_local 工作流
   taskId?: string
   now: string
@@ -55,6 +59,7 @@ export type CreateRunResult = {
 }
 
 export type ReserveTaskParams = {
+  localSourceScope?: string
   taskId?: string
   title: string
   actor: string
@@ -67,9 +72,11 @@ export type ReserveTaskParams = {
  * 这一层不带事务：调用方要能把「预留任务 → 建流程 → 发布 → 落计划」收进同一笔事务（withTx 不能嵌套）。
  */
 export function reserveTaskInTx(tx: Tx, p: ReserveTaskParams): { task_id: string } {
-  const requestHash = requestHashOf('task.reserve', { title: p.title, task_id: p.taskId ?? null })
-  return runIdempotentCommand(tx, {
-    kind: 'task.reserve', operationId: p.operationId, requestHash, now: p.now,
+  const scope = localAuthorityScope(tx,p.localSourceScope)
+  // Preserve existing legacy request hashes; explicit shared scope is part of the request.
+  const requestHash = requestHashOf('task.reserve', { title: p.title, task_id: p.taskId ?? null, ...scopedOperationFields(tx,scope) })
+  const result = runIdempotentCommand(tx, {
+    kind: 'task.reserve', operationId: p.operationId, requestHash, now: p.now, localSourceScope:scope,
   }, () => {
     const taskIdValue = p.taskId ?? newTaskId()
     const exists = tx.get<{ task_id: string }>('SELECT task_id FROM tasks WHERE task_id = ?', [taskIdValue])
@@ -78,9 +85,12 @@ export function reserveTaskInTx(tx: Tx, p: ReserveTaskParams): { task_id: string
       "INSERT INTO tasks (task_id, title, status, revision, created_at, updated_at) VALUES (?, ?, 'reserved', 0, ?, ?)",
       [taskIdValue, p.title, p.now, p.now],
     )
+    if(scope)bindLocalTaskSource(tx,taskIdValue,scope)
     appendEvent(tx, { type: 'task.reserved', payload: { task_id: taskIdValue, title: p.title } })
     return { task_id: taskIdValue }
   }).result
+  if(scope)assertLocalBoundSource(tx,'task',result.task_id,scope)
+  return result
 }
 
 /** 预留任务号（方向 A）：服务端生成可信 task_id，后续 task_local 工作流以它为 owner */
@@ -215,6 +225,11 @@ export function createRunInTx(
       throw new OrchError('FORBIDDEN', 'Workflow 已停用，无法启动新任务', { workflow_id: workflowId })
     }
     assertWorkflowUsable(tx, workflowId, p.ownerTaskId ?? null)
+    // Direct creation requires authenticated scope. Triggered and task-local
+    // starts derive their previously persisted source rather than a UI session.
+    let effectiveScope: string | undefined
+    if (trusted && p.taskId) effectiveScope=localAuthorityScope(tx,p.localSourceScope??localBoundSource(tx,'task',p.taskId))
+    else if (triggerId===undefined) effectiveScope=localAuthorityScope(tx,p.localSourceScope)
     if (triggerId !== undefined) {
       // The rule is pinned to a workflow version and has one stable task. A manual
       // start has no trigger identity, so it still consumes only a reserved task.
@@ -224,6 +239,8 @@ export function createRunInTx(
       )
       if (!trigger || p.taskId !== undefined) throw new OrchError('STALE_GENERATION', '触发任务的启动绑定已变化')
       taskIdValue = trigger.task_id
+      effectiveScope=localAuthorityScope(tx,p.localSourceScope??localBoundSource(tx,'task',taskIdValue))
+      if(effectiveScope)assertLocalBoundSource(tx,'task',taskIdValue,effectiveScope)
       const bound = tx.run(
         "UPDATE tasks SET status = 'running', display_status = NULL, current_run_id = ?, updated_at = ?, revision = revision + 1 "
         + 'WHERE task_id = ? AND archived_at IS NULL',
@@ -231,6 +248,7 @@ export function createRunInTx(
       )
       if (bound.changes !== 1) throw new OrchError('STALE_GENERATION', '触发任务已归档或不存在')
     } else if (p.taskId !== undefined) {
+      if(effectiveScope)assertLocalBoundSource(tx,'task',taskIdValue,effectiveScope)
       // 预留任务行已存在：绑定 run，不新建任务。CAS 带 status/current_run_id 谓词，一个预留只能被消费一次
       const bound = tx.run(
         "UPDATE tasks SET title = ?, workflow_id = ?, workflow_version = ?, status = 'running', autonomy = ?, trigger_kind = COALESCE(?, trigger_kind), escalations_json = ?, current_run_id = ?, updated_at = ? "
@@ -247,6 +265,10 @@ export function createRunInTx(
         [taskIdValue, p.taskTitle, workflowId, version, 'running', autonomy, p.triggerKind ?? null, JSON.stringify(escalations), runIdValue, p.now, p.now],
       )
     }
+    if(effectiveScope)bindLocalTaskSource(tx,taskIdValue,effectiveScope)
+    // Standalone historical definitions can lack a publication row. Desktop
+    // publication rows, when present, must match the real task's workspace.
+    if(effectiveScope && scopeRow)assertLocalPublishedClosure(tx,{workflowId,version,sourceScope:effectiveScope,ownerTaskId:taskIdValue})
     insertRunInTx(tx, {
       run_id: runIdValue,
       task_id: taskIdValue,

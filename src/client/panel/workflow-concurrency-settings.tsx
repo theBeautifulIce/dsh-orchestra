@@ -74,7 +74,7 @@ export function WorkflowConcurrencySettings({ client, reloadVersion = 0, onSnaps
         const { data } = await api.listWorkflows({ limit: 100, cursor })
         if (!active) return
         for (const item of data.items) {
-          if (item.current_version !== null && !isReleaseWorkflow(item.workflow_id)) published.set(item.workflow_id, item)
+          if (item.current_version !== null && !item.readonly_publication && !isReleaseWorkflow(item.workflow_id)) published.set(item.workflow_id, item)
         }
         setWorkflows([...published.values()])
         cursor = data.next_cursor ?? undefined

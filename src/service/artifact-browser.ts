@@ -4,7 +4,7 @@ import MarkdownIt from 'markdown-it'
 import { sha256Hex } from '../core/canonical.ts'
 import { OrchError } from '../core/errors.ts'
 import { artifactReceiptLocation, type ArtifactReceiptLocation } from '../core/receipt-location.ts'
-import { ARTIFACT_MAX_BYTES } from './artifact-store.ts'
+import { ARTIFACT_MAX_BYTES } from '../core/artifact-limits.ts'
 
 export const artifactBrowserPath = '/v1/artifacts/open-browser'
 export const artifactDownloadPath = '/v1/artifacts/download'
@@ -58,7 +58,7 @@ function renderArtifact(item: ArtifactBytes, imagePath: string): string {
     `<main><img src="${escape(imagePath)}" alt="${escape(item.fileName)}" style="max-width:100%;height:auto"></main>`)
   let text: string
   try {
-    if (!/\.(?:md|markdown|txt|json|jsonl|csv|tsv|log|ya?ml|xml|ini|html?|svg)$/iu.test(item.fileName)) throw new Error('unsupported')
+    if (!/\.(?:md|markdown|txt|json|jsonl|csv|tsv|log|patch|diff|ya?ml|xml|ini|html?|svg)$/iu.test(item.fileName)) throw new Error('unsupported')
     text = new TextDecoder('utf-8', { fatal: true }).decode(item.bytes)
     if (text.includes('\0')) throw new Error('binary')
   } catch {

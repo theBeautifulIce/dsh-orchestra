@@ -1,8 +1,10 @@
+import { profileQueryScope, profileRunPredicate, profileCursorFilter } from '../local-query-scope.ts'
 import { OrchError } from '../../core/errors.ts'
 import { DECISION_PRIORITY_RANK, priorityRank } from '../../core/decision-priority.ts'
 import type { Db } from '../../infra/sqlite/driver.ts'
 import { decodeCursor, encodeCursor, makeCursor } from './cursor.ts'
 import { withReadTx } from './read-tx.ts'
+import { decisionRequiredEvidence } from '../../core/workflow-approval-evidence.ts'
 import { DECISION_CHOICE_COLUMNS, panelDecisionOptions, withOrdinaryRecovery, type DecisionChoiceContext, type MemoryDecisionAccess,
   type RecoveryOutcomes } from '../decision/choices.ts'
 import type { OrdinaryLiveRecovery } from '../decision/ordinary-live-recovery.ts'
@@ -35,6 +37,7 @@ export type DecisionView = {
   allowed_resolutions: string[] | null
   resolution_unavailable_reason?: string | null
   required_evidence: string[] | null
+  workflow_approval?: boolean
   available_effect_evidence?: { applied?: string; not_applied?: string }
   available_recovery_outcomes?: RecoveryOutcomes
   target_summary: string | null
@@ -58,6 +61,7 @@ type DecisionRow = Record<string, unknown> & DecisionChoiceContext & {
 }
 
 export type ListDecisionParams = {
+  localSourceScope?:string
   run_id?: string
   status?: string
   humanInbox?: boolean
@@ -75,7 +79,7 @@ function parsePayload(raw: unknown): { payload: unknown; missing: boolean } {
 
 const DECISION_SELECT = 'SELECT decision_id, run_id, node_run_id, kind, status, revision, closed_reason, payload_json, content_hash, '
   + 'expires_at, confirm_required, created_at, decided_at, resolved_by, priority, priority_reason, expiry_effect, approver, '
-  + DECISION_CHOICE_COLUMNS + ' FROM decisions d'
+  + DECISION_CHOICE_COLUMNS + ", EXISTS (SELECT 1 FROM node_runs n WHERE n.node_run_id=d.node_run_id AND n.run_id=d.run_id AND n.node_type='approval') AS bound_workflow_approval FROM decisions d"
 
 function displayContext(tx: Parameters<typeof withOrdinaryRecovery>[0], row: DecisionRow,
   payload: Record<string, unknown>): Pick<DecisionView, 'task_title' | 'step_title' | 'attempt' | 'execution_observation'> {
@@ -130,8 +134,10 @@ function toDecisionView(tx: Parameters<typeof withOrdinaryRecovery>[0], row: Dec
   const asText = (value: unknown) => typeof value === 'string' && value.trim() ? value.slice(0, 500) : null
   const priority = asText(row.priority)
   const priorityReason = asText(row.priority_reason)
-  const target = asText(payload.target_summary) ?? asText(payload.title) ?? asText(payload.summary)
-  const required = Array.isArray(payload.required_evidence) ? payload.required_evidence.filter((item): item is string => typeof item === 'string').slice(0, 12) : null
+  const prompt = row.kind === 'pre_execution' && payload.node_type === 'approval' && typeof payload.target_summary === 'string' && payload.target_summary.trim() ? payload.target_summary : null
+  const target = prompt ?? asText(payload.target_summary) ?? asText(payload.title) ?? asText(payload.summary)
+  const boundApproval = row.kind === 'pre_execution' && row.approver === 'human' && row.bound_workflow_approval === 1 && payload.node_type === 'approval'
+  const required = decisionRequiredEvidence(payload, boundApproval)
   const { choices, unavailableReason } = panelDecisionOptions(withOrdinaryRecovery(tx, row, liveRecovery), now, memoryEnabled)
   return {
     decision_id: row.decision_id,
@@ -149,7 +155,7 @@ function toDecisionView(tx: Parameters<typeof withOrdinaryRecovery>[0], row: Dec
     decided_at: typeof row.decided_at === 'string' ? row.decided_at : null,
     resolved_by: asText(row.resolved_by),
     priority, priority_reason: priorityReason, allowed_resolutions: choices, resolution_unavailable_reason: unavailableReason,
-    required_evidence: required, target_summary: target,
+    required_evidence: required, workflow_approval: boundApproval, target_summary: target,
     ...displayContext(tx, row, payload),
     ...(row.ordinary_effect_evidence && { available_effect_evidence: row.ordinary_effect_evidence }),
     ...(row.ordinary_recovery_outcomes && { available_recovery_outcomes: row.ordinary_recovery_outcomes }),
@@ -183,18 +189,21 @@ export function listDecisions(db: Db, params: ListDecisionParams = {}): {
   const limit = params.limit ?? 50
   if (!Number.isInteger(limit) || limit < 1) throw new OrchError('PAYLOAD_SCHEMA_INVALID', 'limit 要是正整数', { limit })
   if (limit > DECISIONS_LIMIT_MAX) throw new OrchError('RANGE_TOO_LARGE', '一次最多要 ' + String(DECISIONS_LIMIT_MAX) + ' 条', { limit })
-  const filter = { run_id: params.run_id ?? null, status: params.status ?? null,
+  const baseFilter = { run_id: params.run_id ?? null, status: params.status ?? null,
     ...(params.humanInbox ? { inbox: 'human' } : {}) }
   const now = params.now ?? Date.now()
+  return withReadTx(db, (ctx) => {
+  const scope=profileQueryScope(ctx.tx,params.localSourceScope)
+  const filter=profileCursorFilter(baseFilter,scope)
   const cursor = params.cursor ? decodeCursor(params.cursor, 'decisions', filter, now) : undefined
   if (cursor && (typeof cursor.last_key !== 'string' || typeof cursor.last_id !== 'string')) {
     throw new OrchError('CURSOR_EXPIRED', '审批游标缺少排序位置，请刷新列表')
   }
   // An issued chronological cursor must finish in its original order to avoid duplicates and omissions.
   const byPriority = !cursor || cursor.last_key.startsWith(PRIORITY_CURSOR)
-  return withReadTx(db, (ctx) => {
     const where: string[] = []
     const values: unknown[] = []
+    if(scope){where.push(profileRunPredicate(scope,'decision'));values.push(scope)}
     if (filter.run_id) { where.push('run_id = ?'); values.push(filter.run_id) }
     if (filter.status) { where.push('status = ?'); values.push(filter.status) }
     else {

@@ -6,7 +6,8 @@ import { DatabaseSync } from 'node:sqlite'
 import { Context } from '@deepseek-ai/cordis'
 import { agentEvents, type Agent } from '@deepseek-ai/dsh-agent'
 import { expect, it, vi } from 'vitest'
-import { serveOrchestra, type serveDshOrchestra, type TaskPlanProposal } from '../../src/index.ts'
+import { serveOrchestra, type serveDshOrchestra, type TaskPlanProposal, type TaskPlanningOptions } from '../../src/index.ts'
+import { createLocalSourceResourceRouter } from '../../src/service/local-execution-resources.ts'
 import { OrchError } from '../../src/core/errors.ts'
 import { sha256Hex } from '../../src/core/canonical.ts'
 import { decisionId, uuidv7 } from '../../src/core/ids.ts'
@@ -26,9 +27,17 @@ import { recordArtifactPublication } from '../../src/service/artifact-completion
 import { applyRunAcceptance } from '../../src/service/commands/run-acceptance.ts'
 import { formatChatApproval } from '../../src/core/chat-approval-text.ts'
 import { chatSemanticFixture } from '../fixtures/chat-semantic-model.ts'
-import type { SemanticDraftCheckpoints, SemanticInput } from '../../src/service/semantic-admission.ts'
-import { createSemanticDraftCheckpoints } from '../../src/service/semantic-draft-checkpoints.ts'
+import type { SemanticInput } from '../fixtures/legacy-admission/semantic-admission.ts'
+import { compileCommandHandoff } from '../../src/service/command-handoff.ts'
+import { readFileSync as readOrcTestJournal } from 'node:fs'
+import type { HandoffSnapshot } from '../../src/core/command-handoff.ts'
 import { reportChatRun } from '../../src/service/chat-task-receipts.ts'
+
+function reportFixtureChatRun(db: Parameters<typeof reportChatRun>[0], runId: string, key: string) {
+  const origin = db.raw.prepare('SELECT p.created_by,c.source_scope FROM chat_task_receipts c JOIN task_plans p USING(plan_id) JOIN start_run_operations o ON p.launch_operation_id=o.operation_id WHERE o.run_id=?').get(runId)
+  if (!origin) throw new Error('missing fixture receipt')
+  reportChatRun(db, String(origin.created_by), String(origin.source_scope), runId, key)
+}
 import { installNativeChat } from '../../src/service/chat-native.ts'
 import { createNativeCommandSettings } from '../../src/service/native-command-settings.ts'
 
@@ -41,9 +50,8 @@ type Service = Awaited<ReturnType<typeof serveDshOrchestra>>
 async function fixture(options: { profile?: string; version?: string; enabled?: false | 'desktop'; host?: string;
   interpret?: (input: SemanticInput) => unknown | Promise<unknown>;
   routing?: { enabled: boolean }; reportRequirements?: string[]; planningError?: OrchError; dispatchPlans?: boolean; approvalPolicy?: 'ask' | 'never';
-  draftCheckpoints?: (profileDir: string) => SemanticDraftCheckpoints } = {}) {
+  handoff?: (snapshot: HandoffSnapshot) => unknown | Promise<unknown> } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'orchestra-native-chat-'))
-  const draftCheckpoints = options.draftCheckpoints?.(directory)
   const ctx = new Context()
   const commandNames: string[] = []
   ctx.provide('commands', { list: () => commandNames.map(name => ({ name, description: '已有命令' })) })
@@ -60,6 +68,8 @@ async function fixture(options: { profile?: string; version?: string; enabled?: 
   let badPlan = false
   let plannerUnavailable = false
   const secret = 'fixture-ledger-secret'
+  let profileService: Service | undefined
+  let profileSecret: string | undefined
   const approval = vi.fn(async (_request: { agent: Agent; toolName: string; callId: string; reason: string; signal: AbortSignal }) =>
     deny ? 'rejected' : 'allowed-once')
   const services = new Map<string, Service>()
@@ -90,11 +100,21 @@ async function fixture(options: { profile?: string; version?: string; enabled?: 
   await writeFile(join(controllerPackage, 'package.json'), JSON.stringify({ version: options.version ?? '0.2.2-rc.5' }))
   ctx.provide('profileContext', { name: options.profile ?? 'desktop', dir: directory, installAnchor: join(directory, 'package.json') })
   ctx.provide('webServer', { host: options.host ?? '127.0.0.1' })
+  // The legacy fixture functions are only deterministic model doubles for
+  // existing constraint/notification tests. No legacy admission is installed.
   const interpret = vi.fn(options.interpret ?? chatSemanticFixture)
+  const handoff = vi.fn(async (snapshot: HandoffSnapshot) => {
+    if (options.handoff) return options.handoff(snapshot)
+    const raw = await interpret({ current: snapshot.current, explicit: true }) as {
+      constraints?: unknown[]; missing?: string[]; workflow?: unknown; kind?: string; timing?: string
+    }
+    return { proposed_brief: snapshot.current.text, source_message_ids: [snapshot.current.message_id], constraints: raw.constraints ?? [],
+      open_conditions: raw.missing?.map(x => '请补充 ' + x) ?? [], ...(raw.timing==='plan_only'||raw.timing==='held'?{plan_only:true}:{}), ...(raw.workflow ? { workflow: raw.workflow } : {}) }
+  })
   ctx.provide('llm', { async prepareCall(config: object) {
     return { config, async *stream(request: { messages: Array<{ content: Array<{ text: string }> }>; tools: unknown[] }) {
       expect(request.tools).toEqual([])
-      const raw = await interpret(JSON.parse(request.messages[0]!.content[0]!.text))
+      const raw = await handoff(JSON.parse(request.messages[0]!.content[0]!.text))
       yield { type: 'block-end', block: { type: 'text', text: JSON.stringify(raw) } }
       yield { type: 'finish', reason: { kind: 'stop' } }
     } }
@@ -118,9 +138,10 @@ async function fixture(options: { profile?: string; version?: string; enabled?: 
     resolveAgent: async (id: string) => ({ agent: agents.get(id) }),
     modelCatalog: async () => ({ default: { provider: 'fixture', model: 'model' }, groups: [{ id: 'fixture', models: [{ id: 'model' }] }] }),
   })
-  const openService = async (sessionId: string, dbFile: string) => {
+  const serviceOrigins = new Map<string, Parameters<typeof serveOrchestra>[0]['localLedgerOrigin']>()
+  const openService = async (sessionId: string, dbFile: string, localLedgerOrigin = serviceOrigins.get(sessionId)) => {
     const core = await serveOrchestra({
-      dbFile, secret, phase: 'S6', asOfSeq: () => 0, listEvents: () => [], listTasks: () => [],
+      dbFile, secret, localLedgerOrigin, phase: 'S6', asOfSeq: () => 0, listEvents: () => [], listTasks: () => [],
       appendLedgerEvent: () => { throw new Error('Unexpected raw ledger write') },
       planning: { propose: planner, workflowGenerator },
       ...(options.dispatchPlans && { executor: {
@@ -140,9 +161,73 @@ async function fixture(options: { profile?: string; version?: string; enabled?: 
     const service: Service = { ...core, pendingNativeApprovals: () => [] }
     services.set(sessionId, service)
     serviceDbFiles.set(sessionId, dbFile)
+    serviceOrigins.set(sessionId, localLedgerOrigin)
     return service
   }
-  const serve = vi.fn<typeof serveDshOrchestra>(async ({ dbFile, dsh }) => openService(dsh.parentForNode('fixture')!.session.id, dbFile))
+  // This boundary replaces only the model/executor peers. Desktop still owns
+  // the actual profile writer, activation, source registration and auth ports.
+  // Unlike V1, a shared engine has NO implicit parent Agent at service startup.
+  const proposeProfile: TaskPlanningOptions['propose'] = async input => {
+    expect(input.engine_v2_contract).toBe(true)
+    expect(input.source_fragments?.length).toBeGreaterThan(0)
+    const { steps, risks, ...rest } = await planner(input)
+    // The deterministic provider stub emits V2 IR, not persisted plan prose.
+    // These fixtures use a single draft agent; its input is the original request.
+    // A fixture risk denotes a real unresolved condition, never a host grant.
+    return { ...rest, steps: steps.map(({ description: _description, depends_on: _dependencies, source_fragment_ids: _refs, ...step }) => ({
+      ...step, source_fragment_ids: input.source_fragments!.map(({ id }) => id),
+    })), open_conditions: risks.map(({ description, mitigation, node_id }) => ({
+      description, required_resolution: mitigation, ...(node_id !== undefined && { node_id }),
+    })) }
+  }
+  const serve = vi.fn<typeof serveDshOrchestra>(async ({ dsh, dshPlanner: _dshPlanner, tools: _tools, ...ports }) => {
+    // Assert the production ownership contract instead of selecting an arbitrary
+    // session or quietly starting a legacy service to make assertions pass.
+    expect(ports.localProfileAuthority).toBeDefined()
+    expect(ports.localLedgerOrigin).toBeUndefined()
+    expect(ports.initializeLocalProfile).toBeTypeOf('function')
+    expect(ports.localSourceResources).toBeTypeOf('function')
+    expect(dsh.parentForNode('fixture-unbound-node')).toBeUndefined()
+    expect(profileService).toBeUndefined()
+    let routeSource: ReturnType<typeof createLocalSourceResourceRouter> | undefined
+    const scopedResources = (scope: string) => {
+      if (!routeSource) throw new Error('Profile fixture source routing is not initialized')
+      return routeSource(scope)
+    }
+    const planning = { propose: proposeProfile, workflowGenerator }
+    const core = await serveOrchestra({
+      ...ports, planning,
+      initializeHost(host) {
+        routeSource = createLocalSourceResourceRouter(host.orchestra.db, ports.localSourceResources!)
+        ports.initializeHost?.(host)
+      },
+      sourcePlanning(scope) {
+        const resources = scopedResources(scope)
+        return { resources, createOptions: () => ({ ...planning, localSourceScope: () => scope,
+          assertCurrentSource() {
+            if (scopedResources(scope) !== resources) throw new OrchError('FORBIDDEN', 'Fixture source generation changed')
+          },
+        }) }
+      },
+    })
+    profileSecret = ports.secret
+    profileService = { ...core, pendingNativeApprovals: () => [] }
+    return profileService
+  })
+  const profileScopeFor = (sessionId: string): string | undefined => {
+    if (!profileService) return undefined
+    const rows = profileService.orchestra.db.raw.prepare('SELECT source_scope FROM local_execution_sources WHERE source_session_id=?').all(sessionId)
+    if (rows.length > 1) throw new Error('Ambiguous profile fixture source: ' + sessionId)
+    return rows[0]?.source_scope as string | undefined
+  }
+  // A lookup by source is a read of the shared writer, NOT a per-session service.
+  const serviceForSession = (sessionId: string): Service | undefined =>
+    profileService ? (profileScopeFor(sessionId) ? profileService : undefined) : services.get(sessionId)
+  const planningForSession = (sessionId: string) => {
+    const service = serviceForSession(sessionId)
+    if (!service) throw new Error('Missing registered fixture source: ' + sessionId)
+    return profileService ? service.planningForSource!(profileScopeFor(sessionId)!) : service.planning
+  }
   const plugin = ctx.plugin((host) => {
     if (!options.routing) {
       installConfiguredLocalDshHost(host, localDshHostConfig.parse({
@@ -158,7 +243,6 @@ async function fixture(options: { profile?: string; version?: string; enabled?: 
     host.inject(['agents', 'sessions', 'tools', 'systemPrompt'], (ready) => {
       installNativeChat(ready, {
         operator: 'local-dsh:fixture', signal: stop.signal,
-        ...(draftCheckpoints && { draftCheckpoints }),
         bindingFor(agent) {
           const sessionId = agent.session.id
           if (agents.get(sessionId) !== agent || agent.session.header.origin === 'subagent') return
@@ -167,8 +251,9 @@ async function fixture(options: { profile?: string; version?: string; enabled?: 
         },
         hasService: ({ sessionId }) => services.has(sessionId),
         async serviceFor({ sessionId }) { return services.get(sessionId) ?? openService(sessionId, join(directory, sessionId + '.sqlite')) },
-        autoRouteEnabled: () => options.routing!.enabled,
-        interpret: async input => interpret(input),
+        async handoff(snapshot, _agent, _signal, current) {
+          const raw=await handoff(snapshot);current();return compileCommandHandoff(snapshot,raw)
+        },
       })
     })
   })
@@ -203,7 +288,7 @@ async function fixture(options: { profile?: string; version?: string; enabled?: 
       },
     } as unknown as Agent
     agents.set(sessionId, agent)
-    conversations.set(workspace, [...conversations.get(workspace) ?? [], sessionId])
+    conversations.set(workspace, [...new Set([...(conversations.get(workspace) ?? []), sessionId])])
     async function admitMany(messages: Message[], newInbox = true, advance = true) {
       const dispatch = agentEvents(ctx, agent)
       for (const message of messages) {
@@ -238,7 +323,8 @@ async function fixture(options: { profile?: string; version?: string; enabled?: 
     const checkTool = (name: string, parent?: symbol) => guard?.({ agent, name, signal: signal.signal, parent } as Parameters<Guard>[0])
     return { agent, admit, admitMany, invoke, call, render, signal, checkTool, nextTurn, nextStep, events, dispatch: agentEvents(ctx, agent) }
   }
-  return { session, serve, services, planner, workflowGenerator, routes, approval, notices, spawn, interpret, flush, directory, commandNames,
+  return { session, serve, services, serviceForSession, planningForSession, profileScopeFor, planner, workflowGenerator, routes, approval, notices, spawn, interpret, handoff, flush, directory, commandNames,
+    get profileService() { return profileService },
     async restart(sessionId: string) {
       const prior = services.get(sessionId)
       if (!prior) throw new Error('No service to restart for session ' + sessionId)
@@ -248,7 +334,8 @@ async function fixture(options: { profile?: string; version?: string; enabled?: 
     registered: () => ({ activation: activation!, prompt: prompt!, tool: tool! }),
     deny: (value: boolean) => { deny = value }, badPlan: (value: boolean) => { badPlan = value },
     plannerUnavailable: (value: boolean) => { plannerUnavailable = value },
-    async close() { await plugin.dispose(); await rm(directory, { recursive: true, force: true }) }, secret,
+    async close() { await plugin.dispose(); await rm(directory, { recursive: true, force: true }) },
+    get secret() { return profileSecret ?? secret },
   }
 }
 
@@ -261,36 +348,32 @@ function count(service: Service, table: 'tasks' | 'workflows' | 'task_plans' | '
   return service.orchestra.db.raw.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get()?.n
 }
 
-it.each(['quality', 'provider'] as const)('启动前失败后，补充条件沿用原任务，不要求用户重述或重复确认（%s）', async failure => {
-  const test = await fixture({ interpret: input => ({
-    kind: 'task', relation: input.draft ? 'continue' : 'new', timing: 'immediate', quote: input.current.text,
-    ...(input.draft ? { draft_revision: input.draft.revision, continuation: 'supply' } : {}),
-    constraints: input.draft ? [] : [{ id: 'chat', kind: 'chat_only', source_message_id: input.current.message_id,
-      quote: '输出到聊天里' }], missing: [],
-  }) })
-  const plan = test.planner.getMockImplementation()!
-  test.planner.mockImplementation(async input => ({ ...await plan(input), deliverables: [
-    { title: 'AI 热点清单', node_id: 'draft', goal_ids: ['goal'], acceptance: { kind: 'chat/text_result' } },
-  ] }))
-  try {
-    const human = test.session('work', 'continuous-admission')
-    const original = '帮我查找今天AI热点新闻，来源AIHOT和B站，15条内，输出到聊天里'
-    if (failure === 'quality') test.badPlan(true)
-    else test.plannerUnavailable(true)
-    await human.admit(user(original))
-    expect(await human.call()).toMatchObject({ state: failure === 'quality' ? 'quality_blocked' : 'error' })
-    expect(count(test.services.get('continuous-admission')!, 'runs')).toBe(0)
-    test.badPlan(false)
-    test.plannerUnavailable(false)
-    const supplement = '合计，重复信息合并，时间最近24小时'
-    await human.admit(user(supplement))
-    expect(await human.call()).toMatchObject({ state: 'started' })
-    expect(test.planner.mock.calls.at(-1)?.[0]).toMatchObject({ goal: original + '\n' + supplement,
-      requirements_contract: { start_policy: 'immediate', constraints: [{ kind: 'chat_only' }],
-        sources: [{ text: original }, { text: supplement }] } })
-    expect(count(test.services.get('continuous-admission')!, 'runs')).toBe(1)
-    expect(test.approval).not.toHaveBeenCalled()
-  } finally { await test.close() }
+it.each(['quality','provider'] as const)('failed command retains its evidence; ordinary supplementation cannot start; fresh /orc uses cited context (%s)',async failure=>{
+  const test=await fixture({handoff:snapshot=>({proposed_brief:snapshot.context.map(m=>m.text).concat(snapshot.current.text).join('\n').replace('/orc ',''),source_message_ids:snapshot.context.map(m=>m.message_id),constraints:[],open_conditions:[]})})
+  try{
+    const human=test.session('work','continuous-admission')
+    const original=user('/orc 整理周报并交付报告')
+    if(failure==='quality')test.badPlan(true);else test.plannerUnavailable(true)
+    await human.admit(original)
+    expect(await human.call()).toMatchObject({state:failure==='quality'?'quality_blocked':'error'})
+    const service=test.serviceForSession('continuous-admission')!
+    expect(count(service,'runs')).toBe(0)
+    const observed=service.orchestra.db.raw.prepare("SELECT payload_redacted FROM events WHERE type='chat.planning_observation' ORDER BY seq").all().map(r=>JSON.parse(String(r.payload_redacted)) as Record<string,unknown>)
+    const journal=service.orchestra.db.raw.prepare('SELECT request_key,scope FROM chat_planning_progress').get()!
+    expect(observed[0]).toMatchObject({event:'trace_started',request_key:journal.request_key,source_scope:journal.scope})
+    expect(observed.at(-1)).toMatchObject({event:'trace_closed',recording_failures:0})
+    expect(observed.filter(r=>r.event==='call_started'&&r.kind==='stage').length).toBeGreaterThan(0)
+    test.badPlan(false);test.plannerUnavailable(false)
+    const supplement=user('补充：合并重复项，范围为最近24小时')
+    await human.admit(supplement)
+    expect(await human.call()).toMatchObject({state:'error',code:'CONFIRMATION_REQUIRED'})
+    expect(count(service,'runs')).toBe(0)
+    await human.admit(user('/orc 开始做吧'))
+    expect(await human.call()).toMatchObject({state:'started'})
+    expect(test.planner.mock.calls.at(-1)?.[0].goal).toContain('最近24小时')
+    expect(test.approval).toHaveBeenCalledOnce()
+    expect(count(service,'runs')).toBe(1)
+  }finally{await test.close()}
 })
 
 it('applies a captured budget to native chat, including the aggregate deadline, without orphaning work', async () => {
@@ -300,9 +383,9 @@ it('applies a captured budget to native chat, including the aggregate deadline, 
   const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
   try {
     const human = test.session('work', 'parent')
-    await human.admit(user('整理第一份办公室事项报告'))
+    await human.admit(user('/orc 整理第一份办公室事项报告'))
     expect(await human.call()).toMatchObject({ state: 'started' })
-    const service = test.services.get('parent')!
+    const service = test.serviceForSession('parent')!
     const settings = service.planningSettings!
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
 
@@ -312,7 +395,7 @@ it('applies a captured budget to native chat, including the aggregate deadline, 
       entered()
       return new Promise<never>(() => {})
     })
-    const oldRequest = human.admit(user('整理第二份办公室事项报告'))
+    const oldRequest = human.admit(user('/orc 整理第二份办公室事项报告'))
     await started
     settings.save({ operation_id: uuidv7(), expected_revision: 0, values: {
       ...planningTimeoutDefaults, task_seconds: 160, stage_seconds: 180, request_seconds: 200,
@@ -327,7 +410,7 @@ it('applies a captured budget to native chat, including the aggregate deadline, 
       await delay(135_000)
       return originalPlan(input)
     })
-    const extendedRequest = human.admit(user('整理第三份办公室事项报告'))
+    const extendedRequest = human.admit(user('/orc 整理第三份办公室事项报告'))
     await started
     await vi.advanceTimersByTimeAsync(135_000)
     await extendedRequest
@@ -346,7 +429,7 @@ it('applies a captured budget to native chat, including the aggregate deadline, 
       await delay(60_000)
       return originalPlan(input)
     })
-    const aggregate = human.admit(user('整理第四份办公室事项报告'))
+    const aggregate = human.admit(user('/orc 整理第四份办公室事项报告'))
     await started
     await vi.advanceTimersByTimeAsync(100_000)
     await aggregate
@@ -370,17 +453,17 @@ it('cancels native admission during planning without creating records or launchi
       planned.resolve()
       return new Promise<never>(() => {})
     })
-    const admission = human.admit(user('整理一份待取消的办公报告'))
+    const admission = human.admit(user('/orc 整理一份待取消的办公报告'))
     await planned.promise
-    const progressService=test.services.get('parent')!
+    const progressService=test.serviceForSession('parent')!
     const inProgress=progressService.orchestra.db.raw.prepare('SELECT actor,stage,title FROM chat_planning_progress').get()!
     expect(inProgress.stage).toBe('planning')
     expect(inProgress.title).toContain('待取消')
-    expect(progressService.planning.progress(String(inProgress.actor)).items).toHaveLength(1)
-    expect(progressService.planning.progress('another-operator').items).toEqual([])
+    expect(test.planningForSession('parent').progress(String(inProgress.actor)).items).toHaveLength(1)
+    expect(test.planningForSession('parent').progress('another-operator').items).toEqual([])
     human.signal.abort(new DOMException('operator cancelled', 'AbortError'))
     await expect(admission).rejects.toMatchObject({ name: 'AbortError' })
-    const service = test.services.get('parent')!
+    const service = test.serviceForSession('parent')!
     expect(service.orchestra.db.raw.prepare('SELECT stage FROM chat_planning_progress').get()?.stage).toBe('cancelled')
     for (const table of ['tasks', 'workflows', 'task_plans', 'runs', 'chat_task_receipts'] as const) {
       expect(count(service, table)).toBe(0)
@@ -395,7 +478,7 @@ it('binds ordinary native conversation, live owner input and one durable run per
     const child = test.session('work', 'child', { origin: 'subagent', parentSession: 'parent' })
     const other = test.session('other', 'other')
     expect(test.routes).toHaveLength(1)
-    expect(test.registered().prompt({ agent: human.agent })).toContain('The host admits explicit tasks')
+    expect(test.registered().prompt({ agent: human.agent })).toContain('Only a fresh authenticated /orc command')
     expect(test.registered().prompt({ agent: child.agent })).toBe('')
     const eligible = (agent: Agent) => test.registered().activation.when!({ agent, modelSelection: { provider: 'fixture', model: 'model' },
       signal: new AbortController().signal })
@@ -422,27 +505,26 @@ it('binds ordinary native conversation, live owner input and one durable run per
     }
     expect(test.serve).not.toHaveBeenCalled()
     expect(test.planner).not.toHaveBeenCalled()
-    const assigned = user('整理一份办公室事项并交付 Markdown 报告')
+    const assigned = user('/orc 整理一份办公室事项并交付 Markdown 报告')
     await human.admit(assigned, false)
     await expect(human.call()).resolves.toMatchObject({ state: 'error', code: 'FORBIDDEN' })
-    await human.admit(user('把事项整理成报告', { source: { kind: 'user', rpcId: uuidv7(), principal: { kind: 'guest' } } }))
+    await human.admit(user('/orc 把事项整理成报告', { source: { kind: 'user', rpcId: uuidv7(), principal: { kind: 'guest' } } }))
     await expect(human.call()).resolves.toMatchObject({ state: 'error', code: 'FORBIDDEN' })
-    await human.admit(user('把事项整理成报告', { source: { kind: 'retry', rpcId: uuidv7() } }))
+    await human.admit(user('/orc 把事项整理成报告', { source: { kind: 'retry', rpcId: uuidv7() } }))
     await expect(human.call()).resolves.toMatchObject({ state: 'error', code: 'FORBIDDEN' })
     await child.admit(assigned)
     await expect(child.call()).resolves.toMatchObject({ state: 'error', code: 'FORBIDDEN' })
-    await human.admit(user('把事项整理成报告', { source: { kind: 'chess-context' } }))
+    await human.admit(user('/orc 把事项整理成报告', { source: { kind: 'chess-context' } }))
     expect(human.checkTool('read')).toBeUndefined()
-    const ambiguous = await human.admit(user('请帮我处理一下'))
-    expect(ambiguous).toMatchObject({ kind: 'enter', messages: [expect.anything(), expect.objectContaining({
-      content: [expect.objectContaining({ text: expect.stringContaining('交付目标') })],
-    })] })
+    const ordinary = user('请帮我处理一下')
+    expect(await human.admit(ordinary)).toEqual({kind:'enter',messages:[ordinary]})
+    expect(test.handoff).not.toHaveBeenCalled()
     expect(test.serve).not.toHaveBeenCalled()
     const admitted = await human.admit(assigned)
     expect(admitted).toMatchObject({ kind: 'enter', messages: [assigned, expect.objectContaining({
       content: [expect.objectContaining({ text: expect.stringContaining('Orchestra 已接单') })],
     })] })
-    expect(count(test.services.get('parent')!, 'runs')).toBe(1)
+    expect(count(test.serviceForSession('parent')!, 'runs')).toBe(1)
     expect(human.checkTool('read')).toMatch(/Orchestra 接管/u)
     expect(human.checkTool('shell', Symbol('parent tool'))).toMatch(/Orchestra 接管/u)
     expect(human.checkTool('orchestra_task')).toBeUndefined()
@@ -456,16 +538,78 @@ it('binds ordinary native conversation, live owner input and one durable run per
     await expect(human.call()).resolves.toMatchObject({ run_id: first.run_id, replayed: false })
     await human.admit(assigned)
     await expect(human.call()).resolves.toMatchObject({ run_id: first.run_id, replayed: true })
-    await human.admit(user('整理一份办公室事项并交付 Markdown 报告', { source: assigned.source }))
+    await human.admit(user('/orc 整理一份办公室事项并交付 Markdown 报告', { source: assigned.source }))
     await expect(human.call()).resolves.toMatchObject({ run_id: first.run_id, replayed: true })
-    await human.admit(user('整理另一份办公室报告', { id: assigned.id }))
+    await human.admit(user('/orc 整理另一份办公室报告', { id: assigned.id }))
     await expect(human.call()).resolves.toMatchObject({ state: 'error', code: 'OPERATION_ID_CONFLICT' })
     await other.admit(user('查这个任务进度'))
     await expect(other.call({ action: 'status', run_id: first.run_id })).resolves.toMatchObject({ state: 'error', code: 'NOT_FOUND' })
-    const service = test.services.get('parent')!
+    const service = test.serviceForSession('parent')!
     expect(count(service, 'runs')).toBe(1)
     expect(count(service, 'task_plans')).toBe(1)
     expect(count(service, 'chat_task_receipts')).toBe(1)
+  } finally { await test.close() }
+})
+
+it('opens one real Desktop profile writer and binds independent native tasks to their original sources', async () => {
+  const test = await fixture()
+  try {
+    const a = test.session('work-a', 'profile-a')
+    const b = test.session('work-b', 'profile-b')
+    const first = user('/orc 整理第一批办公材料并交付报告')
+    const second = user('/orc 整理第二批办公材料并交付报告')
+    await a.admit(first)
+    const ar = await a.call()
+    expect(ar).toMatchObject({ state: 'started', run_id: expect.any(String) })
+    await b.admit(second)
+    const br = await b.call()
+    expect(br).toMatchObject({ state: 'started', run_id: expect.any(String) })
+    expect(ar.run_id).not.toBe(br.run_id)
+    expect(test.serve).toHaveBeenCalledOnce()
+    const writer = test.profileService!
+    expect(test.serviceForSession('profile-a')).toBe(writer)
+    expect(test.serviceForSession('profile-b')).toBe(writer)
+    expect(test.services.size).toBe(0) // no legacy source writers
+    const db = writer.orchestra.db
+    expect(db.raw.prepare("SELECT 1 FROM service_meta WHERE key='local_profile_authority_v2'").get()).toBeDefined()
+    expect(db.raw.prepare("SELECT 1 FROM service_meta WHERE key='local_profile_cutover_v2'").get()).toBeDefined()
+    const origins = db.raw.prepare(`SELECT r.run_id,s.source_session_id,s.workspace_id
+      FROM runs r JOIN local_task_sources t USING(task_id) JOIN local_execution_sources s USING(source_scope)
+      ORDER BY s.source_session_id`).all()
+    expect(origins).toEqual([{ run_id: ar.run_id, source_session_id: 'profile-a', workspace_id: 'work-a' },
+      { run_id: br.run_id, source_session_id: 'profile-b', workspace_id: 'work-b' }])
+    const plans = db.raw.prepare('SELECT proposal_json FROM task_plans ORDER BY created_at,plan_id').all()
+      .map(row => JSON.parse(String(row.proposal_json)))
+    expect(plans).toHaveLength(2)
+    for (const [sessionId, message] of [['profile-a', first], ['profile-b', second]] as const) {
+      const plan = plans.find(p => p.engine_contract?.source_scope === test.profileScopeFor(sessionId))
+      expect(plan).toMatchObject({ planning_protocol: 'source-bound-v2', steps: [{ node_id: 'draft', source_fragment_ids: ['s1.1'] }] })
+      expect(plan.steps[0].description).toContain((message.content[0] as { text: string }).text.replace('/orc ', ''))
+    }
+    const approvalsBeforeCrossSourceRead = test.approval.mock.calls.length
+    const aDecision = decisionId(), bDecision = decisionId()
+    withTx(db, tx => {
+      for (const [id, runId] of [[aDecision, ar.run_id], [bDecision, br.run_id]] as const) {
+        openDecision(tx, { decisionId: id, runId, nodeRunId: null, kind: 'pre_execution', approver: 'human',
+          payload: { target_summary: '确认本次执行' } })
+      }
+    })
+    await a.admit(user('查这个任务进度'))
+    const aStatus = await a.call({ action: 'status', run_id: ar.run_id })
+    expect(aStatus).toMatchObject({ run_id: ar.run_id, decisions: expect.arrayContaining([expect.objectContaining({ decision_id: aDecision })]) })
+    expect(aStatus.decisions.map((d: { decision_id: string }) => d.decision_id)).not.toContain(bDecision)
+    await expect(a.call({ action: 'status', run_id: br.run_id })).resolves.toMatchObject({ state: 'error', code: 'NOT_FOUND' })
+    await expect(a.call({ action: 'review', run_id: ar.run_id, decision_id: bDecision })).resolves.toMatchObject({ state: 'error', code: 'FORBIDDEN' })
+    await b.admit(user('查这个任务进度'))
+    const bStatus = await b.call({ action: 'status', run_id: br.run_id })
+    expect(bStatus).toMatchObject({ run_id: br.run_id, decisions: expect.arrayContaining([expect.objectContaining({ decision_id: bDecision })]) })
+    expect(bStatus.decisions.map((d: { decision_id: string }) => d.decision_id)).not.toContain(aDecision)
+    await expect(b.call({ action: 'status', run_id: ar.run_id })).resolves.toMatchObject({ state: 'error', code: 'NOT_FOUND' })
+    await expect(b.call({ action: 'review', run_id: br.run_id, decision_id: aDecision })).resolves.toMatchObject({ state: 'error', code: 'FORBIDDEN' })
+    expect(test.approval).toHaveBeenCalledTimes(approvalsBeforeCrossSourceRead)
+    expect(db.raw.prepare('SELECT status FROM decisions WHERE decision_id=?').get(aDecision)).toMatchObject({ status: 'pending' })
+    expect(db.raw.prepare('SELECT status FROM decisions WHERE decision_id=?').get(bDecision)).toMatchObject({ status: 'pending' })
+    expect(count(writer, 'runs')).toBe(2)
   } finally { await test.close() }
 })
 
@@ -475,7 +619,7 @@ it('names the real reason for an unusable dispatch instead of a character-count 
     const human = test.session('work', 'parent')
     const withImage = {
       id: uuidv7(), role: 'user', source: { kind: 'user', rpcId: uuidv7() },
-      content: [{ type: 'text', text: '/orchestra 核对这张图' }, { type: 'image', data: 'AAAA', mimeType: 'image/png' }],
+      content: [{ type: 'text', text: '/orc 核对这张图' }, { type: 'image', data: 'AAAA', mimeType: 'image/png' }],
     } as unknown as Message
     const attached = await human.admit(withImage)
     expect(attached).toMatchObject({ kind: 'enter' })
@@ -492,10 +636,10 @@ it('names the real reason for an unusable dispatch instead of a character-count 
     expect(await human.checkTool('read')).toBeUndefined()
     expect(test.planner).not.toHaveBeenCalled()
 
-    await human.admit(user('/orchestra ' + '目'.repeat(2001)))
+    await human.admit(user('/orc ' + '目'.repeat(2001)))
     await expect(human.call()).resolves.toMatchObject({ state: 'error', reason: 'goal_too_long' })
 
-    await human.admit(user('/orchestra 整理这份办公室事项并交付 markdown 报告'))
+    await human.admit(user('/orc 整理这份办公室事项并交付 markdown 报告'))
     await expect(human.call()).resolves.toMatchObject({ state: 'started' })
   } finally { await test.close() }
 })
@@ -506,8 +650,8 @@ it('consumes each dispatch in one native batch as its own turn and run', async (
     const human = test.session('work', 'parent')
     const firstGoal = '整理第一份办公室事项并交付 first.md'
     const secondGoal = '整理第二份办公室事项并交付 second.md'
-    const first = user('/orchestra ' + firstGoal)
-    const second = user('/orchestra ' + secondGoal)
+    const first = user('/orc ' + firstGoal)
+    const second = user('/orc ' + secondGoal)
     const admitted = await human.admitMany([first, second])
     expect(admitted).toMatchObject({ kind: 'enter' })
     if (admitted.kind !== 'enter') throw new Error('unreachable')
@@ -548,7 +692,7 @@ it('admits the complete named income concentration task through the native owner
   const test = await fixture({ reportRequirements: deliverables })
   try {
     const human = test.session('work', 'parent')
-    const assigned = user(goal)
+    const assigned = user('/orc ' + goal)
     const admitted = await human.admit(assigned)
     expect(admitted).toMatchObject({ kind: 'enter', messages: [assigned, expect.objectContaining({
       content: [expect.objectContaining({ text: expect.stringContaining('Orchestra 已接单') })],
@@ -556,7 +700,7 @@ it('admits the complete named income concentration task through the native owner
     await expect(human.call()).resolves.toMatchObject({ state: 'started', run_id: expect.any(String), deliverables })
     expect(test.planner).toHaveBeenCalledOnce()
     expect(test.planner.mock.calls[0]?.[0].goal).toBe(goal)
-    const service = test.services.get('parent')!
+    const service = test.serviceForSession('parent')!
     expect(count(service, 'runs')).toBe(1)
     expect(count(service, 'chat_task_receipts')).toBe(1)
   } finally { await test.close() }
@@ -565,7 +709,7 @@ it('admits the complete named income concentration task through the native owner
 it.each(['approval', 'wait', 'no files', 'declined', 'never'] as const)('enforces named approval and delivery constraints in chat planning (%s)', async (scenario) => {
   const test = await fixture({ routing: { enabled: true }, dispatchPlans: true, approvalPolicy: scenario === 'never' ? 'never' : 'ask', interpret: input => ({
     kind: 'task', relation: 'new', timing: 'immediate', quote: input.current.text, constraints: [
-      { id: 'review', kind: 'approval_before', scope: 'steps', action: '计算', reviewer: { kind: 'operator' },
+      { id: 'review', kind: 'approval_before', scope: 'steps', action: '计算', gate_name: '批准合成数据核对', reviewer: { kind: 'operator' },
         source_message_id: input.current.message_id, quote: '在我批准前，计算步骤必须等待' },
       ...(scenario === 'no files' ? [{ id: 'no-file', kind: 'no_workspace_files', source_message_id: input.current.message_id, quote: '不要读写文件' }] : []),
     ],
@@ -598,8 +742,8 @@ it.each(['approval', 'wait', 'no files', 'declined', 'never'] as const)('enforce
     // 启动审批发生在 pre-step 里，拒绝要在派单之前设好（C06）。
     if (scenario === 'declined') test.deny(true)
     const delivery = scenario === 'no files' ? '在会话中给出结果。不要读写文件。' : '交付 report.md。'
-    await human.admit(user('新建一次性测试任务「F8 演练」。为本次测试单独生成流程，设置人工审批步骤「批准合成数据核对」。在我批准前，计算步骤必须等待。批准后，使用模拟数据计算净额并' + delivery))
-    const service = test.services.get('parent')!
+    await human.admit(user('/orc 新建一次性测试任务「F8 演练」。为本次测试单独生成流程，设置人工审批步骤「批准合成数据核对」。在我批准前，计算步骤必须等待。批准后，使用模拟数据计算净额并' + delivery))
+    const service = test.serviceForSession('parent')!
     if (scenario === 'declined') {
       // 拒绝启动：不创建运行，也不留下指向空审批中心的入口（C06）。
       await expect(human.call()).resolves.toMatchObject({ state: 'launch_declined', title: 'F8 演练' })
@@ -617,14 +761,22 @@ it.each(['approval', 'wait', 'no files', 'declined', 'never'] as const)('enforce
     }
     expect(receipt).toMatchObject({ state: 'started', title: 'F8 演练' })
     if (scenario === 'never') expect(test.approval).not.toHaveBeenCalled()
-    else expect(test.approval.mock.calls[0]?.[0].reason.split('\n')).toEqual([
-      'Orchestra 审批', '任务　F8 演练', '步骤　启动前确认（整项任务）',
-      '审批原因　计划包含人工审批步骤，启动前需要你确认这份计划。',
-      '审批内容　批准启动这份计划，共 2 个步骤。',
-      '确认后　按计划启动，流程里的人工审批仍须单独处理。',
-      '计划步骤　共 2 步', '1. 批准合成数据核对', '2. 整理报告', '将交付　report.md',
-      expect.stringMatching(/^计划版本　[0-9a-f-]{36} \/ [0-9a-f]{64}$/u),
-    ])
+    else {
+      const reason = test.approval.mock.calls[0]?.[0].reason ?? ''
+      expect(reason.split('\n').slice(0,6)).toEqual([
+        'Orchestra 审批', '任务　F8 演练', '步骤　启动前确认（整项任务）',
+        '审批原因　计划包含人工审批步骤，启动前需要你确认这份计划。',
+        '审批内容　批准启动这份计划，共 2 个步骤。',
+        '确认后　按计划启动，流程里的人工审批仍须单独处理。',
+      ])
+      expect(reason).toContain('【执行范围与限制】')
+      expect(reason).toContain('【交付与验收】')
+      expect(reason).toContain('1. gate：批准合成数据核对')
+      expect(reason).toContain('2. draft：整理报告；依赖 gate')
+      expect(reason).toContain('文件 report.md')
+      expect(reason).toMatch(/计划编号：[0-9a-f-]{36}/u)
+      expect(reason).toMatch(/计划 SHA-256：[0-9a-f]{64}/u)
+    }
     const steps = () => service.orchestra.db.raw.prepare('SELECT node_id, status FROM node_runs WHERE run_id=? ORDER BY seq').all(receipt.run_id)
     await expect.poll(steps, { timeout: 5_000 }).toEqual([{ node_id: 'gate', status: 'blocked_pre' }, { node_id: 'draft', status: 'queued' }])
     expect(test.spawn).not.toHaveBeenCalled()
@@ -657,9 +809,9 @@ it('queues fresh owner steering from a managed turn and never returns its older 
   const test = await fixture({ routing: { enabled: false } })
   try {
     const human = test.session('work', 'parent')
-    await human.admit(user('/orchestra 归纳会议事项，交付清单'))
+    await human.admit(user('/orc 归纳会议事项，交付清单'))
     const original = await human.call()
-    const nextTask = user('/orchestra 整理另外一份会议纪要')
+    const nextTask = user('/orc 整理另外一份会议纪要')
     const nextQuestion = user('请说明这份文档的结构')
     for (const message of [nextTask, nextQuestion]) {
       const steering = await human.admit(message, true, false)
@@ -670,7 +822,7 @@ it('queues fresh owner steering from a managed turn and never returns its older 
       expect(await human.call()).not.toHaveProperty('run_id')
     }
     expect(human.nextTurn).toEqual([nextTask, nextQuestion])
-    const service = test.services.get('parent')!
+    const service = test.serviceForSession('parent')!
     expect(count(service, 'runs')).toBe(1)
     await human.admit(nextTask, false)
     const next = await human.call()
@@ -700,23 +852,16 @@ it('takes a new preference snapshot for an owner steer in an ordinary open turn'
   } finally { await test.close() }
 })
 
-it('offers manual dispatch when the automatic routing setting cannot be read', async () => {
-  const readRouting = vi.fn((): boolean => { throw new Error('settings unavailable') })
-  const test = await fixture({ routing: { get enabled() { return readRouting() } } })
-  try {
-    const human = test.session('work', 'parent')
-    const goal = '按负责人整理项目待办清单'
-    const assigned = user(goal)
-    await expect(human.admit(assigned)).resolves.toMatchObject({ kind: 'enter', messages: [assigned, {
-      source: { kind: 'plugin:dsh-orchestra', form: 'notice', summary: 'Orchestra 无法读取自动接管设置' },
-      content: [{ type: 'text', text: expect.stringContaining('当前的「任务命令」') }],
-    }] })
-    expect(test.services.size).toBe(0)
-    await human.admit(user(`/orchestra ${goal}`))
-    await expect(human.call()).resolves.toMatchObject({ state: 'started' })
-    expect(readRouting).toHaveBeenCalledOnce()
-    expect(test.registered().prompt({ agent: human.agent })).toContain('Never assume its name')
-  } finally { await test.close() }
+it('ignores unavailable legacy automatic routing preference; only /orc dispatches',async()=>{
+ const readRouting=vi.fn(()=>{throw Error('legacy setting unavailable')})
+ const test=await fixture({routing:{get enabled(){return readRouting()}}})
+ try{
+   const human=test.session('work','parent'),ordinary=user('按负责人整理项目待办清单')
+   expect(await human.admit(ordinary)).toEqual({kind:'enter',messages:[ordinary]})
+   expect(test.handoff).not.toHaveBeenCalled();expect(test.services.size).toBe(0)
+   await human.admit(user('/orc 按负责人整理项目待办清单'))
+   expect(await human.call()).toMatchObject({state:'started'});expect(readRouting).not.toHaveBeenCalled()
+ }finally{await test.close()}
 })
 
 it('keeps off-mode DSH and historical approvals, admits only the owner slash, and pins an in-flight turn', async () => {
@@ -734,24 +879,24 @@ it('keeps off-mode DSH and historical approvals, admits only the owner slash, an
 
     const rpcId = uuidv7()
     const source = { kind: 'plugin:dsh-orchestra', form: 'notice', summary: 'Orchestra 单次任务' }
-    await human.admit(user('/orchestra ' + goal, { source }))
+    await human.admit(user('/orc ' + goal, { source }))
     await expect(human.call()).resolves.toMatchObject({ state: 'error', code: 'FORBIDDEN' })
-    await human.admit(user('/orchestra ' + goal, { source: { kind: 'chess-context' } }))
+    await human.admit(user('/orc ' + goal, { source: { kind: 'chess-context' } }))
     await expect(human.call()).resolves.toMatchObject({ state: 'error', code: 'FORBIDDEN' })
-    await child.admit(user('/orchestra ' + goal))
+    await child.admit(user('/orc ' + goal))
     await expect(child.call()).resolves.toMatchObject({ state: 'error', code: 'FORBIDDEN' })
-    const bare = await human.admit(user('/orchestra   '))
+    const bare = await human.admit(user('/orc   '))
     expect(bare).toMatchObject({ kind: 'enter', messages: [expect.anything(), expect.objectContaining({
       source: { kind: 'plugin:dsh-orchestra', form: 'notice', summary: expect.any(String) },
-      content: [expect.objectContaining({ text: expect.stringContaining('Orchestra 用法 · /orchestra 任务内容') })],
+      content: [expect.objectContaining({ text: expect.stringContaining('Orchestra 用法 · /orc 任务内容') })],
     })] })
     expect(test.services.size).toBe(0)
-    await human.admit(user('/orchestra ' + goal, { source: { kind: 'user', rpcId } }))
+    await human.admit(user('/orc ' + goal, { source: { kind: 'user', rpcId } }))
     const explicit = await human.call()
     expect(explicit).toMatchObject({ state: 'started', replayed: false })
     expect(human.checkTool('write')).toMatch(/Orchestra 接管/u)
-    const service = test.services.get('parent')!
-    await human.admit(user('/orchestra ' + goal, { source: { kind: 'user', rpcId } }))
+    const service = test.serviceForSession('parent')!
+    await human.admit(user('/orc ' + goal, { source: { kind: 'user', rpcId } }))
     await expect(human.call()).resolves.toMatchObject({ run_id: explicit.run_id, replayed: true })
     expect(count(service, 'runs')).toBe(1)
 
@@ -764,7 +909,7 @@ it('keeps off-mode DSH and historical approvals, admits only the owner slash, an
       await proceed.promise
       return plan(input)
     })
-    const pending = human.admit(user('编制下周会议计划'))
+    const pending = human.admit(user('/orc 编制下周会议计划'))
     await entered.promise
     routing.enabled = false
     proceed.resolve()
@@ -806,7 +951,7 @@ it('installs the default bundle entry only in a supported Desktop profile and ho
   try {
     const owner = exposed.session('work', 'owner')
     expect(exposed.registered().prompt({ agent: owner.agent })).toBe('')
-    await owner.admit(user('整理季度记录并交付报告'))
+    await owner.admit(user('/orc 整理季度记录并交付报告'))
     await expect(owner.call()).resolves.toMatchObject({ state: 'error', code: 'FORBIDDEN' })
     expect(exposed.serve).not.toHaveBeenCalled()
   } finally { await exposed.close() }
@@ -817,12 +962,12 @@ it('acknowledges once, keeps recoverable progress quiet, and reports a late bloc
   const test = await fixture()
   try {
     const human = test.session('work', 'parent')
-    const admission = await human.admit(user('整理办公记录，交付一份报告'))
+    const admission = await human.admit(user('/orc 整理办公记录，交付一份报告'))
     expect(admission).toMatchObject({ kind: 'enter', messages: [expect.anything(), {
       source: { kind: 'plugin:dsh-orchestra', form: 'notice', summary: expect.stringContaining('已接单') },
     }] })
     const { run_id: runId } = await human.call()
-    const { db } = test.services.get('parent')!.orchestra
+    const { db } = test.serviceForSession('parent')!.orchestra
     const first = db.raw.prepare("SELECT node_run_id FROM node_runs WHERE run_id = ? AND node_id = 'draft'").get(runId)!.node_run_id
     const runScan = () => vi.advanceTimersByTimeAsync(2_000)
     const setNodeStatus = (status: string) => withTx(db, (tx) => {
@@ -857,12 +1002,12 @@ it('acknowledges once, keeps recoverable progress quiet, and reports a late bloc
     expect(db.raw.prepare('SELECT reported_key FROM chat_task_receipts').get()).toMatchObject({ reported_key: 'progress:started' })
 
     const file = registerRunArtifact(db, { artifactId: uuidv7(), runId, fileName: 'interim.md', bytes: Buffer.from('interim report') })
-    await human.admit(user('/orchestra 独立整理另一批记录并交付汇总报告'))
+    await human.admit(user('/orc 独立整理另一批记录并交付汇总报告'))
     const { run_id: otherRun } = await human.call()
     expect(otherRun).not.toBe(runId)
     const unrelated = registerRunArtifact(db, { artifactId: uuidv7(), runId: otherRun, fileName: 'other-run.md', bytes: Buffer.from('other run only') })
     withTx(db, (tx) => tx.run("UPDATE runs SET status = 'cancelled', ended_at = ? WHERE run_id = ?", [now, otherRun]))
-    reportChatRun(db, otherRun, 'delivered:terminal:cancelled')
+    reportFixtureChatRun(db, otherRun, 'delivered:terminal:cancelled')
     await runScan()
     expect(test.notices).toHaveLength(0)
     await human.admit(user('这个运行已经有哪些产物？'))
@@ -935,9 +1080,9 @@ it('notifies the source conversation with a fixed delivery review and leaves the
   const test = await fixture()
   try {
     const human = test.session('work', 'parent')
-    await human.admit(user('整理办公材料并交付审核报告'))
+    await human.admit(user('/orc 整理办公材料并交付审核报告'))
     const first = await human.call()
-    const service = test.services.get('parent')!
+    const service = test.serviceForSession('parent')!
     const { db } = service.orchestra
     const actor = String(db.raw.prepare('SELECT created_by FROM task_plans').get()?.created_by)
     const node = db.raw.prepare("SELECT node_run_id,revision FROM node_runs WHERE run_id=? AND node_id='draft'").get(first.run_id)!
@@ -1021,9 +1166,9 @@ it('reports the blocked step and missing planned file separately from its three 
   const test = await fixture({ reportRequirements: ['collection-review.md', 'summary.md'] })
   try {
     const human = test.session('work', 'parent')
-    await human.admit(user('/orchestra 整理采集材料，生成审查报告并保留原 summary.md'))
+    await human.admit(user('/orc 整理采集材料，生成审查报告并保留原 summary.md'))
     const { run_id: runId } = await human.call()
-    const { db } = test.services.get('parent')!.orchestra
+    const { db } = test.serviceForSession('parent')!.orchestra
     const draft = db.raw.prepare("SELECT node_run_id, attempt, action_generation FROM node_runs WHERE run_id = ? AND node_id = 'draft'")
       .get(runId) as { node_run_id: string; attempt: number; action_generation: number }
     const files = ['collection-review.md', 'a.txt', 'b.txt']
@@ -1111,12 +1256,12 @@ it('uses the exact title for an earlier task without falling back to the latest 
   try {
     const human = test.session('work', 'parent')
     const other = test.session('work', 'other')
-    const firstGoal = '/orchestra 汇总第一批合同并交付核对清单'
-    await human.admit(user(firstGoal))
+    const firstGoal = '汇总第一批合同并交付核对清单'
+    await human.admit(user('/orc ' + firstGoal))
     const first = await human.call()
-    await human.admit(user('/orchestra 汇总第二批合同并交付核对清单'))
+    await human.admit(user('/orc 汇总第二批合同并交付核对清单'))
     const second = await human.call()
-    const { db } = test.services.get('parent')!.orchestra
+    const { db } = test.serviceForSession('parent')!.orchestra
     for (const [runId, text] of [[first.run_id, 'first batch'], [second.run_id, 'second batch']]) {
       registerRunArtifact(db, { artifactId: uuidv7(), runId, fileName: 'checklist.md', bytes: Buffer.from(text) })
     }
@@ -1131,7 +1276,7 @@ it('uses the exact title for an earlier task without falling back to the latest 
     await expect(human.call({ action: 'artifact', file_name: 'checklist.md' })).resolves.toMatchObject({ state: 'error', code: 'NOT_FOUND' })
     await other.admit(user('查看之前的任务'))
     await expect(other.call({ action: 'status', task_title: first.title })).resolves.toMatchObject({ state: 'error', code: 'NOT_FOUND' })
-    await human.admit(user(firstGoal))
+    await human.admit(user('/orc ' + firstGoal))
     const third = await human.call()
     expect(third).toMatchObject({ state: 'started', title: first.title })
     expect(third.run_id).not.toBe(first.run_id)
@@ -1147,11 +1292,11 @@ it('keeps coincident notices for different runs read-only without borrowing eith
   const test = await fixture()
   try {
     const human = test.session('work', 'parent')
-    await human.admit(user('/orchestra 整理第一套合同'))
+    await human.admit(user('/orc 整理第一套合同'))
     const first = await human.call()
-    await human.admit(user('/orchestra 整理第二套合同'))
+    await human.admit(user('/orc 整理第二套合同'))
     const second = await human.call()
-    const { db } = test.services.get('parent')!.orchestra
+    const { db } = test.serviceForSession('parent')!.orchestra
     withTx(db, (tx) => tx.run("UPDATE runs SET status = 'failed', ended_at = ? WHERE run_id IN (?, ?)",
       [new Date().toISOString(), first.run_id, second.run_id]))
     await vi.advanceTimersByTimeAsync(2000)
@@ -1175,7 +1320,7 @@ it('keeps approval, planning failure and terminal results in the originating DSH
     const human = test.session('work', 'parent')
     const other = test.session('work', 'other')
     test.plannerUnavailable(true)
-    const failure = await human.admit(user('请整理这些记录并交付报告'))
+    const failure = await human.admit(user('/orc 请整理这些记录并交付报告'))
     expect(failure).toMatchObject({ kind: 'enter', messages: [expect.anything(), {
       source: { kind: 'plugin:dsh-orchestra', form: 'notice' },
       content: [{ type: 'text', text: expect.stringContaining('服务恢复后，可重新发送原任务') }],
@@ -1183,14 +1328,14 @@ it('keeps approval, planning failure and terminal results in the originating DSH
     await expect(human.call()).resolves.toMatchObject({ state: 'error', code: 'SERVICE_UNAVAILABLE', retryable: true })
     test.plannerUnavailable(false)
     test.badPlan(true)
-    await human.admit(user('请发送涉及风险的报告'))
+    await human.admit(user('/orc 请发送涉及风险的报告'))
     await expect(human.call()).resolves.toMatchObject({ state: 'quality_blocked',
       issues: [expect.stringMatching(/涉及影响.*需要调整/u)] })
-    const service = test.services.get('parent')!
+    const service = test.serviceForSession('parent')!
     expect(count(service, 'runs')).toBe(0)
     expect(test.approval).not.toHaveBeenCalled()
     test.badPlan(false)
-    await human.admit(user('汇总最近办公事项，并交付一份报告'))
+    await human.admit(user('/orc 汇总最近办公事项，并交付一份报告'))
     const prepared = await human.call()
     expect(prepared.state).toBe('started')
     const { db } = service.orchestra
@@ -1255,23 +1400,34 @@ it.each([
   ['WORKFLOW_VALIDATION_FAILED', [], undefined, '规划模型生成的计划未通过校验'],
 ] as const)('reports pre-launch %s (%j) without a nonexistent task or raw details', async (code, fields, issue, heading) => {
   const privateDetail = 'private provider failure with token=fixture-secret'
-  const test = await fixture({ planningError: new OrchError(code, privateDetail, { fields, planning_issue: issue ?? privateDetail }) })
+  const expectedFields = fields.length ? [...fields, 'field'] : []
+  const test = await fixture({ planningError: new OrchError(code, privateDetail, { fields: fields.length ? [...fields, 'provider_secret=fixture-secret'] : fields, planning_issue: issue ?? privateDetail }) })
   try {
     const human = test.session('work', 'parent')
-    const assigned = user('请整理这些记录并交付报告')
+    const assigned = user('/orc 请整理这些记录并交付报告')
     const admission = await human.admit(assigned)
     expect(admission).toMatchObject({ kind: 'enter', messages: [assigned, {
       source: { kind: 'plugin:dsh-orchestra', form: 'notice', summary: `Orchestra ${heading}` },
       content: [{ type: 'text', text: expect.stringContaining('执行尚未开始') }],
     }] })
     const { text, summary } = await human.invoke()
-    expect(JSON.parse(text)).toMatchObject({ state: 'error', code, message: expect.stringContaining('执行尚未开始') })
+    const receipt = JSON.parse(text)
+    expect(receipt).toMatchObject({ state: 'error', code, message: expect.stringContaining('执行尚未开始'),
+      diagnostic: { phase: 'proposal', validation_fields: expectedFields, run_state: 'not_started', ledger_persistence: 'recorded' } })
+    expect(receipt.validation_fields ?? []).toEqual(expectedFields)
+    const rendered = JSON.stringify(await human.render())
+    for (const field of fields) {
+      for (const output of [text, summary, rendered, JSON.stringify(admission)]) expect(output).toContain(field)
+    }
+    const rows = readOrcTestJournal(join(test.directory, 'orchestra', 'orc-command-failures.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line))
+    expect(rows).toEqual(expect.arrayContaining([expect.objectContaining({ request_key: receipt.diagnostic.request_key, phase: 'proposal', validation_fields: expectedFields })]))
     const card = test.registered().tool.presentResult?.({ action: 'start' }, { isError: true, content: [] })
     expect(card).toMatchObject({ content: [{ type: 'text', text: expect.stringContaining('没有返回可显示的接单回执') }] })
-    for (const output of [JSON.stringify(admission), text, summary, JSON.stringify(card)]) {
-      expect(output).not.toMatch(/面板|\/orchestra|fixture-secret|nodes\.2|run_id|plan_id/u)
+    for (const output of [text, summary, rendered, JSON.stringify(card), JSON.stringify(admission)]) {
+      expect(output).not.toMatch(/面板|fixture-secret|provider_secret|private provider failure|run_id|plan_id/u)
     }
-    const service = test.services.get('parent')!
+    expect(JSON.stringify(rows)).not.toMatch(/fixture-secret|provider_secret|private provider failure/u)
+    const service = test.serviceForSession('parent')!
     expect(count(service, 'task_plans')).toBe(0)
     expect(count(service, 'runs')).toBe(0)
     expect(count(service, 'chat_task_receipts')).toBe(0)
@@ -1286,9 +1442,9 @@ it.each(['rejected', 'expired', 'changed'] as const)(
     const answer = Promise.withResolvers<'rejected' | 'allowed-once'>()
     try {
       const human = test.session('work', 'parent')
-      await human.admit(user('把材料整理成办公会报告'))
+      await human.admit(user('/orc 把材料整理成办公会报告'))
       const started = await human.call()
-      const { orchestra: { db, commands } } = test.services.get('parent')!
+      const { orchestra: { db, commands } } = test.serviceForSession('parent')!
       const id = decisionId()
       const contentHash = 'b'.repeat(64)
       withTx(db, (tx) => openDecision(tx, {
@@ -1339,10 +1495,10 @@ it('keeps brain-only notes out of native result and conversation export content'
   const test = await fixture({ routing: { enabled: false } })
   try {
     const human = test.session('a', 'brain')
-    await human.admit(user('/orchestra 归纳会议事项，交付清单'))
+    await human.admit(user('/orc 归纳会议事项，交付清单'))
     const launched = await human.call()
     expect(launched).toMatchObject({ state: 'started', run_id: expect.any(String) })
-    const svc = test.services.get('brain')!
+    const svc = test.serviceForSession('brain')!
     const run = svc.orchestra.db.raw.prepare("SELECT node_run_id,attempt,action_generation FROM node_runs WHERE run_id=?").get(launched.run_id)!
     svc.orchestra.db.raw.prepare("UPDATE node_runs SET status='started',executor_session_id='child',lease_expires_at='2099-01-01T00:00:00.000Z' WHERE node_run_id=?").run(String(run.node_run_id))
     const marker = 'AUDIT_SYNTHETIC_BRAIN_ONLY'
@@ -1374,18 +1530,18 @@ it('keeps brain-only notes out of native result and conversation export content'
   } finally { await test.close() }
 })
 
-it('C03 澄清后的补充答复续接草稿，不重新分类成聊天', async () => {
-  const test = await fixture()
-  try {
-    const human = test.session('work', 'parent')
-    await human.admit(user('帮我整理一下'))
-    expect(await human.call()).toMatchObject({ state: 'clarification_required' })
-    await human.admit(user('用 office-sample.csv，按天分组，只读不修改原表'))
-    await expect(human.call()).resolves.toMatchObject({ state: 'started' })
-    const goal = String(test.planner.mock.calls.at(-1)?.[0].goal ?? '')
-    expect(goal).toContain('帮我整理一下')
-    expect(goal).toContain('office-sample.csv')
-  } finally { await test.close() }
+it('C03 clarification remains a discussion until a fresh explicit command',async()=>{
+ const test=await fixture({handoff:snapshot=>({proposed_brief:snapshot.current.text,source_message_ids:[],constraints:[],open_conditions:snapshot.current.text==='帮我整理一下'?['缺少交付物']:[]})})
+ try{
+   const human=test.session('work','parent')
+   await human.admit(user('/orc 帮我整理一下'))
+   expect(await human.call()).toMatchObject({state:'clarification_required'})
+   await human.admit(user('用 office-sample.csv，按天分组，只读不修改原表'))
+   expect(test.planner).not.toHaveBeenCalled()
+   await human.admit(user('/orc 用 office-sample.csv 按天分组，交付清单'))
+   expect(await human.call()).toMatchObject({state:'started'})
+   expect(test.planner.mock.calls.at(-1)?.[0].goal).toContain('office-sample.csv')
+ }finally{await test.close()}
 })
 
 function attachmentOnlyMessage(): Message {
@@ -1396,27 +1552,24 @@ function attachmentOnlyMessage(): Message {
   } }] }
 }
 
-it('入口回归 C03 drops a cancelled clarification before the following message', async () => {
- const t=await fixture()
- try {
-  const h=t.session('work','audit-clarify')
-  await h.admit(user('帮我整理一下'))
-  expect(await h.call()).toMatchObject({state:'clarification_required'})
-  await h.admit(user('算了'))
-  expect(t.planner).toHaveBeenCalledTimes(0)
-  await h.admit(user('这次按负责人分组'))
-  await h.call()
-  expect(t.planner).not.toHaveBeenCalled()
- } finally {await t.close()}
+it('C03 ordinary cancellation and supplementation never resume a command',async()=>{
+ const test=await fixture({handoff:snapshot=>({proposed_brief:snapshot.current.text,source_message_ids:[],constraints:[],open_conditions:['缺少材料']})})
+ try{
+   const human=test.session('work','audit-clarify');await human.admit(user('/orc 帮我整理一下'))
+   expect(await human.call()).toMatchObject({state:'clarification_required'})
+   for(const text of ['算了','这次按负责人分组','开始做吧'])await human.admit(user(text))
+   expect(test.handoff).toHaveBeenCalledOnce();expect(test.planner).not.toHaveBeenCalled()
+ }finally{await test.close()}
 })
+
 it('入口回归 C10 preserves the outcome of a previously successful task', async () => {
  const t=await fixture()
  try {
   const h=t.session('work','audit-stop')
-  await h.admit(user('/orchestra 归纳会议事项，交付清单'))
+  await h.admit(user('/orc 归纳会议事项，交付清单'))
   const r=await h.call()
   expect(r.state).toBe('started')
-  const db=t.services.get('audit-stop')!.orchestra.db
+  const db=t.serviceForSession('audit-stop')!.orchestra.db
   db.raw.prepare("UPDATE node_runs SET status='done' WHERE run_id=?").run(r.run_id)
   db.raw.prepare("UPDATE runs SET status='succeeded',ended_at=? WHERE run_id=?").run(new Date().toISOString(),r.run_id)
   await h.admit(user('请停止刚才的任务'))
@@ -1429,10 +1582,10 @@ it('入口回归 C10 waits for execution confirmation before reporting an active
  const t=await fixture()
  try {
   const h=t.session('work','audit-active')
-  await h.admit(user('/orchestra 归纳会议事项，交付清单'))
+  await h.admit(user('/orc 归纳会议事项，交付清单'))
   const r=await h.call()
   expect(r.state).toBe('started')
-  const db=t.services.get('audit-active')!.orchestra.db
+  const db=t.serviceForSession('audit-active')!.orchestra.db
   db.raw.prepare("UPDATE node_runs SET status='started',executor_session_id='fixture-child' WHERE run_id=?").run(r.run_id)
   await h.admit(user('请停止刚才的任务'))
   t.approval.mockResolvedValueOnce('allowed-once')
@@ -1483,9 +1636,9 @@ it('C10 stops the task explicitly named by the human instead of the last status 
   const test = await fixture()
   try {
     const human = test.session('work', 'named-stop')
-    await human.admit(user('/orchestra 整理第一批合同'))
+    await human.admit(user('/orc 整理第一批合同'))
     const first = await human.call()
-    await human.admit(user('/orchestra 整理第二批合同'))
+    await human.admit(user('/orc 整理第二批合同'))
     const second = await human.call()
     await human.admit(user('查看第一批合同，然后停止第二批合同'))
     await expect(human.call({ action: 'status', task_title: first.title })).resolves.toMatchObject({ run_id: first.run_id })
@@ -1493,14 +1646,22 @@ it('C10 stops the task explicitly named by the human instead of the last status 
       .resolves.toMatchObject({ state: 'error', code: 'PAYLOAD_SCHEMA_INVALID' })
     await expect(human.call({ action: 'stop', task_title: second.title }))
       .resolves.toMatchObject({ state: 'stop_requested', run_id: second.run_id })
-    const { db } = test.services.get('named-stop')!.orchestra
+    const { db } = test.serviceForSession('named-stop')!.orchestra
     expect(db.raw.prepare('SELECT cancel_requested_at FROM runs WHERE run_id=?').get(first.run_id)?.cancel_requested_at).toBeNull()
     expect(db.raw.prepare('SELECT cancel_requested_at FROM runs WHERE run_id=?').get(second.run_id)?.cancel_requested_at).not.toBeNull()
     expect(test.approval).toHaveBeenCalledWith(expect.objectContaining({ reason: expect.stringContaining(second.title) }))
   } finally { await test.close() }
 })
 
-it('keeps a new material revision unstarted when an older native approval completes', async () => {
+it.each([
+  ['revision', 'allowed-once', false],
+  ['revision', 'rejected', false],
+  ['revision', 'allowed-once', true],
+  ['discarded', 'allowed-once', false],
+  ['discarded', 'rejected', false],
+  ['same_plan_started', 'rejected', true],
+  ['ledger_failure', 'allowed-once', false],
+] as const)('keeps plan identity and progress when an old approval completes (%s, %s, started=%s)', async (scenario, answer, alreadyStarted) => {
   const test = await fixture({ routing: { enabled: true } })
   const approvalEntered = Promise.withResolvers<void>()
   const approvalResult = Promise.withResolvers<'rejected' | 'allowed-once'>()
@@ -1520,19 +1681,37 @@ it('keeps a new material revision unstarted when an older native approval comple
   })
   try {
     const human = test.session('work', 'revision-approval')
-    const pending = human.admit(user('/orchestra 整理材料并交付复核报告'))
+    const pending = human.admit(user('/orc 整理材料并交付复核报告'))
     await approvalEntered.promise
-    const service = test.services.get('revision-approval')!
+    const service = test.serviceForSession('revision-approval')!
     const old = service.planning.listDrafts('local-dsh:fixture').items[0]!
-    const updated = service.planning.grantMaterials({ operation_id: uuidv7(), plan_id: old.plan_id,
-      content_hash: old.content_hash, nodes: ['draft'], items: [{ name: '材料.txt', body: '只授权整理步骤读取' }] },
-      'local-dsh:fixture', new Date().toISOString())
-    approvalResult.resolve('allowed-once')
+    const actor = 'local-dsh:fixture'
+    const updated = scenario === 'revision' || scenario === 'ledger_failure'
+      ? service.planning.grantMaterials({ operation_id: uuidv7(), plan_id: old.plan_id,
+        content_hash: old.content_hash, nodes: ['draft'], items: [{ name: '材料.txt', body: '只授权整理步骤读取' }] },
+        actor, new Date().toISOString()) : old
+    if (scenario === 'discarded') service.planning.discard({ plan_id: old.plan_id, content_hash: old.content_hash }, actor, new Date().toISOString())
+    const existing = alreadyStarted ? service.planning.confirm({ plan_id: updated.plan_id, content_hash: updated.content_hash, confirmed: true }, actor, new Date().toISOString()) : undefined
+    if (scenario === 'ledger_failure') service.orchestra.db.raw.exec(`CREATE TEMP TRIGGER fixture_diagnostic_write_failure
+      BEFORE INSERT ON events WHEN NEW.type='chat.planning_failed' BEGIN SELECT RAISE(ABORT,'fixture-secret'); END`)
+    approvalResult.resolve(answer)
     await pending
-    expect(await human.call()).toMatchObject({ state: 'error', code: 'CONFIRMATION_MISMATCH', reason: 'plan_updated' })
-    expect(JSON.stringify(await human.render())).toContain('取回最新计划')
-    expect(count(service, 'runs')).toBe(0)
-    expect(service.planning.progress('local-dsh:fixture').items).toMatchObject([{ plan_id: updated.plan_id, stage: 'approval' }])
+    const receipt = await human.call()
+    if (scenario === 'same_plan_started') {
+      expect(receipt).toMatchObject({ state: 'started', run_id: existing!.run_id, replayed: true })
+    } else {
+      expect(receipt).toMatchObject({ state: 'error', code: 'CONFIRMATION_MISMATCH',
+        reason: scenario === 'discarded' ? 'plan_discarded' : 'plan_updated',
+        diagnostic: { phase: 'approval', run_state: 'check_receipt', ledger_persistence: scenario === 'ledger_failure' ? 'write_failed' : 'recorded' } })
+      const rendered = JSON.stringify(await human.render())
+      expect(rendered).toContain(scenario === 'discarded' ? '已放弃' : '取回最新计划')
+      expect(rendered).toContain('不要重复启动')
+      expect(rendered).not.toMatch(/fixture-secret|尚未启动任何新运行/u)
+      if (scenario === 'ledger_failure') expect(rendered).toContain('失败记录未能写入')
+    }
+    expect(count(service, 'runs')).toBe(alreadyStarted ? 1 : 0)
+    expect(service.planning.progress(actor).items).toMatchObject([{ plan_id: updated.plan_id,
+      stage: alreadyStarted ? 'started' : scenario === 'discarded' ? 'cancelled' : 'approval' }])
   } finally { approvalResult.resolve('rejected'); await test.close() }
 })
 
@@ -1541,7 +1720,7 @@ it('uses the production semantic transport for previously unseen task wording an
     quote: input.current.text, constraints: [] }) })
   try {
     const human = test.session('work', 'semantic-production')
-    const request = user('请出一份周报。')
+    const request = user('/orc 请出一份周报。')
     await human.admit(request)
     expect(await human.call()).toMatchObject({ state: 'started' })
     expect(test.interpret).toHaveBeenCalledTimes(1)
@@ -1556,11 +1735,11 @@ it('keeps a human-named task title inside the approved plan hash and scopes stat
   try {
     const human = test.session('work', 'semantic-named-title')
     const title = '周报-定稿'
-    await human.admit(user(`/orchestra 请创建任务「${title}」并整理这批记录`))
+    await human.admit(user(`/orc 请创建任务「${title}」并整理这批记录`))
     const accepted = await human.call()
     expect(accepted).toMatchObject({ state: 'started', title })
 
-    const { db } = test.services.get('semantic-named-title')!.orchestra
+    const { db } = test.serviceForSession('semantic-named-title')!.orchestra
     const taskId = db.raw.prepare('SELECT task_id FROM runs WHERE run_id=?').get(accepted.run_id)?.task_id as string
     const plan = db.raw.prepare('SELECT proposal_json FROM task_plans WHERE owner_task_id=?').get(taskId) as { proposal_json: string }
     expect(JSON.parse(plan.proposal_json)).toMatchObject({ title })
@@ -1578,7 +1757,7 @@ it('replays a durable admission after the live Agent is recreated even when the 
   const test = await fixture()
   try {
     const original = test.session('work', 'semantic-replay')
-    const request = user('/orchestra 整理一份周报')
+    const request = user('/orc 整理一份周报')
     await original.admit(request)
     const accepted = await original.call()
     expect(accepted).toMatchObject({ state: 'started' })
@@ -1589,7 +1768,7 @@ it('replays a durable admission after the live Agent is recreated even when the 
     expect(await reopened.call()).toMatchObject({ state: 'started', run_id: accepted.run_id })
     expect(test.interpret).toHaveBeenCalledTimes(before)
     expect(test.planner).toHaveBeenCalledTimes(1)
-    expect(count(test.services.get('semantic-replay')!, 'runs')).toBe(1)
+    expect(count(test.serviceForSession('semantic-replay')!, 'runs')).toBe(1)
   } finally { await test.close() }
 })
 
@@ -1598,36 +1777,29 @@ it('returns a durable plan-only preview with no execution and no native approval
     quote: input.current.text, constraints: [] }) })
   try {
     const human = test.session('work', 'semantic-plan')
-    const message = user('/orchestra 先给我一份周报计划，确认后再执行')
+    const message = user('/orc 先给我一份周报计划，确认后再执行')
     await human.admit(message)
     expect(await human.call()).toMatchObject({ state: 'plan_ready', plan_id: expect.any(String) })
     expect(test.planner).toHaveBeenCalledTimes(1)
     expect(test.approval).not.toHaveBeenCalled()
-    const service = test.services.get('semantic-plan')!
+    const service = test.serviceForSession('semantic-plan')!
     expect(count(service, 'runs')).toBe(0)
     const plan = service.orchestra.db.raw.prepare('SELECT plan_id,content_hash,created_by FROM task_plans').get()!
-    service.planning.discard({ plan_id: String(plan.plan_id), content_hash: String(plan.content_hash) }, String(plan.created_by), new Date().toISOString())
+    test.planningForSession('semantic-plan').discard({ plan_id: String(plan.plan_id), content_hash: String(plan.content_hash) }, String(plan.created_by), new Date().toISOString())
     await human.admit(message)
     expect(await human.call()).toMatchObject({ state: 'draft_discarded' })
     expect(test.interpret).toHaveBeenCalledTimes(1)
   } finally { await test.close() }
 })
 
-it('holds without creating a plan, ignores acknowledgments, and rejects a fabricated note capability', async () => {
-  const test = await fixture({ interpret: input => input.current.text === '查看摘要'
-    ? { kind: 'brain_notes', quote: '查看摘要' }
-    : { kind: 'task', relation: 'new', timing: 'held', quote: input.current.text, constraints: [] } })
-  try {
-    const human = test.session('work', 'semantic-held')
-    await human.admit(user('请整理周报，先别执行，也别改原件'))
-    expect(await human.call()).toMatchObject({ state: 'task_held' })
-    await human.admit(user('收到'))
-    expect(test.interpret).toHaveBeenCalledTimes(1)
-    expect(test.serve).not.toHaveBeenCalled()
-    await human.admit(user('查看摘要'))
-    expect(await human.call({ action: 'review_brain_notes' })).toMatchObject({ state: 'error' })
-    expect(test.planner).not.toHaveBeenCalled()
-  } finally { await test.close() }
+it('ordinary hold, acknowledgments and fabricated note capability do not create a task',async()=>{
+ const test=await fixture()
+ try{
+   const human=test.session('work','semantic-held')
+   for(const text of ['请整理周报，先别执行，也别改原件','收到','查看摘要'])await human.admit(user(text))
+   expect(await human.call({action:'review_brain_notes'})).toMatchObject({state:'error'})
+   expect(test.handoff).not.toHaveBeenCalled();expect(test.serve).not.toHaveBeenCalled();expect(test.planner).not.toHaveBeenCalled()
+ }finally{await test.close()}
 })
 
 it('keeps ordinary image questions and long explanations with host tools and skips interpretation when disabled', async () => {
@@ -1649,27 +1821,26 @@ it('keeps ordinary image questions and long explanations with host tools and ski
   } finally { await test.close() }
 })
 
-it('discards a semantic result after automatic routing is disabled while the model is running', async () => {
-  const routing = { enabled: true }
-  const blocked = Promise.withResolvers<unknown>()
-  const test = await fixture({ routing, interpret: async () => blocked.promise })
-  try {
-    const human = test.session('work', 'semantic-setting')
-    const pending = human.admit(user('请出周报'))
-    await expect.poll(() => test.interpret.mock.calls.length).toBe(1)
-    routing.enabled = false
-    blocked.resolve({ kind: 'task', relation: 'new', timing: 'immediate', quote: '请出周报', constraints: [] })
-    await pending
-    expect(test.planner).not.toHaveBeenCalled()
-    expect(human.checkTool('read')).toBeUndefined()
-  } finally { await test.close() }
+it('discards a handoff when the source turn is cancelled during the model call',async()=>{
+ const blocked=Promise.withResolvers<unknown>()
+ const test=await fixture({handoff:async()=>blocked.promise})
+ try{
+   const human=test.session('work','handoff-cancel')
+   const pending=human.admit(user('/orc 请出周报'))
+   const outcome=pending.then(()=>null,e=>e)
+   await expect.poll(()=>test.handoff.mock.calls.length).toBe(1)
+   human.signal.abort(new DOMException('operator cancelled','AbortError'))
+   blocked.resolve({proposed_brief:'请出周报',source_message_ids:[],constraints:[],open_conditions:[]})
+   expect(await outcome).toBeTruthy()
+   expect(test.planner).not.toHaveBeenCalled();expect(count(test.serviceForSession('handoff-cancel')!,'runs')).toBe(0)
+ }finally{await test.close()}
 })
 
 it('两次原生工具拒绝后仍进入最终说明步骤，并且提示只注入一次', async () => {
   const test = await fixture()
   try {
     const human = test.session('workspace', 'report-after-denial')
-    await human.admit(user('整理办公室事项，交付一份报告'))
+    await human.admit(user('/orc 整理办公室事项，交付一份报告'))
     expect(human.checkTool('skill')).toContain('Orchestra 接管')
     expect(human.checkTool('bili_hot')).toContain('Orchestra 接管')
     const recovery = await human.admitMany([], false, false)
@@ -1680,7 +1851,7 @@ it('两次原生工具拒绝后仍进入最终说明步骤，并且提示只注�
     const next = await human.admitMany([], false, false)
     expect(next).toEqual({ kind: 'enter', messages: [] })
     await expect(human.call({ action: 'status' })).resolves.toHaveProperty('run_id')
-    expect(count(test.services.get('report-after-denial')!, 'runs')).toBe(1)
+    expect(count(test.serviceForSession('report-after-denial')!, 'runs')).toBe(1)
   } finally { await test.close() }
 })
 
@@ -1690,12 +1861,12 @@ it.each(['succeeded', 'succeeded_with_unverified', 'failed', 'failed_with_unveri
   const test = await fixture()
   try {
     const human = test.session('work', 'parent')
-    await human.admit(user('整理办公材料并交付审核报告'))
+    await human.admit(user('/orc 整理办公材料并交付审核报告'))
     const { run_id: runId } = await human.call()
-    const { db } = test.services.get('parent')!.orchestra
+    const { db } = test.serviceForSession('parent')!.orchestra
     withTx(db, tx => tx.run('UPDATE runs SET status=?,ended_at=? WHERE run_id=?', [status, new Date().toISOString(), runId]))
     // The old version acknowledged durable insertion before any visible user/message.
-    reportChatRun(db, runId, 'terminal:' + status)
+    reportFixtureChatRun(db, runId, 'terminal:' + status)
     const readKey = () => db.raw.prepare('SELECT reported_key FROM chat_task_receipts').get()?.reported_key
     await vi.advanceTimersByTimeAsync(2000)
     expect(test.notices).toHaveLength(1)
@@ -1714,7 +1885,7 @@ it.each(['succeeded', 'succeeded_with_unverified', 'failed', 'failed_with_unveri
     await vi.advanceTimersByTimeAsync(4000)
     expect(readKey()).toBe('delivered:terminal:' + status)
     expect(test.notices).toHaveLength(2)
-    expect(count(test.services.get('parent')!, 'runs')).toBe(1)
+    expect(count(test.serviceForSession('parent')!, 'runs')).toBe(1)
   } finally { await test.close(); vi.useRealTimers() }
 })
 
@@ -1723,9 +1894,9 @@ it('claimed 后的 pre-step 拒绝会恢复通知，在途 claim 与失败 flush
   const test = await fixture()
   try {
     const human = test.session('work', 'parent')
-    await human.admit(user('整理办公材料并交付审核报告'))
+    await human.admit(user('/orc 整理办公材料并交付审核报告'))
     const { run_id: runId } = await human.call()
-    const { db } = test.services.get('parent')!.orchestra
+    const { db } = test.serviceForSession('parent')!.orchestra
     withTx(db, tx => tx.run("UPDATE runs SET status='failed',ended_at=? WHERE run_id=?", [new Date().toISOString(), runId]))
     const readKey = () => db.raw.prepare('SELECT reported_key FROM chat_task_receipts').get()?.reported_key
     test.flush.mockResolvedValueOnce(false)
@@ -1756,9 +1927,9 @@ it.each(['applied', 'replayed', 'rejected', 'old-attempt', 'old-generation'] as 
   const test = await fixture()
   try {
     const human = test.session('work', 'parent')
-    await human.admit(user('整理办公材料并交付审核报告'))
+    await human.admit(user('/orc 整理办公材料并交付审核报告'))
     const { run_id: runId } = await human.call()
-    const { db } = test.services.get('parent')!.orchestra
+    const { db } = test.serviceForSession('parent')!.orchestra
     const now = new Date().toISOString()
     const completion = { outcome: 'blocked', reason: '执行时限已到，资料尚未整理完成。',
       next_action: '缩小整理范围后重试。', missing: ['完整分类清单'] }
@@ -1794,9 +1965,9 @@ it.each(['new', 'actions', 'decision', 'blocked'] as const)
   const test = await fixture()
   try {
     const human = test.session('work', 'parent')
-    await human.admit(user('整理办公材料并交付审核报告'))
+    await human.admit(user('/orc 整理办公材料并交付审核报告'))
     const { run_id: runId, task_id: taskId } = await human.call()
-    const { db } = test.services.get('parent')!.orchestra
+    const { db } = test.serviceForSession('parent')!.orchestra
     const id = decisionId()
     withTx(db, tx => openDecision(tx, { decisionId: id, runId, nodeRunId: null, kind: 'startup_unknown',
       approver: 'human', payload: { target_summary: '这次执行的启动状态有待确认。' } }))
@@ -1806,7 +1977,7 @@ it.each(['new', 'actions', 'decision', 'blocked'] as const)
       const oldKey = legacy === 'actions' ? 'actions:' + sha256Hex(JSON.stringify(pair))
         : legacy === 'decision' ? 'decision:' + sha256Hex(JSON.stringify([pair]))
           : 'blocked:' + sha256Hex(JSON.stringify([]))
-      reportChatRun(db, runId, 'delivered:' + oldKey)
+      reportFixtureChatRun(db, runId, 'delivered:' + oldKey)
     }
     await vi.advanceTimersByTimeAsync(2000)
     expect(test.notices).toHaveLength(1)
@@ -1834,7 +2005,7 @@ it.each(['new', 'actions', 'decision', 'blocked'] as const)
     expect(test.notices).toHaveLength(1)
     expect(db.raw.prepare('SELECT reported_key FROM chat_task_receipts').get()?.reported_key)
       .toMatch(/^delivered:actions:v2:/u)
-    expect(count(test.services.get('parent')!, 'runs')).toBe(1)
+    expect(count(test.serviceForSession('parent')!, 'runs')).toBe(1)
   } finally { await test.close(); vi.useRealTimers() }
 })
 
@@ -1843,9 +2014,9 @@ it('原生工具审批在来源会话通知，持续等待不重复，新审批�
   const test = await fixture()
   try {
     const human = test.session('work', 'parent')
-    await human.admit(user('整理办公材料并交付审核报告'))
+    await human.admit(user('/orc 整理办公材料并交付审核报告'))
     const { run_id: runId } = await human.call()
-    const service = test.services.get('parent')!
+    const service = test.serviceForSession('parent')!
     let pending: ReturnType<NonNullable<Service['pendingNativeApprovals']>> = [{ requestId: 'approval-1', nodeRunId: 'step-1',
       executorSessionId: 'execution-session', tool: 'bili_hot', mode: 'user' }]
     service.pendingNativeApprovals = id => id === runId ? pending : []
@@ -1873,9 +2044,9 @@ it('flush期间才消费的通知留到下一次耐久检查再确认', async ()
   const test = await fixture()
   try {
     const human = test.session('work', 'parent')
-    await human.admit(user('整理办公材料并交付审核报告'))
+    await human.admit(user('/orc 整理办公材料并交付审核报告'))
     const { run_id: runId } = await human.call()
-    const { db } = test.services.get('parent')!.orchestra
+    const { db } = test.serviceForSession('parent')!.orchestra
     withTx(db, tx => tx.run("UPDATE runs SET status='cancelled',ended_at=? WHERE run_id=?", [new Date().toISOString(), runId]))
     const readKey = () => db.raw.prepare('SELECT reported_key FROM chat_task_receipts').get()?.reported_key
     test.flush.mockImplementationOnce(async () => {
@@ -1898,10 +2069,10 @@ it('同一 SQLite 重开后由真实通知泵送达取消回执且重复轮询�
   try {
     const sessionId = 'restart-cancel-notice'
     const human = test.session('work', sessionId)
-    await human.admit(user('/orchestra 整理办公材料并交付审核报告'))
+    await human.admit(user('/orc 整理办公材料并交付审核报告'))
     const { run_id: runId } = await human.call()
     const serviceId = [...test.services.keys()][0]!
-    const prior = test.services.get(serviceId)!
+    const prior = test.serviceForSession(serviceId)!
     const oldNodeRuns = prior.orchestra.db.raw.prepare('SELECT node_run_id FROM node_runs WHERE run_id=? ORDER BY seq').all(runId)
     const cancelled = prior.orchestra.commands.cancelRun({ runId, cancelResult: 'unknown', graceMs: 30_000,
       now: new Date().toISOString() })
@@ -1942,9 +2113,9 @@ it('exposes exact artifact read arguments to the model and persists every origin
   })) }))
   try {
     const human = test.session('work', 'results-parent')
-    await human.admit(user('/orchestra 汇总最近24小时新闻并输出简报'))
+    await human.admit(user('/orc 汇总最近24小时新闻并输出简报'))
     const { run_id: runId } = await human.call()
-    const { db } = test.services.get('results-parent')!.orchestra
+    const { db } = test.serviceForSession('results-parent')!.orchestra
     const node = db.raw.prepare("SELECT node_run_id,attempt,action_generation FROM node_runs WHERE run_id=? AND node_id='draft'")
       .get(runId) as { node_run_id: string; attempt: number; action_generation: number }
     const plan = db.raw.prepare('SELECT plan_id,content_hash FROM task_plans LIMIT 1').get() as { plan_id: string; content_hash: string }
@@ -2018,7 +2189,7 @@ it('T07: a later request reads only the named third original and starts no secon
   try {
     const human = test.session('work', 't07-originals')
     const taskCountBefore = test.planner.mock.calls.length
-    await human.admit(user('请生成以下三份新报告：\n1.《系统风险检查报告》\n2.《执行可靠性检查报告》\n3.《用户体验检查报告》\n'
+    await human.admit(user('/orc 请生成以下三份新报告：\n1.《系统风险检查报告》\n2.《执行可靠性检查报告》\n3.《用户体验检查报告》\n'
       + '不得联网，不得读取工作区文件，不得写入工作区文件；允许内部登记原件。'
       + '只给我简短总结和以报告标题为文字的完整原件链接，不要贴出正文。'))
     const started = await human.call()
@@ -2027,7 +2198,7 @@ it('T07: a later request reads only the named third original and starts no secon
       { kind: 'no_network' }, { kind: 'no_workspace_read' }, { kind: 'no_workspace_files' }, { kind: 'chat_only' },
     ] })
     const { run_id: runId } = started
-    const { db } = test.services.get('t07-originals')!.orchestra
+    const { db } = test.serviceForSession('t07-originals')!.orchestra
     const node = db.raw.prepare("SELECT node_run_id,attempt,action_generation FROM node_runs WHERE run_id=? AND node_id='draft'")
       .get(runId) as { node_run_id: string; attempt: number; action_generation: number }
     const plan = db.raw.prepare('SELECT plan_id,content_hash FROM task_plans LIMIT 1').get() as { plan_id: string; content_hash: string }
@@ -2065,11 +2236,11 @@ it('T07: a later request reads only the named third original and starts no secon
     const discussion = user(explanationOnly)
     expect(await human.admit(discussion)).toEqual({ kind: 'enter', messages: [discussion] })
     expect(test.planner.mock.calls.length - taskCountBefore).toBe(1)
-    expect(count(test.services.get('t07-originals')!, 'runs')).toBe(1)
+    expect(count(test.serviceForSession('t07-originals')!, 'runs')).toBe(1)
     // The follow-up cites only the third original. It must not be reclassified as work.
     const followup = '请读取刚才第三份报告的完整原件，告诉我最后一条检查事项和末尾标记。不要重新生成报告，也不需要重新读取其他两份报告。'
-    const taskPlansBefore = count(test.services.get('t07-originals')!, 'task_plans')
-    const runsBefore = count(test.services.get('t07-originals')!, 'runs')
+    const taskPlansBefore = count(test.serviceForSession('t07-originals')!, 'task_plans')
+    const runsBefore = count(test.serviceForSession('t07-originals')!, 'runs')
     const toolCalls = vi.spyOn(human, 'call')
     const turn = await human.admit(user(followup))
     if (turn.kind !== 'enter') throw new Error('Expected the original follow-up to enter the native chat turn')
@@ -2093,8 +2264,8 @@ it('T07: a later request reads only the named third original and starts no secon
       .toMatchObject({ state: 'error', code: 'FORBIDDEN' })
     await expect(human.call(payload)).resolves.toMatchObject({ state: 'error', code: 'RESOLUTION_NOT_AVAILABLE' })
     expect(contentReadIds).toEqual([links[2]!.location.artifactId])
-    expect(count(test.services.get('t07-originals')!, 'task_plans')).toBe(taskPlansBefore)
-    expect(count(test.services.get('t07-originals')!, 'runs')).toBe(runsBefore)
+    expect(count(test.serviceForSession('t07-originals')!, 'task_plans')).toBe(taskPlansBefore)
+    expect(count(test.serviceForSession('t07-originals')!, 'runs')).toBe(runsBefore)
     expect(test.planner.mock.calls.length - taskCountBefore).toBe(1)
   } finally { restoreReadSpy(); await test.close(); vi.useRealTimers() }
 })
@@ -2117,11 +2288,11 @@ it('T07: reads each explicitly named result once and leaves ambiguous or missing
   try {
     const human = test.session('work', 't07-multi-read')
     const initialRuns = 0
-    await human.admit(user('请完成 T07 三份报告，并只给我简短总结和每份报告标题的原件链接，不要贴出正文。'))
+    await human.admit(user('/orc 请完成 T07 三份报告，并只给我简短总结和每份报告标题的原件链接，不要贴出正文。'))
     const started = await human.call()
     expect(started).toMatchObject({ state: 'started' })
     const runId = started.run_id
-    const { db } = test.services.get('t07-multi-read')!.orchestra
+    const { db } = test.serviceForSession('t07-multi-read')!.orchestra
     const node = db.raw.prepare("SELECT node_run_id,attempt,action_generation FROM node_runs WHERE run_id=? AND node_id='draft'")
       .get(runId) as { node_run_id: string; attempt: number; action_generation: number }
     const plan = db.raw.prepare('SELECT plan_id,content_hash FROM task_plans LIMIT 1').get() as { plan_id: string; content_hash: string }
@@ -2183,7 +2354,7 @@ it('T07: reads each explicitly named result once and leaves ambiguous or missing
       await expect(human.call({ action: 'start' })).resolves.toMatchObject({ state: 'error', code: 'FORBIDDEN' })
     }
     expect(contentReadIds).toEqual([links[1]!.location.artifactId, links[2]!.location.artifactId])
-    expect(count(test.services.get('t07-multi-read')!, 'runs')).toBe(initialRuns + 1)
+    expect(count(test.serviceForSession('t07-multi-read')!, 'runs')).toBe(initialRuns + 1)
     expect(test.planner).toHaveBeenCalledTimes(1)
   } finally { restoreReadSpy(); await test.close(); vi.useRealTimers() }
 })
@@ -2201,11 +2372,11 @@ it('T07: restores legacy file-artifact titles and order, selects the third deliv
   })) }))
   try {
     const human = test.session('work', 'legacy-file-results')
-    await human.admit(user('/orchestra 按顺序交付三份文件成果：1.《系统风险检查报告》；2.《执行可靠性检查报告》；3.《用户体验检查报告》。文件名与正式交付名不同。只给简短总结和以正式名称为文字的原件链接，不要贴正文。'))
+    await human.admit(user('/orc 按顺序交付三份文件成果：1.《系统风险检查报告》；2.《执行可靠性检查报告》；3.《用户体验检查报告》。文件名与正式交付名不同。只给简短总结和以正式名称为文字的原件链接，不要贴正文。'))
     const started = await human.call()
     expect(started, JSON.stringify(started)).toMatchObject({ state: 'started' })
     const runId = started.run_id
-    const { db } = test.services.get('legacy-file-results')!.orchestra
+    const { db } = test.serviceForSession('legacy-file-results')!.orchestra
     const node = db.raw.prepare("SELECT node_run_id,attempt,action_generation FROM node_runs WHERE run_id=? AND node_id='draft'")
       .get(runId) as { node_run_id: string; attempt: number; action_generation: number }
     const plan = db.raw.prepare('SELECT plan_id,content_hash FROM task_plans LIMIT 1').get() as { plan_id: string; content_hash: string }
@@ -2260,9 +2431,9 @@ it.each([false, true])('普通工作区文件读取仍交给宿主；即使有�
   try {
     const human = test.session('work', 'workspace-readme-' + hasPriorArtifact)
     if (hasPriorArtifact) {
-      await human.admit(user('/orchestra 整理 README.md 并交付同名原件'))
+      await human.admit(user('/orc 整理 README.md 并交付同名原件'))
       const { run_id: runId } = await human.call()
-      const { db } = test.services.get('workspace-readme-true')!.orchestra
+      const { db } = test.serviceForSession('workspace-readme-true')!.orchestra
       const node = db.raw.prepare("SELECT node_run_id,attempt,action_generation FROM node_runs WHERE run_id=? AND node_id='draft'")
         .get(runId) as { node_run_id: string; attempt: number; action_generation: number }
       const artifact = registerRunArtifact(db, { artifactId: 'orchestra-readme', runId, fileName: 'README.md',
@@ -2288,7 +2459,7 @@ it.each([false, true])('普通工作区文件读取仍交给宿主；即使有�
     await writeFile(join(test.directory, 'README.md'), 'HOST-WORKSPACE-README-CONTENT')
     const message = user('请读取上次提到的工作区文件 README.md')
     const beforePlans = test.planner.mock.calls.length
-    const beforeRuns = hasPriorArtifact ? count(test.services.get('workspace-readme-true')!, 'runs') : 0
+    const beforeRuns = hasPriorArtifact ? count(test.serviceForSession('workspace-readme-true')!, 'runs') : 0
     const turn = await human.admit(message)
     expect(turn).toEqual({ kind: 'enter', messages: [message] })
     if (turn.kind !== 'enter') throw new Error('Host workspace read should remain in the current turn')
@@ -2296,7 +2467,7 @@ it.each([false, true])('普通工作区文件读取仍交给宿主；即使有�
     expect(human.checkTool('read')).toBeUndefined()
     expect(test.planner).toHaveBeenCalledTimes(beforePlans)
     expect(test.services.size).toBe(hasPriorArtifact ? 1 : 0)
-    if (hasPriorArtifact) expect(count(test.services.get('workspace-readme-true')!, 'runs')).toBe(beforeRuns)
+    if (hasPriorArtifact) expect(count(test.serviceForSession('workspace-readme-true')!, 'runs')).toBe(beforeRuns)
   } finally { await test.close(); vi.useRealTimers() }
 })
 
@@ -2322,139 +2493,80 @@ it('自动接管开启时，明确读取本地 README.md 的普通请求由宿�
   } finally { await test.close() }
 })
 
-it('原生入口在规划失败且 Agent 退出后，用同一 SQLite 草稿恢复原始限制', async () => {
-  const interpreted: SemanticInput[] = []
-  const interpret = vi.fn((input: SemanticInput) => {
-    interpreted.push(structuredClone(input))
-    if (input.current.text.includes('先别执行')) return { kind: 'task', relation: input.draft ? 'continue' : 'new',
-      timing: 'held', quote: input.current.text, constraints: [{ id: 'offline', kind: 'no_network',
-        source_message_id: input.current.message_id, quote: '不联网' }], missing: [],
-      ...(input.draft && { draft_revision: input.draft.revision, continuation: 'supply' as const }) }
-    if (input.draft) return { kind: 'task', relation: 'continue', timing: 'immediate', quote: input.current.text,
-      constraints: input.draft.constraints, missing: [], draft_revision: input.draft.revision, continuation: 'resume' }
-    return { kind: 'conversation' }
-  })
-  const test = await fixture({ routing: { enabled: true }, interpret,
-    draftCheckpoints: profile => createSemanticDraftCheckpoints(profile, async identity => 'fixture-checkpoint-key:' + identity) })
-  const sessionId = 'held-planning-restart'
-  try {
-    const originalSession = test.session('work', sessionId)
-    await originalSession.admit(user('请整理月报，不联网，先别执行'))
-    await expect(originalSession.call()).resolves.toMatchObject({ state: 'task_held' })
-    expect(test.services.size).toBe(0)
-
-    test.plannerUnavailable(true)
-    await originalSession.admit(user('现在开始执行月报'))
-    await expect(originalSession.call()).resolves.toMatchObject({ state: 'error' })
-    const failedService = test.services.get(sessionId)!
-    expect(count(failedService, 'task_plans')).toBe(0)
-    expect(count(failedService, 'runs')).toBe(0)
-    expect(interpreted[1]).toMatchObject({ draft: { sources: [{ text: '请整理月报，不联网，先别执行' }],
-      constraints: [{ kind: 'no_network', quote: '不联网' }] } })
-
-    await test.restart(sessionId)
-    test.plannerUnavailable(false)
-    // A new Agent instance with the same authenticated workspace/session simulates restart.
-    const restartedSession = test.session('work', sessionId)
-    await restartedSession.admit(user('请继续刚才的月报'))
-    const launched = await restartedSession.call()
-    expect(launched).toMatchObject({ state: 'started' })
-    expect(interpreted[2]).toMatchObject({ draft: { sources: [
-      { text: '请整理月报，不联网，先别执行' }, { text: '现在开始执行月报' },
-    ], constraints: [{ kind: 'no_network', quote: '不联网' }] } })
-    const restartedService = test.services.get(sessionId)!
-    expect(count(restartedService, 'task_plans')).toBe(1)
-    expect(count(restartedService, 'runs')).toBe(1)
-    expect(test.planner).toHaveBeenCalledTimes(2)
-  } finally { await test.close() }
+it('contextual command binds earlier original decisions and requires approval without inheriting an old grant',async()=>{
+ const test=await fixture({handoff:snapshot=>({proposed_brief:'整理月报，不联网，交付报告',source_message_ids:snapshot.context.map(m=>m.message_id),constraints:snapshot.context.filter(m=>m.role==='user'&&m.text.includes('不联网')).map(m=>({id:'offline',kind:'no_network',source_message_id:m.message_id,quote:'不联网'})),open_conditions:[]})})
+ try{
+   const human=test.session('work','handoff-history')
+   const prior=user('请整理月报，不联网，交付报告');await human.admit(prior)
+   await human.admit(user('开始做吧'));expect(test.handoff).not.toHaveBeenCalled()
+   test.deny(true);await human.admit(user('/orc 开始做吧'))
+   expect(await human.call()).toMatchObject({state:'launch_declined'})
+   const service=test.serviceForSession('handoff-history')!;expect(count(service,'runs')).toBe(0)
+   expect(test.planner.mock.calls.at(-1)?.[0].requirements_contract).toMatchObject({constraints:[{kind:'no_network',quote:'不联网'}],sources:expect.arrayContaining([{message_id:prior.id,text:'请整理月报，不联网，交付报告'}])})
+   expect(test.approval).toHaveBeenCalledOnce()
+ }finally{await test.close()}
 })
 
-it('丢失已写计划的回执后，新 Agent 续接只返回原计划与运行', async () => {
-  let loseLaunchReceipt = true
-  let launchAcknowledgements = 0
-  const test = await fixture({ routing: { enabled: true }, interpret: input => {
-    if (input.current.text.includes('先别执行')) return { kind: 'task', relation: 'new', timing: 'held', quote: input.current.text,
-      constraints: [{ id: 'offline', kind: 'no_network', source_message_id: input.current.message_id, quote: '不联网' }], missing: [] }
-    if (input.draft) return { kind: 'task', relation: 'continue', timing: 'immediate', quote: input.current.text,
-      constraints: input.draft.constraints, missing: [], draft_revision: input.draft.revision, continuation: 'resume' }
-    return { kind: 'conversation' }
-  }, draftCheckpoints: profile => {
-    const checkpoints = createSemanticDraftCheckpoints(profile, async identity => 'fixture-checkpoint-key:' + identity)
-    return { read: identity => checkpoints.read(identity), write: async (identity, next, previous, assertCurrent) => {
-      if (!next && previous?.launchOrigin) {
-        launchAcknowledgements++
-        if (loseLaunchReceipt) {
-          loseLaunchReceipt = false
-          throw new Error('synthetic lost launch acknowledgement')
-        }
-      }
-      await checkpoints.write(identity, next, previous, assertCurrent)
-    } }
-  } })
-  const sessionId = 'held-plan-receipt-replay'
-  try {
-    const originalSession = test.session('work', sessionId)
-    await originalSession.admit(user('请整理月报，不联网，先别执行'))
-    await expect(originalSession.call()).resolves.toMatchObject({ state: 'task_held' })
-    await originalSession.admit(user('现在开始执行月报'))
-    // The plan/run are durable even though checkpoint cleanup fails. Drop the
-    // returned receipt as if the host reply was lost, then recover after restart.
-    const firstReceipt = await originalSession.call()
-    expect(firstReceipt).toMatchObject({ state: 'started' })
-    const service = test.services.get(sessionId)!
-    const planCount = count(service, 'task_plans')
-    const runCount = count(service, 'runs')
-    expect(planCount).toBe(1)
-    expect(runCount).toBe(1)
-    expect(launchAcknowledgements).toBe(1)
-    const firstRun = service.orchestra.db.raw.prepare('SELECT run_id FROM runs LIMIT 1').get()?.run_id
-    expect(firstRun).toBeDefined()
-
-    await test.restart(sessionId)
-    test.plannerUnavailable(true)
-    const restartedSession = test.session('work', sessionId)
-    await restartedSession.admit(user('请继续刚才的月报'))
-    const replay = await restartedSession.call()
-    expect(replay).toMatchObject({ state: 'started', run_id: firstRun })
-    expect(test.interpret).toHaveBeenLastCalledWith(expect.objectContaining({ current: expect.objectContaining({
-      text: '请继续刚才的月报',
-    }), draft: expect.objectContaining({
-      sources: expect.arrayContaining([
-        expect.objectContaining({ text: '请整理月报，不联网，先别执行' }),
-        expect.objectContaining({ text: '现在开始执行月报' }),
-      ]),
-      constraints: expect.arrayContaining([expect.objectContaining({ kind: 'no_network', quote: '不联网' })]),
-    }) }))
-    const restartedService = test.services.get(sessionId)!
-    expect(count(restartedService, 'task_plans')).toBe(planCount)
-    expect(count(restartedService, 'runs')).toBe(runCount)
-    expect(test.planner).toHaveBeenCalledTimes(1)
-  } finally { await test.close() }
+it('lost command receipt after a source Agent replacement replays exact request only; ordinary continuation never launches',async()=>{
+ const test=await fixture()
+ try{
+   const original=test.session('work','handoff-replay'),command=user('/orc 整理月报')
+   await original.admit(command);const first=await original.call();expect(first).toMatchObject({state:'started'})
+   const service=test.serviceForSession('handoff-replay')!;const reopened=test.session('work','handoff-replay')
+   await reopened.admit(user('继续做吧'));expect(await reopened.call()).toMatchObject({state:'error',code:'CONFIRMATION_REQUIRED'})
+   test.handoff.mockImplementation(()=>{throw Error('model unavailable')})
+   await reopened.admit(command);expect(await reopened.call()).toMatchObject({state:'started',run_id:first.run_id,replayed:true})
+   expect(test.planner).toHaveBeenCalledOnce();expect(count(service,'runs')).toBe(1)
+ }finally{await test.close()}
 })
 
-
-it('uses the configured command only, preserves typed admission and blocks a late host command collision', async () => {
-  const test = await fixture()
-  try {
-    const settings = createNativeCommandSettings(test.directory)
-    settings.save({ name: 'go', expected_revision: 0 })
-    const human = test.session('work', 'custom-command')
-    const old = user('/orchestra 整理报告')
-    expect(await human.admit(old)).toEqual({ kind: 'enter', messages: [old] })
-    expect(test.interpret).not.toHaveBeenCalled()
-    expect(test.services.size).toBe(0)
-    const usage = await human.admit(user('/go'))
-    expect(JSON.stringify(usage)).toContain('/go 任务内容')
-    expect(JSON.stringify(usage)).not.toContain('/orchestra 任务内容')
-    test.commandNames.push('go')
-    const blocked = await human.admit(user('/go 整理会议事项并交付清单'))
-    expect(JSON.stringify(blocked)).toContain('与已有命令或技能冲突')
-    expect(test.services.size).toBe(0)
-    test.commandNames.length = 0
-    await human.admit(user('/go 整理会议事项并交付清单'))
-    expect(test.interpret).toHaveBeenCalledWith(expect.objectContaining({ explicit: true, current: expect.objectContaining({ text: '整理会议事项并交付清单' }) }))
-    expect(await human.call()).toMatchObject({ state: 'started' })
-  } finally { await test.close() }
+it('R12e actual local host returns and persists a typed field failure from its model stream',async()=>{
+ const test=await fixture({handoff:snapshot=>({proposed_brief:snapshot.current.text,source_message_ids:42,constraints:[],open_conditions:[]})})
+ try{
+   const human=test.session('work','r12e-diagnostic')
+   const admitted=await human.admit(user('/orc 先规划整理清单，确认后再执行'))
+   expect(JSON.stringify(admitted)).toContain('source_message_ids')
+   const receipt=await human.call()
+   expect(receipt).toMatchObject({state:'error',code:'PAYLOAD_SCHEMA_INVALID',diagnostic:{phase:'handoff',validation_fields:['source_message_ids'],validation_codes:['invalid_type'],persistence:'journal',run_state:'not_started'}})
+   expect(test.handoff).toHaveBeenCalledTimes(1);expect(test.planner).not.toHaveBeenCalled()
+   expect(count(test.serviceForSession('r12e-diagnostic')!,'runs')).toBe(0)
+   const rows=readOrcTestJournal(join(test.directory,'orchestra','orc-command-failures.jsonl'),'utf8').trim().split('\n').map(line=>JSON.parse(line))
+   expect(rows).toEqual(expect.arrayContaining([expect.objectContaining({request_key:receipt.diagnostic.request_key,phase:'handoff',validation_fields:['source_message_ids']})]))
+   expect(JSON.stringify(rows)).not.toContain('整理清单')
+ }finally{await test.close()}
+})
+it('R12e actual local model transport uses one bounded brief correction and preserves explicit plan-only',async()=>{
+ let calls=0
+ const test=await fixture({handoff:snapshot=>({proposed_brief:++calls===1?42:snapshot.current.text,source_message_ids:[snapshot.current.message_id],constraints:[],open_conditions:[],plan_only:true})})
+ try{
+   const human=test.session('work','r12e-correction')
+   const turn=await human.admit(user('/orc 先规划整理清单，确认后再执行'))
+   expect(turn.kind).toBe('enter')
+   if(turn.kind==='enter'){
+     const text=JSON.stringify(turn.messages)
+     expect(text).toContain('本回执没有要求补充材料')
+     expect(text).toContain('不要重新规划')
+   }
+   expect(await human.call()).toMatchObject({state:'plan_ready'})
+   expect(test.handoff).toHaveBeenCalledTimes(2)
+   expect(count(test.serviceForSession('r12e-correction')!,'runs')).toBe(0)
+ }finally{await test.close()}
+})
+it('only fixed /orc is executable; legacy alias and command collisions cannot acquire a writer',async()=>{
+ const test=await fixture()
+ try{
+   const settings=createNativeCommandSettings(test.directory)
+   expect(()=>settings.save({name:'go',expected_revision:0})).toThrow()
+   const human=test.session('work','fixed-command')
+   for(const text of ['/orchestra 整理报告','/go 整理报告','/orcx 整理报告','请直接开始做吧']){
+     const old=user(text);expect(await human.admit(old)).toEqual({kind:'enter',messages:[old]})
+   }
+   expect(test.handoff).not.toHaveBeenCalled();expect(test.profileService).toBeUndefined()
+   test.commandNames.push('orc');const blocked=await human.admit(user('/orc 整理会议事项并交付清单'))
+   expect(JSON.stringify(blocked)).toContain('与已有命令或技能冲突');expect(test.profileService).toBeUndefined()
+   test.commandNames.length=0;await human.admit(user('/orc 整理会议事项并交付清单'))
+   expect(await human.call()).toMatchObject({state:'started'})
+ }finally{await test.close()}
 })
 
 it('a failed source notice cannot starve another run in the same conversation', async () => {
@@ -2462,11 +2574,11 @@ it('a failed source notice cannot starve another run in the same conversation', 
   const test = await fixture()
   try {
     const human = test.session('work', 'parent')
-    await human.admit(user('/orchestra 整理第一批合同'))
+    await human.admit(user('/orc 整理第一批合同'))
     const first = await human.call()
-    await human.admit(user('/orchestra 整理第二批合同'))
+    await human.admit(user('/orc 整理第二批合同'))
     const second = await human.call()
-    const { db } = test.services.get('parent')!.orchestra
+    const { db } = test.serviceForSession('parent')!.orchestra
     withTx(db, tx => tx.run("UPDATE runs SET status='failed',ended_at=? WHERE run_id IN (?,?)", [new Date().toISOString(), first.run_id, second.run_id]))
     const original = human.agent.steer.bind(human.agent)
     const spy = vi.spyOn(human.agent, 'steer').mockImplementationOnce(() => { throw new Error('first notice unavailable') })
@@ -2491,7 +2603,7 @@ it('reports the actual pre-admission failure immediately and bounds tool retries
   const test = await fixture({ interpret: () => { throw new Error('SYNTHETIC_PRIVATE_PROVIDER_PAYLOAD') } })
   try {
     const human = test.session('work', 'failed-admission')
-    const request = user('/orchestra 整理办公事项并交付报告')
+    const request = user('/orc 整理办公事项并交付报告')
     const admission = await human.admit(request)
     expect(admission).toMatchObject({ kind: 'enter', messages: [request, expect.objectContaining({
       source: { kind: 'plugin:dsh-orchestra', form: 'notice', final: true, summary: expect.stringContaining('响应中断') },
@@ -2506,7 +2618,7 @@ it('reports the actual pre-admission failure immediately and bounds tool retries
     expect(human.checkTool('read')).toContain('尚未启动任何新运行')
     const report = await human.admitMany([], false, false)
     expect(report).toMatchObject({ kind: 'enter', messages: [expect.objectContaining({
-      content: [{ type: 'text', text: expect.stringContaining('只有新的真人消息才能重试') }],
+      content: [{ type: 'text', text: expect.stringContaining('只有新的真人 /orc 命令才能重试') }],
     })] })
     // Wrong arguments cannot start a task, query an old run, or obscure the real failure.
     expect(await human.call({ action: 'start', task_title: '新标题', goal: '不要执行' })).toEqual(failed)
@@ -2514,12 +2626,12 @@ it('reports the actual pre-admission failure immediately and bounds tool retries
     expect(await human.admitMany([], false, false)).toEqual({ kind: 'reject' })
     expect(test.interpret).toHaveBeenCalledTimes(1)
     expect(test.planner).not.toHaveBeenCalled()
-    expect(test.serve).not.toHaveBeenCalled()
-    // A new real human message is still allowed to retry, under the original contract.
+    expect(count(test.serviceForSession('failed-admission')!,'runs')).toBe(0)
+    // A new authenticated command can try again.
     test.interpret.mockImplementation(chatSemanticFixture)
-    await human.admit(user('/orchestra 整理办公事项并交付报告'))
+    await human.admit(user('/orc 整理办公事项并交付报告'))
     expect(await human.call()).toMatchObject({ state: 'started' })
-    expect(count(test.services.get('failed-admission')!, 'runs')).toBe(1)
+    expect(count(test.serviceForSession('failed-admission')!, 'runs')).toBe(1)
   } finally { await test.close() }
 })
 
@@ -2527,11 +2639,11 @@ it('a failed-admission tool loop does not discard a new owner message queued in 
   const test = await fixture({ interpret: () => { throw new Error('synthetic unavailable') } })
   try {
     const human = test.session('work', 'failure-queue')
-    await human.admit(user('/orchestra 整理一份办公事项报告'))
+    await human.admit(user('/orc 整理一份办公事项报告'))
     await human.call({ action: 'status' })
     await human.admitMany([], false, false)
     await human.call({ action: 'status' })
-    const fresh = user('/orchestra 整理另一份办公事项报告')
+    const fresh = user('/orc 整理另一份办公事项报告')
     const deferred = await human.admit(fresh, true, false)
     expect(deferred).toMatchObject({ kind: 'enter' })
     expect(human.nextTurn).toContainEqual(fresh)
@@ -2539,6 +2651,46 @@ it('a failed-admission tool loop does not discard a new owner message queued in 
     test.interpret.mockImplementation(chatSemanticFixture)
     await human.admit(fresh, false)
     expect(await human.call()).toMatchObject({ state: 'started' })
-    expect(count(test.services.get('failure-queue')!, 'runs')).toBe(1)
+    expect(count(test.serviceForSession('failure-queue')!, 'runs')).toBe(1)
   } finally { await test.close() }
+})
+
+it('R12g clarification records a source-bound diagnosis without creating a plan or run',async()=>{
+ const test=await fixture({handoff:snapshot=>({proposed_brief:snapshot.current.text,source_message_ids:[],constraints:[],open_conditions:['待核对材料fixture']} )})
+ try{
+  const human=test.session('work','r12g-clarify');await human.admit(user('/orc 整理报告'))
+  const receipt=await human.call();expect(receipt).toMatchObject({state:'clarification_required',diagnostic:{phase:'handoff',reason:'handoff_open_conditions',validation_fields:['open_conditions'],run_state:'not_started',persistence:'journal',ledger_persistence:'recorded'}})
+  expect(test.planner).not.toHaveBeenCalled();expect(count(test.serviceForSession('r12g-clarify')!,'runs')).toBe(0)
+  const rows=readOrcTestJournal(join(test.directory,'orchestra','orc-command-failures.jsonl'),'utf8').trim().split('\n').map(line=>JSON.parse(line))
+  expect(rows).toEqual(expect.arrayContaining([expect.objectContaining({request_key:receipt.diagnostic.request_key,reason:'handoff_open_conditions'})]));expect(JSON.stringify(rows)).not.toContain('待核对材料fixture')
+ }finally{await test.close()}
+})
+it('R12g corrected source evidence is review-only even without the plan option',async()=>{
+ let calls=0
+ const test=await fixture({handoff:snapshot=>({proposed_brief:snapshot.current.text,source_message_ids:[],constraints:[{id:'c1',kind:'no_network',source_message_id:snapshot.current.message_id,quote:++calls===1?'not original evidence':'不联网'}],open_conditions:[]})})
+ try{
+  const human=test.session('work','r12g-evidence-review');await human.admit(user('/orc 整理报告，不联网'))
+  const receipt=await human.call();expect(receipt).toMatchObject({state:'plan_ready',corrected_fields:['constraints.0.quote']});expect(test.handoff).toHaveBeenCalledTimes(2);expect(count(test.serviceForSession('r12g-evidence-review')!,'runs')).toBe(0)
+ }finally{await test.close()}
+})
+
+it('R12r native command with a misleading workflow citation reaches planning, but never auto-launches or pins by name',async()=>{
+ const test=await fixture({handoff:snapshot=>({proposed_brief:snapshot.current.text,source_message_ids:[],constraints:[],open_conditions:[],workflow:{name:'不存在的流程标签',quote:'不存在的流程标签',source_message_id:snapshot.current.message_id}})})
+ try{
+  const human=test.session('work','r12r-reference'),command=user('/orc 任务名称为不存在的流程标签，整理报告')
+  await human.admit(command);const result=await human.call();expect(result).toMatchObject({state:'plan_ready',workflow_reference_review:true})
+  const service=test.serviceForSession('r12r-reference')!;expect(count(service,'runs')).toBe(0);expect(test.planner).toHaveBeenCalledOnce()
+  const reopened=test.session('work','r12r-reference');await reopened.admit(command);expect(await reopened.call()).toMatchObject({state:'plan_ready',workflow_reference_review:true,plan_id:result.plan_id})
+  expect(test.handoff).toHaveBeenCalledOnce();expect(count(service,'runs')).toBe(0)
+ }finally{await test.close()}
+})
+it('R12r fresh legacy or workflow option requests never enter planning',async()=>{
+ const test=await fixture()
+ try{
+  const human=test.session('work','r12r-options');
+  for(const command of ['/orc --new 整理报告','/orc --plan 整理报告','/orc --workflow=missing-flow@1 整理报告']){
+   await human.admit(user(command));expect(await human.call()).toMatchObject({state:'error',code:'PAYLOAD_SCHEMA_INVALID',reason:'orc_flag_invalid'})
+  }
+  expect(test.handoff).not.toHaveBeenCalled();expect(test.planner).not.toHaveBeenCalled();expect(test.profileService).toBeUndefined()
+ }finally{await test.close()}
 })

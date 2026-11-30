@@ -28,7 +28,7 @@ type Branch = 'streaming' | 'fixed' | 'unavailable'
 export type PlanningBranches = { task: Branch; automatic_workflow: Branch; standalone_workflow: Branch }
 export type PlanningTimeoutSnapshot = { task: number; workflow: number; idle: number; stage: number; taskStage: number; request: number }
 
-function read(tx: ReadTx) {
+export function readPlanningSettings(tx: ReadTx) {
   const row = tx.get<{ value: string }>('SELECT value FROM service_meta WHERE key = ?', [KEY])
   if (!row) return { revision: 0, values: null }
   return persisted.parse(JSON.parse(row.value))
@@ -40,7 +40,7 @@ export function createPlanningSettingsHost(db: Db, branches: PlanningBranches, l
 
   function snapshot(): PlanningTimeoutSnapshot {
     return withReadTx(db, ({ tx }) => {
-      const { values } = read(tx)
+      const { values } = readPlanningSettings(tx)
       return {
         task: values ? values.task_seconds * 1000 : legacyTimeoutMs ?? defaults.task_seconds * 1000,
         workflow: (values ?? defaults).workflow_seconds * 1000,
@@ -55,7 +55,7 @@ export function createPlanningSettingsHost(db: Db, branches: PlanningBranches, l
     snapshot,
     get() {
       return withReadTx(db, ({ tx, as_of_seq }) => {
-        const { revision, values } = read(tx)
+        const { revision, values } = readPlanningSettings(tx)
         return { item: { revision, values: values ?? defaults, defaults, limits, overridden: values !== null, branches,
           legacy_timeout_ms: legacyTimeoutMs ?? null }, as_of_seq }
       })
@@ -65,7 +65,7 @@ export function createPlanningSettingsHost(db: Db, branches: PlanningBranches, l
       return withTx(db, (tx) => runIdempotentCommand(tx, {
         kind: KIND, operationId: input.operation_id, requestHash: requestHashOf(KIND, { actor, ...input }), now,
       }, () => {
-        const { revision } = read(tx)
+        const { revision } = readPlanningSettings(tx)
         if (revision !== input.expected_revision) throw new OrchError('STALE_GENERATION', '规划时限已更新，请重新读取')
         const next = { revision: revision + 1, values: input.values }
         tx.run('INSERT INTO service_meta (key, value, updated_at) VALUES (?, ?, ?) '

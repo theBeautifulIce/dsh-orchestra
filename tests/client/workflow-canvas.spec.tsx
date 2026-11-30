@@ -213,7 +213,7 @@ describe('流程画布', () => {
     }
   })
 
-  it('右侧圆点拉边：成功连线，非 branch 节点第二条出边被拒', async () => {
+  it('右侧圆点拉边：trigger/agent/approval 可多后继，wait 第二条出边被拒，branch 路由保留', async () => {
     const doc = {
       name: '流程一',
       nodes: [
@@ -221,16 +221,23 @@ describe('流程画布', () => {
         { node_id: 'a', type: 'agent', title: '第二步', position: { x: 0, y: 100 } },
         { node_id: 'b', type: 'agent', title: '第三步', position: { x: 0, y: 200 } },
         { node_id: 'br', type: 'branch', title: '分支', position: { x: 0, y: 300 } },
+        { node_id: 'gate', type: 'approval', title: '审批', position: { x: 0, y: 400 } },
+        { node_id: 'w', type: 'wait', title: '等待', position: { x: 0, y: 500 } },
+        { node_id: 'c', type: 'agent', title: '第四步', position: { x: 0, y: 600 } },
       ],
-      edges: [{ from: 't', to: 'a' }],
+      edges: [{ from: 't', to: 'a' }, { from: 'w', to: 'a' }],
     }
     const changes: Array<Record<string, unknown>> = []
     const view = await renderPanel(<CanvasHarness initial={doc} onChange={(d) => changes.push(d)} />)
 
-    // 起点已经有出边（trigger 只允许一条），再拉一条要被拒。
-    await mouse(q(view, '[data-node-handle="t"]'), 'mousedown', { clientX: 0, clientY: 0 })
+    // wait retains its one-successor boundary. Trigger and approval are ordinary DAG dependencies.
+    await mouse(q(view, '[data-node-handle="w"]'), 'mousedown', { clientX: 0, clientY: 0 })
     await mouse(q(view, '[data-node-id="b"]'), 'mouseup', { clientX: 0, clientY: 0 })
     expect(q(view, '[data-canvas-alert="true"]').textContent).toContain('最多只能有一条出边')
+    for(const [from,to] of [['t','b'],['gate','a'],['gate','b'],['a','b'],['a','c']]){
+      await mouse(q(view, `[data-node-handle="${from}"]`), 'mousedown', { clientX: 0, clientY: 0 })
+      await mouse(q(view, `[data-node-id="${to}"]`), 'mouseup', { clientX: 0, clientY: 0 })
+    }
 
     // branch 允许多条出边。
     await mouse(q(view, '[data-node-handle="br"]'), 'mousedown', { clientX: 0, clientY: 0 })
@@ -239,7 +246,8 @@ describe('流程画布', () => {
     await mouse(q(view, '[data-node-id="b"]'), 'mouseup', { clientX: 0, clientY: 0 })
 
     const edges = edgesOf(lastChange(changes))
-    expect(edges.map((edge) => `${edge.from}->${edge.to}`)).toEqual(['t->a', 'br->a', 'br->b'])
+    expect(edges.map((edge) => `${edge.from}->${edge.to}`)).toEqual(['t->a', 'w->a', 't->b', 'gate->a', 'gate->b', 'a->b', 'a->c', 'br->a', 'br->b'])
+    expect(edges.filter(edge=>edge.from==='gate').every(edge=>edge.route===undefined)).toBe(true)
     expect(edges.filter((edge) => edge.from === 'br').map((edge) => edge.route?.priority)).toEqual([0, 1])
   })
 

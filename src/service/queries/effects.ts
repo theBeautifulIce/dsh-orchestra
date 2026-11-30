@@ -1,3 +1,4 @@
+import { profileQueryScope, profileRunPredicate, profileCursorFilter } from '../local-query-scope.ts'
 import { OrchError } from '../../core/errors.ts'
 import type { Db } from '../../infra/sqlite/driver.ts'
 import { UNVERIFIED_EFFECT_OCCURRED } from '../../infra/db/unverified-effects.ts'
@@ -27,7 +28,7 @@ export type UnverifiedEffectView = {
   decision_id?: string | null
 }
 
-export type ListEffectsParams = { run_id?: string; limit?: number; cursor?: string; now?: number }
+export type ListEffectsParams = { localSourceScope?:string; run_id?: string; limit?: number; cursor?: string; now?: number }
 
 type EffectRow = Record<string, unknown> & { node_run_id: string; run_id: string }
 
@@ -45,11 +46,12 @@ export function listUnverifiedEffects(db: Db, params: ListEffectsParams = {}): {
   const limit = params.limit ?? 50
   if (!Number.isInteger(limit) || limit < 1) throw new OrchError('PAYLOAD_SCHEMA_INVALID', 'limit 要是正整数', { limit })
   if (limit > EFFECTS_LIMIT_MAX) throw new OrchError('RANGE_TOO_LARGE', '一次最多要 ' + String(EFFECTS_LIMIT_MAX) + ' 条', { limit })
-  const filter = { run_id: params.run_id ?? null }
-
   return withReadTx(db, (ctx) => {
+    const scope=profileQueryScope(ctx.tx,params.localSourceScope)
+    const filter=profileCursorFilter({run_id:params.run_id??null},scope)
     const where = [UNVERIFIED_EFFECT_OCCURRED]
     const values: unknown[] = []
+    if(scope){where.push(profileRunPredicate(scope,'effect'));values.push(scope)}
     if (filter.run_id) {
       where.push('n.run_id = ?')
       values.push(filter.run_id)

@@ -28,7 +28,7 @@ export type RuntimeDeps = {
 
 export type AcquireNodeRunResult = { lease_id: string; expires_at: string; action_generation: number }
 
-type AcquireNodeRunParams = { nodeRunId: string; ownerEpoch: number; leaseTtlMs: number; now: string }
+type AcquireNodeRunParams = { nodeRunId: string; ownerEpoch: number; leaseTtlMs: number; now: string; attempt?: number; queuedGeneration?: number }
 
 export function acquireNodeRun(deps: RuntimeDeps, p: AcquireNodeRunParams): AcquireNodeRunResult {
   return withTx(deps.db, (tx) => {
@@ -69,6 +69,11 @@ export function assertNodeRunReadyInTx(tx: Tx, deps: RuntimeDeps, nodeRunId: str
 }
 
 function takeNodeRunLease(tx: Tx, deps: RuntimeDeps, p: AcquireNodeRunParams): AcquireNodeRunResult {
+  if(p.attempt!==undefined||p.queuedGeneration!==undefined){
+    const current=tx.get<{attempt:number;action_generation:number}>('SELECT attempt,action_generation FROM node_runs WHERE node_run_id=?',[p.nodeRunId])
+    if(!current||(p.attempt!==undefined&&current.attempt!==p.attempt)||(p.queuedGeneration!==undefined&&current.action_generation!==p.queuedGeneration))
+      throw new OrchError('STALE_GENERATION','排队执行的尝试或代际已经变化')
+  }
   const out = acquireLease(tx, deps.secret, p)
   return { lease_id: out.leaseId, expires_at: out.expiresAt, action_generation: out.actionGeneration }
 }

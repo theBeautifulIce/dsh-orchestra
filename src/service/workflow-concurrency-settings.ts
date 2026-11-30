@@ -1,3 +1,4 @@
+import { assertEditableWorkflow } from './local-workflow-directory.ts'
 import { z } from 'zod'
 import { OrchError } from '../core/errors.ts'
 import { isReleaseWorkflow } from '../core/wf-release-v1.ts'
@@ -33,6 +34,15 @@ function checkTarget(tx: ReadTx, target: Target) {
     .some((n) => n.node_id === node && n.type === 'agent')) throw new OrchError('NOT_FOUND', '请选择当前发布版本的智能体步骤')
 }
 
+export function validatePersistedWorkflowConcurrency(tx:ReadTx):void {
+  for(const row of tx.all<{key:string;value:string}>('SELECT key,value FROM service_meta WHERE key GLOB ?',[prefix+'*'])){
+    let target:unknown
+    try{target=JSON.parse(row.key.slice(prefix.length))}catch{throw new OrchError('PAYLOAD_SCHEMA_INVALID','旧流程并发设置标识无效')}
+    if(!Array.isArray(target)||target.length!==2||target.some(v=>v!==null&&typeof v!=='string'))throw new OrchError('PAYLOAD_SCHEMA_INVALID','旧流程并发设置标识无效')
+    checkTarget(tx,targetSchema.parse({workflow_id:target[0]??undefined,node_id:target[1]??undefined}))
+    recordSchema.parse(JSON.parse(row.value))
+  }
+}
 export function createWorkflowConcurrencyHost(db: Db, scheduler: ExecutionScheduler, helperAvailable: boolean) {
   const settings = new Map<string, z.infer<typeof recordSchema>>()
   const existing = withReadTx(db, ({ tx }) => tx.all<{key: string; value: string}>(
@@ -68,6 +78,7 @@ export function createWorkflowConcurrencyHost(db: Db, scheduler: ExecutionSchedu
       const { result, replayed } = withTx(db, (tx) => runIdempotentCommand(tx, { kind, operationId: cmd.operation_id,
         requestHash: requestHashOf(kind, { actor, ...cmd }), now }, () => {
         checkTarget(tx, cmd)
+        if(cmd.workflow_id)assertEditableWorkflow(tx,cmd.workflow_id)
         const row = tx.get<{value:string}>('SELECT value FROM service_meta WHERE key=?', [key])
         const revision = row ? recordSchema.parse(JSON.parse(row.value)).revision : 0
         if (revision !== cmd.expected_revision) throw new OrchError('STALE_GENERATION', '此范围的设置已更新，请重新读取')

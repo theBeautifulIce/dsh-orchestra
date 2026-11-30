@@ -21,7 +21,7 @@ it('preserves field breaks only within Orchestra native approval cards', async (
   document.body.append(headline)
   try {
     await Promise.resolve()
-    expect(getComputedStyle(headline).whiteSpace).toBe('pre-line')
+    expect(getComputedStyle(headline).whiteSpace).toBe('pre-wrap')
     expect(other.hasAttribute('data-orchestra-approval')).toBe(false)
     headline.textContent = other.textContent
     await Promise.resolve()

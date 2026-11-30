@@ -4,9 +4,9 @@ import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { withTx } from '../../src/infra/sqlite/driver.ts'
 import { openDb } from '../../src/infra/sqlite/driver.ts'
-import { createNativeChatRoutingSettings } from '../../src/service/native-chat-routing-settings.ts'
-import { createSemanticDraftCheckpoints, DRAFT_KEY_PREFIX } from '../../src/service/semantic-draft-checkpoints.ts'
-import { createSemanticSession, type SemanticInput, type SemanticLaunchOrigin } from '../../src/service/semantic-admission.ts'
+import { createNativeChatRoutingSettings } from '../fixtures/legacy-admission/native-chat-routing-settings.ts'
+import { createSemanticDraftCheckpoints, DRAFT_KEY_PREFIX } from '../fixtures/legacy-admission/semantic-draft-checkpoints.ts'
+import { createSemanticSession, type SemanticInput, type SemanticLaunchOrigin } from '../fixtures/legacy-admission/semantic-admission.ts'
 
 const source = '请整理月报，禁止联网，先别执行'
 function request(text: string, id: string, identity = 'workspace/session', launchOrigin?: SemanticLaunchOrigin): {

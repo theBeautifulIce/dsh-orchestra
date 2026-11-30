@@ -1,6 +1,6 @@
 // A deterministic provider stub for broad native-chat lifecycle tests.
 // Semantic accuracy is assessed by separately labeled model replay, not by this stub.
-import type { SemanticInput } from '../../src/service/semantic-admission.ts'
+import type { SemanticInput } from './legacy-admission/semantic-admission.ts'
 import { classifyChatTask, shouldDeferTask } from './legacy-chat-classifier.ts'
 
 export function chatSemanticFixture(input: SemanticInput): unknown {

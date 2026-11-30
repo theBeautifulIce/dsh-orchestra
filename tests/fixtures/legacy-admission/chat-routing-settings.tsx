@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { NativeChatRoutingView } from '../../service/native-chat-routing-settings.ts'
-import { createChatRoutingApi } from '../api/chat-routing.ts'
-import { type ApiClient } from '../api/client.ts'
+import type { NativeChatRoutingView } from './native-chat-routing-settings.ts'
+import { createChatRoutingApi } from './chat-routing-api.ts'
+import { type ApiClient } from '../../../src/client/api/client.ts'
 
 export function ChatRoutingSettings({ client, reloadVersion, writable }: {
   client: ApiClient; reloadVersion: number; writable: boolean

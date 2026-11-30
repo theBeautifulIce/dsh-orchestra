@@ -4,9 +4,11 @@ import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { expect, it, vi } from 'vitest'
 import { serveDshOrchestra } from '../../src/index.ts'
+import { createNativeChatRoutingSettings as historicalSettings } from '../fixtures/legacy-admission/native-chat-routing-settings.ts'
+import { createNativeChatRoutingSettings } from '../../src/service/native-chat-routing-settings.ts'
 import { installLocalDshHost, localDshHostConfig } from '../../src/service/local-dsh-host.ts'
 
-it('authenticates local preference requests and persists a revision across sessions and host restarts', async () => {
+it('legacy preference stays disabled even when historical settings enabled it, across sessions and restarts', async () => {
   const profile = await mkdtemp(join(tmpdir(), 'orchestra-chat-settings-'))
   const workspaces = ['one', 'two'].map((id) => ({ id, path: join(profile, id), sessionIds: [id + '-session'] }))
   const agents = new Map(workspaces.map(({ path, sessionIds }) => [sessionIds[0], {
@@ -58,23 +60,29 @@ it('authenticates local preference requests and persists a revision across sessi
     await host.dispose()
     serve.mockClear()
 
+    // Retain a real historical setting, never re-enable the commandless path.
+    historicalSettings(profile).save({enabled:false,expected_revision:0})
+    historicalSettings(profile).save({enabled:true,expected_revision:1})
     host = await start(true)
-    expect(await (await host.request()).json()).toMatchObject({ data: { enabled: true, revision: 0 } })
+    expect(await (await host.request()).json()).toMatchObject({ data: { enabled: false, revision: 2 } })
     expect((await host.request({ sessionId: 'two-session' })).status).toBe(403)
     expect((await host.request({ headers: { host: '192.0.2.1:3210' } })).status).toBe(403)
     expect((await host.request({ headers: { 'sec-fetch-site': 'cross-site' } })).status).toBe(403)
     expect((await host.request({ body: { enabled: false, expected_revision: 0 }, headers: { 'x-orchestra-request': '0' } })).status).toBe(403)
     expect((await host.request({ body: { enabled: 'false', expected_revision: 0 } })).status).toBe(400)
-    expect(await (await host.request({ body: { enabled: false, expected_revision: 0 } })).json()).toMatchObject({ data: { enabled: false, revision: 1 } })
-    expect((await host.request({ workspaceId: 'two', body: { enabled: true, expected_revision: 0 } })).status).toBe(409)
-    expect(await (await host.request({ workspaceId: 'two' })).json()).toMatchObject({ data: { enabled: false, revision: 1 } })
+    expect(await (await host.request({ body: { enabled: false, expected_revision: 0 } })).json()).toMatchObject({ data: { enabled: false, revision: 2 } })
+    expect((await host.request({ workspaceId: 'two', body: { enabled: true, expected_revision: 0 } })).status).toBe(403)
+    expect(await (await host.request({ workspaceId: 'two' })).json()).toMatchObject({ data: { enabled: false, revision: 2 } })
     expect(serve).not.toHaveBeenCalled()
-    expect(await (await host.request({ path: '/health' })).json()).toMatchObject({ data: { native_chat_routing_enabled: true } })
+    expect(await (await host.request({ path: '/health' })).json()).toMatchObject({ data: { native_chat_routing_enabled: false } })
     await host.dispose()
 
     host = await start(true)
-    expect(await (await host.request()).json()).toMatchObject({ data: { enabled: false, revision: 1 } })
-    expect(await (await host.request({ workspaceId: 'two', body: { enabled: true, expected_revision: 1 } })).json()).toMatchObject({ data: { enabled: true, revision: 2 } })
+    expect(await (await host.request()).json()).toMatchObject({ data: { enabled: false, revision: 2 } })
+    expect((await host.request({workspaceId:'two',body:{enabled:true,expected_revision:2}})).status).toBe(403)
+    expect(historicalSettings(profile).read()).toEqual({enabled:true,revision:2})
+    expect(createNativeChatRoutingSettings(profile).read()).toEqual({enabled:false,revision:2})
+    expect(createNativeChatRoutingSettings(profile)).not.toHaveProperty('save')
     archivedSessionIds.push('two-session')
     expect((await host.request({ workspaceId: 'two' })).status).toBe(403)
     await writeFile(join(profile, 'orchestra', 'chat-settings.sqlite'), 'invalid database')

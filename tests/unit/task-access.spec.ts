@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { taskAccessCases, accessContract } from '../fixtures/task-access-cases.ts'
-import { interpretSemanticAdmission, type SemanticInput } from '../../src/service/semantic-admission.ts'
+import { interpretSemanticAdmission, type SemanticInput } from '../fixtures/legacy-admission/semantic-admission.ts'
 import { requirementsContractSchema, mergeRequirementsContracts, type TaskRequirement } from '../../src/core/task-requirements.ts'
 import { nativeToolConstraint } from '../../src/executor/dsh-execution-capabilities.ts'
 import { dshPlanningInput } from '../../src/executor/planning-input.ts'
@@ -152,3 +152,40 @@ it.each([['不要报告未完成项', '报告未完成项'], ['Do not report mis
     expect(interpretSemanticAdmission(current, { kind: 'task', relation: 'new', timing: 'immediate',
       quote: '核对库存', constraints: [gap] })).toMatchObject({ kind: 'clarify' })
   })
+
+it.each(['不调用外部工具或服务','仅依据提供的数据，不得使用任何外部工具','Do not invoke external tools or services'])('admits a cited external-tool boundary without weakening it (%s)', quote=>{
+  const current={message_id:'r11e-t04',text:`请创建并执行任务，核对模拟数据并在本会话交付。${quote}。`}
+  const constraint={id:'no-tools',kind:'no_external_tools',source_message_id:current.message_id,quote}
+  const result=interpretSemanticAdmission({current,explicit:true},{kind:'task',relation:'new',timing:'immediate',quote:'请创建并执行任务',constraints:[constraint],missing:[]})
+  expect(result.kind).toBe('ready')
+  if(result.kind!=='ready')throw Error('Expected admitted bounded task')
+  const contract=result.request.requirements_contract
+  expect(contract.constraints).toContainEqual(expect.objectContaining({kind:'no_external_tools',quote}))
+  expect(dshPlanningInput({goal:current.text,requirements_contract:contract})).toMatchObject({offline:true,noWorkspaceRead:true})
+  const plan={steps:[{node_id:'calc',tools:[]}],deliverables:[{acceptance:{kind:'chat/text_result'}}]}
+  const workflow=[{id:'calc',type:'agent',sideEffectPolicy:'pure',dependsOn:[],declaredTools:[]}]
+  expect(requirementIssues(contract,plan,workflow)).toEqual([])
+  expect(requirementIssues(contract,{...plan,steps:[{node_id:'calc',tools:['fixed']} ]},workflow).length).toBeGreaterThan(0)
+  for(const type of ['tool','subworkflow'])expect(requirementIssues(contract,plan,[{...workflow[0]!,type}]).length).toBeGreaterThan(0)
+  for(const effect of ['read','unknown','external_write','workspace_write'] as const) {
+    expect(nativeToolConstraint('external-tool',effect,{sideEffectPolicy:'pure',requirementsContract:contract},true)).toContain('外部工具或服务')
+  }
+  // Unsupported independent restrictions still fail closed, even if a valid capability is present.
+  const extra={...current,text:current.text+'禁止任何持久化。'}
+  expect(interpretSemanticAdmission({current:extra,explicit:true},{kind:'task',relation:'new',timing:'immediate',quote:'请创建并执行任务',constraints:[constraint],missing:['constraints'],unresolved:[{source_message_id:current.message_id,quote:'禁止任何持久化'}]})).toMatchObject({kind:'clarify'})
+  expect(interpretSemanticAdmission({current:{message_id:'ordinary',text:'7+8，只答数字，不调用工具'},explicit:false},{kind:'conversation'})).toMatchObject({kind:'conversation'})
+})
+
+it('审批前原文片段编号与运算符不遮蔽，操作数由宿主保留且不改写', () => {
+  const goal = '人工批准后执行。A 计算 10000−7600。B 计算 7600/10000。'
+  const contract = requirementsContractSchema.parse({version:1,start_policy:'immediate',sources:[{message_id:'m',text:goal}],constraints:[{
+    id:'gate',kind:'approval_before',scope:'steps',action:'执行',reviewer:{kind:'operator'},source_message_id:'m',quote:'人工批准后执行',
+  }]})
+  const payload={goal,requirements_contract:contract,source_fragments:[{id:'s1.2',text:'A 计算 10000−7600。'},{id:'s1.3',text:'B 计算 7600/10000。'}],source_spans:[{id:'s1.2.p2',text:'10000−7600'},{id:'s1.3.p2',text:'7600/10000'}]}
+  const original=structuredClone(payload)
+  const projected=dshPlanningInput(payload).payload
+  expect(projected).toMatchObject({source_fragments:[{id:'s1.2',text:'A 计算 〔输入值〕−〔输入值〕。'},{id:'s1.3',text:'B 计算 〔输入值〕/〔输入值〕。'}]})
+  expect(projected).toMatchObject({source_spans:[{id:'s1.2.p2',text:'〔输入值〕−〔输入值〕'},{id:'s1.3.p2',text:'〔输入值〕/〔输入值〕'}]})
+  expect(JSON.stringify(projected)).not.toMatch(/10000|7600/u)
+  expect(payload).toEqual(original)
+})

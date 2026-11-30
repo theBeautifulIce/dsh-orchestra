@@ -41,6 +41,17 @@ describe('发布层图语义校验', () => {
       .toContain('WORKFLOW_NODE_FANOUT_INVALID')
   })
 
+  it('approval may release multiple unconditional dependencies, but wait may not fan out', () => {
+    const review = node('gate', 'approval', { prompt: '批准预算', on_timeout: 'fail' })
+    const graph = [node('t','trigger'), review, node('a'), node('b'), node('join')]
+    const links = [edge('t','gate'), edge('gate','a'), edge('gate','b'), edge('a','join'), edge('b','join')]
+    expect(run(graph,links)).toEqual([])
+    expect(run([node('t','trigger'),review],[edge('t','gate')])).toEqual([])
+    expect(codes(run(graph.map(n=>n.node_id==='gate'?node('gate','wait',{wait_kind:'timer',max_wait_ms:1000}):n),links))).toContain('WORKFLOW_NODE_FANOUT_INVALID')
+    expect(codes(run(graph.map(n=>n.node_id==='gate'?node('gate','approval',{prompt:'批准预算',on_timeout:'approve'}):n),links))).toContain('WORKFLOW_NODE_CONFIG_INVALID')
+    expect(codes(run(graph,[...links,edge('join','gate')]))).toContain('WORKFLOW_GRAPH_CYCLE')
+  })
+
   it('不可达节点与有环各自报对应码', () => {
     expect(codes(run([node('t', 'trigger'), node('a'), node('orphan')], [edge('t', 'a')])))
       .toContain('WORKFLOW_NODE_UNREACHABLE')

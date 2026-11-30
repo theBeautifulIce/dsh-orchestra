@@ -4,6 +4,7 @@ import type { Db } from '../../infra/sqlite/driver.ts'
 import { countWorkflowCriticalApprovals, type WorkflowDraftTest } from '../commands/workflows.ts'
 import { decodeCursor, encodeCursor, makeCursor } from './cursor.ts'
 import { withReadTx, type ReadCtx } from './read-tx.ts'
+import { localWorkflowAccess, assertLocalWorkflowAccess, equivalentImportedWorkflow } from '../local-workflow-directory.ts'
 
 const WORKFLOWS_LIMIT_MAX = 100
 const WORKFLOW_VERSIONS_MAX = 20
@@ -19,6 +20,7 @@ export type WorkflowListItem = {
   draft_revision: number | null
   node_count: number | null
   active_task_count: number
+  readonly_publication?: true
   published_at: string | null
   updated_at: string
   projection_missing: string[]
@@ -33,6 +35,7 @@ export type WorkflowVersionView = {
   publish_note: string
   published_at: string
   published_by: string | null
+  readonly_publication?: true
   projection_missing: string[]
 }
 
@@ -63,6 +66,8 @@ export type ListWorkflowParams = {
   limit?: number
   cursor?: string
   now?: number
+  /** Internal trusted host scope; never deserialize from HTTP. */
+  localSourceScope?:string
 }
 
 type SummaryRow = Record<string, unknown> & { workflow_id: string; name: string; updated_at: string }
@@ -83,7 +88,7 @@ function nodeCount(raw: unknown): number | null {
   return Array.isArray(nodes) ? nodes.length : null
 }
 
-function summaryFromRow(row: SummaryRow): WorkflowListItem {
+function summaryFromRow(row: SummaryRow, readonlyPublication=false): WorkflowListItem {
   const draftOpen = row.draft_revision !== null && row.draft_published_version === null
   const count = nodeCount(draftOpen ? row.draft_doc_json : row.current_doc_json ?? row.current_runtime_json)
   return {
@@ -97,21 +102,24 @@ function summaryFromRow(row: SummaryRow): WorkflowListItem {
     draft_revision: draftOpen ? Number(row.draft_revision) : null,
     node_count: count,
     active_task_count: Number(row.active_task_count ?? 0),
+    ...(readonlyPublication && {readonly_publication:true as const}),
     published_at: nullableString(row.current_published_at),
     updated_at: row.updated_at,
     projection_missing: count === null ? ['node_count'] : [],
   }
 }
 
-const SUMMARY_SELECT = `SELECT w.workflow_id, w.name, w.status, w.scope, w.owner_task_id,
+const summarySelect = (scoped:boolean) => `SELECT w.workflow_id, w.name, w.status, w.scope, w.owner_task_id,
   w.current_version, w.updated_at, d.revision AS draft_revision,
   d.published_version AS draft_published_version, d.doc_json AS draft_doc_json,
   d.based_on_version AS draft_based_on_version, d.definition_hash AS draft_definition_hash,
   d.updated_at AS draft_updated_at, d.updated_by AS draft_updated_by,
   v.doc_json AS current_doc_json, v.definition_json AS current_runtime_json,
   v.created_at AS current_published_at,
+  ${scoped?'EXISTS(SELECT 1 FROM local_equivalent_workflow_sources e WHERE e.workflow_id=w.workflow_id)':'0'} AS equivalent_publication,
   (SELECT COUNT(DISTINCT r.task_id) FROM runs r
     WHERE r.workflow_id = w.workflow_id
+      ${scoped?'AND EXISTS(SELECT 1 FROM local_task_sources ts WHERE ts.task_id=r.task_id AND ts.source_scope=?)':''}
       AND r.status NOT IN ('succeeded','succeeded_with_unverified','failed','failed_with_unverified','orphaned','cancelled')) AS active_task_count
 FROM workflows w
 LEFT JOIN workflow_drafts d ON d.workflow_id = w.workflow_id
@@ -125,7 +133,7 @@ function workflowVersionRow(ctx: ReadCtx, workflowId: string, version: string): 
   )
 }
 
-function versionView(row: Record<string, unknown>): WorkflowVersionView {
+function versionView(row: Record<string, unknown>, readonlyPublication=false): WorkflowVersionView {
   const document = parseJson(row.doc_json)
   const runtime = parseJson(row.definition_json)
   return {
@@ -134,9 +142,10 @@ function versionView(row: Record<string, unknown>): WorkflowVersionView {
     based_on_version: row.based_on_version === null || row.based_on_version === undefined ? null : Number(row.based_on_version),
     definition: document ?? runtime,
     definition_hash: String(row.content_hash ?? ''),
-    publish_note: String(row.publish_note ?? ''),
+    publish_note: readonlyPublication ? '历史等价发布定义；原始发布记录见各自历史账本' : String(row.publish_note ?? ''),
     published_at: String(row.created_at ?? ''),
-    published_by: nullableString(row.published_by),
+    published_by: readonlyPublication ? null : nullableString(row.published_by),
+    ...(readonlyPublication && {readonly_publication:true as const}),
     projection_missing: document === null ? ['workflow_doc'] : [],
   }
 }
@@ -149,7 +158,7 @@ export function listWorkflowSummaries(db: Db, params: ListWorkflowParams = {}): 
   const limit = params.limit ?? 50
   if (!Number.isInteger(limit) || limit < 1) throw new OrchError('PAYLOAD_SCHEMA_INVALID', 'limit 要是正整数', { limit })
   if (limit > WORKFLOWS_LIMIT_MAX) throw new OrchError('RANGE_TOO_LARGE', '一次最多要 ' + String(WORKFLOWS_LIMIT_MAX) + ' 条', { limit })
-  const filter = {
+  const baseFilter = {
     owner_task_id: params.owner_task_id ?? null,
     status: params.status ?? null,
     scope: params.scope ?? null,
@@ -157,8 +166,10 @@ export function listWorkflowSummaries(db: Db, params: ListWorkflowParams = {}): 
     query: params.query?.toLocaleLowerCase() ?? null,
   }
   return withReadTx(db, (ctx) => {
-    const where: string[] = []
-    const values: unknown[] = []
+    const access=localWorkflowAccess(ctx.tx,params.localSourceScope)
+    const filter={...baseFilter,...(access.scope&&{local_source_scope:access.scope})}
+    const where: string[] = access.sql ? ['1=1'+access.sql] : []
+    const values: unknown[] = [...access.params]
     if (filter.owner_task_id !== null) { where.push('w.owner_task_id = ?'); values.push(filter.owner_task_id) }
     if (filter.status !== null) { where.push('w.status = ?'); values.push(filter.status) }
     if (filter.published) where.push('v.published_by IS NOT NULL')
@@ -173,12 +184,12 @@ export function listWorkflowSummaries(db: Db, params: ListWorkflowParams = {}): 
       values.push(cursor.last_key, cursor.last_key, cursor.last_id)
     }
     const rows = ctx.tx.all<SummaryRow>(
-      SUMMARY_SELECT + (where.length ? ' WHERE ' + where.join(' AND ') : '')
+      summarySelect(!!access.scope) + (where.length ? ' WHERE ' + where.join(' AND ') : '')
       + ' ORDER BY w.updated_at DESC, w.workflow_id DESC LIMIT ?',
-      [...values, limit + 1],
+      [...(access.scope?[access.scope]:[]),...values, limit + 1],
     )
     const hasMore = rows.length > limit
-    const page = (hasMore ? rows.slice(0, limit) : rows).map(summaryFromRow)
+    const page = (hasMore ? rows.slice(0, limit) : rows).map(row=>summaryFromRow(row,Number(row.equivalent_publication)===1))
     const last = page[page.length - 1]
     const next_cursor = hasMore && last
       ? encodeCursor(makeCursor('workflows', filter, last.updated_at, last.workflow_id, ctx.as_of_seq, params.now))
@@ -187,11 +198,14 @@ export function listWorkflowSummaries(db: Db, params: ListWorkflowParams = {}): 
   })
 }
 
-export function getWorkflowSnapshot(db: Db, workflowId: string): { item: WorkflowView; as_of_seq: number } {
+export function getWorkflowSnapshot(db: Db, workflowId: string, localSourceScope?:string): { item: WorkflowView; as_of_seq: number } {
   return withReadTx(db, (ctx) => {
-    const row = ctx.tx.get<SummaryRow>(SUMMARY_SELECT + ' WHERE w.workflow_id = ?', [workflowId])
+    assertLocalWorkflowAccess(ctx.tx,workflowId,localSourceScope)
+    const access=localWorkflowAccess(ctx.tx,localSourceScope)
+    const readonlyPublication=equivalentImportedWorkflow(ctx.tx,workflowId)
+    const row = ctx.tx.get<SummaryRow>(summarySelect(!!access.scope) + ' WHERE w.workflow_id = ?', [...(access.scope?[access.scope]:[]),workflowId])
     if (!row) throw new OrchError('WORKFLOW_NOT_FOUND', '工作流不存在', { workflow_id: workflowId })
-    const workflow = summaryFromRow(row)
+    const workflow = summaryFromRow(row,readonlyPublication)
     const draft = workflow.has_draft
       ? {
           revision: Number(row.draft_revision),
@@ -206,7 +220,7 @@ export function getWorkflowSnapshot(db: Db, workflowId: string): { item: Workflo
     const currentRow = row.current_version === null || row.current_version === undefined
       ? undefined
       : workflowVersionRow(ctx, workflowId, String(row.current_version))
-    const current = currentRow ? versionView(currentRow) : null
+    const current = currentRow ? versionView(currentRow,readonlyPublication) : null
     let errors: ValidationIssue[] = []
     let warnings: ValidationIssue[] = []
     if (draft) {
@@ -220,7 +234,7 @@ export function getWorkflowSnapshot(db: Db, workflowId: string): { item: Workflo
     ).map((version) => ({
       version: Number(version.version),
       published_at: String(version.created_at ?? ''),
-      publish_note: String(version.publish_note ?? ''),
+      publish_note: readonlyPublication ? '历史等价发布定义；原始发布记录见各自历史账本' : String(version.publish_note ?? ''),
     }))
     return {
       item: { workflow, draft, current, validation: { errors, warnings }, versions,
@@ -228,20 +242,21 @@ export function getWorkflowSnapshot(db: Db, workflowId: string): { item: Workflo
           'SELECT test_id,result_json FROM workflow_draft_tests WHERE workflow_id=? ORDER BY test_id DESC LIMIT 20',
           [workflowId],
         ).map(({ test_id, result_json }) => ({ ...JSON.parse(result_json) as WorkflowDraftTest, test_id })),
-        critical_approval_count: countWorkflowCriticalApprovals(ctx.tx, workflowId),
+        critical_approval_count: countWorkflowCriticalApprovals(ctx.tx, workflowId,access.scope),
       },
       as_of_seq: ctx.as_of_seq,
     }
   })
 }
 
-export function getWorkflowVersionSnapshot(db: Db, workflowId: string, version: number): { item: WorkflowVersionView; as_of_seq: number } {
+export function getWorkflowVersionSnapshot(db: Db, workflowId: string, version: number, localSourceScope?:string): { item: WorkflowVersionView; as_of_seq: number } {
   return withReadTx(db, (ctx) => {
+    assertLocalWorkflowAccess(ctx.tx,workflowId,localSourceScope)
     if (!ctx.tx.get('SELECT workflow_id FROM workflows WHERE workflow_id = ?', [workflowId])) {
       throw new OrchError('WORKFLOW_NOT_FOUND', '工作流不存在', { workflow_id: workflowId })
     }
     const row = workflowVersionRow(ctx, workflowId, String(version))
     if (!row) throw new OrchError('WORKFLOW_VERSION_NOT_FOUND', '没找到这个版本', { workflow_id: workflowId, version })
-    return { item: versionView(row), as_of_seq: ctx.as_of_seq }
+    return { item: versionView(row,equivalentImportedWorkflow(ctx.tx,workflowId)), as_of_seq: ctx.as_of_seq }
   })
 }

@@ -248,11 +248,12 @@ it.each([
     expect(submit.disabled && goal!.disabled && criteria!.disabled).toBe(true)
 
     await act(async () => first.resolve({ ok: false, error: {
-      code: 'OPERATION_TIMEOUT', message: '主脑规划超时', retryable: true, details: { boundary },
+      code: 'OPERATION_TIMEOUT', message: '主脑规划超时', retryable: true, details: { boundary, planning_stage: 'workflow_generation' },
     } }))
     expect(form.getAttribute('aria-busy')).toBe('false')
     expect(status.textContent).toBe('')
     expect(view.byRole('alert')[0]?.textContent).toContain(message)
+    expect(view.byRole('alert')[0]?.textContent).toContain('流程生成')
     expect(view.byRole('alert')[0]?.textContent).toContain('已保留输入，可以重试')
     expect([goal!.value, criteria!.value]).toEqual(['汇总本周项目', '列出缺项\n整理成复核清单'])
     expect(submit.disabled || goal!.disabled || criteria!.disabled).toBe(false)

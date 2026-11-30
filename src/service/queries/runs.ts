@@ -1,3 +1,4 @@
+import { profileQueryScope, profileTaskPredicate, profileCursorFilter } from '../local-query-scope.ts'
 import { OrchError } from '../../core/errors.ts'
 import { ZodError } from 'zod'
 import { TASK_ORIGINS, type TaskOrigin } from '../../core/task-workspace.ts'
@@ -30,8 +31,11 @@ export type RunDeliveryCheck = {
   evaluated_at: string
   rule_version: string
   title?: string
+  /** Confirmed plan label only; not proof that the actual artifact matches. */
+  planned_title?: string
   sha256?: string
   item_index?: number
+  content_verified?: boolean
   artifact_id?: string
   file_name?: string
   minimum_bytes?: number
@@ -129,18 +133,20 @@ function toRunSummary(ctx: ReadCtx, run: RunRow): RunSummary {
   }
 }
 
-export type RunFilters = { task_id?: string; workflow_id?: string; limit?: number; cursor?: string }
+export type RunFilters = { localSourceScope?:string; task_id?: string; workflow_id?: string; limit?: number; cursor?: string }
 
 export function listRuns(db: Db, opts: RunFilters = {}): { items: RunSummary[]; next_cursor: string | null; as_of_seq: number } {
   const limit = opts.limit ?? 50
   if (!Number.isInteger(limit) || limit < 1) throw new OrchError('PAYLOAD_SCHEMA_INVALID', 'limit 要是正整数', { limit })
   if (limit > 100) throw new OrchError('RANGE_TOO_LARGE', '一次最多要 100 条', { limit })
   return withReadTx(db, (ctx) => {
+    const source=profileQueryScope(ctx.tx,opts.localSourceScope)
     const clauses: string[] = []
     const values: (string | number)[] = []
+    if(source){clauses.push(profileTaskPredicate(source,'run'));values.push(source)}
     if (opts.task_id) { clauses.push('r.task_id = ?'); values.push(opts.task_id) }
     if (opts.workflow_id) { clauses.push('r.workflow_id = ?'); values.push(opts.workflow_id) }
-    const scope = { task_id: opts.task_id ?? null, workflow_id: opts.workflow_id ?? null }
+    const scope = profileCursorFilter({ task_id: opts.task_id ?? null, workflow_id: opts.workflow_id ?? null },source)
     if (opts.cursor) {
       const cursor = decodeCursor(opts.cursor, 'runs', scope)
       clauses.push('(r.created_at < ? OR (r.created_at = ? AND r.run_id < ?))')
@@ -178,14 +184,16 @@ export function readDeliveryChecks({ tx }: ReadCtx, runId: string, includeArtifa
     FROM run_acceptance_results WHERE run_id = ? AND plan_id = ? AND content_hash = ?
     ORDER BY deliverable_key LIMIT 51`, [runId, bound.plan_id, bound.content_hash])
   const files = new Map<string, { title: string; name: string; index: number }>()
-  if (rows.some(row => row.kind === 'artifact' && row.outcome === 'passed')) {
+  const titles = new Map<string, { title: string; kind: AcceptanceKind }>()
+  if (rows.length) {
     try {
       const plan = readApprovedTaskPlanForRun(tx, runId)
       if (plan?.plan_id === bound.plan_id && plan.content_hash === bound.content_hash) {
         const items = plan.proposal.deliverables
         const keys = deliverableKeys(items)
         items.forEach((item, index) => {
-          if (item.acceptance.kind === 'artifact') files.set(keys[index]!, { title: item.title, name: item.acceptance.file_name, index })
+          titles.set(keys[index]!, {title:item.title,kind:item.acceptance.kind})
+          if (item.acceptance.kind === 'artifact' && rows.some(row=>row.kind==='artifact'&&row.outcome==='passed')) files.set(keys[index]!, { title: item.title, name: item.acceptance.file_name, index })
         })
       }
     } catch (error) {
@@ -197,20 +205,23 @@ export function readDeliveryChecks({ tx }: ReadCtx, runId: string, includeArtifa
   return { has_more: rows.length > 50, items: rows.slice(0, 50).map(({ evidence_json, deliverable_key, ...row }) => {
     const value = (JSON.parse(evidence_json) as { evidence?: unknown } | null)?.evidence
     const evidence = value && typeof value === 'object' ? value as Record<string, unknown> : {}
+    const planned=titles.get(deliverable_key)
+    const label=planned?.kind===row.kind?{planned_title:planned.title}:{}
     if (row.kind === 'chat/text_result') {
       if (row.outcome === 'passed' && evidence.publication !== 'orchestra.chat-text.v1') {
-        return { ...row, outcome: 'unverifiable' as const, reason: 'chat_text_result_not_exported' }
+        return { ...row, ...label, outcome: 'unverifiable' as const, reason: 'chat_text_result_not_exported' }
       }
-      return { ...row,
+      return { ...row, ...label,
         ...(typeof evidence.title === 'string' && { title: evidence.title }),
         ...(typeof evidence.file_name === 'string' && { file_name: evidence.file_name }),
         ...(isCount(evidence.item_index) && { item_index: evidence.item_index }),
+        ...(typeof evidence.content_verified==='boolean' && {content_verified:evidence.content_verified}),
         ...(includeArtifactIds && typeof evidence.artifact_id === 'string' && typeof evidence.sha256 === 'string'
           && { artifact_id: evidence.artifact_id, sha256: evidence.sha256 }) }
     }
     if (row.kind === 'artifact') {
       const file = files.get(deliverable_key)
-      return { ...row,
+      return { ...row, ...label,
         ...(file && file.name === evidence.file_name && { title: file.title, item_index: file.index }),
         ...(includeArtifactIds && typeof evidence.artifact_id === 'string' && typeof evidence.sha256 === 'string'
           && /^[0-9a-f]{64}$/u.test(evidence.sha256) && { artifact_id: evidence.artifact_id, sha256: evidence.sha256 }),
@@ -218,7 +229,7 @@ export function readDeliveryChecks({ tx }: ReadCtx, runId: string, includeArtifa
         ...(isCount(evidence.minimum_bytes) && { minimum_bytes: evidence.minimum_bytes }),
         ...(isCount(evidence.bytes) && { bytes: evidence.bytes }) }
     }
-    return { ...row,
+    return { ...row, ...label,
       ...(typeof evidence.tool === 'string' && { tool: evidence.tool }),
       ...(isInteger(evidence.expected_exit_code) && { expected_exit_code: evidence.expected_exit_code }),
       ...(Array.isArray(evidence.exit_codes) && { exit_codes: [...new Set(evidence.exit_codes.filter(isInteger))].slice(0, 20) }) }

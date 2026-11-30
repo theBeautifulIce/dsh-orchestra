@@ -1,3 +1,4 @@
+import { DEV_PREFIX, reservedDevelopmentArtifact } from '../core/development-contract.ts'
 import { z } from 'zod'
 import { materialGrant, readMaterial } from './plan-materials.ts'
 import { sha256Hex } from '../core/canonical.ts'
@@ -6,6 +7,7 @@ import { withTx, type Db, type Tx } from '../infra/sqlite/driver.ts'
 import { registerRunArtifactInTx, isArtifactFileName } from './artifact-store.ts'
 import { assertReworkPublication, materializeReworkPreserved } from './rework-manifest.ts'
 import { nativeTextBytes, nativeTextLimits } from './native-text-capability.ts'
+import { countNativePublications } from './native-publication-count.ts'
 import { reworkRequestSchema, reworkReviewSchema, type ReworkBinding, type ReworkHost } from './rework-coordinator.ts'
 import { runIdempotentCommand, requestHashOf } from './commands/idempotency.ts'
 import { assertReworkRunActive } from './rework-runtime.ts'
@@ -13,7 +15,8 @@ import { recordArtifactPublication } from './artifact-completion.ts'
 
 import { approvedArtifactRequirements, readApprovedTaskPlanForRun } from './task-planning.ts'
 import { withReadTx } from './queries/read-tx.ts'
-import { textTarget, TEXT_PUBLICATION } from './text-result.ts'
+import { exactTextExpression, checkExactTextResult } from '../core/exact-text-result.ts'
+import { textTarget } from './text-result.ts'
 
 const key = z.string().min(1).max(256)
 const hash = z.string().regex(/^[a-f0-9]{64}$/)
@@ -50,8 +53,17 @@ function bindPublication(tx: Tx, binding: ReworkBinding, runId: string, nodeId: 
   action: 'publish' | 'publish_text_result', body: unknown) {
   if (action === 'publish') {
     const data = publish.parse(body)
+    if (reservedDevelopmentArtifact(data.file_name)
+      && tx.get<{workflow_id:string|null}>('SELECT workflow_id FROM runs WHERE run_id=?',[runId])?.workflow_id?.startsWith(DEV_PREFIX)) {
+      throw new OrchError('FORBIDDEN', '研发回执、补丁和测试日志只能由宿主研发工具登记')
+    }
+    const plan = tx.get<{workflow_id:string|null}>('SELECT workflow_id FROM runs WHERE run_id=?',[runId])?.workflow_id?.startsWith(DEV_PREFIX) ? readApprovedTaskPlanForRun(tx, runId) : null
+    const managed = plan?.proposal.deliverables.some(d=>d.node_id===nodeId&&d.acceptance.kind==='artifact'&&d.acceptance.development!==undefined)
+    if(managed&&!plan?.proposal.deliverables.some(d=>d.node_id===nodeId&&d.acceptance.kind==='artifact'&&!d.acceptance.development&&d.acceptance.file_name===data.file_name)){
+      throw new OrchError('FORBIDDEN','研发节点仅可发布已确认的额外普通交付文件；宿主回执无需重复登记')
+    }
     const artifactId = 'out_' + sha256Hex(JSON.stringify([binding.node_run_id, data.file_name]))
-    return { data, target: { artifactId, fileName: data.file_name } }
+    return { data, target: { artifactId, fileName: data.file_name }, managedDevelopment: Boolean(managed) }
   }
   const { file_name: suppliedName, ...data } = publishText.parse(body)
   const plan = readApprovedTaskPlanForRun(tx, runId)
@@ -59,12 +71,14 @@ function bindPublication(tx: Tx, binding: ReworkBinding, runId: string, nodeId: 
   if (!plan || item?.acceptance.kind !== 'chat/text_result' || item.node_id !== nodeId) {
     throw new OrchError('FORBIDDEN', '当前步骤没有这项已批准的会话交付')
   }
+  const assigned=exactTextExpression(plan.proposal,nodeId)
+  if (assigned && !checkExactTextResult(assigned,data.text)) throw new OrchError('VERDICT_POLICY_UNMET','本步骤正文未通过已批准的确定性算术核验；请仅提交本步骤原表达式 = 整数结果',{reason:'chat_text_content_mismatch'})
   const target = textTarget(plan.plan_id, plan.content_hash, data.deliverable_index, binding)
   // An optional name confirms the approved slot. Its presence must not change the receipt on replay.
   if (suppliedName !== undefined && suppliedName !== item.title && suppliedName !== target.fileName) {
     throw new OrchError('CONFIRMATION_MISMATCH', '正文名称与该交付项编号不一致，请核对本步骤的交付清单')
   }
-  return { data, target }
+  return { data, target, managedDevelopment: false }
 }
 
 /** The host owns the session binding. No run, producer, evidence or filename comes from an agent-supplied path. */
@@ -107,7 +121,7 @@ export function callDshRework(db: Db, host: ReworkHost, binding: ReworkBinding, 
         [binding.node_run_id, binding.attempt, binding.action_generation],
       )
       if (!producer || producer.run_id !== runId) throw new OrchError('STALE_GENERATION', '成果提交对应的执行尝试已失效')
-      const { data, target } = bindPublication(tx, binding, runId, producer.node_id, action, body)
+      const { data, target, managedDevelopment } = bindPublication(tx, binding, runId, producer.node_id, action, body)
       const receipt = runIdempotentCommand(tx, { kind: 'rework.artifact', operationId: data.operation_id,
         requestHash: requestHashOf('rework.artifact', { binding, ...data }), now }, () => {
         const bytes = 'deliverable_index' in data ? Buffer.from(data.text) : nativeTextBytes(data.file_name, data.text)
@@ -122,12 +136,9 @@ export function callDshRework(db: Db, host: ReworkHost, binding: ReworkBinding, 
             recordArtifactPublication(tx, secret, binding, producer, name, receipt)
           }
         })
-        const count = tx.get<{ n: number }>(`SELECT COUNT(DISTINCT c.file_name) AS n
-          FROM artifact_contents c JOIN artifacts a USING(artifact_id) WHERE c.node_run_id=?
-          AND (CASE WHEN json_valid(a.evidence_index) THEN json_extract(a.evidence_index,'$.kind')=? ELSE 0 END IS 1)=?`,
-          [binding.node_run_id,TEXT_PUBLICATION,'deliverable_index' in data ? 1 : 0])
+        const count = countNativePublications(tx,binding.node_run_id,'deliverable_index' in data,managedDevelopment)
         const firstPublication = !tx.get('SELECT 1 FROM artifacts WHERE artifact_id=?', [target.artifactId])
-        if (firstPublication && (count?.n ?? 0) >= nativeTextLimits.files) throw new OrchError('RANGE_TOO_LARGE',
+        if (firstPublication && count >= nativeTextLimits.files) throw new OrchError('RANGE_TOO_LARGE',
           'deliverable_index' in data ? '每次执行最多提交八段会话正文' : '每次执行最多提交八份文本文件')
         const artifact = registerRunArtifactInTx(tx, { ...target,
           runId, nodeRunId: binding.node_run_id, bytes }, now)

@@ -7,7 +7,7 @@ const structuredAttribute = 'data-orchestra-approval'
 
 export function formatNativeOrchestraApprovalCards(document: Document) {
   const style = document.createElement('style')
-  style.textContent = `[${structuredAttribute}] { white-space: pre-line; overflow-wrap: anywhere; min-width: 0; }`
+  style.textContent = `[${structuredAttribute}] { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; font-size: 14px; line-height: 1.65; font-weight: 400; }`
   document.head.append(style)
 
   function mark(headline: Element) {

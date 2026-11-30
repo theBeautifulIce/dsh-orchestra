@@ -45,6 +45,7 @@ export function registerNativeOrchestraSlash(ctx: NativeOrchestraSlashContext, f
       if (body.ok !== true) return undefined
       const view = validateTaskCommandView(body.data)
       if (signal.aborted || workspaceOf(sessionId) !== workspaceId) return undefined
+      if(view.name!==DEFAULT_TASK_COMMAND){current.delete(sessionId);return undefined}
       // A stale concurrent lookup cannot restore a previous profile command.
       if ((current.get(sessionId)?.view.revision ?? -1) > view.revision) return current.get(sessionId)?.view
       current.set(sessionId, { workspaceId, view })
@@ -58,7 +59,7 @@ export function registerNativeOrchestraSlash(ctx: NativeOrchestraSlashContext, f
       if (position !== 'leading') return []
       const view = await configuration(session, signal)
       if (!view?.check.available || !view.name.startsWith(query.trim().toLowerCase())) return []
-      return [{ name: view.name, description: '在当前工作区交给 Orchestra 执行一次任务', hint }]
+      return [{ name: view.name, description: '在当前会话明确交办 Orchestra 任务', hint }]
     },
     onPick({ session, candidate: picked, position }) {
       const saved = current.get(session.sessionId)
@@ -70,7 +71,7 @@ export function registerNativeOrchestraSlash(ctx: NativeOrchestraSlashContext, f
     },
     async matchEnter(session, line, signal) {
       const token = line.trim().split(/\s/u, 1)[0]
-      if (!token?.startsWith('/') || !workspaceOf(session.sessionId)) return undefined
+      if (token !== '/' + DEFAULT_TASK_COMMAND || !workspaceOf(session.sessionId)) return undefined
       const view = await configuration(session, signal)
       if (!view) {
         if (token === '/' + (current.get(session.sessionId)?.view.name ?? DEFAULT_TASK_COMMAND) && !signal.aborted) {
@@ -79,11 +80,11 @@ export function registerNativeOrchestraSlash(ctx: NativeOrchestraSlashContext, f
         return undefined
       }
       if (token !== '/' + view.name) return undefined
-      if (!view.check.available) throw new Error(`/${view.name} 与已有命令冲突，请在 Orchestra 设置中更换任务命令。`)
+      if (!view.check.available) throw new Error(`/${view.name} 与已有命令冲突，请先解除宿主命令或技能冲突。`)
       // Preserve the original native draft and request identity for typed admission.
       if (line.trim() !== token) return undefined
       return { claim: { name: view.name, token: token + ' ', hint,
-        submit: () => ({ kind: 'success', text: `用法：${token} 任务内容` }) } }
+        submit: () => ({ kind: 'success', text: `用法：${token} 任务内容（也可引用前面的讨论）` }) } }
     },
   })
   return () => { lifetime.abort(); current.clear(); dispose() }

@@ -36,7 +36,7 @@ function fixtureRun(db: Db) {
     const plan = 'fixture:' + operationId
     db.raw.prepare("INSERT INTO task_plans(plan_id,created_by,input_json,proposal_json,quality_json,workflow_hash,content_hash,launch_operation_id,created_at) VALUES (?,?,'{}','{}','{}',NULL,?,?,?)")
       .run(plan, author, 'fixture', operationId, now)
-    db.raw.prepare('INSERT INTO chat_task_receipts(message_key,request_key,input_hash,plan_id) VALUES (?,?,?,?)')
+    db.raw.prepare("INSERT INTO chat_task_receipts(message_key,request_key,input_hash,plan_id,source_scope) VALUES (?,?,?,?,'fixture-source')")
       .run('message:' + plan, 'request:' + plan, 'fixture', plan)
   }
   return { run: run.run_id, bind, attachChatReceipt }
@@ -77,26 +77,26 @@ it('requires a signed current writer and rechecks private notes after model I/O'
     expect(captureCalls).toBe(captured)
     expect(countOf(db, 'run_note_bodies')).toBe(5)
     expect(notes.listHuman(first.run, author).items).toEqual([])
-    await expect(notes.reviewBrain(first.run, author, current, review)).rejects.toMatchObject({ code: 'FORBIDDEN' })
+    await expect(notes.reviewBrain(first.run, author, 'fixture-source', current, review)).rejects.toMatchObject({ code: 'FORBIDDEN' })
     first.attachChatReceipt()
     unrelated.attachChatReceipt()
-    await expect(notes.reviewBrain(first.run, intruder, current, review)).rejects.toMatchObject({ code: 'FORBIDDEN' })
-    await expect(notes.reviewBrain(unrelated.run, author, current, review)).resolves.toEqual({ classification: 'insufficient', evidence_strength: 'none' })
+    await expect(notes.reviewBrain(first.run, intruder, 'fixture-source', current, review)).rejects.toMatchObject({ code: 'FORBIDDEN' })
+    await expect(notes.reviewBrain(unrelated.run, author, 'fixture-source', current, review)).resolves.toEqual({ classification: 'insufficient', evidence_strength: 'none' })
     expect(reviewCalls).toBe(0)
     db.raw.prepare('UPDATE run_note_bodies SET body=? WHERE body<>?').run('forged raw value', canary)
     const expected = { classification: 'follow_up', evidence_strength: 'none' }
-    await expect(notes.reviewBrain(first.run, author, current, review)).resolves.toEqual(expected)
-    await expect(notes.reviewBrain(first.run, author, current, async () => canary)).rejects.toMatchObject({ code: 'SERVICE_UNAVAILABLE' })
+    await expect(notes.reviewBrain(first.run, author, 'fixture-source', current, review)).resolves.toEqual(expected)
+    await expect(notes.reviewBrain(first.run, author, 'fixture-source', current, async () => canary)).rejects.toMatchObject({ code: 'SERVICE_UNAVAILABLE' })
     let live = true
     const assertCurrent = () => { if (!live) throw new Error('view is stale') }
     await expect(notes.captureBrain(source, 'stale-view', assertCurrent, async () => { live = false; return canary })).rejects.toThrow('view is stale')
     expect(countOf(db, 'run_note_bodies')).toBe(5)
-    await expect(notes.reviewBrain(first.run, author, current, async () => {
+    await expect(notes.reviewBrain(first.run, author, 'fixture-source', current, async () => {
       db.raw.prepare('UPDATE node_runs SET action_generation=action_generation+1 WHERE node_run_id=?').run(source.node_run_id)
       return 'follow_up'
     })).rejects.toMatchObject({ code: 'SERVICE_UNAVAILABLE' })
     await expect(notes.captureBrain(source, 'stale-attempt', current, capture)).rejects.toMatchObject({ code: 'FORBIDDEN' })
-    await expect(notes.reviewBrain(first.run, author, current, review)).resolves.toEqual({ classification: 'insufficient', evidence_strength: 'none' })
+    await expect(notes.reviewBrain(first.run, author, 'fixture-source', current, review)).resolves.toEqual({ classification: 'insufficient', evidence_strength: 'none' })
     expect(reviewCalls).toBe(1)
   } finally { db.raw.close(); rmSync(dir, { recursive: true, force: true }) }
 })
@@ -135,12 +135,12 @@ it('keeps private notes out of ordinary reads while enforcing run, attempt, topo
     expect(bodies(sibling)).toEqual(['human-reference', 'public-reference'])
     expect(bodies(indirect)).toEqual(['human-reference', 'public-reference'])
     expect(bodies(crossRun)).toEqual([])
-    expect(() => notes.listChatShared(first.run, author)).toThrow(expect.objectContaining({ code: 'FORBIDDEN' }))
+    expect(() => notes.listChatShared(first.run, author, 'fixture-source')).toThrow(expect.objectContaining({ code: 'FORBIDDEN' }))
     first.attachChatReceipt()
-    expect(notes.listChatShared(first.run, author).items.map(({ body }) => body))
+    expect(notes.listChatShared(first.run, author, 'fixture-source').items.map(({ body }) => body))
       .toEqual(['human-reference', 'public-reference'])
-    expect(() => notes.listChatShared(first.run, intruder)).toThrow(expect.objectContaining({ code: 'FORBIDDEN' }))
-    expect(() => notes.listChatShared(other.run, author)).toThrow(expect.objectContaining({ code: 'FORBIDDEN' }))
+    expect(() => notes.listChatShared(first.run, intruder, 'fixture-source')).toThrow(expect.objectContaining({ code: 'FORBIDDEN' }))
+    expect(() => notes.listChatShared(other.run, author, 'fixture-source')).toThrow(expect.objectContaining({ code: 'FORBIDDEN' }))
     const publicEvents = JSON.stringify(db.raw.prepare("SELECT * FROM events WHERE type LIKE 'run.note_%'").all())
     for (const value of [author, 'private-direct-reference', 'private-brain-reference', 'human-reference', 'public-reference']) {
       expect(publicEvents).not.toContain(value)

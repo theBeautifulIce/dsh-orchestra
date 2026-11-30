@@ -127,8 +127,8 @@ export function createRunNotes(db: Db, secret: string) {
     return { note_id: created.event_id, seq: created.seq }
   }
 
-  function brainNotes(tx: ReadTx, run: string, actor: string) {
-    if (chatRun(db, actor, run) !== run) throw new OrchError('FORBIDDEN', '主脑便条只供任务来源会话使用')
+  function brainNotes(tx: ReadTx, run: string, actor: string, sourceScope: string) {
+    if (chatRun(db, actor, sourceScope, run) !== run) throw new OrchError('FORBIDDEN', '主脑便条只供任务来源会话使用')
     requireReviewOperator(tx, secret, actor, run, true)
     const available = tx.all<NoteRow>(`SELECT e.seq,e.event_id,e.run_id,e.node_run_id,e.occurred_at,e.payload_redacted,b.body,b.author
       ${active} AND json_extract(e.payload_redacted,'$.scope')='brain'
@@ -189,14 +189,14 @@ export function createRunNotes(db: Db, secret: string) {
         return replay(tx, writer) ?? { captured: true as const, ...add(tx, writer, 'brain', body.data, requestId) }
       })
     },
-    async reviewBrain(run: string, actor: string, assertCurrent: () => void,
+    async reviewBrain(run: string, actor: string, sourceScope: string, assertCurrent: () => void,
       review: (bodies: readonly string[], assertSnapshot: () => void) => Promise<unknown>) {
       assertCurrent()
-      const notes = withReadTx(db, ({ tx }) => brainNotes(tx, run, actor))
+      const notes = withReadTx(db, ({ tx }) => brainNotes(tx, run, actor, sourceScope))
       if (!notes.length) return { classification: 'insufficient' as const, evidence_strength: 'none' as const }
       const assertSnapshot = () => {
         assertCurrent()
-        const current = withReadTx(db, ({ tx }) => brainNotes(tx, run, actor))
+        const current = withReadTx(db, ({ tx }) => brainNotes(tx, run, actor, sourceScope))
         if (notes.length !== current.length || notes.some(({ event_id, body }, index) => event_id !== current[index]?.event_id || body !== current[index]?.body)) {
           throw new OrchError('SERVICE_UNAVAILABLE', '主脑专属便条已变化，请重新查询')
         }
@@ -219,8 +219,8 @@ export function createRunNotes(db: Db, secret: string) {
         return add(tx, { run_id: body.run_id, node_run_id: null, actor_kind: 'human', author: actor }, 'run', body.body, body.operation_id)
       })
     },
-    listChatShared(run: string, actor: string, before?: number) {
-      if (chatRun(db, actor, run) !== run) throw new OrchError('FORBIDDEN', '请在创建任务的会话查询本次运行便条')
+    listChatShared(run: string, actor: string, sourceScope: string, before?: number) {
+      if (chatRun(db, actor, sourceScope, run) !== run) throw new OrchError('FORBIDDEN', '请在创建任务的会话查询本次运行便条')
       return withReadTx(db, ({ tx }) => {
         requireReviewOperator(tx, secret, actor, run, true)
         return list(tx, run, { kind: 'chat' }, before)

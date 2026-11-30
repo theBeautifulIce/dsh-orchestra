@@ -2,7 +2,7 @@
 import { type Db } from '../../infra/sqlite/driver.ts'
 import { type ChainRow } from '../../core/hash-chain.ts'
 import { chainBreakOf } from '../../infra/db/ledger.ts'
-import { withReadTx } from './read-tx.ts'
+import { withReadTx, type ReadCtx } from './read-tx.ts'
 
 // 一个结构缺口：哪条链、哪个位置、为什么不对
 export type LedgerGap = {
@@ -33,7 +33,11 @@ type HeadRow = {
 }
 
 export function verifyLedgerSnapshot(db: Db, secret: string): { item: LedgerVerify; as_of_seq: number } {
-  return withReadTx(db, (ctx) => {
+  return withReadTx(db, (ctx) => verifyLedgerInReadTx(ctx, secret))
+}
+
+/** Share the exact ledger verification with migration inventory without opening a second snapshot. */
+export function verifyLedgerInReadTx(ctx: ReadCtx, secret: string): { item: LedgerVerify; as_of_seq: number } {
     const { tx } = ctx
     const gaps: LedgerGap[] = []
     // 链的集合要同时看账本和链头：只看账本的话，整条链被删掉就查不出来，校验等于没做
@@ -142,7 +146,6 @@ export function verifyLedgerSnapshot(db: Db, secret: string): { item: LedgerVeri
       },
       as_of_seq: ctx.as_of_seq,
     }
-  })
 }
 
 export function verifyLedger(db: Db, secret: string): LedgerVerify {

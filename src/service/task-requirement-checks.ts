@@ -1,5 +1,6 @@
 import { contractAgentRoster, type ConstraintBinding, type RequirementsContract } from '../core/task-requirements.ts'
 import { taskAccess } from '../core/task-access.ts'
+import { DEV_PREFIX, developmentRule, developmentReceiptName } from '../core/development-contract.ts'
 
 export type RequirementNode = {
   id: string
@@ -13,7 +14,8 @@ export type RequirementNode = {
 
 type ContractPlan = {
   steps: Array<{ node_id: string; tools: string[] }>
-  deliverables: Array<{ acceptance: { kind: string } }>
+  workflow_id?: string
+  deliverables: Array<{ acceptance: { kind: string; file_name?: string; development?: unknown } }>
   constraint_bindings?: ConstraintBinding[]
 }
 
@@ -134,9 +136,21 @@ export function requirementIssues(contract: RequirementsContract, proposal: Cont
   if (rosterIssue) issues.push(rosterIssue)
   if (access.restricted && (proposal.steps.some(step => step.tools.length > 0)
     || workflow.some(node => node.declaredTools.length > 0 || node.type === 'tool' || node.type === 'subworkflow'))) {
-    issues.push('任务禁止网络访问或工作区读取。固定命令、工具节点及子流程尚无可信的访问能力证明；请使用受控文本代理和已授权的内部材料。')
+    issues.push('任务禁止外部工具、网络访问或工作区读取。固定命令、工具节点及子流程尚无可信的访问能力证明；请使用受控文本代理和已授权的内部材料。')
   }
   for (const constraint of contract.constraints) {
+    if (constraint.kind === 'development_repair_budget') {
+      const verifiers = proposal.deliverables.filter(d => d.acceptance.kind === 'artifact'
+        && d.acceptance.file_name === developmentReceiptName('verify')
+        && d.acceptance.development !== undefined)
+      const rule = verifiers.length === 1 ? developmentRule(verifiers[0]!.acceptance.development) : null
+      if (!proposal.workflow_id?.startsWith(DEV_PREFIX) || rule?.role !== 'verify'
+        || rule.execution_environment !== 'trusted-local-test'
+        || rule.max_repair_rounds !== constraint.max_repair_rounds) {
+        issues.push(`约束 ${constraint.id} 的研发修复预算缺少匹配的宿主绑定策略。`)
+      }
+      continue
+    }
     if ((constraint.kind === 'chat_only' || constraint.kind === 'no_workspace_files')
       && proposal.deliverables.some(item => item.acceptance.kind === 'artifact')) {
       issues.push(`约束 ${constraint.id} 要求在聊天中交付或禁止创建文件，计划仍安排了文件交付。`)
@@ -172,7 +186,7 @@ export function requirementIssues(contract: RequirementsContract, proposal: Cont
       }
       continue
     }
-    const needsReadOnly = ['read_only', 'preserve_input', 'no_workspace_files', 'no_external_send', 'no_network', 'no_workspace_read'].includes(constraint.kind)
+    const needsReadOnly = ['read_only', 'preserve_input', 'no_workspace_files', 'no_external_send', 'no_network', 'no_workspace_read', 'no_external_tools'].includes(constraint.kind)
     if (needsReadOnly && workflow.some(node => node.type === 'subworkflow'
       || (node.sideEffectPolicy !== undefined && node.sideEffectPolicy !== 'pure'))) {
       issues.push(`约束 ${constraint.id} 需要受控的只读执行，当前流程包含尚不能证明符合该约束的子流程或副作用步骤。`)

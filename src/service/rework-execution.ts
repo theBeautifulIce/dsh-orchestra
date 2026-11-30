@@ -29,9 +29,11 @@ function executionBrief(tx: Tx, nodeRunId: string, nodeId: string, runId: string
     LEFT JOIN workflow_versions w ON w.workflow_id=r.workflow_id AND w.version=r.workflow_version WHERE r.run_id=?`, [runId])
   const doc = reference?.doc_json ? JSON.parse(reference.doc_json) as { nodes?: {node_id:string;title?:string;contract?:{description?:string}}[] } : undefined
   const declared = doc?.nodes?.find(n => n.node_id === nodeId)
+  const bound = input && typeof input === 'object' && 'source_bound_execution' in input && input.source_bound_execution === true
+    && 'task_goal' in input && typeof input.task_goal === 'string' && 'step' in input && typeof input.step === 'string' ? input as { task_goal:string;step:string } : undefined
   const json = canonicalJson(input ?? null)
   tx.run('INSERT OR IGNORE INTO execution_briefs(node_run_id,goal,role,input_json,input_hash,created_at) VALUES(?,?,?,?,?,?)',
-    [nodeRunId, reference?.goal ?? runId, declared?.contract?.description ?? declared?.title ?? nodeId,
+    [nodeRunId, bound?.task_goal ?? reference?.goal ?? runId, bound?.step ?? declared?.contract?.description ?? declared?.title ?? nodeId,
       Buffer.byteLength(json) <= 32_768 ? json : null, sha256Hex(json), now])
   const original = tx.get<{goal: string;role: string;input_json: string|null;input_hash: string;node_run_id:string}>(`WITH RECURSIVE lineage(id,depth) AS (
       SELECT ?,0 UNION ALL SELECT n.origin_node_run_id,l.depth+1 FROM node_runs n JOIN lineage l ON n.node_run_id=l.id

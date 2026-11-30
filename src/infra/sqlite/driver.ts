@@ -2,7 +2,7 @@
 import { mkdirSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
-import { DatabaseSync } from 'node:sqlite'
+import { DatabaseSync, backup } from 'node:sqlite'
 import { OrchError } from '../../core/errors.ts'
 
 export type Db = {
@@ -211,4 +211,11 @@ export function execSchema(db: Db, steps: SchemaStep[]): number[] {
     applied.push(step.version)
   }
   return applied
+}
+
+/** Consistent SQLite backup, including committed WAL contents. Source is never
+ * opened as a writer; caller owns destination creation and migration fencing. */
+export async function backupSqliteFile(source:string,destination:string):Promise<void> {
+  const db=openDb(source,{readonly:true})
+  try{await backup(db.raw,destination)}finally{db.raw.close()}
 }

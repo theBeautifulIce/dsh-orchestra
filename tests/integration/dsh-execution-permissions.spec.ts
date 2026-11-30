@@ -22,7 +22,8 @@ type Around = (exec: ToolExecution, next: () => Promise<ToolExecutionResult>) =>
 
 function fixture(mode: ExecutionPermissionMode, review: unknown = { decision: 'allow', effect: 'read', reason: '任务要求读取公开资讯。' },
   requirementsContract?: RequirementsContract, rework?: Options['rework'],
-  publicationTargets?: NonNullable<Options['publicationTargets']>) {
+  publicationTargets?: NonNullable<Options['publicationTargets']>,
+  reviewOptions?: Pick<Options, 'resolveNativeReviewModel' | 'onNativeReview'>) {
   const route = { provider: 'p', model: 'm' }
   const live = new Map<string, unknown>()
   const presetWrites: string[] = []
@@ -34,6 +35,8 @@ function fixture(mode: ExecutionPermissionMode, review: unknown = { decision: 'a
   const registrations = new Map<string, Definition[]>()
   const sessionEventListeners = new Set<(session: { id: string }, event: any) => void>()
   const pending = vi.fn(() => vi.fn())
+  const nativeReviews = vi.fn<NonNullable<Options['onNativeReview']>>()
+  const reviewRoutes: unknown[] = []
   let idle = Promise.withResolvers<void>()
   let markIdle = () => {}
   let publicSkill = false
@@ -104,14 +107,15 @@ function fixture(mode: ExecutionPermissionMode, review: unknown = { decision: 'a
   live.set('source', parent)
   const context = { agents: { get: (id: string) => live.get(id) }, llm: {
     listModels: async () => [{ id: 'm' }],
-    prepareCall: async (config: unknown) => ({ config, async *stream() {
+    prepareCall: async (config: unknown) => { reviewRoutes.push(config); return { config, async *stream() {
       yield { type: 'block-end', block: { type: 'text', text: JSON.stringify(review) } }
       yield { type: 'finish', reason: { kind: 'stop' } }
-    } }),
+    } } },
   } } as unknown as Context
   const host = createDshExecutor({ context, parentForNode: () => authorized ? parent as unknown as Agent : undefined,
     models: [{ ...route, ref: 'p/m', capacity: 'routine' }], recommend: () => ({ complexity: 'routine', reason: 'test' }),
     executionPermissionMode: () => mode, onNativeApprovalPending: pending, rework, publicationTargets,
+    onNativeReview: nativeReviews, ...reviewOptions,
     nativeToolPolicyForNode: () => ({ sideEffectPolicy: 'pure', ...(requirementsContract ? { requirementsContract } : {}) }),
   })
   let childSessionId = ''
@@ -137,7 +141,7 @@ function fixture(mode: ExecutionPermissionMode, review: unknown = { decision: 'a
     markIdle()
     idle.resolve()
   }
-  return { host, start, tools, pending, presetWrites, restrict, events, prompts, call, listSkills,
+  return { host, start, tools, pending, nativeReviews, reviewRoutes, presetWrites, restrict, events, prompts, call, listSkills,
     enablePublicSkill: () => { publicSkill = true },
     hasLocalTool: (name: string) => local.has(name),
     schemas: () => toolRegistry.schemas(),
@@ -258,14 +262,51 @@ it('主脑只批准明确读取；不明确的裁定升级用户，宿主ask仍�
     { decision: 'allow', effect: 'read', reason: '任务要求读取公开资讯。' },
     { decision: 'ask_user', effect: 'unknown', reason: '范围待确认。' },
     { decision: 'allow', effect: 'external_write', reason: '模型错误分类。' },
+    { decision: 'deny', effect: 'read', reason: '不在任务范围内。' },
   ]) {
     const f = fixture('brain', verdict)
     try {
       await f.start()
-      expect((await f.pre(f.call('bili_hot'))).kind).toBe(verdict.effect === 'read' ? 'allow' : 'ask')
+      expect((await f.pre(f.call('bili_hot'))).kind).toBe(verdict.decision === 'deny' ? 'deny' : verdict.effect === 'read' ? 'allow' : 'ask')
       expect(await f.pre(f.call('read'), { kind: 'ask', reason: 'host asks' })).toEqual({ kind: 'ask', reason: 'host asks' })
     } finally { await f.host.close() }
   }
+})
+
+it('主脑使用配置路由并在实际工具派发前登记，重复调用与参数替换不获授权', async () => {
+  const selected = {provider:'review-provider',model:'review-model',reasoningEffort:'high'}
+  const f=fixture('brain',undefined,undefined,undefined,undefined,{resolveNativeReviewModel:()=>selected})
+  try {
+    await f.start()
+    const c=f.call('read','review-once')
+    expect(await f.pre(c)).toEqual({kind:'allow'})
+    expect(f.reviewRoutes).toEqual([expect.objectContaining(selected)])
+    expect(f.nativeReviews).toHaveBeenCalledWith(expect.objectContaining({tool:'read',call_id:'review-once',actor:'brain',decision:'allow',model:{provider:selected.provider,model:selected.model,reasoning_effort:'high',completed:true}}))
+    const body=vi.fn(async (): Promise<ToolExecutionResult> => ({content:[],isError:false,value:{}}))
+    await expect(f.run(c,body)).resolves.toMatchObject({isError:false})
+    await expect(f.run(c,body)).rejects.toMatchObject({code:'FORBIDDEN'})
+    const changed=f.call('read','changed');expect((await f.pre(changed)).kind).toBe('allow')
+    await expect(f.run({...changed,arguments:{path:'different'}},body)).rejects.toMatchObject({code:'FORBIDDEN'})
+    expect(body).toHaveBeenCalledOnce()
+  }finally{await f.host.close()}
+})
+
+it('主脑缺失路由不得回退，宿主要求人工与通用代码只产生待人工回执',async()=>{
+  const f=fixture('brain',undefined,undefined,undefined,undefined,{resolveNativeReviewModel:()=>undefined})
+  try{
+    await f.start()
+    expect((await f.pre(f.call('read','no-model'))).kind).toBe('ask')
+    expect(f.reviewRoutes).toHaveLength(0)
+    expect(await f.pre(f.call('read','host-ask'),{kind:'ask',reason:'host asks'})).toEqual({kind:'ask',reason:'host asks'})
+    expect((await f.pre(f.call('run_code','opaque'))).kind).toBe('ask')
+    expect(f.nativeReviews.mock.calls.map(([r])=>[r.reason_code,r.decision])).toEqual([['brain_unavailable','ask'],['host_requires_human','ask'],['opaque_code_human','ask']])
+  }finally{await f.host.close()}
+})
+
+it('账本登记失败不能将主脑批准转成执行，来源撤权阻止已登记调用',async()=>{
+  const missing=fixture('brain',undefined,undefined,undefined,undefined,{onNativeReview:()=>{throw Error('ledger failure')}})
+  try{await missing.start();const c=missing.call('read');expect((await missing.pre(c)).kind).toBe('deny');const body=vi.fn();await expect(missing.run(c,body)).rejects.toMatchObject({code:'FORBIDDEN'});expect(body).not.toHaveBeenCalled()}finally{await missing.host.close()}
+  const live=fixture('brain');try{await live.start();const c=live.call('read');expect((await live.pre(c)).kind).toBe('allow');live.revokeSource();const body=vi.fn();await expect(live.run(c,body)).rejects.toMatchObject({code:'FORBIDDEN'});expect(body).not.toHaveBeenCalled()}finally{await live.host.close()}
 })
 
 it('取消围栏覆盖原生工具与子会话转授权，已关闭的尝试不能启动新读取', async () => {

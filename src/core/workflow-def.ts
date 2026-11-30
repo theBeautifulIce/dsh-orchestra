@@ -62,7 +62,7 @@ export function assertParallelNodeConfig(config: unknown, members: number): asse
 }
 
 // 子流程嵌套深度上限：根为 0，能挂两层子流程
-export const SUBWORKFLOW_MAX_DEPTH = 2
+export { SUBWORKFLOW_MAX_DEPTH } from './workflow-limits.ts'
 
 // 等待节点的执行配置：属于已签名定义的一部分，派发请求不能覆盖。
 // wait_kind / match / max_wait_ms 决定这个节点等什么、等多久（规格 5.8 行 507-513）。

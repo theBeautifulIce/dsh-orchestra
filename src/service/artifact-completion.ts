@@ -4,8 +4,10 @@ import type { Tx } from '../infra/sqlite/driver.ts'
 import type { NodeRunRow } from './commands/lease.ts'
 import type { ReworkBinding } from './rework-coordinator.ts'
 import { materializeReworkPreserved } from './rework-manifest.ts'
-import { textTarget } from './text-result.ts'
-import { approvedArtifactRequirements } from './task-planning.ts'
+import { CURRENT_SOURCE_BOUND_PLANNING } from '../core/source-bound-planning.ts'
+import { checkExactTextResult, exactTextExpression } from '../core/exact-text-result.ts'
+import { textTarget, readBoundText } from './text-result.ts'
+import { approvedArtifactRequirements, readApprovedTaskPlanForRun } from './task-planning.ts'
 
 const publicationEvent = 'artifact.published_for_attempt'
 
@@ -39,6 +41,19 @@ export function recordArtifactPublication(tx: Tx, secret: string, binding: Rewor
   } satisfies Publication)
 }
 
+/** Check the immutable approved plan, not the agent's chosen report path.
+ * Even a valid tool/evidence verdict cannot substitute an exact text result. */
+export function exactTextCompletionIssue(tx: Tx, row: NodeRunRow, now: string): string | null {
+  if (!tx.get(`SELECT 1 FROM task_plans p JOIN start_run_operations o ON o.operation_id=p.launch_operation_id
+    WHERE o.run_id=? AND CASE WHEN json_valid(p.proposal_json) THEN json_extract(p.proposal_json,'$.planning_protocol') END=?`,[row.run_id,CURRENT_SOURCE_BOUND_PLANNING])) return null
+  const plan=readApprovedTaskPlanForRun(tx,row.run_id)
+  const assigned=plan&&exactTextExpression(plan.proposal,row.node_id)
+  if (!plan||!assigned) return null
+  const index=plan.proposal.deliverables.findIndex(d=>d.node_id===row.node_id&&d.acceptance.kind==='chat/text_result')
+  const file=readBoundText(tx,row.run_id,row.node_id,plan.plan_id,plan.content_hash,index,now,text=>checkExactTextResult(assigned,text))
+  return !file || file.node_run_id!==row.node_run_id ? 'chat_text_result_not_exported' : file.content_verified===true ? null : 'chat_text_content_mismatch'
+}
+
 export function verifyArtifactCompletion(tx: Tx, secret: string, row: NodeRunRow, now: string) {
   if (row.status !== 'verifying' || row.node_type !== 'agent' || row.side_effect_policy !== 'pure'
     || tx.get('SELECT 1 FROM tool_executions WHERE node_run_id=? AND attempt=? LIMIT 1', [row.node_run_id, row.attempt])) return null
@@ -64,6 +79,9 @@ export function verifyArtifactCompletion(tx: Tx, secret: string, row: NodeRunRow
     if (!stored || stored.bytes.byteLength < rule.minimum_bytes || stored.bytes.byteLength !== publication.size_bytes
       || stored.sha256 !== publication.sha256 || sha256Hex(Buffer.from(stored.bytes)) !== publication.sha256
       || (stored.retain_until !== null && !(Date.parse(stored.retain_until) > Date.parse(now)))) return null
+    if (rule.exactExpression) {
+      try { if (!checkExactTextResult(rule.exactExpression,new TextDecoder('utf-8',{fatal:true}).decode(stored.bytes))) return null } catch { return null }
+    }
     evidence.push({ receipt_seq: seq, artifact_id: publication.artifact_id, sha256: publication.sha256, file_name: rule.file_name })
   }
   const proof = { source: publicationEvent, run_id: row.run_id, node_run_id: row.node_run_id, attempt: row.attempt,

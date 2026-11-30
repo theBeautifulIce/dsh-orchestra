@@ -15,7 +15,7 @@ export function textTarget(planId: string, contentHash: string, index: number, b
 }
 
 /** Resolve the current producing attempt and recheck its exact bytes. Filenames alone carry no authority. */
-export function readBoundText(tx: Pick<Tx, 'get'>, runId: string, nodeId: string, planId: string, hash: string, index: number, now: string) {
+export function readBoundText(tx: Pick<Tx, 'get'>, runId: string, nodeId: string, planId: string, hash: string, index: number, now: string, verify?: (text: string)=>boolean) {
   const node = tx.get<ReworkBinding>(`SELECT node_run_id,attempt,action_generation FROM node_runs
     WHERE run_id=? AND node_id=? AND replacement_node_run_id IS NULL ORDER BY attempt DESC,seq DESC LIMIT 1`, [runId,nodeId])
   if (!node) return null
@@ -30,5 +30,5 @@ export function readBoundText(tx: Pick<Tx, 'get'>, runId: string, nodeId: string
   try { text = new TextDecoder('utf-8', { fatal: true }).decode(item.bytes) } catch { return null }
   if (!text.trim() || text.includes('\0')) return null
   return { artifact_id: target.artifactId, file_name: target.fileName, sha256: item.sha256, bytes: item.bytes.length,
-    publication: TEXT_PUBLICATION, item_index: index, node_run_id: node.node_run_id }
+    publication: TEXT_PUBLICATION, item_index: index, node_run_id: node.node_run_id, ...(verify && {content_verified:verify(text)}) }
 }

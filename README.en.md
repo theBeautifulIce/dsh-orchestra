@@ -134,16 +134,16 @@ if ($LASTEXITCODE -ne 0) { throw 'Orchestra installation failed. Check the comma
 
 The `desktop` profile belongs to that Desktop installation; an npm-global `dsh` cannot replace its bundled CLI. Keep the local package for later dependency installation or recovery. The updater above checks the package contract used by `beta.2` and current `main`. Install historical `beta.1` packages through the official CLI above, and use that tag's README for their features and usage.
 
-After the command succeeds, **reopen Desktop** and select **Orchestra** in the sidebar. If you use the updater, it also checks the installed files. Installation on disk and loading the new code are separate steps. Open a workspace and a normal conversation within it. In **Orchestra → Settings**, check the connection, planner model, worker models, and automatic task routing. The personal adapter enables routing of explicit work requests by default; the planner follows the conversation model unless you choose another configured model. Send a task with clear inputs and a deliverable, then use its task card to follow execution and handle any required action.
+After the command succeeds, **reopen Desktop** and select **Orchestra** in the sidebar. If you use the updater, it also checks the installed files. Installation on disk and loading the new code are separate steps. Open a workspace and a normal conversation within it. In **Orchestra → Settings**, check the connection, planner model, worker models, and the fixed `/orc` task command. The planner follows the conversation model unless you choose another configured model. Only a human `/orc` command creates a chat-originated task. Send a command with clear inputs and a deliverable, then use its task card to follow execution and handle any required action.
 
 The package targets DSH `0.2.2`. Recorded native chat dispatch and approval acceptance used Desktop `0.2.2-rc.5`. Full artifact preview targets its native Browser and compatible hosts. Check the health panel for the capabilities available in your host.
 
 ### Try a task with a result you can check
 
-With automatic routing enabled, send this in the workspace conversation. Otherwise, prefix it with your task command, which defaults to `/orchestra `.
+Send the following in the workspace conversation.
 
 ```text
-Create a task named "Sample net amount". Use only the two simulated receipts of 83.25 and 41.75 and the simulated refund of 15.50 in this message. Calculate the net amount to two decimal places. Deliver a new file named orchestra-sample-net.md containing the inputs, calculation, and result. Do not read or modify existing files, tasks, or workflows.
+/orc Create a task named "Sample net amount". Use only the two simulated receipts of 83.25 and 41.75 and the simulated refund of 15.50 in this message. Calculate the net amount to two decimal places. Deliver a new file named orchestra-sample-net.md containing the inputs, calculation, and result. Do not read or modify existing files, tasks, or workflows.
 ```
 
 Look for the Orchestra receipt. The expected result is **109.50**. Open the registered file in **Tasks → this run → Results**, or use the artifact name in the source conversation on a current build. Ask about the named task in the same conversation to check its status.
@@ -152,7 +152,7 @@ Look for the Orchestra receipt. The expected result is **109.50**. Open the regi
 
 ### Start, follow, and revise
 
-- **Start from chat.** Provide the goal, permitted materials, deliverables, and acceptance criteria. The task command explicitly routes one request even when automatic routing is off. Ordinary questions remain in the DSH conversation.
+- **Start from chat.** Provide the goal, permitted materials, deliverables, and acceptance criteria. Only `/orc` initiates task planning from chat. Discuss a task first, then send `/orc start working` to prepare a cited context handoff for review. Describe the scope or a plan-only request in ordinary language. Workflow references are checked through the existing planning and confirmation path; an explicit panel selection cannot be changed by the model. Historical approvals never transfer automatically; ordinary questions stay with DSH.
 - **Plan from the panel.** Open **Tasks → Plan with natural language** to inspect a plan before launch. For repeat work, start from an eligible published workflow. Workflow drafts support validation and rehearsal before publishing; an active run keeps its pinned version.
 - **Follow the handoffs.** The board, workflow, queue, and list expose different parts of the same task. Open a step for its model, reasoning effort, attempts, timing, and evidence.
 - **Review a version.** In **Results → Delivery review and rework**, read the deliverable and submit specific feedback. A held or revised result can also send a review notice to the originating conversation. Accepting a revised version settles its applicable review hold.
@@ -179,7 +179,7 @@ The existing 8 MiB artifact limit applies. The native Desktop Browser is support
 
 | Setting or context | What it controls |
 | --- | --- |
-| Task command | Defaults to `/orchestra`; rename it per Desktop profile. Checks run after input and again before saving against public host commands, user-invocable skills, and client commands. Only the saved name remains active. |
+| Task command | Fixed `/orc`, no aliases. Checks public host commands, user-invocable skills, and client commands for conflicts. |
 | Execution permissions | Defaults to all host permissions. Other modes use source-session inheritance, planner approval, or user approval. Host authorization, task scope, and node tool restrictions remain the upper bound; a new setting applies to future attempts. |
 | Models and capacity | Configure five worker complexity levels, model ceilings and supported reasoning effort, session capacity, run parallelism, and step/helper limits. |
 | Planning and execution limits | Set the applicable time budgets and inspect the reason when a stage exceeds them. |
@@ -196,7 +196,7 @@ The current main-branch personal Desktop adapter supports local task routing, ex
 
 | What you see | Next step |
 | --- | --- |
-| A chat answer with no Orchestra receipt | Check automatic routing and the current task command in a normal workspace conversation. |
+| A chat answer with no Orchestra receipt | Confirm you sent `/orc` in a normal workspace conversation; check command conflicts and model availability. |
 | A step is waiting | Check the queue for capacity, upstream dependencies, or human action; open the step for details. |
 | Planning times out or a level has no candidate model | Check model availability, capability settings, and planning limits. |
 | DSH closes or the computer sleeps | Reopen DSH, inspect the original run and recovery actions, then proceed from recorded facts. Local execution depends on the running host. |

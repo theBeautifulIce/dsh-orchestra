@@ -4,6 +4,8 @@ import type { ReworkApi } from '../api/rework.ts'
 import type { ModelEscalationApi } from '../api/model-escalation.ts'
 import { ModelEscalation } from './model-escalation.tsx'
 import { useEffect, useRef, useState } from 'react'
+import { stopDecisionText } from '../../core/stop-decision-summary.ts'
+import { taskDetailRead } from '../api/task-detail-read.ts'
 import { ApiError } from '../api/client.ts'
 import type { TaskCommands } from '../api/task-commands.ts'
 import type { createTaskTriggerCommands } from '../api/task-trigger-commands.ts'
@@ -93,10 +95,12 @@ export function TaskDetailScreen({
 
   useEffect(() => {
     let current = true
+    const abort=new AbortController()
     setLoading(true)
     setFailed(false)
-    void Promise.all([api.getTask(taskId), api.listRuns({ task_id: taskId, limit: 50 })]).then(([taskResult, runsResult]) => {
+    void taskDetailRead('任务详情',signal=>Promise.all([api.getTask(taskId,signal), api.listRuns({ task_id: taskId, limit: 50 },signal)]),abort.signal).then(([taskResult, runsResult]) => {
       if (!current) return
+      if(taskResult.data.task_id!==taskId||runsResult.data.items.some(item=>item.task_id!==taskId))throw Error('任务或运行归属不匹配')
       setLoaded({ api, taskId, data: { task: taskResult.data, runs: runsResult.data.items, next: runsResult.data.next_cursor ?? null } })
       onSnapshot?.(Math.max(taskResult.as_of_seq, runsResult.as_of_seq))
     }).catch(() => {
@@ -104,7 +108,7 @@ export function TaskDetailScreen({
     }).finally(() => {
       if (current) setLoading(false)
     })
-    return () => { current = false }
+    return () => { current = false; abort.abort() }
   }, [api, taskId, initialRunId, reload, reloadVersion, onSnapshot])
 
   const task = data?.task
@@ -120,15 +124,16 @@ export function TaskDetailScreen({
   useEffect(() => {
     if (!showRun || !selectedRunId) return
     let active = true
+    const abort=new AbortController()
     const key = { api, taskId, runId: selectedRunId, revision: reloadVersion, retry: reload }
-    void api.getRun(selectedRunId).then(({ data }) => {
+    void taskDetailRead('运行详情',signal=>api.getRun(selectedRunId,signal),abort.signal).then(({ data }) => {
       if (data.run_id !== selectedRunId || data.task_id !== taskId) throw new Error('运行归属已变化')
       if (active) setRunRead({ ...key, run: data })
     }).catch(() => {
       if (active) setRunRead((last) => ({ ...key, failed: true,
         run: last?.api === api && last.taskId === taskId && last.runId === selectedRunId ? last.run : undefined }))
     })
-    return () => { active = false }
+    return () => { active = false; abort.abort() }
   }, [api, taskId, selectedRunId, showRun, reload, reloadVersion])
   const resetScroll = () => { if (body.current) body.current.scrollTop = 0 }
   const closeDetail = () => { dialog.current?.close?.(); onBack() }
@@ -241,11 +246,13 @@ function RunStopAction({ run, title, stopRun, decisionId, onOpenDecision, onRefr
     const closedStatus = run.operator_stop_state === 'closed' ? run.status : receipt?.terminal ? receipt.status : undefined
     if (closedStatus) return <div role="status" className="task-stop-action">
       这次运行已结束 · <RunStatusLabel status={closedStatus} displayStatus={closedStatus} />
+      {receipt && <span>停止回执记录：{stopDecisionText(receipt.decision_summary)}</span>}
     </div>
     return <div role="status" className="task-stop-action">
       {decisionId ? '已收到停止请求。这次运行还有待处理的人工决定。' : '已收到停止请求，正在核对执行结果。'}
       {decisionId && onOpenDecision && <button type="button" className="task-quiet-button" onClick={() => onOpenDecision(decisionId)}>查看待处理决定</button>}
       {Boolean(receipt?.skipped_irreversible) && <span>仍有 {receipt?.skipped_irreversible} 个不可逆步骤需核实。</span>}
+      {receipt && <span>停止回执记录：{stopDecisionText(receipt.decision_summary)}</span>}
       {!decisionId && Boolean(receipt?.pending_decisions) && <span>收到请求时有 {receipt?.pending_decisions} 项人工决定。</span>}
     </div>
   }
@@ -769,7 +776,7 @@ function DeliveryChecks({ checks }: { checks: RunSummary['delivery_checks'] }) {
         {(check.title ?? check.file_name ?? check.tool) && ` · ${check.title ?? check.file_name ?? check.tool}`} · {DELIVERY_OUTCOME[check.outcome] ?? '结果未记录'}</h4>
       {check.kind === 'artifact' ? <>
         <p style={mutedStyle}>规则核对产物名称、来源步骤和文件大小。内容可在「结果」中查看。</p>
-      </> : check.kind === 'chat/text_result' ? <p style={mutedStyle}>规则核对负责步骤提交的正文版本。可在会话阅读，也可在结果页下载。</p> : <>
+      </> : check.kind === 'chat/text_result' ? <p style={mutedStyle}>规则核对负责步骤提交的正文版本及已配置的确定性内容检查；其他正文内容仍需核对。可在会话阅读，也可在结果页下载。</p> : <>
         <p style={mutedStyle}>规则核对指定步骤的工具执行结果。</p>
       </>}
       {check.reason && <p>{deliveryReason(check.reason)}</p>}

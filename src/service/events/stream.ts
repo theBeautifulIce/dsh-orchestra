@@ -1,3 +1,4 @@
+import { nextInvalidationSeq } from '../../core/invalidation-sequence.ts'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
 export const HEARTBEAT_MS = 15_000
@@ -5,7 +6,7 @@ export const POLL_INTERVAL_MS = 250
 export const SSE_MAX_BUFFER_BYTES = 256 * 1024
 export const LAST_EVENT_ID_HEADER = 'last-event-id'
 
-export type InvalidationEvent = { seq: number; event_id: string; type: string }
+export type InvalidationEvent = { seq: number; event_id: string; type: string; previous_seq?:number }
 export type EventPage = { rows: unknown[]; as_of_seq: number }
 export type ReadEventPage = (afterSeq: number, limit: number) => EventPage
 
@@ -25,6 +26,7 @@ export function startEventStream(
   res: ServerResponse,
   readPage: ReadEventPage,
   initialSeq: number,
+  scoped = false,
 ): void {
   let afterSeq = initialSeq
   let polling = false
@@ -53,7 +55,7 @@ export function startEventStream(
     polling = true
     try {
       const page = readPage(afterSeq, 100)
-      if (page.as_of_seq < afterSeq || (page.rows.length === 0 && page.as_of_seq > afterSeq)) {
+      if (page.as_of_seq < afterSeq || (!scoped && page.rows.length === 0 && page.as_of_seq > afterSeq)) {
         writeResync(res, { expected_seq: afterSeq + 1, actual_seq: page.as_of_seq, as_of_seq: page.as_of_seq })
         stop()
         return
@@ -62,13 +64,13 @@ export function startEventStream(
         const event = value as Partial<InvalidationEvent>
         if (typeof event.seq !== 'number' || typeof event.event_id !== 'string' || typeof event.type !== 'string') continue
         const expected = afterSeq + 1
-        const next = nextSeq(afterSeq, event.seq)
+        const next = nextInvalidationSeq(afterSeq,{seq:event.seq,previous_seq:event.previous_seq},scoped)
         if (next === null) {
           writeResync(res, { expected_seq: expected, actual_seq: event.seq, as_of_seq: page.as_of_seq })
           stop()
           return
         }
-        const body = JSON.stringify({ seq: event.seq, event_id: event.event_id, type: event.type })
+        const body = JSON.stringify({ seq: event.seq, event_id: event.event_id, type: event.type, ...(scoped&&{previous_seq:event.previous_seq}) })
         res.write('id: ' + String(event.seq) + '\nevent: invalidation\ndata: ' + body + '\n\n')
         afterSeq = next
       }

@@ -69,9 +69,10 @@ it.each(['full', 'inherit', 'brain', 'user'] as const)('真实DSH registry/skill
   const fetch = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) =>
     new Response('今日科技新闻', { headers: { 'content-type': 'text/plain; charset=utf-8' } }))
   vi.stubGlobal('fetch', fetch)
+  const nativeReviews = vi.fn<NonNullable<Parameters<typeof createDshExecutor>[0]['onNativeReview']>>()
   const host = createDshExecutor({ context: runtime, parentForNode: () => authorized ? parent as unknown as Agent : undefined,
     models: [{ ...route, ref: 'fixture/fixture', capacity: 'routine' }], recommend: () => ({ complexity: 'routine', reason: 'test' }),
-    executionPermissionMode: () => mode, nativeToolPolicyForNode: () => ({ sideEffectPolicy: 'pure' }) })
+    executionPermissionMode: () => mode, onNativeReview: nativeReviews, nativeToolPolicyForNode: () => ({ sideEffectPolicy: 'pure' }) })
   try {
     const spawned = await host.bridge.spawn({ nodeRunId: 'node', attempt: 1, actionGeneration: 1, input: {}, outputSchema: {},
       toolPolicy: { allow: [] }, inheritHistory: false, modelRef: 'fixture/fixture' })
@@ -96,6 +97,8 @@ it.each(['full', 'inherit', 'brain', 'user'] as const)('真实DSH registry/skill
     }
     expect((await execute()).isError).toBe(false)
     expect(body).toHaveBeenCalledTimes(1)
+    expect(nativeReviews).toHaveBeenCalledTimes(mode === 'brain' ? 1 : 0)
+    if (mode === 'brain') expect(nativeReviews).toHaveBeenCalledWith(expect.objectContaining({tool:'bili_hot',actor:'brain',decision:'allow',model:{...route,reasoning_effort:null,completed:true}}))
     expect(approval).toHaveBeenCalledTimes(mode === 'user' ? 1 : 0)
     expect((await execute(PUBLIC_READ_TOOL, { action: 'aihot_latest' })).isError).toBe(false)
     expect(fetch).toHaveBeenCalledOnce()

@@ -21,7 +21,7 @@ export function advancePlanning(tx: Tx, k: ProgressKey, stage: Phase, runId: str
         SELECT 1 FROM chat_task_receipts c JOIN task_plans p USING(plan_id)
         JOIN start_run_operations o ON o.operation_id=p.launch_operation_id
         WHERE c.request_key=chat_planning_progress.request_key AND c.input_hash=chat_planning_progress.input_hash
-          AND p.created_by=chat_planning_progress.actor AND o.run_id=?)))`,
+          AND c.source_scope=chat_planning_progress.scope AND p.created_by=chat_planning_progress.actor AND o.run_id=?)))`,
     [stage,runId,now,k.request,k.actor,k.scope,k.hash,stage,stage,stage,runId]).changes
 }
 
@@ -33,16 +33,20 @@ export function listPlanning(tx: Tx, actor: string, scope: string, since: number
 
 export type PlanningProgress = { request_key: string; stage: Phase; run_id: string | null;
   plan_id: string | null; title: string; updated_ms: number }
-export function readPlanningProgress(tx: Pick<Tx, 'all'>, actor: string, since: number): PlanningProgress[] {
+export function readPlanningProgress(tx: Pick<Tx, 'all'>, actor: string, since: number, sourceScope?: string): PlanningProgress[] {
   return tx.all<PlanningProgress>(`SELECT c.request_key,CASE WHEN o.run_id IS NOT NULL THEN 'started' ELSE c.stage END AS stage,
       COALESCE(o.run_id,c.run_id) AS run_id,c.plan_id,c.title,c.updated_ms
     FROM chat_planning_progress c LEFT JOIN task_plans p ON p.plan_id=c.plan_id
     LEFT JOIN start_run_operations o ON o.operation_id=p.launch_operation_id
-    WHERE c.actor=? AND c.updated_ms>=?
+    WHERE c.actor=? AND c.updated_ms>=?${sourceScope?" AND c.scope=?":""}
     ORDER BY CASE WHEN o.run_id IS NULL AND c.stage IN ('planning','approval','blocked') THEN 0 ELSE 1 END,
-      c.updated_ms DESC,c.request_key DESC LIMIT 20`, [actor,since])
+      c.updated_ms DESC,c.request_key DESC LIMIT 20`, [actor,since,...(sourceScope?[sourceScope]:[])])
 }
-export function bindPlanningProgress(tx: Tx, request: string, planId: string, title: string, now: number) {
+export function bindPlanningProgress(tx: Tx, request: string, sourceScope: string, planId: string, title: string, now: number) {
   tx.run(`UPDATE chat_planning_progress SET plan_id=?,title=?,stage='approval',updated_ms=?
-    WHERE request_key=? AND stage='planning'`, [planId,title.slice(0,200),now,request])
+    WHERE request_key=? AND scope=? AND stage='planning' AND EXISTS (
+      SELECT 1 FROM chat_task_receipts r JOIN task_plans p USING(plan_id)
+      WHERE r.plan_id=? AND r.request_key=chat_planning_progress.request_key
+        AND r.source_scope=chat_planning_progress.scope AND r.input_hash=chat_planning_progress.input_hash
+        AND p.created_by=chat_planning_progress.actor)`, [planId,title.slice(0,200),now,request,sourceScope,planId])
 }

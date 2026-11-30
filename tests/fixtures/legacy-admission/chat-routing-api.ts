@@ -1,5 +1,5 @@
-import type { NativeChatRoutingView } from '../../service/native-chat-routing-settings.ts'
-import { ApiError, type ApiClient } from './client.ts'
+import type { NativeChatRoutingView } from './native-chat-routing-settings.ts'
+import { ApiError, type ApiClient } from '../../../src/client/api/client.ts'
 
 const path = '/v1/settings/chat-routing'
 

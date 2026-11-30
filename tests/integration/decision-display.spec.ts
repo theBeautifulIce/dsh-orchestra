@@ -60,3 +60,27 @@ it('旧观察记录没有原因或启动事实时保留未知，授权失效也�
     expect(lost.summary).not.toContain('执行时限')
   } finally { db.raw.close() }
 })
+
+
+it.each([
+  {node:'approval',payload:{node_type:'approval',target_summary:'批准预算',on_timeout:'fail'},expected:[]},
+  {node:'agent',payload:{node_type:'approval',target_summary:'批准预算',on_timeout:'fail'},expected:null},
+  {node:'approval',payload:{node_type:'approval',target_summary:'批准预算',on_timeout:'fail',required_evidence:['a',42]},expected:null},
+  {node:'approval',payload:{node_type:'approval',target_summary:'批准预算',on_timeout:'fail',required_evidence:['original']},expected:['original']},
+])('projects workflow approval evidence without inventing legacy material or authority ($node)', ({node,payload,expected}) => {
+  const {db}=freshLedger()
+  try {
+    seed(db)
+    withTx(db,tx=>{
+      tx.run("UPDATE node_runs SET node_type=?,status='blocked_pre' WHERE node_run_id='nr1'",[node])
+      openDecision(tx,{decisionId:'approval-display',runId:'r1',nodeRunId:'nr1',kind:'pre_execution',approver:'human',createdAt:NOW,payload})
+    })
+    const before=db.raw.prepare('SELECT payload_json,revision,status,content_hash FROM decisions WHERE decision_id=?').get('approval-display')
+    const card=getDecisionSnapshot(db,'approval-display').item
+    expect(card.required_evidence).toEqual(expected)
+    expect(card.workflow_approval).toBe(node==='approval')
+    expect(describeDecision(card).title).toBe(node==='approval'?'流程审批':'执行前确认')
+    expect(card.projection_missing.includes('required_evidence')).toBe(expected===null)
+    expect(db.raw.prepare('SELECT payload_json,revision,status,content_hash FROM decisions WHERE decision_id=?').get('approval-display')).toEqual(before)
+  } finally {db.raw.close()}
+})

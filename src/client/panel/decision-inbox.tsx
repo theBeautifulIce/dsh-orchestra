@@ -10,7 +10,7 @@ import { COLOR, FONT_PX } from './tokens.ts'
 import { usePanelCommandsEnabled } from './shell.tsx'
 import { priorityRank } from '../../core/decision-priority.ts'
 import { operatorReason, operatorStatus } from '../../core/operator-language.ts'
-import { decisionActionConsequence, decisionActionLabel, describeDecision } from '../../core/decision-display.ts'
+import { decisionActionConsequence, decisionActionLabel, describeDecision, isWorkflowApproval } from '../../core/decision-display.ts'
 
 export { priorityRank }
 
@@ -54,12 +54,13 @@ export type DecisionInboxProps = {
   onSnapshot?: (asOfSeq: number) => void
   decisionId?: string
   onShowAll?: () => void
+  onManageDecision?: (decision: DecisionView) => void
 }
 
 type Notice = { text: string; tone: 'ok' | 'error' }
 const DECISION_VIEWS = { inbox: '待处理', active: '全部进行中', history: '已处理' } as const
 
-export function DecisionInbox({ api, commands, rework, reworkPlannerEnabled, reloadVersion = 0, onSnapshot, decisionId, onShowAll, scopeLabel }: DecisionInboxProps) {
+export function DecisionInbox({ api, commands, rework, reworkPlannerEnabled, reloadVersion = 0, onSnapshot, decisionId, onShowAll, scopeLabel, onManageDecision }: DecisionInboxProps) {
   const canWrite = usePanelCommandsEnabled(true)
   const [items, setItems] = useState<DecisionView[]>([])
   const [cursor, setCursor] = useState<string | undefined>()
@@ -109,7 +110,7 @@ export function DecisionInbox({ api, commands, rework, reworkPlannerEnabled, rel
 
   function refresh() { setCursor(undefined); setRetry((value) => value + 1) }
 
-  const sorted = useMemo(() => sortDecisions(items), [items])
+  const sorted = useMemo(() => sortDecisions(decisionId ? items.filter(item=>item.decision_id===decisionId) : items), [items,decisionId])
 
   function setCardNotice(decisionId: string, value: Notice | null) {
     setCardNotices((previous) => {
@@ -201,7 +202,7 @@ export function DecisionInbox({ api, commands, rework, reworkPlannerEnabled, rel
         }}>{label}</button>)}
     </div>}
     <div className="ops-actions">
-      {!history && <>
+      {!history && !decisionId && <>
       <span style={mutedStyle}>已选 {selected.length} 条</span>
       <button type="button" onClick={() => { void acknowledgeSelected() }} disabled={!canWrite || failed || !commands || busy || selected.length === 0} className="ops-button">批量接手</button>
       </>}
@@ -225,7 +226,9 @@ export function DecisionInbox({ api, commands, rework, reworkPlannerEnabled, rel
     {sorted.map((decision) => <DecisionCard
       key={decision.decision_id}
       decision={decision}
-      commands={history || failed || !canWrite ? undefined : commands}
+      commands={history || failed || loading || !canWrite ? undefined : commands}
+      focused={!!decisionId}
+      onManage={!history&&!failed&&!loading&&onManageDecision ? ()=>onManageDecision(decision) : undefined}
       developerView={developerView}
       selected={selected.includes(decision.decision_id)}
       busy={busy}
@@ -243,7 +246,7 @@ export function DecisionInbox({ api, commands, rework, reworkPlannerEnabled, rel
         && pending.input.revision === decision.current_revision && pending.input.contentHash === (decision.content_hash ?? undefined)
         && decision.status !== 'resolved' && <div role="group" aria-label="再次确认这条决定" style={actionStyle}>
           <strong>确认{pending.label}？</strong>
-          <button type="button" disabled={!canWrite || failed || !commands || busy} style={buttonStyle} onClick={() => {
+          <button type="button" disabled={!canWrite || failed || loading || !commands || busy} style={buttonStyle} onClick={() => {
             void resolveDecision(pending.input, pending.label)
           }}>确认处理</button>
           <button type="button" style={buttonStyle} onClick={() => setPending(null)}>取消</button>
@@ -300,6 +303,8 @@ function DecisionCard(props: {
   decision: DecisionView
   commands?: DecisionCommandsApi
   developerView: boolean
+  focused?: boolean
+  onManage?: ()=>void
   selected: boolean
   busy: boolean
   notice?: Notice
@@ -314,6 +319,7 @@ function DecisionCard(props: {
   const [attestedRevision, setAttestedRevision] = useState<number | null>(null)
   const attest = attestedRevision === decision.current_revision
   const description = describeDecision(decision)
+  const businessApproval=isWorkflowApproval(decision)
   const agentOnly = decision.approver?.startsWith('agent:') === true
   const status = agentOnly && decision.status !== 'resolved' ? '由授权核验主体处理' : operatorStatus(decision.status)
   const choices = (decision.allowed_resolutions ?? []).flatMap((value) => {
@@ -345,6 +351,7 @@ function DecisionCard(props: {
       notice={props.notice}
       onResolve={props.onResolve}
       confirmation={props.confirmation}
+      onManage={props.onManage}
     />
   }
   return <article className="ops-decision-card" style={cardStyle}>
@@ -354,19 +361,19 @@ function DecisionCard(props: {
         {status}
       </strong>
     </div>
-    {priority && <p style={mutedStyle}>优先级：{priority}{decision.priority_reason && decision.priority_reason !== '按常规审批流程处理。'
+    {priority && (!businessApproval || priority!=='普通') && <p style={mutedStyle}>优先级：{priority}{decision.priority_reason && decision.priority_reason !== '按常规审批流程处理。'
       ? ` · ${operatorReason(decision.priority_reason)}` : ''}</p>}
-    <p className="ops-decision-summary">{description.summary}</p>
+    <div className="ops-decision-subject"><span className="ops-meta">{businessApproval?'请确认':'待处理事项'}</span><p className="ops-decision-summary">{description.summary}</p></div>
     <dl className="ops-decision-details">
       {decision.task_title && <><dt>所属任务</dt><dd>{decision.task_title}</dd></>}
       {decision.step_title && <><dt>涉及步骤</dt><dd>{decision.step_title}{decision.attempt ? ` · 第 ${decision.attempt} 次尝试` : ''}</dd></>}
-      <dt>处理原因</dt><dd>{description.reason}</dd>
+      {!businessApproval&&<><dt>处理原因</dt><dd>{description.reason}</dd></>}
       {conflict && typeof conflict.report_id === 'string' && <><dt>回报 ID</dt><dd>{conflict.report_id}</dd></>}
       {conflict && typeof conflict.report_status === 'string' && <><dt>回报结论</dt><dd>{operatorStatus(conflict.report_status)}</dd></>}
       {conflict && typeof conflict.report_attempt === 'number' && <><dt>执行尝试</dt><dd>第 {conflict.report_attempt} 次</dd></>}
       {decision.approver && <><dt>处理权限</dt><dd>{agentOnly ? APPROVER_LABEL.agent
         : Object.hasOwn(APPROVER_LABEL, decision.approver) ? APPROVER_LABEL[decision.approver] : '处理人待确认'}</dd></>}
-      <dt>如何核对</dt><dd>{description.evidenceGuidance}{evidence.length > 0 && <span className="ops-decision-evidence">需核对的材料：{evidence.join('、')}。</span>}</dd>
+      {(!businessApproval||evidence.length>0)&&<><dt>如何核对</dt><dd>{description.evidenceGuidance}{evidence.length > 0 && <span className="ops-decision-evidence">需核对的材料：{evidence.join('、')}。</span>}</dd></>}
       <dt>处理期限</dt><dd>{memoryCard && decision.expires_at ? formatDate(decision.expires_at) + ' · 到期未批准，批次关闭。'
         : <>{decision.expires_at && decision.kind !== 'report_contradicted' && `${formatDate(decision.expires_at)} · `}{description.expiry}</>}</dd>
       {decision.status === 'resolved' && <><dt>处理结果</dt><dd>{decision.kind === 'report_contradicted'
@@ -377,6 +384,7 @@ function DecisionCard(props: {
       {decision.status === 'resolved' && decision.resolved_by && <><dt>处理人</dt><dd>{agentOnly ? '授权核验主体' : '已记录，见开发者视图'}</dd></>}
       {decision.status === 'resolved' && decision.decided_at && <><dt>处理时间</dt><dd>{formatDate(decision.decided_at)}</dd></>}
     </dl>
+    {businessApproval&&<details className="ops-decision-guidance"><summary>核对说明</summary><p>{description.reason}</p><p>{description.evidenceGuidance}</p>{decision.required_evidence?.length===0&&<p>本项未要求额外核验材料；仍须核对审批事项。</p>}</details>}
     {props.developerView && <dl style={detailGridStyle}>
       <dt>决定 ID</dt><dd>{decision.decision_id}</dd>
       <dt>运行 ID</dt><dd>{decision.run_id}</dd>
@@ -386,9 +394,11 @@ function DecisionCard(props: {
     </dl>}
     {decision.confirm_required && <p style={warningStyle}>处理前需要再次确认。</p>}
     {missing.length > 0 && <p style={mutedStyle}>当前记录缺少：{missingFields(missing)}。请先核对已有信息。</p>}
+    {!agentOnly && !props.commands && ['pending','acknowledged','blocked_for_human'].includes(decision.status) && <p style={mutedStyle}>当前仅查看审批记录。{props.onManage?'请进入授权办理页，再批准或拒绝。':'当前办理条件尚未确认；请核对来源及授权状态。'}</p>}
+    {props.onManage&&!props.commands&&!agentOnly&&['pending','acknowledged','blocked_for_human'].includes(decision.status)&&<button type="button" className="ops-button" onClick={props.onManage}>办理此审批</button>}
     {!agentOnly && decision.status !== 'resolved' && <div className="ops-decision-handling">
-      <div className="ops-actions">
-      <label style={toggleStyle}>
+      {props.commands&&<div className="ops-actions">
+      {!props.focused&&<label style={toggleStyle}>
         <input
           type="checkbox"
           aria-label="选择这条决定"
@@ -397,10 +407,10 @@ function DecisionCard(props: {
           disabled={props.busy}
         />
         选择这条决定
-      </label>
+      </label>}
       <button type="button" className="ops-button" onClick={props.onAcknowledge} disabled={!props.commands || props.busy}>接手</button>
       <span className="ops-meta">接手仅标记由你处理，不会批准或启动任务。</span>
-      </div>
+      </div>}
       {branches.length > 0 && choices.some(({ value }) => value === 'approved') && <label style={toggleStyle}>
         后续分支
         <select className="ops-field" aria-label="后续分支" value={selectedBranch} onChange={event => setSelectedBranch(event.target.value)}>
@@ -442,6 +452,7 @@ function DecisionCard(props: {
 function MemoryApprovalCardView(props: {
   decision: DecisionView
   card: MemoryApprovalCard
+  onManage?: ()=>void
   commands?: DecisionCommandsApi
   developerView: boolean
   busy: boolean
@@ -503,7 +514,7 @@ function MemoryApprovalCardView(props: {
         style={buttonStyle}
       >{decline?.label ?? '这次不写'}</button>
     </div>
-    {props.confirmation}
+    {props.onManage&&!props.commands&&['pending','acknowledged','blocked_for_human'].includes(decision.status)&&<button type="button" className="ops-button" onClick={props.onManage}>办理此审批</button>}{props.confirmation}
     {props.notice && (
       <p role={props.notice.tone === 'error' ? 'alert' : 'status'} style={props.notice.tone === 'error' ? errorTextStyle : mutedStyle}>
         {props.notice.text}

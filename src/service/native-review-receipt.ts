@@ -1,0 +1,31 @@
+import { canonicalJson, sha256Hex } from '../core/canonical.ts'
+import { OrchError } from '../core/errors.ts'
+import { NATIVE_REVIEW_EVENT, type NativeReviewReceipt } from '../core/execution-permissions.ts'
+import { appendEvent, appendNodeRunEvent, chainIsIntact, readChain, readChainHead } from '../infra/db/ledger.ts'
+import { withTx, type Db } from '../infra/sqlite/driver.ts'
+
+/** An observed host-hook decision, not a workflow approval or replayable grant. */
+export function recordNativeReview(db:Db,secret:string,receipt:NativeReviewReceipt,now=new Date().toISOString()):void {
+  withTx(db,tx=>{
+    const node=tx.get<{run_id:string;task_id:string;attempt:number;action_generation:number;executor_session_id:string;executor_agent_id:string}>(`SELECT n.run_id,r.task_id,n.attempt,n.action_generation,n.executor_session_id,n.executor_agent_id
+      FROM node_runs n JOIN runs r USING(run_id) WHERE n.node_run_id=? AND n.node_type='agent' AND n.status='started'
+      AND n.owner_epoch=? AND n.lease_id IS NOT NULL AND n.fence_state IS NULL AND n.cancel_requested_at IS NULL AND n.replacement_node_run_id IS NULL
+      AND julianday(n.lease_expires_at)>julianday(?) AND r.status='running' AND r.cancel_requested_at IS NULL
+      AND n.node_run_id=(SELECT latest.node_run_id FROM node_runs latest WHERE latest.run_id=n.run_id AND latest.node_id=n.node_id
+        ORDER BY latest.attempt DESC,latest.seq DESC LIMIT 1)`,[receipt.node_run_id,db.epoch,now])
+    if (!node || node.attempt!==receipt.attempt || node.action_generation!==receipt.action_generation || node.executor_session_id!==receipt.executor_session_id || node.executor_agent_id!==receipt.executor_session_id)
+      throw new OrchError('STALE_GENERATION','主脑审核不属于当前有效执行尝试')
+    const chain=readChain(tx,receipt.node_run_id)
+    if(!chainIsIntact(secret,chain,readChainHead(tx,receipt.node_run_id),true) || !chain.some(e=>{
+      if(e.type!=='executor.model_confirmed')return false
+      const v=JSON.parse(e.payload);return v.state==='confirmed' && v.attempt===node.attempt && v.action_generation===node.action_generation
+    }))throw new OrchError('FORBIDDEN','主脑审核缺少可核验的执行链')
+    if(receipt.decision==='allow'&&(receipt.actor!=='brain'||receipt.declared_effect!=='read'||receipt.reason_code!=='brain_read_confirmed'||receipt.model?.completed!==true))
+      throw new OrchError('FORBIDDEN','主脑审核不得扩大工具授权')
+    const key='native-review:'+sha256Hex(canonicalJson([receipt.node_run_id,receipt.attempt,receipt.action_generation,receipt.executor_session_id,receipt.call_id]))
+    if(tx.get('SELECT 1 FROM events WHERE idempotency_key=?',[key]))throw new OrchError('OPERATION_ID_CONFLICT','此工具审核已经登记，不重放授权')
+    const payload={...receipt,run_id:node.run_id,task_id:node.task_id}
+    appendNodeRunEvent(tx,secret,receipt.node_run_id,NATIVE_REVIEW_EVENT,payload)
+    appendEvent(tx,{type:NATIVE_REVIEW_EVENT,runId:node.run_id,nodeRunId:receipt.node_run_id,idempotencyKey:key,payload})
+  })
+}

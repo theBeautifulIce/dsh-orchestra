@@ -32,7 +32,7 @@ function seedChat(db: Db, options: { level?: ModelComplexity; generation?: numbe
     tx.run(`INSERT INTO task_plans (plan_id,created_by,input_json,proposal_json,quality_json,workflow_hash,content_hash,launch_operation_id,created_at)
       VALUES ('plan','owner',?,?,?,NULL,?,'operation',?)`, [JSON.stringify(brief), JSON.stringify(proposal), JSON.stringify(quality), hash, now])
     tx.run("INSERT INTO start_run_operations (operation_id,task_id,run_id,created_at) VALUES ('operation','task','run',?)", [now])
-    tx.run("INSERT INTO chat_task_receipts (message_key,request_key,input_hash,plan_id) VALUES ('message','request','hash','plan')")
+    tx.run("INSERT INTO chat_task_receipts (message_key,request_key,input_hash,plan_id,source_scope) VALUES ('message','request','hash','plan','fixture-source')")
     appendNodeRunEvent(tx, TEST_SECRET, 'first', 'status_changed', { to: 'done', attempt: 1, action_generation: 1 })
     appendNodeRunEvent(tx, TEST_SECRET, 'review', 'lease_acquired', { action_generation: 1 })
     appendNodeRunEvent(tx, TEST_SECRET, 'review', 'status_changed', { from: 'dispatched', to: 'blocked_pre', attempt: 1,
@@ -84,7 +84,7 @@ it('does not send expert work to an unassessed model or route to a removed sessi
   try {
     seedChat(db, { level: 'expert' })
     const { routing, setProfiles } = fixtureCatalog()
-    const input = { actor: 'owner', runId: 'run', signal: new AbortController().signal, checked: new Map() as ChatModelRecoveryChecks, isCurrent: () => true }
+    const input = { actor: 'owner', sourceScope: 'fixture-source', runId: 'run', signal: new AbortController().signal, checked: new Map() as ChatModelRecoveryChecks, isCurrent: () => true }
     expect(await recoverChatModelAssignment(db, TEST_SECRET, routing, input)).toEqual({ resumed: 0, retrying: [] })
     expect(await recoverChatModelAssignment(db, TEST_SECRET, routing, input)).toEqual({ resumed: 0, retrying: [] })
     expect(routing.refresh).toHaveBeenCalledTimes(1)
@@ -98,7 +98,7 @@ it.each([undefined, 1])('requeues a signed, still-unstarted chat node once with 
   try {
     seedChat(db, { generation })
     const { routing } = fixtureCatalog()
-    const input = { actor: 'owner', runId: 'run', signal: new AbortController().signal, checked: new Map() as ChatModelRecoveryChecks, isCurrent: () => true }
+    const input = { actor: 'owner', sourceScope: 'fixture-source', runId: 'run', signal: new AbortController().signal, checked: new Map() as ChatModelRecoveryChecks, isCurrent: () => true }
     expect(await recoverChatModelAssignment(db, TEST_SECRET, routing, { ...input, actor: 'different-actor' })).toEqual({ resumed: 0, retrying: [] })
     withTx(db, (tx) => tx.run(`INSERT INTO decisions (decision_id,run_id,node_run_id,kind,status,revision,payload_json,created_at)
       VALUES ('approval','run','review','pre_execution','pending',1,'{}',?)`, [now]))
@@ -135,7 +135,7 @@ it('isolates malformed node events so the other blocked node can be recovered', 
         VALUES ('bad',3,'verify_human',?,?,'damaged json',?)`, [hash, 'invalid hash', now])
     })
     const { routing } = fixtureCatalog()
-    const input = { actor: 'owner', runId: 'run', signal: new AbortController().signal,
+    const input = { actor: 'owner', sourceScope: 'fixture-source', runId: 'run', signal: new AbortController().signal,
       checked: new Map() as ChatModelRecoveryChecks, isCurrent: () => true }
     expect(await recoverChatModelAssignment(db, TEST_SECRET, routing, input)).toEqual({ resumed: 1, retrying: [] })
     expect(withTx(db, (tx) => loadNodeRun(tx, 'bad').status)).toBe('blocked_pre')
@@ -154,7 +154,7 @@ it.each([true, false])('bounds catalog failures and can recover on the next prob
       if (!available) throw new Error('temporary catalog outage')
     })
     routing.refresh = refresh
-    const input = { actor: 'owner', runId: 'run', signal: new AbortController().signal,
+    const input = { actor: 'owner', sourceScope: 'fixture-source', runId: 'run', signal: new AbortController().signal,
       checked: new Map() as ChatModelRecoveryChecks, isCurrent: () => true, clock: () => clock }
     const recover = () => recoverChatModelAssignment(db, TEST_SECRET, routing, input)
     expect(await recover()).toEqual({ resumed: 0, retrying: ['review'] })

@@ -1,9 +1,12 @@
+import { stopDecisionText, type StopDecisionSummary } from '../core/stop-decision-summary.ts'
 import type { ChatTextPreview } from './chat-text-previews.ts'
 import { operatorReason, operatorStatus } from '../core/operator-language.ts'
-import type { AnyOrchErrorCode } from '../core/errors.ts'
+import { describeChatError, diagnosticText, type ChatErrorOutcome } from './chat-error-display.ts'
+export { isChatErrorReason, isChatPlanningIssue } from './chat-error-display.ts'
 import type { RunDeliveryCheck } from './queries/runs.ts'
 import { formatDeliveryReviewNotice, type ChatDeliveryReview } from './chat-delivery-review.ts'
 import { isSettledPeerExchange, type CoordinationItem } from './run-coordination.ts'
+import type { OrcFailure } from '../core/command-handoff.ts'
 import type { ChatResultExcerpt } from '../core/receipt-location.ts'
 
 type Step = { title?: string | null; status: string; node_id?: string; waiting_on?: string[] }
@@ -14,6 +17,7 @@ type RunDisplay = {
   title?: string | null
   status: string
   terminal: boolean
+  decision_summary?: StopDecisionSummary|null
   acceptance?: string
   goal_met?: boolean
   settling: boolean
@@ -49,51 +53,6 @@ const ACCEPTANCE = new Map([
   ['not_applicable', '这次任务没有可用于确认交付结果的自动验收结论。'],
   ['pending', '交付验收还没有结论。'],
 ])
-
-const PLANNING_ISSUES = {
-  quota: ['规划模型额度不足', '请在 DSH 检查模型额度，或选择其他可用的主脑模型。处理后可重新发送原任务。'],
-  access: ['规划请求被拒绝', '请检查当前模型的访问权限，或选择一个已授权的主脑模型。处理后可重新发送原任务。'],
-  layout: ['生成流程的布局未通过校验', '流程图的布局数据不符合要求，执行尚未开始。可重新发送原任务生成新计划。'],
-  length: ['计划超出模型的输出长度', '规划模型在完成计划前达到了输出上限。可缩小单次任务范围，或切换主脑模型后再发任务。'],
-  connection: ['规划模型暂时不可用', '请检查模型服务的连接状态，恢复后可重新发送原任务。'],
-  format: ['规划模型返回的计划无法读取', '可重新发送原任务。若仍无法读取，请切换主脑模型后再试。'],
-} as const
-
-type PlanningIssue = keyof typeof PLANNING_ISSUES
-
-// 同一错误码下的可操作原因：用户看到的是“哪一步不成立、现在能做什么”，而不是宿主误诊。
-const ERROR_REASONS = {
-  semantic_timeout: ['任务理解超时', '本次消息尚未完成任务理解，未由此消息启动新任务。请检查当前模型响应速度；可切换模型后重试。若在补充既有草稿，请核对完整目标及限制，避免遗漏新要求。'],
-  semantic_unavailable: ['暂时无法理解本次任务', '任务理解模型没有返回可用结果，未由此消息启动新任务。请检查当前模型服务后重试。若有待确认的旧草稿，请同时保留此前目标及限制。'],
-  semantic_model_missing: ['未选择可用的任务理解模型', '本次未启动新任务。请检查当前 DSH 会话的模型选择后重新发送原任务。'],
-  semantic_busy: ['任务理解请求位已占满', '本次未启动新任务。此前的模型请求仍未结束，请稍后重发原任务，不要反复提交。'],
-  semantic_input_limit: ['任务理解输入超出限制', '本次未启动新任务。请核对原目标和限制，分批补充已授权材料；不要省略必要条件。'],
-  semantic_prepare_failed: ['任务理解请求准备失败', '本次未启动新任务。请检查所选模型的连接、访问权限及配置。'],
-  semantic_config_mismatch: ['任务理解模型配置不一致', '本次未启动新任务。宿主实际模型、思考设置或输出上限不符合请求，请核对 DSH 的模型设置。'],
-  semantic_context_changed: ['任务理解期间会话或授权已改变', '本次未启动新任务。请回到原会话，确认当前授权后重新发送原任务。'],
-  semantic_stream_failed: ['任务理解模型响应中断或请求失败', '本次未启动新任务。请检查当前模型服务的连接、额度和可用性后重试。'],
-  semantic_stream_incomplete: ['任务理解没有收到完整结束信号', '本次未启动新任务。模型未正常结束，或响应协议不完整；请核对当前模型服务后重试。'],
-  semantic_output_truncated: ['任务理解输出达到上限', '已进行有限纠错，但仍未取得完整结构化结果，本次未启动新任务。请尝试缩小任务范围或切换支持较长输出的模型。'],
-  semantic_output_invalid: ['任务理解输出格式不正确', '已进行有限纠错，但仍未取得完整 JSON 对象，本次未启动新任务。请检查当前模型的结构化输出能力。'],
-  semantic_output_limit: ['任务理解响应超出安全限制', '本次未启动新任务。当前模型响应过长或事件过多，请检查模型思考设置后重试。'],
-  semantic_tool_output: ['任务理解返回了不允许的工具调用', '本次未启动新任务。理解阶段不执行工具，请检查模型兼容性后重试。'],
-  session_capacity: ['没有空闲的编排会话位', '同时打开的编排会话最多 8 个，而且都在使用中。请先在一个闲置会话里结束正在进行的任务或关闭该会话，再重新发送本任务。'],
-  attachments_unsupported: ['附件没有被读入本次任务', '请在 Orchestra 的「任务 → 用自然语言规划任务」先生成计划，再展开「为本次任务补充材料」，选择可读步骤并授权。支持 UTF-8 的 .txt、.md、.csv，每份最多 64 KiB。'],
-  only_attachments: ['这条消息只有附件，没有任务目标', '请在 Orchestra 的「任务 → 用自然语言规划任务」填写交付目标；生成计划后，在「为本次任务补充材料」选择文件和可读步骤。'],
-  plan_updated: ['本次计划已更新，尚未启动', '材料授权或目标调整已生成新计划。请在 Orchestra 面板取回最新计划，重新核对后确认启动。'],
-  goal_empty: ['这条消息没有任务目标', '请说明要交付的结果，以及本次可使用的材料。'],
-  goal_too_long: ['任务目标超过长度上限', '请把目标压缩到 2000 个字符以内，其余材料用已授权的只读文件提供。'],
-} as const
-
-type ChatErrorReason = keyof typeof ERROR_REASONS
-
-export function isChatErrorReason(value: unknown): value is ChatErrorReason {
-  return typeof value === 'string' && Object.hasOwn(ERROR_REASONS, value)
-}
-
-export function isChatPlanningIssue(value: unknown): value is PlanningIssue {
-  return typeof value === 'string' && Object.hasOwn(PLANNING_ISSUES, value)
-}
 
 function displayTitle(title?: string | null): string {
   return title?.replace(/\s+/gu, ' ').trim().slice(0, 120) ?? ''
@@ -187,6 +146,7 @@ export function describeChatRun(view: RunDisplay, proactive = false): { heading:
   const heading = taskHeading(view.title, state)
   const lines: string[] = []
   if (view.terminal) lines.push(ACCEPTANCE.get(view.acceptance ?? '') ?? '现有记录还不足以确认交付验收结果。')
+  if (view.status==='cancelled') lines.push(stopDecisionText(view.decision_summary))
   if (view.original_titles?.length) lines.push('已登记的完整原件：' + view.original_titles.map(title => '《' + title + '》').join('、') + '。会话末尾可按名称打开。')
   for (const failure of view.failure_details ?? []) {
     lines.push(`步骤「${failure.title}」未完成。原因：${sentence(operatorReason(failure.reason))}`,
@@ -265,6 +225,7 @@ export function describeChatRun(view: RunDisplay, proactive = false): { heading:
     if (!view.terminal) lines.push(ACCEPTANCE.get(view.acceptance ?? '') ?? '现有记录还不足以确认交付验收结果。')
     // 文件层结论与内容结论分开说：自动核对只看登记、大小与有效期（D01）。
     if (view.acceptance === 'passed' && view.delivery_checks.some((item) => item.kind === 'artifact')) lines.push('以上自动核对只覆盖文件是否登记、大小与有效期；内容是否达到要求仍需人工核对。')
+    if (view.acceptance === 'passed' && view.delivery_checks.some(item=>item.kind==='chat/text_result')) lines.push('正文验收核对负责步骤的实际提交与已配置的确定性规则；未配置内容规则的正文仍需核对实际内容。')
     for (const check of view.delivery_checks.filter(({ outcome }) => outcome !== 'passed').slice(0, 5)) {
       const title = check.title || check.file_name || (check.kind === 'tool_evidence' ? '工具执行证据'
         : check.kind === 'chat/text_result' ? '会话正文' : '交付文件')
@@ -296,84 +257,16 @@ export function describeChatRun(view: RunDisplay, proactive = false): { heading:
 
 export type ChatOutcome =
   | { state: 'started'; title: string; run_id: string; task_id?: string }
-  | { state: 'plan_ready'; plan_id: string; title: string; approval_channel?: 'panel' }
+  | { state: 'plan_ready'; plan_id: string; title: string; approval_channel?: 'panel'; corrected_fields?: string[]; workflow_reference_review?: boolean }
   | { state: 'quality_blocked'; issues: string[]; plan_id: string; title: string }
   | { state: 'approval_pending'; plan_id?: string; run_id?: string; title: string }
   | { state: 'launch_declined'; plan_id: string; title: string }
-  | { state: 'stop_requested'; run_id: string; status: string; skipped_irreversible: number; pending_decisions: number }
+  | { state: 'stop_requested'; run_id: string; status: string; skipped_irreversible: number; pending_decisions: number; cancel_result?:string|null; decision_summary?: StopDecisionSummary|null }
   | { state: 'approved' | 'rejected'; run_id: string; decision_id: string; title: string }
-  | { state: 'clarification_required' | 'task_held' | 'command_unavailable' | 'queued' | 'draft_discarded'; message: string; validation_failed?: true }
+  | { state: 'clarification_required'; message: string; validation_failed?: true; diagnostic?: OrcFailure }
+  | { state: 'task_held' | 'command_unavailable' | 'queued' | 'draft_discarded'; message: string; validation_failed?: true }
   | { state: 'usage'; command?: string; message: string }
-  | { state: 'error'; code: AnyOrchErrorCode; retryable: boolean; planning_issue?: PlanningIssue; reason?: ChatErrorReason }
-
-function startErrorDisplay(outcome: Extract<ChatOutcome, { state: 'error' }>): readonly [string, string] {
-  if (outcome.reason) return ERROR_REASONS[outcome.reason]
-  if (outcome.planning_issue) return PLANNING_ISSUES[outcome.planning_issue]
-  switch (outcome.code) {
-    case 'WORKFLOW_DEFINITION_INVALID':
-    case 'WORKFLOW_VALIDATION_FAILED':
-      return ['规划模型生成的计划未通过校验', '计划或流程的结构未通过校验，本次执行尚未开始。可切换主脑模型后重新发送原任务。']
-    case 'COMMAND_BUSY':
-      return ['规划服务正在处理其他请求', '当前没有空闲的规划执行位。请稍后重新发送原任务。']
-    case 'OPERATION_TIMEOUT':
-      return ['规划超时', '规划时间已用完。可在「设置 → 规划时限」延长时间，或更换主脑模型后再发送任务。']
-    case 'PROTOCOL_VERSION_MISMATCH':
-      return ['规划模型设置与本次请求不一致', '请检查 DSH 当前使用的主脑模型与思考设置，确认后重新发送原任务。']
-    case 'VERDICT_UNSUPPORTED':
-      return ['当前 DSH 宿主缺少所需的规划能力', '请检查 DSH 的 Orchestra 安装和主脑模型设置，恢复规划能力后重新发送原任务。']
-    case 'WORKFLOW_NOT_PUBLISHED':
-      return ['没有可用于本次任务的已发布流程', '请在 Orchestra 发布可复用的流程，再发送原任务。']
-    case 'SERVICE_UNAVAILABLE':
-      return ['启动任务所需的服务暂时不可用', '请检查 DSH 和主脑模型服务是否可用。服务恢复后，可重新发送原任务。']
-    case 'FORBIDDEN':
-      return ['当前会话或工作区授权无法启动任务', '请检查原会话和工作区授权是否仍有效，并确认主脑模型可用。']
-    case 'PAYLOAD_SCHEMA_INVALID':
-      return ['需要有效的文字任务目标', '请用 1 至 2000 个字符说明要交付的结果，以及本次可使用的材料。']
-    case 'CONFIRMATION_REQUIRED':
-      return ['这条消息没有可查询的任务回执', '如果已经发送明确的任务，可在当前会话检查 Orchestra 自动接管设置。']
-    case 'OPERATION_ID_CONFLICT':
-      return ['这条消息与已有的接单记录冲突', '若要布置新的任务，请将完整要求作为一条新消息发送。']
-    default:
-      return ['未能启动本次任务', 'Orchestra 没有返回成功的接单回执。请检查 DSH 和 Orchestra 的服务状态。']
-  }
-}
-
-function errorDisplay(outcome: Extract<ChatOutcome, { state: 'error' }>, action?: 'start' | 'status' | 'artifact' | 'review' | 'stop'): string {
-  if (outcome.reason) return ERROR_REASONS[outcome.reason].join('')
-  switch (outcome.code) {
-    case 'NOT_FOUND':
-      return action === 'artifact' ? '这次运行里没有找到该文件。请先查看已登记的文件，再选择要打开的一份。'
-        : action === 'status' ? '这次查询没有找到匹配的任务。请在 Orchestra 面板选择要查看的任务。'
-        : '当前会话中找不到对应的任务或处理事项。请回到原会话，或在 Orchestra 面板打开对应任务。'
-    case 'FORBIDDEN':
-      return '当前会话无法执行这项操作。请回到发起任务的会话，打开对应任务或待办后重试。'
-    case 'CONFIRMATION_REQUIRED':
-      return '这项操作需要人工确认。请在 Orchestra 面板打开待办处理。'
-    case 'CONFIRMATION_EXPIRED':
-    case 'DECISION_REVISION_CONFLICT':
-    case 'CONFIRMATION_MISMATCH':
-      return action === 'artifact'
-        ? '文件内容与登记记录不一致，暂时无法展示。请核对该文件的来源并重新登记。'
-        : '这次确认已经失效或待办内容已更新。请重新打开待办，核对当前内容后再决定。'
-    case 'OPERATION_EXPIRED':
-      return action === 'artifact' ? '文件已超过保留期限。请联系负责这项任务的人获取原件。'
-        : '这项操作已过期。请从 Orchestra 面板重新打开对应任务后再试。'
-    case 'EVIDENCE_SOURCE_UNAVAILABLE':
-      return '当前无法读取所需的文件内容或核验材料。请打开对应步骤核对材料是否已登记。'
-    case 'RESOLUTION_NOT_AVAILABLE':
-      return action === 'artifact' ? '这份文件暂时无法在聊天中打开。请在 Orchestra 面板的产物列表选择对应文件预览或下载。'
-        : action === 'status' ? '当前会话里有多个同名任务。请在 Orchestra 面板选择要查看的任务。'
-        : '当前不能在聊天中处理这项待办。请到 Orchestra 面板查看可用操作和所需材料。'
-    case 'RANGE_TOO_LARGE':
-      return '本次读取超出限制。请缩小查询范围，或在 Orchestra 面板选择具体文件。'
-    case 'PAYLOAD_SCHEMA_INVALID':
-      return '这次操作的参数不完整。请说明要查看的任务、文件或待办。'
-    default:
-      return outcome.retryable
-        ? 'Orchestra 暂时无法完成这项操作。请刷新任务状态后再试。'
-        : 'Orchestra 无法完成这项操作。请在面板打开对应任务查看当前状态。'
-  }
-}
+  | ChatErrorOutcome
 
 export function describeChatOutcome(outcome: ChatOutcome, action?: 'start' | 'status' | 'artifact' | 'review' | 'stop') {
   switch (outcome.state) {
@@ -383,7 +276,9 @@ export function describeChatOutcome(outcome: ChatOutcome, action?: 'start' | 'st
         + (outcome.task_id ? '\n在 Orchestra 的「任务」中搜索任务编号：' + outcome.task_id : '') }
     case 'plan_ready':
       return { heading: taskHeading(outcome.title, '计划已准备'),
-        body: (outcome.approval_channel === 'panel' ? '当前宿主不提供审批弹窗，本次计划尚未启动。工作流人工审批仍然有效。' : '已按本次要求保存计划草稿。')
+        body: (outcome.approval_channel === 'panel' ? '当前宿主不提供审批弹窗，本次计划尚未启动。工作流人工审批仍然有效。' : '已按本次要求保存计划草稿，已通过当前计划质量校验，本次尚未启动。本回执没有要求补充材料。')
+          + (outcome.workflow_reference_review ? '\n模型提取的文字流程引用仅供核对，不具有指定执行版本的权限。请在计划中核对实际流程及引用；如需固定版本，请明确选择后重新规划。\n' : '')
+          + (outcome.corrected_fields?.length ? '\n本次交接经过有限的原文约束纠错，需核对原始要求及审批边界后再启动。校验字段：'+outcome.corrected_fields.join('、')+'。\n' : '')
           + '打开本会话的 Orchestra → 任务 → 继续未启动的计划，可核对目标和限制条件，再决定是否启动。' }
     case 'quality_blocked':
       return { heading: taskHeading(outcome.title, '未启动本次任务'), body: [
@@ -400,7 +295,9 @@ export function describeChatOutcome(outcome: ChatOutcome, action?: 'start' | 'st
       const label = statusText[outcome.status]
       const details = [
         outcome.skipped_irreversible ? `有 ${outcome.skipped_irreversible} 个不可逆步骤仍需核实。` : '',
-        outcome.pending_decisions ? `还有 ${outcome.pending_decisions} 项人工决定。` : ''
+        outcome.cancel_result==='already_stopped' ? '账本已确认停止状态，无须等待本次执行器停止回执；不据此推断过去的副作用。' : outcome.cancel_result==='unknown' ? '执行器停止结果尚未核实，以账本和执行记录为准。' : '',
+        stopDecisionText(outcome.decision_summary),
+        outcome.pending_decisions ? `停止命令返回 ${outcome.pending_decisions} 项待核实人工决定（可能涉及子运行）；请按实际记录核对。` : ''
       ].filter(Boolean)
       return {heading:'Orchestra ' + (label ?? '已收到停止请求'),
         body:[label ? '当前结果已登记，请查看执行记录。' : '停止请求已登记，正在等待执行器确认。',...details].join('\n')}
@@ -413,22 +310,17 @@ export function describeChatOutcome(outcome: ChatOutcome, action?: 'start' | 'st
       return { heading: taskHeading(outcome.title, outcome.state === 'approved' ? '已登记批准' : '已登记拒绝'),
         body: '后续执行状态可在 Orchestra 面板查看。' }
     case 'clarification_required':
-      return { heading: outcome.validation_failed ? 'Orchestra 未能核对任务说明' : 'Orchestra 需要明确的交付目标', body: outcome.message }
+      return { heading: outcome.diagnostic ? 'Orchestra 交接待核对' : outcome.validation_failed ? 'Orchestra 未能核对任务说明' : 'Orchestra 需要明确的交付目标', body: outcome.message + (outcome.diagnostic?'\n'+diagnosticText({code:'CONFIRMATION_REQUIRED',diagnostic:outcome.diagnostic}):'') }
     case 'task_held':
       return { heading: 'Orchestra 已暂缓任务', body: outcome.message }
     case 'draft_discarded': return { heading: 'Orchestra 已放弃草稿', body: outcome.message }
     case 'usage':
-      return { heading: `Orchestra 用法 · /${outcome.command ?? 'orchestra'} 任务内容`, body: outcome.message }
+      return { heading: `Orchestra 用法 · /${outcome.command ?? 'orc'} 任务内容`, body: outcome.message }
     case 'command_unavailable':
       return { heading: 'Orchestra 任务命令暂不可用', body: outcome.message }
     case 'queued':
       return { heading: 'Orchestra 已排队新消息', body: outcome.message }
-    case 'error':
-      if (action === 'start') {
-        const [heading, body] = startErrorDisplay(outcome)
-        return { heading: `Orchestra ${heading}`, body }
-      }
-      return { heading: 'Orchestra 未能完成本次操作', body: errorDisplay(outcome, action) }
+    case 'error': return describeChatError(outcome, action)
   }
 }
 

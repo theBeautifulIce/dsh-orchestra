@@ -502,3 +502,15 @@ describe('决定命令客户端', () => {
     expect(VERIFY_BANNER).toBe('人工签认记录责任接管。外部操作是否发生仍以核验证据为准。')
   })
 })
+
+it('shows exact business decision in read preview; navigation is not approval and disappears for resolved records',async()=>{
+ const item=decisionView({decision_id:'d-business',kind:'pre_execution',payload:{node_type:'approval'},target_summary:'请确认客户 A 的金额 [125 元]，不得更改原文件。',status:'pending',confirm_required:true,allowed_resolutions:['approved','rejected']})
+ let current=item
+ const {api,posts}=panelService(()=>({ok:true,data:current}))
+ let managed=0
+ const view=await renderPanel(<DecisionInbox api={api} decisionId={item.decision_id} onManageDecision={()=>{managed++}}/> )
+ try{await view.flush();expect(view.text()).toContain(item.target_summary!);expect(view.text()).toContain('处理前需要再次确认');expect(view.text()).toContain('当前仅查看审批记录');const button=()=>view.findAll('button').find(b=>b.textContent==='办理此审批')
+  await view.click(button()!);expect(managed).toBe(1);expect(posts).toHaveLength(0)
+  current={...item,status:'resolved',closed_reason:'approved'};await view.rerender(<DecisionInbox api={api} decisionId={item.decision_id} reloadVersion={1} onManageDecision={()=>{managed++}}/>);await view.flush();expect(button()).toBeUndefined()
+ }finally{view.unmount()}
+})

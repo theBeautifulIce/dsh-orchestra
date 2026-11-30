@@ -1,5 +1,8 @@
+import { nodeCancellationResult, runCancellationResult } from './cancel-before-dispatch.ts'
 // src/service/commands/subworkflow.ts —— 子流程 pin 版本、深度/环检测、子运行与取消传播（S3 Task 10）
 import { assertWorkflowUsable } from './workflows.ts'
+import { localBoundSource } from '../local-task-authority.ts'
+import { assertLocalPublishedClosure } from '../local-workflow-directory.ts'
 import { requireTrialFlow } from '../trial-circles.ts'
 import { isReleaseWorkflow, RELEASE_CHECK_WORKFLOW_ID, RELEASE_WORKFLOW_ID } from '../../core/wf-release-v1.ts'
 import { OrchError } from '../../core/errors.ts'
@@ -351,6 +354,9 @@ export function createSubworkflowRun(
     })
   }
   assertDeclaredSubworkflowRef(tx, catalog, parent, node, { workflowId: p.workflowId, pinnedVersion: pinned })
+  const taskId=(parent as {task_id?:string}).task_id
+  const sourceScope=taskId?localBoundSource(tx,'task',taskId):undefined
+  if(sourceScope)assertLocalPublishedClosure(tx,{workflowId:p.workflowId,version:pinned,sourceScope,ownerTaskId:taskId,rootDepth:depth})
   // 子图整体校验：目标版本要已发布，深度与环要在真实层级上成立。
   assertSubworkflowGraphFor(catalog, { workflowId: p.workflowId, pinnedVersion: pinned }, {
     requirePublished: true,
@@ -771,9 +777,10 @@ export function propagateRunCancellation(
     }
   }
 
+  const runResult = runCancellationResult(tx,p.runId,p.cancelResult)
   tx.run(
     'UPDATE runs SET cancel_requested_at = COALESCE(cancel_requested_at, ?), cancel_result = ?, revision = revision + 1, updated_at = ? WHERE run_id = ? AND (cancel_requested_at IS NULL OR cancel_result IS NOT ?)',
-    [p.now, p.cancelResult, p.now, p.runId, p.cancelResult],
+    [p.now, runResult, p.now, p.runId, runResult],
   )
   // 运行级取消先收目标 run 自己的在跑节点，再向子 run 传播
   const ownNodes = tx.all<{
@@ -790,6 +797,7 @@ export function propagateRunCancellation(
   )
   for (const node of ownNodes) {
     if (node.status === 'blocked_pre') {
+      const nodeResult = nodeCancellationResult(tx,node.node_run_id,p.cancelResult)
       // 取消 run 时压在审批卡上的节点不能留着：批准入口会在取消后把它放回 queued，
       // 而 dispatcher 拒绝执行已取消的 run，节点就会永远停在 queued、run 永远 running。
       if (node.blocked_decision_id) {
@@ -803,6 +811,8 @@ export function propagateRunCancellation(
         attempt: node.attempt,
         now: p.now,
         patch: {
+          cancel_requested_at:p.now,
+          cancel_result:nodeResult,
           resume_state: null,
           blocked_decision_id: null,
           wait_started_at: null,
@@ -813,7 +823,7 @@ export function propagateRunCancellation(
         },
       })
       appendNodeRunEvent(tx, secret, node.node_run_id, 'cancel_blocked_pre', {
-        cancel_result: p.cancelResult,
+        cancel_result: nodeResult,
         decision_id: node.blocked_decision_id,
       })
       cancelledNodes.push(node.node_run_id)

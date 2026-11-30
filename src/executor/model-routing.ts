@@ -98,7 +98,7 @@ export type ModelRouting = {
   /** Models already approved for this execution host, in preference order within a capacity. */
   profiles: readonly ModelProfile[]
   /** Personal DSH hosts expose unclassified entries as well as approved execution profiles. */
-  catalog?: () => ModelCatalogSnapshot
+  catalog?: (context?: ModelRoutingContext) => ModelCatalogSnapshot
   refresh?: (signal?: AbortSignal) => Promise<void>
   /** Read the approved task plan synchronously. Dispatch calls this inside a write transaction. */
   recommend(context: ModelRoutingContext): ModelRecommendation

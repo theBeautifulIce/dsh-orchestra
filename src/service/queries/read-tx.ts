@@ -26,6 +26,22 @@ export function withReadTx<T>(db: Db, fn: (ctx: ReadCtx) => T, timeoutMs = DEFAU
   // Keep the shared connection for this synchronous callback and restore its query_only setting afterward.
   const ownsReader = db.file !== ':memory:'
   const reader = ownsReader ? openDb(db.file, { readonly: true }) : db
+  try { return readSnapshot(reader, fn, timeoutMs, startedAt) }
+  finally { if (ownsReader) reader.raw.close() }
+}
+
+/** Reuse an already authorized read-only connection for one SQLite snapshot.
+ * Call only outside an existing transaction. Ownership and projection can then
+ * be read together without opening a second connection for each ledger. */
+export function withReadTxOnReader<T>(reader: Db, fn: (ctx: ReadCtx) => T, timeoutMs = DEFAULT_QUERY_TIMEOUT_MS): T {
+  if (!reader.readonly) throw new OrchError('FORBIDDEN', '索引需要独立只读连接')
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    throw new OrchError('PAYLOAD_SCHEMA_INVALID', '查询时限必须是正数', { timeout_ms: timeoutMs })
+  }
+  return readSnapshot(reader, fn, timeoutMs, performance.now())
+}
+
+function readSnapshot<T>(reader: Db, fn: (ctx: ReadCtx) => T, timeoutMs: number, startedAt: number): T {
   const previousQueryOnly = Number((reader.raw.prepare('PRAGMA query_only').get() as { query_only: number }).query_only)
   let inTransaction = false
   try {
@@ -61,7 +77,6 @@ export function withReadTx<T>(db: Db, fn: (ctx: ReadCtx) => T, timeoutMs = DEFAU
       throw err
     }
   } finally {
-    if (ownsReader) reader.raw.close()
-    else reader.raw.exec('PRAGMA query_only=' + String(previousQueryOnly))
+    reader.raw.exec('PRAGMA query_only=' + String(previousQueryOnly))
   }
 }

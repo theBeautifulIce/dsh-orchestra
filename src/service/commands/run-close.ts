@@ -102,7 +102,7 @@ export function closeRun(tx: Tx, secret: string, runId: string, now: string): Ru
     [terminalStatus, now, runId],
   )
   // 交付验收是独立阶段：只读执行事实、只写验收结论与任务展示状态，不改 run 终态
-  applyRunAcceptance(tx, runId, now)
+  applyRunAcceptance(tx, runId, now, secret)
   // cancelled 只说明“按要求停了”，不说明副作用都已核实：
   // 把失败与未核实节点一并写进终态事件，调用方不必再去翻节点账本才能发现风险。
   appendEvent(tx, {

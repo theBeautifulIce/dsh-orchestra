@@ -1,3 +1,4 @@
+import { isSourceBoundPlanning } from '../core/source-bound-planning.ts'
 import type { Db } from '../infra/sqlite/driver.ts'
 import { getArtifactContent, type RunArtifact } from './queries/artifacts.ts'
 import { readRunNodeDisplay } from './queries/nodes.ts'
@@ -68,7 +69,7 @@ export function listChatDeliveryReviews(db: Db, runId: string, actor: string, no
       const step = nodes.get(row.node_id)?.title
       const plannedStep = plan?.proposal.steps.find((entry) => entry.node_id === row.node_id)
       const deliverables = plan?.proposal.deliverables.filter((entry) => entry.node_id === row.node_id).map((entry) => entry.title) ?? []
-      const requirements = plan?.brief.requirements.filter((entry) => plannedStep?.goal_ids.includes(entry.id)).map((entry) => entry.text) ?? []
+      const requirements = isSourceBoundPlanning(plan?.proposal.planning_protocol) ? [] : plan?.brief.requirements.filter((entry) => plannedStep?.goal_ids.includes(entry.id)).map((entry) => entry.text) ?? []
       const criteria = [...new Set([row.expected_result, plannedStep?.description, ...requirements, ...deliverables]
         .filter((entry): entry is string => Boolean(entry)))].slice(0, 6)
       return {

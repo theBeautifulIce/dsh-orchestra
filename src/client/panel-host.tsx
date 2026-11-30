@@ -21,6 +21,10 @@ export type PanelHostProps = {
   /** 首屏路由；不给就是任务页。 */
   initialRoute?: PanelRoute
   initialLocation?: PanelReceiptLocation
+  initialTaskId?: string
+  initialTaskAction?: import('./api/types.ts').TaskNextAction
+  focusOnly?: boolean
+  onExitFocus?: () => void
   /** 宿主要求从已发布流程启动前先确认任务计划。 */
   workflowLaunchRequiresPlan?: boolean
   scopeLabel?: string
@@ -38,7 +42,6 @@ export type PanelHostStatus = {
   planningTimeoutsEnabled?: boolean
   executionCapacityEnabled?: boolean
   workflowConcurrencyEnabled?: boolean
-  nativeChatRoutingEnabled?: boolean
   nativeCommandSettingsEnabled?: boolean
   nativeExecutionPermissionsEnabled?: boolean
   modelEscalationEnabled?: boolean
@@ -80,7 +83,7 @@ export function PanelHost(props: PanelHostProps): ReactElement {
   const probe = useCallback(async (): Promise<boolean> => {
     const generation = ++probeGeneration.current
     try {
-      const result = await client.get<{ ok?: boolean; phase?: string; epoch?: number; memory_enabled?: boolean; memory_proposal_only?: boolean; model_routing_enabled?: boolean; planning_timeouts_enabled?: boolean; execution_capacity_enabled?: boolean; workflow_concurrency_enabled?: boolean; native_chat_routing_enabled?: boolean; native_command_settings_enabled?: boolean; native_execution_permissions_enabled?: boolean; model_escalation_enabled?: boolean; collaboration_enabled?: boolean; rework_enabled?: boolean; rework_planner_enabled?: boolean; run_notes_enabled?: boolean; run_stop_enabled?: boolean; task_triggers_enabled?: boolean }>('/health')
+      const result = await client.get<{ ok?: boolean; phase?: string; epoch?: number; memory_enabled?: boolean; memory_proposal_only?: boolean; model_routing_enabled?: boolean; planning_timeouts_enabled?: boolean; execution_capacity_enabled?: boolean; workflow_concurrency_enabled?: boolean; native_command_settings_enabled?: boolean; native_execution_permissions_enabled?: boolean; model_escalation_enabled?: boolean; collaboration_enabled?: boolean; rework_enabled?: boolean; rework_planner_enabled?: boolean; run_notes_enabled?: boolean; run_stop_enabled?: boolean; task_triggers_enabled?: boolean }>('/health')
       if (generation !== probeGeneration.current) return false
       setStatus((previous) => ({
         ...previous,
@@ -93,7 +96,6 @@ export function PanelHost(props: PanelHostProps): ReactElement {
         planningTimeoutsEnabled: result.data.planning_timeouts_enabled === true,
         executionCapacityEnabled: result.data.execution_capacity_enabled === true,
         workflowConcurrencyEnabled: result.data.workflow_concurrency_enabled === true,
-        nativeChatRoutingEnabled: result.data.native_chat_routing_enabled === true,
         nativeCommandSettingsEnabled: result.data.native_command_settings_enabled === true,
         nativeExecutionPermissionsEnabled: result.data.native_execution_permissions_enabled === true,
         modelEscalationEnabled: result.data.model_escalation_enabled === true,
@@ -142,6 +144,10 @@ export function PanelHost(props: PanelHostProps): ReactElement {
     protocolMismatch={status.protocolMismatch ?? false}
     initialRoute={props.initialRoute}
     initialLocation={props.initialLocation}
+    initialTaskId={props.initialTaskId}
+    initialTaskAction={props.initialTaskAction}
+    focusOnly={props.focusOnly}
+    onExitFocus={props.onExitFocus}
     workflowLaunchRequiresPlan={props.workflowLaunchRequiresPlan}
     scopeLabel={props.scopeLabel}
     runNotesEnabled={status.runNotesEnabled}
@@ -152,7 +158,6 @@ export function PanelHost(props: PanelHostProps): ReactElement {
     planningTimeoutsEnabled={status.planningTimeoutsEnabled}
     executionCapacityEnabled={status.executionCapacityEnabled}
     workflowConcurrencyEnabled={status.workflowConcurrencyEnabled}
-    nativeChatRoutingEnabled={status.nativeChatRoutingEnabled}
     nativeCommandSettingsEnabled={status.nativeCommandSettingsEnabled}
     clientCommands={props.clientCommands}
     nativeExecutionPermissionsEnabled={status.nativeExecutionPermissionsEnabled}

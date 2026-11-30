@@ -27,6 +27,7 @@ const NAV_GROUPS: readonly { label: string; routes: readonly PanelRoute[] }[] = 
 type SettingsSection = { id: string; label: string }
 export type PanelShellProps = {
   activeRoute: PanelRoute
+  navigationHidden?: boolean
   onNavigate: (route: PanelRoute) => void
   serviceConnected: boolean
   protocolMismatch?: boolean
@@ -113,8 +114,8 @@ export function PanelShell(props: PanelShellProps) {
       <style>{PANEL_LAYOUT_CSS}</style>
       <button type="button" className="ops-skip-link" aria-controls="panel-content"
         onClick={() => content.current?.focus({ preventScroll: true })}>跳到主要内容</button>
-      <div className="ops-shell" data-panel-route={props.activeRoute}>
-        <aside aria-label="主导航" className="ops-shell-sidebar">
+      <div className="ops-shell" data-panel-route={props.activeRoute} data-focus-only={props.navigationHidden?"true":undefined}>
+        <aside hidden={props.navigationHidden} aria-label="主导航" className="ops-shell-sidebar">
           <div className="ops-shell-identity">
             <div className="ops-shell-brand">Orchestra</div>
             <p className="ops-shell-caption">任务与协作工作台</p>

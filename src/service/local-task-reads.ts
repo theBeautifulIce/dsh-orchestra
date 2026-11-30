@@ -1,0 +1,29 @@
+import { authorizeLocalProfileHttp } from './local-profile-http.ts'
+import { OrchError, okEnvelope } from '../core/errors.ts'
+import type { Db } from '../infra/sqlite/driver.ts'
+import { getTaskSummarySnapshot } from './queries/tasks.ts'
+import { getRun, listRuns } from './queries/runs.ts'
+import { listNodes, getNodeSnapshot } from './queries/nodes.ts'
+import { listRunArtifacts, getArtifactContent, getArtifactSnapshot } from './queries/artifacts.ts'
+import { listDecisions, getDecisionSnapshot } from './queries/decisions.ts'
+import { createReworkHost } from './rework-coordinator.ts'
+export const LOCAL_TASK_READS=new Set(['/v1/tasks/get','/v1/runs','/v1/runs/get','/v1/node-runs','/v1/node-runs/get','/v1/artifacts','/v1/artifacts/get','/v1/artifacts/content','/v1/decisions','/v1/decisions/get','/v1/rework'])
+export function localTaskRead(db:Db,target:URL,human:string,secret:string,localSourceScope?:string){
+ if(localSourceScope)authorizeLocalProfileHttp({db,assertCurrent:()=>{}},localSourceScope,'GET',target)
+ const p=target.searchParams,required=(key:string)=>{const v=p.get(key);if(!v||v.length>256)throw new OrchError('PAYLOAD_SCHEMA_INVALID',`缺少 ${key}`);return v},opt=(key:string)=>p.get(key)??undefined,limit=()=>{const n=Number(p.get('limit')??50);if(!Number.isSafeInteger(n)||n<1||n>100)throw new OrchError('PAYLOAD_SCHEMA_INVALID','分页大小无效');return n},now=Date.now()
+ const item=<T>(x:{item:T;as_of_seq:number})=>okEnvelope(x.as_of_seq,x.item)
+ switch(target.pathname){
+ case '/v1/tasks/get':return item(getTaskSummarySnapshot(db,required('task_id'),now,human))
+ case '/v1/runs':{const r=listRuns(db,{task_id:required('task_id'),limit:limit(),cursor:opt('cursor'),localSourceScope});return okEnvelope(r.as_of_seq,{items:r.items,next_cursor:r.next_cursor})}
+ case '/v1/runs/get':{const r=getRun(db,required('run_id'),{includeAcceptanceArtifactIds:true});return okEnvelope(r.as_of_seq,r)}
+ case '/v1/node-runs':{const r=listNodes(db,required('run_id'),limit(),undefined,opt('cursor'));return okEnvelope(r.as_of_seq,{items:r.items,next_cursor:r.next_cursor,has_more:r.has_more})}
+ case '/v1/node-runs/get':return item(getNodeSnapshot(db,required('node_run_id')))
+ case '/v1/artifacts':{const r=listRunArtifacts(db,required('run_id'),now,{cursor:opt('cursor'),fileName:opt('file_name')});return okEnvelope(r.as_of_seq,{items:r.items,next_cursor:r.next_cursor,has_more:r.has_more})}
+ case '/v1/artifacts/get':return item(getArtifactSnapshot(db,required('artifact_id'),now))
+ case '/v1/artifacts/content':{const m=p.get('mode');if(m!=='preview'&&m!=='download')throw new OrchError('PAYLOAD_SCHEMA_INVALID','成果读取方式无效');return item(getArtifactContent(db,required('run_id'),required('artifact_id'),m,now))}
+ case '/v1/decisions':{const r=listDecisions(db,{run_id:required('run_id'),status:opt('status'),limit:limit(),cursor:opt('cursor'),humanInbox:p.get('inbox')==='human',localSourceScope});return okEnvelope(r.as_of_seq,{items:r.items,next_cursor:r.next_cursor})}
+ case '/v1/decisions/get':return item(getDecisionSnapshot(db,required('decision_id'),now))
+ case '/v1/rework':{const r=createReworkHost(db,secret,{humanOnly:true}).list(human,required('run_id'));return okEnvelope(r.as_of_seq,{items:r.items})}
+ default:throw new OrchError('NOT_FOUND','此操作需要活动来源的管理入口')
+ }
+}

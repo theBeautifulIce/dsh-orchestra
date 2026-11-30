@@ -15,9 +15,13 @@ import { createExecutionScheduler } from '../../src/service/execution-scheduler.
 import { executionApprovalReceipts } from '../../src/service/execution-approval-receipts.ts'
 import { createModelRoutingSettingsHost } from '../../src/service/model-routing-settings.ts'
 import { PROJECT_CONTEXT_FILE } from '../../src/service/project-shared-context.ts'
-import { explicitAgentRoster } from '../../src/core/task-requirements.ts'
+import { explicitAgentRoster, requestedTaskTitle } from '../../src/core/task-requirements.ts'
+import { dshPlanningInput } from '../../src/executor/planning-input.ts'
 import type { CoordinationItem } from '../../src/service/run-coordination.ts'
-import type { SemanticInput } from '../../src/service/semantic-admission.ts'
+import { captureOrcHandoff, parseOrcCommand, type HandoffSnapshot } from '../../src/core/command-handoff.ts'
+import { commandHandoffCorrection, assertHandoffCorrectionBinding } from '../../src/service/command-handoff.ts'
+import { describeChatOutcome } from '../../src/service/chat-display.ts'
+import { compileCommandHandoff } from '../../src/service/command-handoff.ts'
 import type { TaskPlanningOptions } from '../../src/service/task-planning.ts'
 
 type Message = Parameters<Agent['followup']>[0]
@@ -64,28 +68,87 @@ function readField<T>(prompt: string, prefix: string): T {
   return JSON.parse(line.slice(prefix.length)) as T
 }
 
-function interpret(scenario: Scenario, { current, draft }: SemanticInput) {
-  if (current.text === statusQuestion) return { kind: 'conversation' }
-  const admission = { kind: 'task', quote: current.text }
-  if (scenario.held?.includes(current.text)) {
-    return { ...admission, relation: draft ? 'continue' : 'new', timing: 'held', constraints: [],
-      ...(draft && { draft_revision: draft.revision, continuation: 'supply' }) }
-  }
-  expect([...draft?.sources.map(source => source.text) ?? [], current.text].join('\n')).toBe(scenario.goal)
-  const source = { source_message_id: current.message_id }
-  const access = current.text.match(/不联网，不读写工作区文件/u)![0]
-  return { ...admission, relation: draft ? 'continue' : 'new', timing: 'immediate',
-    ...(draft && { draft_revision: draft.revision, continuation: 'resume' }), constraints: [
-    { ...source, id: 'chat', kind: 'chat_only', quote: scenario.chatQuote },
-    { ...source, id: 'network', kind: 'no_network', quote: access },
-    { ...source, id: 'workspace-read', kind: 'no_workspace_read', quote: access },
-    { ...source, id: 'workspace-write', kind: 'no_workspace_files', quote: access },
-    ...(explicitAgentRoster(current.text) ? [{ ...source, id: 'fixed-roster', kind: 'no_extra_agents',
-      quote: explicitAgentRoster(current.text)!.quote }] : []),
-    ...(scenario.approval ? [{ ...source, id: 'approval', kind: 'approval_before', scope: 'steps', action: '计算',
-      quote: '只有我批准该步骤后，才能计算预算剩余金额及支出比例', reviewer: { kind: 'operator' } }] : []),
-  ] }
+function handoff(scenario: Scenario, snapshot: HandoffSnapshot) {
+  const {current,context}=snapshot
+  const originals=scenario.held?context.filter(m=>scenario.held!.includes(m.text)):[]
+  expect([...originals.map(m=>m.text),current.text].join('\n')).toBe(scenario.goal)
+  const source={source_message_id:current.message_id}
+  const access=current.text.match(/不联网，不读写工作区文件/u)![0]
+  return compileCommandHandoff(snapshot,{proposed_brief:scenario.goal,source_message_ids:[...originals.map(m=>m.message_id),current.message_id],open_conditions:[],constraints:[
+    {...source,id:'chat',kind:'chat_only',quote:scenario.chatQuote},
+    {...source,id:'network',kind:'no_network',quote:access},
+    {...source,id:'workspace-read',kind:'no_workspace_read',quote:access},
+    {...source,id:'workspace-write',kind:'no_workspace_files',quote:access},
+    ...(explicitAgentRoster(current.text)?[{...source,id:'fixed-roster',kind:'no_extra_agents',quote:explicitAgentRoster(current.text)!.quote}]:[]),
+    ...(scenario.approval?[{...source,id:'approval',kind:'approval_before',scope:'steps',action:'计算',gate_name:scenario.approval,quote:'只有我批准该步骤后，才能计算预算剩余金额及支出比例',reviewer:{kind:'operator'}}]:[]),
+  ]})
 }
+
+it('R12e accepts redundant current ID but never turns a foreign ID into authority', () => {
+  const goal='整理清单'
+  const snapshot=captureOrcHandoff([], 'current', parseOrcCommand('/orc '+goal)!)
+  const raw={proposed_brief:goal,source_message_ids:['current'],constraints:[],open_conditions:[]}
+  const outcome=compileCommandHandoff(snapshot,raw)
+  expect(outcome).toMatchObject({kind:'ready',request:{requirements_contract:{sources:[{message_id:'current',text:goal}],handoff:{references:[]}}}})
+  expect(()=>compileCommandHandoff(snapshot,{...raw,source_message_ids:['foreign']})).toThrow('不属于本次来源会话快照')
+  expect(()=>compileCommandHandoff(snapshot,{...raw,source_message_ids:['current','current']})).toThrow('编号重复')
+})
+it('R12e compiler exposes typed validation paths, and correction cannot remove boundaries', () => {
+  const snapshot=captureOrcHandoff([], 'current', parseOrcCommand('/orc 整理清单')!)
+  const raw={proposed_brief:42,source_message_ids:['current'],constraints:[],open_conditions:[],plan_only:true}
+  expect(()=>compileCommandHandoff(snapshot,raw)).toThrow('上下文交接字段不符合约定')
+  try { compileCommandHandoff(snapshot,raw); throw new Error('expected validation failure') }
+  catch(error){expect(error).toMatchObject({code:'PAYLOAD_SCHEMA_INVALID',details:{reason:'handoff_reply_invalid',fields:['proposed_brief']}})}
+  const fix=commandHandoffCorrection(raw)
+  expect(fix).toBeDefined()
+  const corrected={...raw,proposed_brief:'整理清单'}
+  expect(()=>assertHandoffCorrectionBinding(corrected,fix!.binding)).not.toThrow()
+  expect(()=>assertHandoffCorrectionBinding({...corrected,plan_only:false},fix!.binding)).toThrow('纠错改变')
+  expect(()=>assertHandoffCorrectionBinding({...corrected,source_message_ids:[]},fix!.binding)).toThrow('纠错改变')
+  expect(commandHandoffCorrection({...raw,open_conditions:['missing']})).toBeUndefined()
+  expect(commandHandoffCorrection({...raw,constraints:[{kind:'invented'}]})).toBeUndefined()
+})
+it('R12e error display distinguishes input length from handoff and uncertain launch', () => {
+  const diagnostic={request_key:'a'.repeat(64),phase:'handoff' as const,code:'PAYLOAD_SCHEMA_INVALID',validation_fields:['constraints.0.gate_name'],run_state:'not_started' as const,persistence:'journal' as const}
+  const outcome={state:'error' as const,code:'PAYLOAD_SCHEMA_INVALID' as const,retryable:false,reason:'handoff_reply_invalid' as const,diagnostic}
+  const shown=describeChatOutcome(outcome,'start')
+  expect(shown.heading).toContain('交接模型输出字段无效')
+  expect(shown.body).toContain('constraints.0.gate_name')
+  expect(shown.body).toContain(diagnostic.request_key)
+  expect(shown.body).not.toContain('1 至 2000')
+  const uncertain=describeChatOutcome({...outcome,diagnostic:{...diagnostic,phase:'launch',run_state:'check_receipt'}},'start')
+  expect(uncertain.heading).toContain('状态需核验')
+  expect(uncertain.body).toContain('不要重复启动')
+})
+
+// Directly exercise the real command compiler as well as the T03 native pipeline.
+it('R12d preserves the exact named approval, and refuses missing or forged step-gate names', () => {
+  const goal = '设置一个名为「批准预算分析」的人工审批步骤。只有我批准后才能计算预算。'
+  const snapshot = captureOrcHandoff([], 'm-current', parseOrcCommand('/orc ' + goal)!)
+  const constraint = { id: 'review', kind: 'approval_before', scope: 'steps', action: '计算',
+    reviewer: { kind: 'operator' }, source_message_id: 'm-current', quote: '只有我批准后才能计算预算' }
+  const draft = (gate_name?: string) => ({ proposed_brief: goal, source_message_ids: [],
+    open_conditions: [], constraints: [{ ...constraint, ...(gate_name === undefined ? {} : { gate_name }) }] })
+  const accepted = compileCommandHandoff(snapshot, draft('批准预算分析'))
+  expect(accepted).toMatchObject({ kind: 'ready', request: { requirements_contract: {
+    constraints: [{ kind: 'approval_before', scope: 'steps', action: '计算', gate_name: '批准预算分析' }],
+  } } })
+  expect(compileCommandHandoff(snapshot, draft())).toMatchObject({ kind: 'clarify', message: expect.stringContaining('步骤名称') })
+  expect(() => compileCommandHandoff(snapshot, draft('请确认预算'))).toThrow('审批卡名称')
+  const taskApproval = { ...constraint, scope: 'task' }
+  expect(compileCommandHandoff(snapshot, { ...draft(), constraints: [taskApproval] })).toMatchObject({ kind: 'ready' })
+})
+
+it('R12d only accepts a gate name from the authenticated user message carrying the constraint', () => {
+  const prior = { type: 'user/message', data: { id: 'm-prior', role: 'user',
+    source: { kind: 'user', rpcId: 'rpc-prior' }, content: [{ type: 'text', text: '审批名称为「批准预算分析」' }] } }
+  const goal = '只有我批准后才能计算预算'
+  const snapshot = captureOrcHandoff([prior], 'm-current', parseOrcCommand('/orc ' + goal)!)
+  const draft = { proposed_brief: goal, source_message_ids: ['m-prior'], open_conditions: [],
+    constraints: [{ id: 'review', kind: 'approval_before', scope: 'steps', action: '计算',
+      reviewer: { kind: 'operator' }, source_message_id: 'm-current', quote: goal, gate_name: '批准预算分析' }] }
+  expect(() => compileCommandHandoff(snapshot, draft)).toThrow('审批卡名称')
+})
 
 async function scenarioHarness({ projectContext = false } = {}) {
   const home = await mkdtemp(join(tmpdir(), 'orchestra-conversation-scenarios-'))
@@ -119,7 +182,7 @@ async function scenarioHarness({ projectContext = false } = {}) {
     },
     hasService: binding => services.has(binding.sessionId),
     async serviceFor(binding) { return services.get(binding.sessionId)! },
-    async interpret(input, agent) { return interpret(specs.get(agent.session.id)!, input) },
+    async handoff(snapshot, agent, _signal, current) { current();return handoff(specs.get(agent.session.id)!,snapshot) },
   }))
   await native.await()
 
@@ -295,7 +358,15 @@ async function scenarioHarness({ projectContext = false } = {}) {
       return await call({ action: 'start' })
     }
     async function submit(text = activeScenario.goal) {
-      const receipt = await say(text)
+      const receipt = await say('/orc '+text)
+      if(activeScenario.held){
+        // The real native popup is disabled in this fixture. Confirm the
+        // contextual plan through the same trusted planning service as the panel.
+        expect(receipt).toMatchObject({state:'plan_ready',plan_id:expect.any(String)})
+        const view=service.planning.get(String(receipt.plan_id),owner).view
+        const launched=service.planning.confirm({plan_id:view.plan_id,content_hash:view.content_hash,confirmed:true},owner,new Date().toISOString())
+        return String(launched.run_id)
+      }
       expect(receipt).toMatchObject({ state: 'started', run_id: expect.any(String), title: activeScenario.title })
       return String(receipt.run_id)
     }
@@ -437,7 +508,7 @@ it('T02 keeps both hold messages out of execution, then launches once with the o
       },
     })
     for (const message of held) {
-      expect(await session.say(message)).toMatchObject({ state: 'task_held' })
+      expect(await session.say(message)).toMatchObject({ state:'error',code:'CONFIRMATION_REQUIRED' })
       expect(session.db.prepare('SELECT COUNT(*) AS n FROM runs').get()?.n).toBe(0)
       expect(session.children).toEqual([])
     }
@@ -517,17 +588,37 @@ it('T03 keeps the approval gate closed under never while T03B runs independently
   } finally { await harness.close() }
 }, 30_000)
 
-it('T03 blocks a real plan bound to an approval card with an invented label under never', async () => {
+it('T03 blocks a wrong-label generated gate when an execution bypasses the gate under never', async () => {
   const harness = await scenarioHarness()
   try {
-    const session = await harness.session('T03-wrong-approval-name', budgetScenario,
+    const session = await harness.session('T03-wrong-approval-name', { ...budgetScenario,
+      steps: [{ id: 'budget', title: '预算核算' }, { id: 'bypass', title: '越过人审', after: ['start'] }] },
       { hostPlanning: true, approvalPrompt: '请确认预算' })
-    const result = await session.say(budgetScenario.goal)
-    expect(result).toMatchObject({ state: 'quality_blocked', issues: [expect.stringContaining(approvalName)] })
+    const result = await session.say('/orc '+budgetScenario.goal)
+    expect(result).toMatchObject({ state: 'quality_blocked', issues: expect.arrayContaining([expect.stringContaining(approvalName), expect.stringContaining('无法证明')]) })
     expect(session.db.prepare('SELECT COUNT(*) AS n FROM runs').get()?.n).toBe(0)
     expect(session.children).toEqual([])
     expect(harness.nativeApproval).not.toHaveBeenCalled()
     expect(harness.workerErrors).toEqual([])
+  } finally { await harness.close() }
+}, 15_000)
+
+it('R12o binds the unique generated gate to the exact original approval name before publishing, with no early dispatch', async () => {
+  const harness = await scenarioHarness()
+  try {
+    const session = await harness.session('T03-canonical-approval-name', budgetScenario,
+      { hostPlanning: true, approvalPrompt: '请确认预算' })
+    const run = await session.submit()
+    await expect.poll(() => session.nodeStates(run)).toEqual([
+      { node_id: 'gate', status: 'blocked_pre' }, { node_id: 'budget', status: 'queued' },
+    ])
+    await expect.poll(session.noticeText, { timeout: 6_000 }).toContain(approvalName)
+    expect(session.children).toEqual([])
+    expect(harness.dispatchPrompts).toEqual([])
+    expect(harness.nativeApproval).not.toHaveBeenCalled()
+    const decision = session.db.prepare('SELECT * FROM decisions WHERE run_id=?').get(run)
+    expect(decision).toBeDefined()
+    expect(JSON.stringify(decision)).toContain(approvalName)
   } finally { await harness.close() }
 }, 15_000)
 
@@ -978,3 +1069,101 @@ it('keeps a no-workspace task away from a configured Desktop project context', a
     expect.soft(harness.dispatchPrompts.join('\n')).not.toContain(harness.privateProjectText)
   } finally { await harness.close() }
 }, 15_000)
+
+
+it('R12g reports exact approval evidence fields rather than implicating a valid operator', () => {
+  const goal='设置审批名预算审核。只有我批准后才能计算预算。'
+  const snapshot=captureOrcHandoff([], 'm-current', parseOrcCommand('/orc '+goal)!)
+  const constraint={id:'c1',kind:'approval_before',scope:'steps',action:'计算预算',gate_name:'预算审核',reviewer:{kind:'operator'},source_message_id:'m-current',quote:'只有我批准后'}
+  const draft={proposed_brief:goal,source_message_ids:[],open_conditions:[],constraints:[constraint]}
+  expect(()=>compileCommandHandoff(snapshot,draft)).toThrow('审批范围')
+  try { compileCommandHandoff(snapshot,draft);throw Error('expected invalid evidence') } catch(error){expect(error).toMatchObject({details:{reason:'handoff_constraint_invalid',fields:['constraints.0.action']}})}
+  expect(compileCommandHandoff(snapshot,{...draft,constraints:[{...constraint,quote:'只有我批准后才能计算预算'}]})).toMatchObject({kind:'ready'})
+  const wrongReviewer={...constraint,quote:'只有我批准后才能计算预算',reviewer:{kind:'named',name:'invented'}}
+  try { compileCommandHandoff(snapshot,{...draft,constraints:[wrongReviewer]});throw Error('expected invalid reviewer') } catch(error){expect(error).toMatchObject({details:{reason:'handoff_constraint_invalid',fields:['constraints.0.reviewer.name']}})}
+  expect(compileCommandHandoff(snapshot,{...draft,constraints:[],open_conditions:['待补材料']})).toMatchObject({kind:'clarify',reason:'handoff_open_conditions',fields:['open_conditions']})
+})
+
+
+it.each(['approved','rejected'] as const)('R12h approval fanout preserves the gate and all join dependencies (%s)',async resolution=>{
+  const harness=await scenarioHarness()
+  try {
+    const gate=await harness.session('R12h-fanout-'+resolution,{...budgetScenario,steps:[{id:'a',title:'计算剩余'},{id:'b',title:'计算比例'},{id:'join',title:'汇总核对',after:['a','b']}],
+      async work(worker){
+        expect(readField<unknown>(worker.prompt,'workflow_approvals=')).toMatchObject([{name:approvalName,resolution:'approved',decision_id:expect.any(String)}])
+        if(worker.node==='join')expect(worker.upstream).toHaveLength(2)
+        await publish(worker,worker.node==='a'?'预算剩余 2400 元':worker.node==='b'?'支出比例 76%':'预算剩余 2400 元，支出比例 76%')
+      }},{hostPlanning:true})
+    const run=await gate.submit()
+    await expect.poll(()=>gate.nodeStates(run)).toEqual([{node_id:'gate',status:'blocked_pre'},{node_id:'a',status:'queued'},{node_id:'b',status:'queued'},{node_id:'join',status:'queued'}])
+    expect(gate.children).toEqual([])
+    expect(harness.dispatchPrompts).toEqual([])
+    const card=gate.db.prepare("SELECT decision_id,revision,content_hash FROM decisions WHERE run_id=? AND status='pending'").get(run)!
+    gate.service.orchestra.commands.resolveDecision({decisionId:String(card.decision_id),revision:Number(card.revision),contentHash:String(card.content_hash),actor:{id:owner,kind:'human'},resolution,operationId:uuidv7(),now:new Date().toISOString()})
+    await expect.poll(()=>status(gate,run),{timeout:8000}).toBe(resolution==='approved'?'succeeded':'failed')
+    if(resolution==='approved'){
+      expect([...gate.children].sort()).toEqual(['a','b','join'])
+      expect(gate.children.at(-1)).toBe('join')
+      expect(registered(gate,run)).toEqual([['a','预算剩余 2400 元'],['b','支出比例 76%'],['join','预算剩余 2400 元，支出比例 76%']])
+      expect(acceptance(gate,run)).toEqual(Array.from({length:3},()=>({kind:'chat/text_result',outcome:'passed'})))
+    }else{expect(gate.children).toEqual([]);expect(harness.dispatchPrompts).toEqual([])}
+    expect(harness.workerErrors).toEqual([])
+    expect(harness.outsideTool).not.toHaveBeenCalled()
+  }finally{await harness.close()}
+},30000)
+
+it('R12i source-cited task label preserves identifier digits without releasing pre-approval operands',()=>{
+  const body='请创建一个仅用于合成测试的任务，名称为 T04-B 预算核对。设置名为「T04-B-Review」的人工审批。只有我批准后才能计算 10000−7600。'
+  const snapshot=captureOrcHandoff([], 'm-current',parseOrcCommand('/orc '+body)!)
+  const draft={proposed_brief:body,source_message_ids:[],open_conditions:[],constraints:[{id:'c1',kind:'approval_before',scope:'steps',action:'计算',gate_name:'T04-B-Review',reviewer:{kind:'operator'},source_message_id:'m-current',quote:'只有我批准后才能计算'}]}
+  const result=compileCommandHandoff(snapshot,{...draft,task_title:{name:'T04-B 预算核对',source_message_id:'m-current',quote:'名称为 T04-B 预算核对'}})
+  expect(result.kind).toBe('ready');if(result.kind!=='ready')throw Error('expected ready')
+  expect(requestedTaskTitle(result.request.requirements_contract)).toBe('T04-B 预算核对')
+  const projected=dshPlanningInput(result.request).payload
+  expect(JSON.stringify(projected)).not.toContain('10000');expect(JSON.stringify(projected)).not.toContain('7600');expect(JSON.stringify(projected)).not.toContain('task_title')
+  for(const task_title of [{name:'invented',source_message_id:'m-current',quote:'名称为 T04-B 预算核对'},{name:'T04-B 预算核对',source_message_id:'other',quote:'名称为 T04-B 预算核对'},42,undefined]){
+    const other=compileCommandHandoff(snapshot,{...draft,task_title});expect(other.kind).toBe('ready');if(other.kind!=='ready')throw Error('expected ready')
+    expect(other.request.requirements_contract.handoff?.task_title).toBeUndefined();expect(other.request.requirements_contract.constraints).toEqual(result.request.requirements_contract.constraints);expect(other.request.requirements_contract.start_policy).toBe(result.request.requirements_contract.start_policy)
+  }
+  const held={...draft,plan_only:true,task_title:{name:'T04-B 预算核对',source_message_id:'m-current',quote:'名称为 T04-B 预算核对'}}
+  const correction=commandHandoffCorrection({...held,proposed_brief:'x'.repeat(2001)})!;expect(correction).toBeDefined();expect(()=>assertHandoffCorrectionBinding({...held,task_title:{...held.task_title,name:'different'}},correction.binding)).toThrow();expect(()=>assertHandoffCorrectionBinding(held,correction.binding)).not.toThrow()
+})
+
+// The live receipt stores only the presence of a pin, not its raw value. These
+// are adversarial same-class fixtures, not reconstructed model output.
+it('R12r gate and task labels cannot become a fixed workflow; uncertain reuse remains a reviewed draft',()=>{
+  const body='请创建一个仅用于合成测试的任务，名称为 T04-B 预算核对。请先设置一个必须由人审阅的门，名称为 T04-B-Review；门通过前不得进行任何计算。门通过后，计算 10000−7600 及其占 10000 的比例。'
+  const snapshot=captureOrcHandoff([], 'm-current',parseOrcCommand('/orc '+body)!)
+  const raw={proposed_brief:body,source_message_ids:[],open_conditions:[],constraints:[{id:'c1',kind:'approval_before',scope:'steps',action:'计算',gate_name:'T04-B-Review',reviewer:{kind:'operator'},source_message_id:'m-current',quote:'门通过前不得进行任何计算'}]}
+  const clean=compileCommandHandoff(snapshot,raw)
+  expect(clean).toMatchObject({kind:'ready',request:{requirements_contract:{start_policy:'immediate'}}})
+  for(const name of ['T04-B 预算核对','T04-B-Review']){
+    const workflow={name,quote:'名称为 '+name,source_message_id:'m-current'}
+    const result=compileCommandHandoff(snapshot,{...raw,workflow})
+    expect(result.kind).toBe('ready');if(result.kind!=='ready')throw Error('expected ready')
+    expect(result.request).not.toHaveProperty('workflow');expect(result.request).not.toHaveProperty('workflow_id')
+    expect(result.request.requirements_contract).toMatchObject({start_policy:'plan_only',workflow_references:[workflow],constraints:[{kind:'approval_before',gate_name:'T04-B-Review'}]})
+    expect(JSON.stringify(dshPlanningInput(result.request).payload)).not.toContain('10000')
+    expect(JSON.stringify(dshPlanningInput(result.request).payload)).not.toContain('workflow_references')
+    expect(()=>compileCommandHandoff(snapshot,{...raw,workflow:{...workflow,source_message_id:'forged'}})).toThrow()
+  }
+  expect(()=>compileCommandHandoff(snapshot,{...raw,workflow_id:'invented'})).toThrow()
+})
+
+// A self-contained /orc uses its own exact source, not unrelated past grants.
+// Keep review for incomplete context; only explicit current-ID selection plus
+// exact current text and fully available history is independent.
+it('plain /orc selects relevant context without compulsory options or inherited authorization',()=>{
+ const prior={type:'user/message',data:{id:'past',role:'user',source:{kind:'user',rpcId:'rpc-past'},content:[{type:'text',text:'此前任务允许修改 A.txt'}]}}
+ const goal='只整理本条消息中的清单，不修改文件'
+ const snapshot=captureOrcHandoff([prior],'current',parseOrcCommand('/orc '+goal)!)
+ const raw={proposed_brief:goal,source_message_ids:['current'],constraints:[],open_conditions:[]}
+ const standalone=compileCommandHandoff(snapshot,raw)
+ expect(standalone).toMatchObject({kind:'ready',request:{goal,requirements_contract:{sources:[{message_id:'current',text:goal}],handoff:{references:[],omitted:0,non_text:0}}}})
+ const contextual=compileCommandHandoff(snapshot,{...raw,source_message_ids:['past']})
+ expect(contextual).toMatchObject({kind:'ready',request:{requirements_contract:{handoff:{references:[{message_id:'past'}]}}}})
+ const incomplete=compileCommandHandoff({...snapshot,omitted:1},raw)
+ expect(incomplete).toMatchObject({kind:'ready',request:{requirements_contract:{handoff:{omitted:2}}}})
+ const preview=compileCommandHandoff(snapshot,{...raw,plan_only:true})
+ expect(preview).toMatchObject({kind:'ready',request:{requirements_contract:{start_policy:'plan_only'}}})
+})

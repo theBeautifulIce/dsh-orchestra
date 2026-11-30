@@ -1,3 +1,4 @@
+import { profileQueryScope, profileTaskPredicate, profileCursorFilter } from '../local-query-scope.ts'
 // 记忆批次只读投影（S5-I）：面板 GET /v1/memory/batches 的服务端读模型。
 // 口径逐字对齐 src/client/api/types.ts:52-71（MemoryBatchView / MemoryItemView）。
 // 只读：不写任何表、不改迁移、不碰审批命令层；四个计数一律从 items 真数出来。
@@ -75,6 +76,7 @@ export type MemoryBatchView = {
 };
 
 export type ListMemoryBatchesParams = {
+  localSourceScope?:string;
   task_id?: string;
   limit?: number;
   cursor?: string;
@@ -231,11 +233,12 @@ export function listMemoryBatches(db: Db, params: ListMemoryBatchesParams = {}):
   const limit = params.limit ?? 50;
   if (!Number.isInteger(limit) || limit < 1) throw new OrchError('PAYLOAD_SCHEMA_INVALID', 'limit 要是正整数', { limit });
   if (limit > MEMORY_BATCHES_LIMIT_MAX) throw new OrchError('RANGE_TOO_LARGE', '一次最多要 ' + String(MEMORY_BATCHES_LIMIT_MAX) + ' 条', { limit });
-  const filter = { task_id: params.task_id ?? null };
-
   return withReadTx(db, (ctx) => {
+    const scope=profileQueryScope(ctx.tx,params.localSourceScope);
+    const filter=profileCursorFilter({task_id:params.task_id??null},scope);
     const where: string[] = [];
     const values: unknown[] = [];
+    if(scope){where.push(profileTaskPredicate(scope,'memory'));values.push(scope);}
     if (filter.task_id) {
       where.push('task_id = ?');
       values.push(filter.task_id);
