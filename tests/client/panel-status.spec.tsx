@@ -6,7 +6,7 @@ import { createResourcesApi, type ResourcesApi } from '../../src/client/api/reso
 import { COPY } from '../../src/client/panel/copy.ts'
 import { TaskDetailScreen } from '../../src/client/panel/task-detail-screen.tsx'
 import { TaskListScreen } from '../../src/client/panel/tasks-screen.tsx'
-import { COLOR } from '../../src/client/panel/tokens.ts'
+import { THEMED_COLOR as COLOR } from '../../src/client/panel/tokens.ts'
 import { NODE_STATUS_LABELS } from '../fixtures/node-status-labels.ts'
 import {
   createFakeService,
@@ -27,7 +27,7 @@ function apiFrom(handler: (query: FakeQuery) => FakeReply | Promise<FakeReply>):
   return { api: createResourcesApi(createApiClient('http://panel.test', service.fetcher)), service }
 }
 
-/** 浏览器会把颜色归一化成 rgb()，比较前先做同样的归一化。 */
+/** 比较浏览器规范化后的颜色声明；主题变量的经典回退值保留在声明内。 */
 function expectedColor(token: string): string {
   const probe = document.createElement('div')
   probe.style.color = token
@@ -76,7 +76,7 @@ describe('WP-A 面板侧 G5 门禁', () => {
     view.unmount()
   })
 
-  it('Q-05 succeeded_with_unverified 在面板是独立黄色状态并带未验证数量', async () => {
+  it('Q-05 succeeded_with_unverified 使用警告主题色并保留独立状态和未验证数量', async () => {
     const { api } = apiFrom(() => ({
       ok: true,
       data: page([taskSummary({
@@ -92,7 +92,7 @@ describe('WP-A 面板侧 G5 门禁', () => {
 
     const label = spanWithText(view, COPY.succeededWithUnverified)
     expect(label).toBeDefined()
-    // 独立状态：自己的中文文案 + 黄色（COLOR.warning），不折叠进「已完成」。
+    // 独立状态与警告色令牌保留，不折叠进「已完成」；最终颜色由当前样式决定。
     expect(hasSpanWithText(view, '已完成')).toBe(false)
     expect(colorOf(label)).toBe(expectedColor(COLOR.warning))
     const badge = spanWithText(view, `3 ${COPY.unverifiedBadge}`)
@@ -101,7 +101,7 @@ describe('WP-A 面板侧 G5 门禁', () => {
     view.unmount()
   })
 
-  it('Q-06 failed_with_unverified 深红显示并带未验证角标', async () => {
+  it('Q-06 failed_with_unverified 使用失败主题色并保留未验证角标', async () => {
     const { api } = apiFrom(() => ({
       ok: true,
       data: page([taskSummary({
@@ -117,7 +117,7 @@ describe('WP-A 面板侧 G5 门禁', () => {
 
     const label = spanWithText(view, COPY.failedWithUnverified)
     expect(label).toBeDefined()
-    // 深红（COLOR.danger），不折叠进「未成功」。
+    // 失败色令牌保留，不折叠进「未成功」；经典样式仍回退到原深红。
     expect(colorOf(label)).toBe(expectedColor(COLOR.danger))
     const badge = spanWithText(view, `2 ${COPY.unverifiedBadge}`)
     expect(badge).toBeDefined()
