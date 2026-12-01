@@ -1,5 +1,5 @@
 import type { StreamStatus } from '../api/sse.ts'
-import { COLOR } from './tokens.ts'
+import { THEMED_COLOR as COLOR } from './tokens.ts'
 
 export type SettingsScreenProps = {
   /** 服务是否可达：由宿主探测 /health 得到；没探到就显示未知。 */

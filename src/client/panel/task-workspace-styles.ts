@@ -1,4 +1,4 @@
-import { COLOR, FONT_PX } from './tokens.ts'
+import { THEMED_COLOR as COLOR, FONT_PX } from './tokens.ts'
 
 export const TASK_WORKSPACE_CSS = `
 .task-workspace { min-width: 0; }

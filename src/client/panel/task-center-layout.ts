@@ -1,4 +1,4 @@
-import { COLOR, FONT_PX } from './tokens.ts'
+import { THEMED_COLOR as COLOR, FONT_PX } from './tokens.ts'
 
 /** The global center shares the panel's visual language without styling the DSH host. */
 export const TASK_CENTER_CSS = `

@@ -1,4 +1,4 @@
-import { COLOR, FONT_PX } from './tokens.ts'
+import { THEMED_COLOR as COLOR, FONT_PX } from './tokens.ts'
 
 /** Approval and memory layouts stay inside their own panel pages, including standalone embeds. */
 export const REVIEW_LAYOUT_CSS = `

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { ApiError } from '../api/client.ts'
 import type { ResourcesApi } from '../api/resources.ts'
 import type { AttestationView, EvidenceView, NodeRunView } from '../api/types.ts'
-import { COLOR, FONT_PX } from './tokens.ts'
+import { THEMED_COLOR as COLOR, FONT_PX } from './tokens.ts'
 import { operatorReason } from '../../core/operator-language.ts'
 
 type EvidenceReference = { kind: 'tool' | 'human'; id: string; label: string }

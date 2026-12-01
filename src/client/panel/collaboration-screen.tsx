@@ -5,7 +5,7 @@ import { postWithOperationReceipt } from '../api/commands.ts'
 import { newOperationId } from '../api/workflow-commands.ts'
 import type { CollaborationHost } from '../../service/collaboration.ts'
 import { PanelCommandButton } from './shell.tsx'
-import { COLOR, FONT_PX } from './tokens.ts'
+import { THEMED_COLOR as COLOR, FONT_PX } from './tokens.ts'
 import { operatorReason, operatorStatus } from '../../core/operator-language.ts'
 
 type Summary = ReturnType<CollaborationHost['listScopes']>['items'][number]

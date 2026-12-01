@@ -11,7 +11,7 @@ import type { TaskPlanView } from '../../service/task-planning.ts'
 import type { TaskRequirement } from '../../core/task-requirements.ts'
 import { MODEL_LEVELS } from '../../executor/model-routing.ts'
 import { PanelCommandButton } from './shell.tsx'
-import { COLOR, FONT_PX } from './tokens.ts'
+import { THEMED_COLOR as COLOR, FONT_PX } from './tokens.ts'
 
 const checkLabels = {
   workflow: '流程版本', coverage: '目标覆盖', deliverables: '交付物验收',

@@ -3,7 +3,7 @@ import type { ActivityItem, ResourcesApi } from '../api/resources.ts'
 import type { ExecutionEntry } from '../../service/queries/execution-history.ts'
 import { activityTitle } from './activity-screen.tsx'
 import { EventDetails } from './execution-history.tsx'
-import { COLOR, FONT_PX } from './tokens.ts'
+import { THEMED_COLOR as COLOR, FONT_PX } from './tokens.ts'
 import { readDisplayPreferences } from './display-preferences.ts'
 
 type Scope = { taskId: string; runId?: never } | { runId: string; taskId?: never }

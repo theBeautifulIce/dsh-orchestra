@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import type { ApiClient } from '../api/client.ts'
 import { newOperationId } from '../api/workflow-commands.ts'
 import { PanelCommandButton, usePanelCommandsEnabled } from './shell.tsx'
-import { COLOR, FONT_PX } from './tokens.ts'
+import { THEMED_COLOR as COLOR, FONT_PX } from './tokens.ts'
 
 type Note = {
   note_id: string

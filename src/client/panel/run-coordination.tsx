@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { ApiClient } from '../api/client.ts'
 import type { CoordinationItem } from '../../service/run-coordination.ts'
 import { PanelCommandButton, usePanelCommandsEnabled } from './shell.tsx'
-import { COLOR, FONT_PX } from './tokens.ts'
+import { THEMED_COLOR as COLOR, FONT_PX } from './tokens.ts'
 const kinds = {request:'求助',finding:'发现',handoff:'交接',blocker:'问题上报'}
 const states = {pending:'待回应',recorded:'已记录',reported:'待主脑关注',answered:'已回应',expired:'等待超时',unavailable:'对方不可用',withdrawn:'已撤回',acknowledged:'操作人已知悉'}
 export function RunCoordination(props:{client:ApiClient;runId:string;reloadVersion:number}) {

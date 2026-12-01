@@ -3,7 +3,7 @@ import type { ResourcesApi } from '../api/resources.ts'
 import type { ApiClient } from '../api/client.ts'
 import type { UnverifiedEffectView } from '../api/types.ts'
 import { COPY } from './copy.ts'
-import { COLOR, FONT_PX } from './tokens.ts'
+import { THEMED_COLOR as COLOR, FONT_PX } from './tokens.ts'
 import { UnknownState } from './shell.tsx'
 import { EffectEvidenceReview } from './effect-evidence-review.tsx'
 

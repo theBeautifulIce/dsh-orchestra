@@ -5,7 +5,7 @@ import type { WorkflowListItem } from '../api/types.ts'
 import type { WorkflowCommandsApi } from '../api/workflow-commands.ts'
 import type { WorkflowDoc } from '../../core/workflow-doc.ts'
 import { COPY } from './copy.ts'
-import { COLOR, FONT_PX } from './tokens.ts'
+import { THEMED_COLOR as COLOR, FONT_PX } from './tokens.ts'
 import { PanelCommandButton, UnknownState } from './shell.tsx'
 import { WorkflowCanvasView } from './workflow-canvas-view.tsx'
 

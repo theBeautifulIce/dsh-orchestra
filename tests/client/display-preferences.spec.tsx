@@ -94,14 +94,14 @@ it('兼容旧值并同步外部存储变化，恢复显示默认值仅修改自�
   const view = await renderPanel(<DisplayPreferenceSettings />)
   const values = () => view.findAll('select').map((select) => (select as HTMLSelectElement).value)
   try {
-    expect(values()).toEqual(['board', '10'])
+    expect(values()).toEqual(['board', '10', 'classic'])
     await act(async () => {
-      window.localStorage.setItem(DISPLAY_PREFERENCES_KEY, JSON.stringify({ taskView: 'queue', eventPageSize: 20 }))
+      window.localStorage.setItem(DISPLAY_PREFERENCES_KEY, JSON.stringify({ taskView: 'queue', eventPageSize: 20, panelStyle: 'endfield' }))
       window.dispatchEvent(new StorageEvent('storage', { key: DISPLAY_PREFERENCES_KEY, storageArea: window.localStorage }))
     })
-    expect(values()).toEqual(['queue', '20'])
+    expect(values()).toEqual(['queue', '20', 'endfield'])
     await click(view, '恢复显示默认值')
-    expect(values()).toEqual(['board', '5'])
+    expect(values()).toEqual(['board', '5', 'classic'])
     expect(window.localStorage.getItem('another-setting')).toBe('keep')
   } finally { view.unmount() }
 })

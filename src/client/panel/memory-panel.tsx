@@ -6,7 +6,7 @@ import type { ResourcesApi } from '../api/resources.ts'
 import type { MemoryBatchView, MemoryItemView } from '../api/types.ts'
 import { COPY } from './copy.ts'
 import { PanelCommandButton } from './shell.tsx'
-import { COLOR, FONT_PX } from './tokens.ts'
+import { THEMED_COLOR as COLOR, FONT_PX } from './tokens.ts'
 import { REVIEW_LAYOUT_CSS } from './review-layout.ts'
 
 /** 面板上说的每一句状态话：固定十二句，一字不改。 */

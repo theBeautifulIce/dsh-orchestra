@@ -8,7 +8,7 @@ import type { ReworkInspection } from '../../service/rework-inspection.ts'
 import { ArtifactContent, artifactContentKey, matchesArtifactContent, useArtifactRetention } from './artifact-content.tsx'
 import { mayReview, type AcquiredVersion } from './acquired-version.ts'
 import type { ReworkFile, ReworkFileManifest } from '../../service/rework-manifest.ts'
-import { COLOR, FONT_PX } from './tokens.ts'
+import { THEMED_COLOR as COLOR, FONT_PX } from './tokens.ts'
 import { operatorReason, operatorStatus } from '../../core/operator-language.ts'
 import { nodeExecutionLabel } from './task-node-status.ts'
 

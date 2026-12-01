@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path'
 import { createApiClient } from '../../src/client/api/client.ts'
 import { createResourcesApi } from '../../src/client/api/resources.ts'
 import { PanelHost } from '../../src/client/panel-host.tsx'
-import { COLOR, FONT_FLOOR_PX, FONT_PX } from '../../src/client/panel/tokens.ts'
+import { COLOR, ENDFIELD_COLOR, FONT_FLOOR_PX, FONT_PX } from '../../src/client/panel/tokens.ts'
 import { TEXT_PAIRS, contrastRatio } from '../../src/client/panel/contrast.ts'
 import { PanelShell } from '../../src/client/panel/shell.tsx'
 import { SettingsScreen } from '../../src/client/panel/settings-screen.tsx'
@@ -151,6 +151,19 @@ describe('S5-J 视觉硬门槛', () => {
       expect(ratio).toBeGreaterThanOrEqual(pair.floor)
     }
     expect(COLOR.canvas).toBe('#ffffff')
+  })
+
+  it('终末地正文、辅助文字、黄底与完成态都保持可读对比度', () => {
+    const pairs = [
+      [ENDFIELD_COLOR.ink, ENDFIELD_COLOR.canvas],
+      [ENDFIELD_COLOR.inkMuted, ENDFIELD_COLOR.canvas],
+      [ENDFIELD_COLOR.inkMuted, ENDFIELD_COLOR.chip],
+      [ENDFIELD_COLOR.ink, ENDFIELD_COLOR.accent],
+      [ENDFIELD_COLOR['on-ink'], ENDFIELD_COLOR.ink],
+    ] as const
+    for (const [foreground, background] of pairs) {
+      expect(contrastRatio(foreground, background)).toBeGreaterThanOrEqual(4.5)
+    }
   })
 
   it('门槛④ 面板源码没有超过 1366px 的固定宽度或最小宽度', () => {

@@ -6,7 +6,7 @@ import { evidenceToolLabel } from './task-run-evidence.tsx'
 import type { EffectReview, ResourcesApi } from '../api/resources.ts'
 import { newOperationId } from '../api/workflow-commands.ts'
 import { PanelCommandButton } from './shell.tsx'
-import { COLOR, FONT_PX } from './tokens.ts'
+import { THEMED_COLOR as COLOR, FONT_PX } from './tokens.ts'
 
 export function EffectEvidenceReview({ api, client, nodeId, onResolved }: {
   api: ResourcesApi; client: ApiClient; nodeId: string; onResolved: () => void

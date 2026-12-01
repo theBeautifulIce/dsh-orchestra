@@ -6,7 +6,7 @@ import type { createTaskTriggerCommands } from '../api/task-trigger-commands.ts'
 import type { WorkflowListItem } from '../api/types.ts'
 import { newOperationId } from '../api/workflow-commands.ts'
 import { PanelCommandButton } from './shell.tsx'
-import { COLOR, FONT_PX } from './tokens.ts'
+import { THEMED_COLOR as COLOR, FONT_PX } from './tokens.ts'
 
 const REASON_LABEL: Record<NonNullable<TaskTriggerOccurrence['reason']>, string> = {
   task_archived: '任务已归档',

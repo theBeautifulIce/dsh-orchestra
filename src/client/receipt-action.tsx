@@ -8,7 +8,7 @@ import { taskStatusView } from './panel/tasks-screen.tsx'
 import type { ArtifactView } from './api/types.ts'
 import type { ReceiptLocation } from '../core/receipt-location.ts'
 import type { OpenPanelReceipt } from './dsh-panel-navigation.ts'
-import { COLOR, FONT_PX } from './panel/tokens.ts'
+import { THEMED_COLOR as COLOR, FONT_PX } from './panel/tokens.ts'
 
 type Resources = ReturnType<typeof createResourcesApi>
 type ReceiptPanel = { title: string; body?: string; artifact?: ArtifactView }

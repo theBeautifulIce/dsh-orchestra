@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ResourcesApi } from '../api/resources.ts'
 import type { ArtifactContentMode, ArtifactContentView, RunArtifact } from '../api/types.ts'
-import { COLOR, FONT_PX } from './tokens.ts'
+import { THEMED_COLOR as COLOR, FONT_PX } from './tokens.ts'
 import { MarkdownReading } from './markdown-reading.tsx'
 
 type ReadableArtifact = Omit<RunArtifact, 'created_at'>

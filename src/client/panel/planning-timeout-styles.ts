@@ -1,4 +1,4 @@
-import { COLOR, FONT_PX } from './tokens.ts'
+import { THEMED_COLOR as COLOR, FONT_PX } from './tokens.ts'
 
 export const PLANNING_TIMEOUT_STYLES = `
 .planning-timeouts { container: planning-timeouts / inline-size; }

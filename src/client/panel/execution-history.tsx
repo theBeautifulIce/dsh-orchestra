@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { ResourcesApi } from '../api/resources.ts'
 import type { ExecutionEntry } from '../../service/queries/execution-history.ts'
-import { COLOR, FONT_PX } from './tokens.ts'
+import { THEMED_COLOR as COLOR, FONT_PX } from './tokens.ts'
 import { operatorReason, operatorStatus } from '../../core/operator-language.ts'
 
 const statusFields = new Set(['原状态', '新状态', '状态', '报告状态', '记录状态', '业务结果'])

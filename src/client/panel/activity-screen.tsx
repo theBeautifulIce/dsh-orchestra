@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { ActivityItem, ResourcesApi } from '../api/resources.ts'
-import { COLOR, FONT_PX } from './tokens.ts'
+import { THEMED_COLOR as COLOR, FONT_PX } from './tokens.ts'
 import { EventDetails } from './execution-history.tsx'
 import { operatorReason } from '../../core/operator-language.ts'
 

@@ -1,9 +1,12 @@
 import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react'
 import { COPY } from './copy.ts'
-import { COLOR, FONT_PX } from './tokens.ts'
+import { THEMED_COLOR as COLOR, FONT_PX } from './tokens.ts'
 import type { StreamStatus } from '../api/sse.ts'
 import { PANEL_LAYOUT_CSS } from './panel-layout.ts'
+import { PANEL_THEME_CSS } from './panel-theme.ts'
 import { RouteIcon } from './route-icons.tsx'
+import { useDisplayPreferences } from './display-preferences.ts'
+import { PanelStyleSwitch } from './panel-style-switch.tsx'
 
 export const PANEL_ROUTES = [
   { id: 'overview', label: '总览' },
@@ -65,6 +68,7 @@ export function UnknownState(_props: { value: string }) {
 }
 
 export function PanelShell(props: PanelShellProps) {
+  const { preferences, persistent } = useDisplayPreferences()
   const content = useRef<HTMLElement>(null)
   const settingsMenuId = useId()
   const [activeSettingsSection, setActiveSettingsSection] = useState<string>()
@@ -95,8 +99,9 @@ export function PanelShell(props: PanelShellProps) {
   }
 
   if (props.protocolMismatch) {
-    return <div className="ops-panel-viewport" style={appStyle}>
+    return <div className="ops-panel-viewport" data-orchestra-style={preferences.panelStyle} style={appStyle}>
       <style>{PANEL_LAYOUT_CSS}</style>
+      <style>{PANEL_THEME_CSS}</style>
       <main role="alert" className="ops-panel-protocol-error">
         <h1 style={{ fontSize: FONT_PX.title }}>{COPY.protocolMismatch}</h1>
       </main>
@@ -110,8 +115,9 @@ export function PanelShell(props: PanelShellProps) {
   const commandsEnabled = props.serviceConnected && !isStale
   const commandsUnavailableReason = !props.serviceConnected ? COPY.serviceDown : COPY.staleNotice
   return <CommandsEnabledContext.Provider value={{ enabled: commandsEnabled, reason: commandsUnavailableReason }}>
-    <div className="ops-panel-viewport" style={appStyle}>
+    <div className="ops-panel-viewport" data-orchestra-style={preferences.panelStyle} style={appStyle}>
       <style>{PANEL_LAYOUT_CSS}</style>
+      <style>{PANEL_THEME_CSS}</style>
       <button type="button" className="ops-skip-link" aria-controls="panel-content"
         onClick={() => content.current?.focus({ preventScroll: true })}>跳到主要内容</button>
       <div className="ops-shell" data-panel-route={props.activeRoute} data-focus-only={props.navigationHidden?"true":undefined}>
@@ -154,10 +160,13 @@ export function PanelShell(props: PanelShellProps) {
               <span>{NAV_GROUPS.find((group) => group.routes.includes(props.activeRoute))?.label}</span><span aria-hidden="true">/</span>
               <strong>{PANEL_ROUTES.find((route) => route.id === props.activeRoute)?.label}</strong>
             </div>
-            <span role="status" className="ops-connection-state"
-              data-tone={!props.serviceConnected || isStale ? 'warning' : props.streamStatus === 'polling' ? 'info' : 'success'}>
-              <span className="ops-state-dot" aria-hidden="true" />{stateLabel}
-            </span>
+            <div className="ops-shell-header-actions">
+              <PanelStyleSwitch value={preferences.panelStyle} persistent={persistent} />
+              <span role="status" className="ops-connection-state"
+                data-tone={!props.serviceConnected || isStale ? 'warning' : props.streamStatus === 'polling' ? 'info' : 'success'}>
+                <span className="ops-state-dot" aria-hidden="true" />{stateLabel}
+              </span>
+            </div>
           </header>
           {(!props.serviceConnected || isStale) && <div role="status" className="ops-connection-notice">
             {COPY.staleNotice}。刷新成功后可继续写入。

@@ -8,7 +8,7 @@ import type {
   WorkflowCommandOutcome,
   WorkflowCommandsApi,
 } from '../api/workflow-commands.ts'
-import { COLOR, FONT_PX } from './tokens.ts'
+import { THEMED_COLOR as COLOR, FONT_PX } from './tokens.ts'
 import { WorkflowCanvasView } from './workflow-canvas-view.tsx'
 import { usePanelCommandsEnabled } from './shell.tsx'
 

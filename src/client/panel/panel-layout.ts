@@ -1,4 +1,4 @@
-import { COLOR, FONT_PX } from './tokens.ts'
+import { THEMED_COLOR as COLOR, FONT_PX } from './tokens.ts'
 
 // Every selector is scoped to the embedded panel; the DSH host owns the page outside it.
 export const PANEL_LAYOUT_CSS = `

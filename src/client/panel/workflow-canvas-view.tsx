@@ -5,7 +5,7 @@ import { nodeExecutionLabel } from './task-node-status.ts'
 // 画布内部不另存一份「自己的」定义，所以画布和 JSON 抽屉永远同步。
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { MouseEvent as ReactMouseEvent } from 'react'
-import { COLOR, FONT_PX } from './tokens.ts'
+import { THEMED_COLOR as COLOR, FONT_PX } from './tokens.ts'
 import {
   CANVAS_NODE_TYPES,
   MULTI_OUT_TYPES,

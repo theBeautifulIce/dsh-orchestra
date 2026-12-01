@@ -1,4 +1,4 @@
-import { COLOR, FONT_PX } from './tokens.ts'
+import { THEMED_COLOR as COLOR, FONT_PX } from './tokens.ts'
 
 /** Overview styles stay inside the plugin's viewport, including in the embedded DSH host. */
 export const OVERVIEW_LAYOUT_CSS = `

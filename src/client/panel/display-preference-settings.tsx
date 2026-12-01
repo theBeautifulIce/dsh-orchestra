@@ -1,17 +1,10 @@
-import { useEffect, useState } from 'react'
 import {
-  EVENT_PAGE_SIZES, TASK_VIEWS, readDisplayPreferences, resetDisplayPreferences,
-  subscribeDisplayPreferences, updateDisplayPreferences,
+  EVENT_PAGE_SIZES, PANEL_STYLES, TASK_VIEWS, resetDisplayPreferences,
+  updateDisplayPreferences, useDisplayPreferences,
 } from './display-preferences.ts'
 
 export function DisplayPreferenceSettings() {
-  const [{ preferences, persistent }, setState] = useState(readDisplayPreferences)
-  useEffect(() => {
-    const refresh = () => setState(readDisplayPreferences())
-    const unsubscribe = subscribeDisplayPreferences(refresh)
-    refresh()
-    return unsubscribe
-  }, [])
+  const { preferences, persistent } = useDisplayPreferences()
 
   return <section className="ops-surface" aria-label="显示偏好">
     <header className="ops-surface-head">
@@ -19,7 +12,7 @@ export function DisplayPreferenceSettings() {
       <button type="button" className="ops-button" onClick={resetDisplayPreferences}>恢复显示默认值</button>
     </header>
     <div className="ops-inset">
-      <p>偏好保存在当前浏览器，同一地址下的面板共用。下次打开任务页或事件页时生效。</p>
+      <p>偏好保存在当前浏览器，同一地址下的面板共用。界面样式立即生效；任务默认视图和事件每页条数在下次打开相应页面时生效。</p>
       {!persistent && <p role="status">浏览器存储不可用，本次更改仅保留在当前页面。</p>}
       <div style={fieldsStyle}>
         <label style={fieldStyle}>任务默认视图
@@ -36,6 +29,14 @@ export function DisplayPreferenceSettings() {
             if (size !== undefined) updateDisplayPreferences({ eventPageSize: size })
           }}>
             {EVENT_PAGE_SIZES.map((size) => <option key={size} value={size}>{size} 条</option>)}
+          </select>
+        </label>
+        <label style={fieldStyle}>界面样式
+          <select className="ops-field" value={preferences.panelStyle} onChange={(event) => {
+            const style = PANEL_STYLES.find(({ id }) => id === event.target.value)
+            if (style) updateDisplayPreferences({ panelStyle: style.id })
+          }}>
+            {PANEL_STYLES.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
           </select>
         </label>
       </div>

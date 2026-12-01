@@ -3,7 +3,7 @@ import type { NodeRunView } from '../api/types.ts'
 import { currentAttempts } from './runtime-topology.ts'
 import { nodeExecutionLabel } from './task-node-status.ts'
 import { topologicalOrder, type CanvasDoc, type CanvasNode } from './workflow-canvas-nodes.tsx'
-import { COLOR } from './tokens.ts'
+import { THEMED_COLOR as COLOR } from './tokens.ts'
 
 export function WorkflowDependencyView({ doc, nodes }: { doc: CanvasDoc; nodes?: readonly NodeRunView[] }) {
   const topology = useMemo(() => topologicalOrder(doc), [doc])

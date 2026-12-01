@@ -30,7 +30,7 @@ import { WorkflowListScreen } from './workflow-list.tsx'
 import { TaskDetailScreen, type TaskDetailScreenProps } from './task-detail-screen.tsx'
 import { TaskListScreen, type TaskListScreenProps } from './tasks-screen.tsx'
 import { TaskTriggerManager } from './task-trigger-manager.tsx'
-import { COLOR, FONT_PX } from './tokens.ts'
+import { THEMED_COLOR as COLOR, FONT_PX } from './tokens.ts'
 import type { PanelReceiptLocation } from '../../core/receipt-location.ts'
 
 export type PanelAppProps = {

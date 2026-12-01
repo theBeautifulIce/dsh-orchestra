@@ -6,7 +6,7 @@ import { ArtifactLinks, downloadChatArtifact, openChatArtifact, type ArtifactBro
 import type { DshLocalPanelSources } from './dsh-local-panel.tsx'
 import { ReceiptAction } from './receipt-action.tsx'
 import type { OpenPanelReceipt } from './dsh-panel-navigation.ts'
-import { COLOR, FONT_PX } from './panel/tokens.ts'
+import { THEMED_COLOR as COLOR, FONT_PX } from './panel/tokens.ts'
 
 const noticeKind = 'orchestra-notice'
 const slotName = 'conversation.chat.turnTail'

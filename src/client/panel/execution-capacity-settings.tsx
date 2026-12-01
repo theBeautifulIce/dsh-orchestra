@@ -4,7 +4,7 @@ import { ApiError, type ApiClient } from '../api/client.ts'
 import { postWithOperationReceipt } from '../api/commands.ts'
 import { newOperationId } from '../api/workflow-commands.ts'
 import { PanelCommandButton } from './shell.tsx'
-import { COLOR, FONT_PX } from './tokens.ts'
+import { THEMED_COLOR as COLOR, FONT_PX } from './tokens.ts'
 
 const path = '/v1/settings/execution-capacity'
 const fields = [
