@@ -4,7 +4,7 @@ import type { ResourcesApi } from '../api/resources.ts'
 import type { NodeRunView, RunSummary, TaskSummary, RunArtifact, DecisionView } from '../api/types.ts'
 import type { ReworkItem } from '../api/rework.ts'
 import { ArtifactContent } from './artifact-content.tsx'
-import { nodeExecutionLabel } from './task-node-status.ts'
+import { nodeExecutionLabel, nodeExecutionPhase } from './task-node-status.ts'
 import { operatorReason, operatorStatus } from '../../core/operator-language.ts'
 import { describeDecision } from '../../core/decision-display.ts'
 import { flowNodeFact } from '../../core/task-flow-summary.ts'
@@ -66,9 +66,41 @@ function FlowInlineDetailContent({api,task,reloadVersion,onManage,initialRunId,o
   <div className="flow-inline-facts">{originLabel&&<span>{originLabel}</span>}{readOnly&&<span>历史只读 · 执行授权不可用</span>}{run&&<><span>{operatorStatus(run.display_status||run.status)}</span>{runDuration(run.started_at,run.ended_at)&&<span>用时 {runDuration(run.started_at,run.ended_at)}</span>}<span>{run.workflow_version!=null?`固定版本 v${run.workflow_version}`:'固定版本未记录'}</span></>}{runsError&&<button type="button" onClick={()=>setRetry(n=>n+1)}>运行记录读取失败 · 重试</button>}</div>
   {loading&&loadedData.key===detailKey&&runId&&<small role="status" className="flow-monitor-muted">正在刷新详情…</small>}
   {(loadedData.key!==detailKey||(!runId&&runsLoading))?<p role="status" className="flow-monitor-muted">正在读取详情…</p>:data.error?<p role="alert" className="flow-monitor-warning">{data.error} <button type="button" onClick={()=>setRetry(n=>n+1)}>重试</button></p>:!runId?<p className="flow-monitor-muted">{runsError?'运行记录未能确认。':'尚未创建运行。'}</p>:<>
-   {tab==='步骤'&&<div className="flow-inline-table"><table><thead><tr><th>步骤 / 尝试</th><th>状态</th><th>说明</th><th>开始</th></tr></thead><tbody>{data.nodes?.map(n=><tr key={n.node_run_id}><td><strong>{n.title??n.node_id}</strong>{n.attempt>1&&<small>第 {n.attempt} 次</small>}{n.replacement_node_run_id&&<small>已被替换</small>}</td><td>{nodeExecutionLabel(n)}</td><td>{facts.get(n.node_run_id)??(n.hang_reason?operatorReason(n.hang_reason):n.recovery_uncertain?operatorReason(n.recovery_uncertain):'—')}</td><td>{n.started_at?formatTaskDate(n.started_at):'—'}</td></tr>)}</tbody></table>{!data.nodes?.length&&<p className="flow-monitor-muted">没有步骤记录。</p>}</div>}
-   {tab==='成果'&&<div className="flow-inline-results">{run?.delivery_checks?.items.map(c=><div className="flow-inline-check" key={c.result_id}><span>{c.title??c.planned_title??c.file_name??(c.kind==='artifact'?'文件交付':c.kind==='tool_evidence'?'工具核验':'会话正文交付')}</span><strong>{c.outcome==='failed'?'验收未通过':operatorStatus(c.outcome)}</strong>{c.outcome!=='passed'&&c.reason&&<small>{operatorReason(c.reason)}</small>}</div>)}{data.artifacts?.map(a=><div className="flow-inline-artifact" key={a.artifact_id}><button type="button" aria-expanded={selectedArtifact===a.artifact_id} onClick={()=>setSelectedArtifact(selectedArtifact===a.artifact_id?undefined:a.artifact_id)}>{a.title??a.file_name??'已登记成果'}</button><small>{a.size_bytes!=null?`${a.size_bytes} B`:''}{a.expired?' · 已过期':''}</small>{selectedArtifact===a.artifact_id&&<ArtifactContent api={api} artifact={a}/>}</div>)}{!data.artifacts?.length&&<p className="flow-monitor-muted">没有成果原件记录。</p>}</div>}
-   {tab==='待办与返工'&&<div className="flow-inline-results">{data.decisions?.map(d=><div className="flow-inline-check" key={d.decision_id}><span>{describeDecision(d).summary}</span><strong>{operatorStatus(d.status)}</strong>{d.resolution_unavailable_reason&&<small>{d.resolution_unavailable_reason}</small>}</div>)}{data.rework?.map(r=><div className="flow-inline-check" key={r.request_id}><span>{r.reason}</span><strong>{operatorStatus(r.status)}</strong><small>第 {r.round_no} 轮</small></div>)}{!data.decisions?.length&&!data.rework?.length&&<p className="flow-monitor-muted">没有待办或返工记录。</p>}</div>}
+   {tab==='步骤'&&<div className="flow-inline-table">
+    <table aria-label="执行步骤详情">
+     <thead><tr><th scope="col">步骤 / 尝试</th><th scope="col">状态</th><th scope="col">说明</th><th scope="col">开始</th></tr></thead>
+     <tbody>{data.nodes?.map(n=><tr key={n.node_run_id}>
+      <td className="flow-inline-step-name" data-label="步骤 / 尝试"><strong>{n.title??n.node_id}</strong>{n.attempt>1&&<small>第 {n.attempt} 次</small>}{n.replacement_node_run_id&&<small>已被替换</small>}</td>
+      <td className="flow-inline-step-status" data-label="状态"><span data-tone={nodeExecutionPhase(n).tone}>{nodeExecutionLabel(n)}</span></td>
+      <td className="flow-inline-step-description" data-label="说明">{facts.get(n.node_run_id)??(n.hang_reason?operatorReason(n.hang_reason):n.recovery_uncertain?operatorReason(n.recovery_uncertain):'—')}</td>
+      <td className="flow-inline-step-started" data-label="开始">{n.started_at?formatTaskDate(n.started_at):'—'}</td>
+     </tr>)}</tbody>
+    </table>
+    {!data.nodes?.length&&<p className="flow-monitor-muted">没有步骤记录。</p>}
+   </div>}
+   {tab==='成果'&&<div className="flow-inline-results">
+    {run?.delivery_checks?.items.map(c=><div className="flow-inline-check" key={c.result_id}>
+     <span>{c.title??c.planned_title??c.file_name??(c.kind==='artifact'?'文件交付':c.kind==='tool_evidence'?'工具核验':'会话正文交付')}</span>
+     <strong className="flow-inline-result-status">{c.outcome==='failed'?'验收未通过':operatorStatus(c.outcome)}</strong>
+     {c.outcome!=='passed'&&c.reason&&<small className="flow-inline-result-note">{operatorReason(c.reason)}</small>}
+    </div>)}
+    {data.artifacts?.map(a=><div className="flow-inline-artifact" key={a.artifact_id}>
+     <button type="button" aria-expanded={selectedArtifact===a.artifact_id} onClick={()=>setSelectedArtifact(selectedArtifact===a.artifact_id?undefined:a.artifact_id)}>{a.title??a.file_name??'已登记成果'}</button>
+     <small>{a.size_bytes!=null?`${a.size_bytes} B`:''}{a.expired?' · 已过期':''}</small>
+     {selectedArtifact===a.artifact_id&&<div className="flow-inline-artifact-content"><ArtifactContent api={api} artifact={a}/></div>}
+    </div>)}
+    {!data.artifacts?.length&&<p className="flow-monitor-muted">没有成果原件记录。</p>}
+   </div>}
+   {tab==='待办与返工'&&<div className="flow-inline-results">
+    {data.decisions?.map(d=><div className="flow-inline-check" key={d.decision_id}>
+     <span>{describeDecision(d).summary}</span><strong className="flow-inline-result-status">{operatorStatus(d.status)}</strong>
+     {d.resolution_unavailable_reason&&<small className="flow-inline-result-note">{d.resolution_unavailable_reason}</small>}
+    </div>)}
+    {data.rework?.map(r=><div className="flow-inline-check" key={r.request_id}>
+     <span>{r.reason}</span><strong className="flow-inline-result-status">{operatorStatus(r.status)}</strong><small className="flow-inline-result-note">第 {r.round_no} 轮</small>
+    </div>)}
+    {!data.decisions?.length&&!data.rework?.length&&<p className="flow-monitor-muted">没有待办或返工记录。</p>}
+   </div>}
    {tab==='技术信息'&&<dl className="flow-monitor-technical"><div><dt>任务编号</dt><dd>{task.task_id}</dd></div><div><dt>运行编号</dt><dd>{runId}</dd></div><div><dt>固定流程</dt><dd>{[task.flow?.run_id===runId?task.flow.workflow_name:undefined,run?.workflow_id,run?.workflow_version!=null?`v${run.workflow_version}`:null].filter(Boolean).join(' · ')||'未记录'}</dd></div><div><dt>启动时间</dt><dd>{run?.started_at?formatTaskDate(run.started_at):'未启动'}</dd></div></dl>}
    {data.next&&<button type="button" className="flow-inline-more" onClick={()=>{setCursor(data.next??undefined);setSelectedArtifact(undefined)}}>下一页</button>}{cursor&&<button type="button" className="flow-inline-more" onClick={()=>setCursor(undefined)}>返回第一页</button>}
   </>}

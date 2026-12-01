@@ -1,5 +1,5 @@
 import type { StreamStatus } from '../api/sse.ts'
-import { COLOR, FONT_PX } from './tokens.ts'
+import { COLOR } from './tokens.ts'
 
 export type SettingsScreenProps = {
   /** 服务是否可达：由宿主探测 /health 得到；没探到就显示未知。 */
@@ -32,11 +32,11 @@ export function SettingsScreen(props: SettingsScreenProps) {
       <h2 id="settings-title" className="ops-settings-anchor" tabIndex={-1}>服务状态</h2>
       {props.onRefresh && <button type="button" onClick={props.onRefresh} className="ops-button">重新检测</button>}
     </header>
-    <dl style={listStyle}>
+    <dl className="ops-settings-status-list">
       {rows.map((row) => (
-        <div key={row.key} style={rowStyle}>
-          <dt style={labelStyle}>{row.label}</dt>
-          <dd style={{ ...valueStyle, color: toneColor(row.tone) }}>{row.value}</dd>
+        <div key={row.key} className="ops-settings-status-row">
+          <dt>{row.label}</dt>
+          <dd style={{ color: toneColor(row.tone) }}>{row.value}</dd>
         </div>
       ))}
     </dl>
@@ -105,9 +105,3 @@ function toneColor(tone: Tone): string {
   if (tone === 'bad') return COLOR.danger
   return COLOR.ink
 }
-
-const listStyle = { margin: 0, display: 'grid', minWidth: 0 } as const
-const rowStyle = { display: 'grid', gridTemplateColumns: 'minmax(90px, 42%) minmax(0, 1fr)', alignItems: 'baseline',
-  gap: '4px 10px', minWidth: 0, borderBottom: `1px solid ${COLOR.line}`, padding: '7px 12px' } as const
-const labelStyle = { margin: 0, color: COLOR.inkMuted, fontSize: FONT_PX.menu } as const
-const valueStyle = { margin: 0, fontSize: FONT_PX.body, fontWeight: 600 } as const

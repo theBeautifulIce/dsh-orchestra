@@ -11,6 +11,7 @@ import { usePanelCommandsEnabled } from './shell.tsx'
 import { priorityRank } from '../../core/decision-priority.ts'
 import { operatorReason, operatorStatus } from '../../core/operator-language.ts'
 import { decisionActionConsequence, decisionActionLabel, describeDecision, isWorkflowApproval } from '../../core/decision-display.ts'
+import { REVIEW_LAYOUT_CSS } from './review-layout.ts'
 
 export { priorityRank }
 
@@ -186,7 +187,8 @@ export function DecisionInbox({ api, commands, rework, reworkPlannerEnabled, rel
     refresh()
   }
 
-  return <section aria-labelledby="decision-inbox-title" className="ops-page">
+  return <section aria-labelledby="decision-inbox-title" className="ops-page ops-decisions-page">
+    <style>{REVIEW_LAYOUT_CSS}</style>
     <header className="ops-page-header">
       <div><h1 id="decision-inbox-title">审批中心</h1><p className="ops-meta">{scopeLabel ? `这里显示${scopeLabel}的审批事项。` : '先核对上下文与证据，再处理需要你决定的事项。'}</p></div>
       {decisionId && onShowAll && <button type="button" className="ops-button" onClick={onShowAll}>查看全部决定</button>}
@@ -222,7 +224,7 @@ export function DecisionInbox({ api, commands, rework, reworkPlannerEnabled, rel
     {loading && <p role="status" style={mutedStyle}>正在读取决定事项…</p>}
     {!loading && !failed && items.length === 0 && <p className="ops-surface ops-empty">{scopeLabel}{history
       ? '还没有已处理的决定。' : COPY.emptyDecisions}{scopeLabel && !history && ' 可从任务所在会话的审批通知打开对应待办。'}</p>}
-    <div className="ops-card-grid">
+    <div className="ops-decision-grid" data-focused={decisionId ? 'true' : undefined}>
     {sorted.map((decision) => <DecisionCard
       key={decision.decision_id}
       decision={decision}
@@ -244,7 +246,7 @@ export function DecisionInbox({ api, commands, rework, reworkPlannerEnabled, rel
       }, label) }}
       confirmation={!history && pending?.input.decisionId === decision.decision_id
         && pending.input.revision === decision.current_revision && pending.input.contentHash === (decision.content_hash ?? undefined)
-        && decision.status !== 'resolved' && <div role="group" aria-label="再次确认这条决定" style={actionStyle}>
+        && decision.status !== 'resolved' && <div role="group" aria-label="再次确认这条决定" className="ops-decision-confirmation">
           <strong>确认{pending.label}？</strong>
           <button type="button" disabled={!canWrite || failed || loading || !commands || busy} style={buttonStyle} onClick={() => {
             void resolveDecision(pending.input, pending.label)
@@ -354,16 +356,17 @@ function DecisionCard(props: {
       onManage={props.onManage}
     />
   }
-  return <article className="ops-decision-card" style={cardStyle}>
-    <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 8 }}>
-      <h2 style={cardTitleStyle}>{description.title}</h2>
-      <strong style={{ color: !agentOnly && decision.status === 'blocked_for_human' ? COLOR.warning : COLOR.inkMuted, fontSize: FONT_PX.helper }}>
+  return <article className="ops-decision-card">
+    <header className="ops-decision-header">
+      <h2>{description.title}</h2>
+      <strong className="ops-decision-state" data-tone={decision.status === 'resolved' ? 'resolved'
+        : !agentOnly && decision.status === 'blocked_for_human' ? 'warning' : undefined}>
         {status}
       </strong>
-    </div>
-    {priority && (!businessApproval || priority!=='普通') && <p style={mutedStyle}>优先级：{priority}{decision.priority_reason && decision.priority_reason !== '按常规审批流程处理。'
+    </header>
+    {priority && (!businessApproval || priority!=='普通') && <p className="ops-decision-priority"><strong>优先级：{priority}</strong>{decision.priority_reason && decision.priority_reason !== '按常规审批流程处理。'
       ? ` · ${operatorReason(decision.priority_reason)}` : ''}</p>}
-    <div className="ops-decision-subject"><span className="ops-meta">{businessApproval?'请确认':'待处理事项'}</span><p className="ops-decision-summary">{description.summary}</p></div>
+    <div className="ops-decision-subject"><span className="ops-decision-subject-label">{businessApproval?'请确认':'待处理事项'}</span><p className="ops-decision-summary">{description.summary}</p></div>
     <dl className="ops-decision-details">
       {decision.task_title && <><dt>所属任务</dt><dd>{decision.task_title}</dd></>}
       {decision.step_title && <><dt>涉及步骤</dt><dd>{decision.step_title}{decision.attempt ? ` · 第 ${decision.attempt} 次尝试` : ''}</dd></>}
@@ -385,7 +388,7 @@ function DecisionCard(props: {
       {decision.status === 'resolved' && decision.decided_at && <><dt>处理时间</dt><dd>{formatDate(decision.decided_at)}</dd></>}
     </dl>
     {businessApproval&&<details className="ops-decision-guidance"><summary>核对说明</summary><p>{description.reason}</p><p>{description.evidenceGuidance}</p>{decision.required_evidence?.length===0&&<p>本项未要求额外核验材料；仍须核对审批事项。</p>}</details>}
-    {props.developerView && <dl style={detailGridStyle}>
+    {props.developerView && <dl className="ops-review-technical">
       <dt>决定 ID</dt><dd>{decision.decision_id}</dd>
       <dt>运行 ID</dt><dd>{decision.run_id}</dd>
       <dt>节点运行 ID</dt><dd>{decision.node_run_id}</dd>
@@ -397,6 +400,7 @@ function DecisionCard(props: {
     {!agentOnly && !props.commands && ['pending','acknowledged','blocked_for_human'].includes(decision.status) && <p style={mutedStyle}>当前仅查看审批记录。{props.onManage?'请进入授权办理页，再批准或拒绝。':'当前办理条件尚未确认；请核对来源及授权状态。'}</p>}
     {props.onManage&&!props.commands&&!agentOnly&&['pending','acknowledged','blocked_for_human'].includes(decision.status)&&<button type="button" className="ops-button" onClick={props.onManage}>办理此审批</button>}
     {!agentOnly && decision.status !== 'resolved' && <div className="ops-decision-handling">
+      <h3 className="ops-decision-handling-title">处理方式与结果</h3>
       {props.commands&&<div className="ops-actions">
       {!props.focused&&<label style={toggleStyle}>
         <input
@@ -461,36 +465,36 @@ function MemoryApprovalCardView(props: {
   confirmation?: ReactNode
 }) {
   const { decision, card } = props
-  const [expanded, setExpanded] = useState(false)
+  const actionDescriptionId = useId()
   const missing = decision.projection_missing ?? []
   // 按标签找服务端给的按钮与 resolution；找不到就是服务端没投影出来，这里不替它编。
   const choices = decision.allowed_resolutions ?? []
   const approve = card.buttons.find((button) => button.resolution === 'approved' && choices.includes(button.resolution))
   const decline = card.buttons.find((button) => button.resolution === 'rejected' && choices.includes(button.resolution))
   const incomplete = approve === undefined || decline === undefined
-  return <article style={cardStyle}>
-    <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 8 }}>
-      <h2 style={cardTitleStyle}>{card.title}</h2>
-      <strong style={{ color: decision.status === 'blocked_for_human' ? COLOR.warning : COLOR.inkMuted, fontSize: FONT_PX.helper }}>
+  return <article className="ops-decision-card">
+    <header className="ops-decision-header">
+      <h2>{card.title}</h2>
+      <strong className="ops-decision-state" data-tone={decision.status === 'blocked_for_human' ? 'warning' : undefined}>
         {operatorStatus(decision.status)}
       </strong>
+    </header>
+    <div className="ops-decision-subject">
+      <span className="ops-decision-subject-label">记忆写入提议</span>
+      <p className="ops-decision-summary">{card.summary_line}</p>
     </div>
-    <p style={mutedStyle}>{card.summary_line}</p>
-    {decision.expires_at && <p style={mutedStyle}>{formatDate(decision.expires_at)} · 到期未批准，批次关闭。</p>}
-    <ul style={listStyle}>
-      {card.items.map((item, index) => <li key={`${item.layer}-${index}`} style={itemStyle}>
-        <p style={itemTitleStyle}>层：{item.layer} · {item.title}</p>
+    {(decision.task_title || decision.expires_at) && <dl className="ops-decision-details">
+      {decision.task_title && <><dt>所属任务</dt><dd>{decision.task_title}</dd></>}
+      {decision.expires_at && <><dt>处理期限</dt><dd>{formatDate(decision.expires_at)} · 到期未批准，批次关闭。</dd></>}
+    </dl>}
+    <ul className="ops-memory-proposals">
+      {card.items.map((item, index) => <li key={`${item.layer}-${index}`}>
+        <p className="ops-memory-item-title"><span className="ops-memory-layer">层：{item.layer}</span><span> · </span><strong>{item.title}</strong></p>
         <p style={mutedStyle}>{item.digest}</p>
-        <p style={mutedStyle}>理由：{optionalReason(item.judge_reason)}</p>
+        <p className="ops-memory-proposal-reason"><span>建议依据</span>{optionalReason(item.judge_reason)}</p>
       </li>)}
     </ul>
-    <button type="button" onClick={() => setExpanded(!expanded)} aria-expanded={expanded} style={buttonStyle}>{card.expand_label}</button>
-    {expanded && <div style={detailStyle}>
-      {card.items.map((item, index) => <p key={`why-${index}`} style={mutedStyle}>
-        {item.title}：{optionalReason(item.judge_reason)}
-      </p>)}
-    </div>}
-    {props.developerView && <dl style={detailGridStyle}>
+    {props.developerView && <dl className="ops-review-technical">
       <dt>批次 ID</dt><dd>batch_id: {card.batch_id ?? NOT_PROVIDED}</dd>
       <dt>评估 ID</dt><dd>evaluation_id: {card.evaluation_id ?? NOT_PROVIDED}</dd>
       <dt>提议哈希</dt><dd>proposal_hash: {card.proposal_hash ?? NOT_PROVIDED}</dd>
@@ -500,19 +504,31 @@ function MemoryApprovalCardView(props: {
     {incomplete && decision.resolution_unavailable_reason && <p style={mutedStyle}>{operatorReason(decision.resolution_unavailable_reason)}</p>}
     {incomplete && missing.length > 0 && <p style={mutedStyle}>当前记录缺少：{missingFields(missing)}。</p>}
     {incomplete && missing.length === 0 && !decision.resolution_unavailable_reason && <p style={mutedStyle}>当前没有完整的处理选项。</p>}
-    <div style={actionStyle}>
+    {decision.confirm_required && <p style={warningStyle}>处理前需要再次确认。</p>}
+    <div className="ops-decision-handling">
+      <h3 className="ops-decision-handling-title">处理方式与结果</h3>
+      <div className="ops-decision-options">
+      <div className="ops-decision-option">
       <button
         type="button"
         onClick={() => { if (approve) props.onResolve(approve.resolution, approve.label) }}
         disabled={!props.commands || props.busy || !approve}
-        style={buttonStyle}
+        className="ops-button ops-review-button"
+        aria-describedby={`${actionDescriptionId}-approve`}
       >{approve?.label ?? '按这个方案写入'}</button>
+        <p id={`${actionDescriptionId}-approve`}>{decisionActionConsequence(decision, 'approved')}</p>
+      </div>
+      <div className="ops-decision-option">
       <button
         type="button"
         onClick={() => { if (decline) props.onResolve(decline.resolution, decline.label) }}
         disabled={!props.commands || props.busy || !decline}
-        style={buttonStyle}
+        className="ops-button ops-review-button"
+        aria-describedby={`${actionDescriptionId}-decline`}
       >{decline?.label ?? '这次不写'}</button>
+        <p id={`${actionDescriptionId}-decline`}>{decisionActionConsequence(decision, 'rejected')}</p>
+      </div>
+      </div>
     </div>
     {props.onManage&&!props.commands&&['pending','acknowledged','blocked_for_human'].includes(decision.status)&&<button type="button" className="ops-button" onClick={props.onManage}>办理此审批</button>}{props.confirmation}
     {props.notice && (
@@ -528,17 +544,9 @@ function formatDate(value: string): string {
   return Number.isNaN(date.valueOf()) ? '时间未知' : date.toLocaleString()
 }
 
-const cardTitleStyle = { margin: 0, fontSize: FONT_PX.section }
 const mutedStyle = { margin: '6px 0 0', color: COLOR.inkMuted, fontSize: FONT_PX.body }
-const cardStyle = { minWidth: 0, padding: '20px', border: `1px solid ${COLOR.line}`, borderRadius: 12, background: COLOR.surface }
-const detailGridStyle = { display: 'grid', gridTemplateColumns: 'max-content minmax(0, 1fr)', gap: '4px 10px', margin: '8px 0 0', fontSize: FONT_PX.body } as const
-const listStyle = { display: 'grid', gap: 10, margin: '12px 0 0', padding: 0, listStyle: 'none' } as const
-const itemStyle = { display: 'grid', gap: 3, minWidth: 0 } as const
-const itemTitleStyle = { margin: 0, fontSize: FONT_PX.body } as const
-const detailStyle = { margin: '8px 0 0', paddingLeft: 10, borderLeft: `2px solid ${COLOR.line}` } as const
 const buttonStyle = { minHeight: 44, justifySelf: 'start' as const, padding: '0 14px', border: `1px solid ${COLOR.line}`, borderRadius: 8, background: COLOR.surface, color: COLOR.ink, fontSize: FONT_PX.body, cursor: 'pointer' }
 const errorStyle = { display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: 14, color: COLOR.danger, background: '#fff1f0', borderRadius: 8 }
 const warningStyle = { padding: 11, borderRadius: 7, background: '#fff8e9', color: COLOR.warning, fontSize: FONT_PX.body }
 const toggleStyle = { display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: FONT_PX.body } as const
-const actionStyle = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10, margin: '14px 0 0' } as const
 const errorTextStyle = { margin: '8px 0 0', color: COLOR.danger, fontSize: FONT_PX.body } as const

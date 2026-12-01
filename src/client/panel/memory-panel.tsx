@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useId, useMemo, useState } from 'react'
 import { ApiError } from '../api/client.ts'
 import { describeDecisionError } from '../api/decision-commands.ts'
 import type { MemoryRecoveryApi, MemoryRecoveryView, RecoveryChoice } from '../api/memory-recovery.ts'
@@ -7,6 +7,7 @@ import type { MemoryBatchView, MemoryItemView } from '../api/types.ts'
 import { COPY } from './copy.ts'
 import { PanelCommandButton } from './shell.tsx'
 import { COLOR, FONT_PX } from './tokens.ts'
+import { REVIEW_LAYOUT_CSS } from './review-layout.ts'
 
 /** 面板上说的每一句状态话：固定十二句，一字不改。 */
 export type MemoryCopy = { text: string; tone: 'neutral' | 'wait' | 'good' | 'warn' }
@@ -91,6 +92,7 @@ export function MemoryPanel(props: MemoryPanelProps) {
 }
 
 function MemoryPanelContent({ api, recovery, memoryEnabled, proposalOnly, reloadVersion = 0, onSnapshot, onOpenDecisions, onOpenTasks }: MemoryPanelProps) {
+  const itemDetailsId = useId()
   const [readResult, setReadResult] = useState<ReadResult | null>(null)
   const [retry, setRetry] = useState(0)
   const [developerView, setDeveloperView] = useState(false)
@@ -165,7 +167,8 @@ function MemoryPanelContent({ api, recovery, memoryEnabled, proposalOnly, reload
     }
   }
 
-  return <section aria-labelledby="memory-panel-title" className="ops-page">
+  return <section aria-labelledby="memory-panel-title" className="ops-page ops-memory-page">
+    <style>{REVIEW_LAYOUT_CSS}</style>
     <header className="ops-page-header">
       <div>
         <h1 id="memory-panel-title">记忆管理</h1>
@@ -181,25 +184,29 @@ function MemoryPanelContent({ api, recovery, memoryEnabled, proposalOnly, reload
       </label>}
     </header>
     {result?.status === 'ready' && notice && <p role={notice.tone === 'error' ? 'alert' : 'status'} style={notice.tone === 'error' ? errorTextStyle : mutedStyle}>{notice.text}</p>}
-    {result?.status === 'failed' && <div role="alert" style={errorStyle}><span>记忆{COPY.queryFailed}</span><button type="button" onClick={() => setRetry((value) => value + 1)} style={buttonStyle}>{COPY.retry}</button></div>}
+    {result?.status === 'failed' && <div role="alert" style={errorStyle}><span>记忆{COPY.queryFailed}</span><button type="button" onClick={() => setRetry((value) => value + 1)} className="ops-review-button">{COPY.retry}</button></div>}
     {!result && <p role="status" style={mutedStyle}>正在读取记忆…</p>}
 
-    {result?.status === 'ready' && <div className="ops-context-grid">
-    <section aria-labelledby="memory-q1-title" style={blockStyle}>
-      <h2 id="memory-q1-title" style={sectionTitleStyle}>已写入条目</h2>
+    {result?.status === 'ready' && <div className="ops-memory-grid">
+    <section aria-labelledby="memory-q1-title" className="ops-memory-section ops-memory-written">
+      <h2 id="memory-q1-title">已写入条目</h2>
       {writtenItems.length === 0
         ? <p style={mutedStyle}>这次还没有记下东西。</p>
-        : <ul style={listStyle}>
-          {writtenItems.map(({ item, key }) => <li key={key} style={itemStyle}>
-            <p style={itemTitleStyle}>{item.title}</p>
-            <p style={mutedStyle}>层：{item.layer}</p>
-            <p style={mutedStyle}>{item.digest}</p>
+        : <ul className="ops-memory-entries">
+          {writtenItems.map(({ item, key }, index) => <li key={key}>
+            <div className="ops-memory-entry-header">
+              <p className="ops-memory-entry-title">{item.title}</p>
+              <span className="ops-memory-layer">层：{item.layer}</span>
+            </div>
+            <p className="ops-memory-entry-content">{item.digest}</p>
             <button
               type="button"
               onClick={() => setOpenedItem(openedItem === key ? null : key)}
-              style={buttonStyle}
+              className="ops-review-button"
+              aria-expanded={openedItem === key}
+              aria-controls={`${itemDetailsId}-${index}`}
             >{openedItem === key ? '收起' : '展开看全文与来源'}</button>
-            {openedItem === key && <div style={detailStyle}>
+            {openedItem === key && <div id={`${itemDetailsId}-${index}`} className="ops-memory-detail">
               <p style={mutedStyle}>全文：{item.content ?? NOT_PROVIDED}</p>
               <p style={mutedStyle}>来源：{item.source ?? NOT_PROVIDED}</p>
             </div>}
@@ -207,41 +214,43 @@ function MemoryPanelContent({ api, recovery, memoryEnabled, proposalOnly, reload
         </ul>}
     </section>
 
-    <section aria-labelledby="memory-q2-title" style={blockStyle}>
-      <h2 id="memory-q2-title" style={sectionTitleStyle}>{!readOnly && proposalOnly ? '提议与来源' : '审批与对账'}</h2>
+    <div className="ops-memory-side">
+    <section aria-labelledby="memory-q2-title" className="ops-memory-section">
+      <h2 id="memory-q2-title">{!readOnly && proposalOnly ? '提议与来源' : '审批与对账'}</h2>
       {awaitingBatches.length === 0
         ? <p style={mutedStyle}>{!readOnly && proposalOnly ? '没有可查看的提议' : '没有待确认'}</p>
         : <>
           <p style={statusStyle}>{readOnly ? `有 ${pendingTotal} 条提议待确认，当前仅可查看。`
             : proposalOnly ? `有 ${pendingTotal} 条记忆提议可查看` : `有 ${pendingTotal} 条等你确认`}</p>
-          {!readOnly && <button type="button" onClick={() => onOpenDecisions?.()} disabled={!onOpenDecisions} style={buttonStyle}>
+          {!readOnly && <button type="button" onClick={() => onOpenDecisions?.()} disabled={!onOpenDecisions} className="ops-review-button">
             {proposalOnly ? '查看提议' : '查看审批'}
           </button>}
         </>}
       {!readOnly && batches.filter((batch) => batch.recovery_available).map((batch) => {
         const inspection = proof?.batch_id === batch.batch_id ? proof : null
-        return <div key={batch.batch_id} style={itemStyle}>
-          <PanelCommandButton disabled={!recovery || busy} onClick={() => { void inspectBatch(batch) }} style={buttonStyle}>
+        return <div key={batch.batch_id} className="ops-memory-batch">
+          <PanelCommandButton disabled={!recovery || busy} onClick={() => { void inspectBatch(batch) }} className="ops-review-button">
             核对记忆写入
           </PanelCommandButton>
           {inspection && <>
             <p style={mutedStyle}>已写入 {inspection.written_count} 条，未写入 {inspection.missing_count} 条。</p>
-            {inspection.allowed_resolutions.map((choice) => <PanelCommandButton key={choice}
-              disabled={busy} style={buttonStyle}
+            <div className="ops-memory-actions">{inspection.allowed_resolutions.map((choice) => <PanelCommandButton key={choice}
+              disabled={busy} className="ops-review-button"
               onClick={() => { void resolveRecovery(inspection, choice) }}>{RECOVERY_LABEL[choice]}</PanelCommandButton>)}
+            </div>
           </>}
         </div>
       })}
     </section>
 
-    <section aria-labelledby="memory-q3-title" style={blockStyle}>
-      <h2 id="memory-q3-title" style={sectionTitleStyle}>未写入条目</h2>
+    <section aria-labelledby="memory-q3-title" className="ops-memory-section">
+      <h2 id="memory-q3-title">未写入条目</h2>
       {notWrittenBatches.length === 0
         ? <p style={mutedStyle}>这次没有没写成的条目。</p>
         : notWrittenBatches.map((batch) => {
           const hideItems = batch.status === 'indeterminate'
           const notWritten = batch.items.filter((item) => item.status !== 'applied')
-          return <div key={batch.batch_id} style={itemStyle}>
+          return <div key={batch.batch_id} className="ops-memory-batch">
             <p style={statusStyle}>{batchStateText(batch, readOnly)}</p>
             {!readOnly && <p style={mutedStyle}>{NEXT_STEP[batch.status] ?? '可以再让管家处理一次。'}</p>}
             {!hideItems && notWritten.map((item) => <p key={item.client_key} style={mutedStyle}>
@@ -251,11 +260,11 @@ function MemoryPanelContent({ api, recovery, memoryEnabled, proposalOnly, reload
         })}
     </section>
 
-    <section aria-labelledby="memory-q4-title" style={blockStyle}>
-      <h2 id="memory-q4-title" style={sectionTitleStyle}>整理状态</h2>
+    <section aria-labelledby="memory-q4-title" className="ops-memory-section">
+      <h2 id="memory-q4-title">整理状态</h2>
       {readOnly ? <p style={mutedStyle}>{latest ? '以上是最近一次整理的记录。' : '暂无整理记录。'}</p>
         : !latest ? <div><p style={mutedStyle}>要记录这次任务的经验，打开成功运行的「结果」，选择「整理为记忆」，写下希望保留的内容。</p>
-            {memoryEnabled && onOpenTasks && <button type="button" onClick={onOpenTasks} style={buttonStyle}>去任务中选择一次成功运行</button>}
+            {memoryEnabled && onOpenTasks && <button type="button" onClick={onOpenTasks} className="ops-review-button">去任务中选择一次成功运行</button>}
           </div>
         : <>
           {latest.status === 'failed' || latest.status === 'declined'
@@ -268,9 +277,10 @@ function MemoryPanelContent({ api, recovery, memoryEnabled, proposalOnly, reload
               : '这次不用再记了'}</p>}
         </>}
     </section>
+    </div>
 
     </div>}
-    {result?.status === 'ready' && developerView && <dl style={detailGridStyle}>
+    {result?.status === 'ready' && developerView && <dl className="ops-review-technical">
       {batches.map((batch) => <Fragment key={batch.batch_id}>
         <dt>批次 ID</dt><dd>batch_id: {batch.batch_id}</dd>
         <dt>评估 ID</dt><dd>evaluation_id: {batch.evaluation_id ?? NOT_PROVIDED}</dd>
@@ -293,16 +303,8 @@ function batchStateText(batch: MemoryBatchView, readOnly: boolean, proposalOnly?
   return memoryCopy(batch).text
 }
 
-const sectionTitleStyle = { margin: 0, fontSize: FONT_PX.section }
 const mutedStyle = { margin: '6px 0 0', color: COLOR.inkMuted, fontSize: FONT_PX.body }
 const statusStyle = { margin: '8px 0 0', fontSize: FONT_PX.body }
-const blockStyle = { display: 'grid', alignContent: 'start', minWidth: 0, gap: 12, padding: '20px', border: `1px solid ${COLOR.line}`, borderRadius: 12, background: COLOR.surface }
-const listStyle = { display: 'grid', gap: 12, margin: 0, padding: 0, listStyle: 'none' } as const
-const itemStyle = { display: 'grid', gap: 4, minWidth: 0 } as const
-const itemTitleStyle = { margin: 0, fontSize: FONT_PX.body } as const
-const detailStyle = { margin: '6px 0 0', paddingLeft: 10, borderLeft: `2px solid ${COLOR.line}` } as const
-const detailGridStyle = { display: 'grid', gridTemplateColumns: '150px minmax(0, 1fr)', gap: '8px 12px', margin: '0', fontSize: FONT_PX.body } as const
-const buttonStyle = { minHeight: 44, justifySelf: 'start' as const, padding: '0 14px', border: `1px solid ${COLOR.line}`, borderRadius: 8, background: COLOR.surface, color: COLOR.ink, fontSize: FONT_PX.body, cursor: 'pointer' }
-const errorStyle = { display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: 14, color: COLOR.danger, background: '#fff1f0', borderRadius: 8 }
+const errorStyle = { display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 12, padding: 14, color: COLOR.danger, background: '#fff1f0', borderRadius: 8 } as const
 const errorTextStyle = { margin: '8px 0 0', color: COLOR.danger, fontSize: FONT_PX.body } as const
 const toggleStyle = { display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: FONT_PX.body } as const

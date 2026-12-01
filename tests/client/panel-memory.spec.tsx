@@ -500,11 +500,11 @@ describe('记忆审批卡', () => {
     expect(text).toContain('这几条要写进记忆，你看看')
     expect(text).toContain('这次整理出 3 条 / 建议写入 2 条 / 不写 1 条')
     expect(text).toContain('层：L4 · 面板测试用 Vitest')
-    expect(text).toContain('理由：这次反复提到，值得记下。')
+    expect(text).toContain('这次反复提到，值得记下。')
     const labels = view.findAll('button').map((button) => button.textContent ?? '')
     expect(labels).toContain('按这个方案写入')
     expect(labels).toContain('这次不写')
-    expect(labels).toContain('为什么记这条')
+    expect(labels).not.toContain('为什么记这条')
     expect(labels).not.toContain('接手')
     expect(text).not.toContain('batch_id')
     expect(text).not.toContain('node_run_id')
@@ -513,7 +513,7 @@ describe('记忆审批卡', () => {
     view.unmount()
   })
 
-  it('AC4 「为什么记这条」展开后才给每条理由', async () => {
+  it('AC4 每条建议依据默认完整可读一次，不再提供重复内容的展开按钮', async () => {
     const { api } = panelService((query) => {
       if (query.path === '/v1/decisions') {
         return { ok: true, data: page([decisionView({
@@ -526,13 +526,12 @@ describe('记忆审批卡', () => {
     })
     const view = await renderPanel(<DecisionInbox api={api} />)
     await view.flush()
-    const expand = view.findAll('button').find((button) => button.textContent === '为什么记这条')
-    expect(expand).toBeDefined()
-    expect(expand!.getAttribute('aria-expanded')).toBe('false')
-    await view.click(expand!)
-    await view.flush()
-    expect(expand!.getAttribute('aria-expanded')).toBe('true')
-    expect(view.text()).toContain('面板测试用 Vitest：这次反复提到，值得记下。')
+    const card = view.findAll('article')[0]!
+    for (const reason of ['这次反复提到，值得记下。', '任务还在进行，下次再记。']) {
+      expect(card.textContent?.split(reason)).toHaveLength(2)
+    }
+    expect(card.querySelectorAll('[hidden]')).toHaveLength(0)
+    expect(view.findAll('button').some((button) => button.textContent === '为什么记这条')).toBe(false)
     view.unmount()
   })
 

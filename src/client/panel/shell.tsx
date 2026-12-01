@@ -117,7 +117,13 @@ export function PanelShell(props: PanelShellProps) {
       <div className="ops-shell" data-panel-route={props.activeRoute} data-focus-only={props.navigationHidden?"true":undefined}>
         <aside hidden={props.navigationHidden} aria-label="主导航" className="ops-shell-sidebar">
           <div className="ops-shell-identity">
-            <div className="ops-shell-brand">Orchestra</div>
+            <div className="ops-shell-brand">
+              <svg className="ops-brand-mark" viewBox="0 0 28 28" width="28" height="28" aria-hidden="true" focusable="false">
+                <rect width="28" height="28" rx="8" fill="currentColor" />
+                <path d="M8 9v10m6-14v14m6-7v7" stroke="white" strokeWidth="2" strokeLinecap="round" />
+              </svg>
+              <span>Orchestra</span>
+            </div>
             <p className="ops-shell-caption">任务与协作工作台</p>
           </div>
           <nav aria-label="主菜单" className="ops-main-menu">
@@ -145,7 +151,7 @@ export function PanelShell(props: PanelShellProps) {
         <div className="ops-shell-main" data-panel-route={props.activeRoute}>
           <header className="ops-shell-header">
             <div className="ops-breadcrumb" aria-label="当前位置">
-              <span>工作空间</span><span aria-hidden="true">/</span>
+              <span>{NAV_GROUPS.find((group) => group.routes.includes(props.activeRoute))?.label}</span><span aria-hidden="true">/</span>
               <strong>{PANEL_ROUTES.find((route) => route.id === props.activeRoute)?.label}</strong>
             </div>
             <span role="status" className="ops-connection-state"

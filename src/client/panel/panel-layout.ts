@@ -23,15 +23,16 @@ export const PANEL_LAYOUT_CSS = `
   padding: 26px 12px 20px; overflow: auto; scrollbar-gutter: stable;
   background: ${COLOR.sidebar}; border-right: 1px solid ${COLOR.line};
 }
-.ops-panel-viewport .ops-shell-identity { padding: 0 12px 18px; }
+.ops-panel-viewport .ops-shell-identity { padding: 0 10px 24px; }
 .ops-panel-viewport .ops-shell-brand {
-  font-size: ${FONT_PX.brand}px;
-  line-height: 1.4; letter-spacing: -.04em; font-weight: 750;
+  display: flex; align-items: center; gap: 9px; font-size: ${FONT_PX.brand}px;
+  line-height: 1.4; letter-spacing: -.04em; font-weight: 700;
 }
+.ops-panel-viewport .ops-brand-mark { flex: none; color: ${COLOR.link}; }
 .ops-panel-viewport .ops-shell-caption { margin: 6px 0 0; font-size: ${FONT_PX.helper}px; color: ${COLOR.inkMuted}; }
-.ops-panel-viewport .ops-main-menu { display: grid; gap: 14px; }
+.ops-panel-viewport .ops-main-menu { display: grid; gap: 20px; }
 .ops-panel-viewport .ops-nav-group { display: grid; gap: 3px; }
-.ops-panel-viewport .ops-nav-group-label { padding: 0 12px 5px; color: ${COLOR.inkMuted}; font-size: ${FONT_PX.helper}px; }
+.ops-panel-viewport .ops-nav-group-label { padding: 0 12px 6px; color: ${COLOR.inkMuted}; font-size: ${FONT_PX.helper}px; font-weight: 550; }
 .ops-panel-viewport .ops-nav-button {
   display: flex; align-items: center; gap: 10px; min-height: 44px; min-width: 0;
   padding: 9px 12px; border: 0; border-radius: 8px; text-align: start;
@@ -56,7 +57,7 @@ export const PANEL_LAYOUT_CSS = `
 .ops-panel-viewport .ops-shell-main { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; background: ${COLOR.canvas}; }
 .ops-panel-viewport .ops-shell-main > header, .ops-panel-viewport .ops-shell-main > [role=status] { flex: none; }
 .ops-panel-viewport .ops-shell-header {
-  box-sizing: border-box; min-height: 69px; padding: 12px 32px; display: flex; align-items: center;
+  box-sizing: border-box; min-height: 64px; padding: 12px 32px; display: flex; align-items: center;
   justify-content: space-between; gap: 12px; border-bottom: 1px solid ${COLOR.line};
   font-size: ${FONT_PX.menu}px; background: ${COLOR.surface};
 }
@@ -88,6 +89,8 @@ export const PANEL_LAYOUT_CSS = `
 }
 .ops-panel-viewport .ops-page { display: grid; align-content: start; gap: 20px; min-width: 0; }
 .ops-panel-viewport .ops-page-header { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 12px 18px; min-width: 0; }
+.ops-panel-viewport .ops-page-header > div { min-width: 0; }
+.ops-panel-viewport .ops-page-header p { max-width: 74ch; overflow-wrap: anywhere; }
 .ops-panel-viewport .ops-page h1 { margin: 0; font-size: ${FONT_PX.title}px; line-height: 1.35; letter-spacing: -.025em; overflow-wrap: anywhere; }
 .ops-panel-viewport .ops-page h2 { font-size: ${FONT_PX.section}px; line-height: 1.5; }
 .ops-panel-viewport .ops-meta { color: ${COLOR.inkMuted}; font-size: ${FONT_PX.menu}px; margin: 6px 0 0; line-height: 1.65; }
@@ -149,7 +152,7 @@ export const PANEL_LAYOUT_CSS = `
   }
   .ops-panel-viewport input[type="checkbox"]:disabled { opacity: .55; cursor: not-allowed; }
 }
-.ops-panel-viewport .ops-button { padding: 9px 14px; font-weight: 550; cursor: pointer; white-space: nowrap; }
+.ops-panel-viewport .ops-button { max-width: 100%; padding: 9px 14px; font-weight: 550; cursor: pointer; white-space: normal; overflow-wrap: anywhere; }
 .ops-panel-viewport .ops-button:hover:not(:disabled) { background: #f3f5f8; }
 .ops-panel-viewport .ops-button:disabled { color: ${COLOR.inkMuted}; background: #f8fafc; cursor: not-allowed; }
 .ops-panel-viewport .ops-button--primary { color: #fff; background: ${COLOR.link}; border-color: ${COLOR.link}; }
@@ -157,6 +160,7 @@ export const PANEL_LAYOUT_CSS = `
 .ops-panel-viewport .ops-button--link { color: ${COLOR.link}; border-color: transparent; background: transparent; }
 .ops-panel-viewport .ops-surface { min-width: 0; border: 1px solid ${COLOR.line}; border-radius: 12px; background: ${COLOR.surface}; }
 .ops-panel-viewport .ops-surface-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; padding: 18px 20px; border-bottom: 1px solid ${COLOR.line}; border-radius: 11px 11px 0 0; }
+.ops-panel-viewport .ops-surface-head > div { min-width: 0; }
 .ops-panel-viewport .ops-surface-head h2 { margin: 0; }
 .ops-panel-viewport .ops-table-scroll { min-width: 0; overflow-x: auto; }
 .ops-panel-viewport .ops-table { width: 100%; border-collapse: collapse; text-align: left; font-size: ${FONT_PX.menu}px; }
@@ -211,6 +215,7 @@ export const PANEL_LAYOUT_CSS = `
 .ops-panel-viewport .ops-context-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); align-items: start; gap: 20px; }
 .ops-panel-viewport .ops-settings-page { width: 100%; max-width: 1100px; margin-inline: auto; }
 .ops-panel-viewport .ops-settings-section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
+.ops-panel-viewport .ops-settings-section > .ops-surface > .ops-surface-head { background: #fafbfd; }
 .ops-panel-viewport .ops-settings-section fieldset { min-width: 0; }
 .ops-panel-viewport .ops-setting-body { display: grid; gap: 16px; min-width: 0; container: orchestra-setting / inline-size; }
 .ops-panel-viewport .ops-setting-body p { margin: 0; }
@@ -226,6 +231,11 @@ export const PANEL_LAYOUT_CSS = `
 .ops-panel-viewport .ops-setting-note { color: ${COLOR.inkMuted}; font-size: ${FONT_PX.menu}px; line-height: 1.65; overflow-wrap: anywhere; }
 .ops-panel-viewport .ops-setting-feedback[role=alert] { color: ${COLOR.danger}; }
 .ops-panel-viewport .ops-setting-note { padding-top: 12px; border-top: 1px solid ${COLOR.line}; }
+.ops-panel-viewport .ops-settings-status-list { margin: 0; display: grid; min-width: 0; }
+.ops-panel-viewport .ops-settings-status-row { display: grid; grid-template-columns: minmax(110px, 34%) minmax(0, 1fr); gap: 6px 18px; align-items: baseline; min-width: 0; padding: 13px 20px; }
+.ops-panel-viewport .ops-settings-status-row + .ops-settings-status-row { border-top: 1px solid ${COLOR.line}; }
+.ops-panel-viewport .ops-settings-status-row dt { margin: 0; color: ${COLOR.inkMuted}; font-size: ${FONT_PX.menu}px; }
+.ops-panel-viewport .ops-settings-status-row dd { margin: 0; min-width: 0; font-weight: 600; font-size: ${FONT_PX.body}px; overflow-wrap: anywhere; }
 @container orchestra-setting (max-width: 620px) {
   .ops-panel-viewport .ops-setting-row { grid-template-columns: minmax(0, 1fr); gap: 10px; }
 }
@@ -245,6 +255,8 @@ export const PANEL_LAYOUT_CSS = `
 .ops-panel-viewport .ops-workflow-controls ol, .ops-panel-viewport .ops-workflow-controls ul { padding-left: 20px; }
 @container orchestra-panel (max-width: 980px) {
   .ops-panel-viewport .ops-shell-sidebar { width: 184px; padding-inline: 8px; }
+  .ops-panel-viewport .ops-shell-identity { padding-inline: 6px; }
+  .ops-panel-viewport .ops-brand-mark { width: 24px; height: 24px; }
   .ops-panel-viewport .ops-panel-content-inner { padding: 26px 24px 40px; }
   .ops-panel-viewport .ops-shell-header { padding-inline: 24px; }
 }
@@ -272,5 +284,11 @@ export const PANEL_LAYOUT_CSS = `
   .ops-panel-viewport .ops-card-grid, .ops-panel-viewport .ops-context-grid { gap: 16px; }
   .ops-panel-viewport .ops-surface-head, .ops-panel-viewport .ops-inset, .ops-panel-viewport .ops-entry-form { padding: 16px; }
   .ops-panel-viewport .ops-table th, .ops-panel-viewport .ops-table td { padding: 12px; }
+  .ops-panel-viewport .ops-settings-status-row { grid-template-columns: minmax(90px, 38%) minmax(0, 1fr); gap: 8px; padding: 12px 16px; }
+}
+@container orchestra-panel (max-width: 420px) {
+  .ops-panel-viewport .ops-breadcrumb { gap: 6px; }
+  .ops-panel-viewport .ops-breadcrumb > span:first-child { display: none; }
+  .ops-panel-viewport .ops-breadcrumb > span[aria-hidden] { display: none; }
 }
 `
