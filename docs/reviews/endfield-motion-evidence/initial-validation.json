@@ -1,0 +1,53 @@
+[
+  {
+    "name": "full-check",
+    "command": [
+      "pnpm",
+      "check"
+    ],
+    "candidate_commit": "f253a303e837953a4ba2b0904a100fa795e3300a",
+    "started_at": "2026-12-01T09:42:16.156444+00:00",
+    "duration_seconds": 103.875,
+    "exit_code": 1,
+    "log": "/workspace/scratch/ab82f6119cab/orchestra-ui/tmp/endfield-motion-full-check.txt"
+  },
+  {
+    "name": "build",
+    "command": [
+      "pnpm",
+      "build"
+    ],
+    "candidate_commit": "f253a303e837953a4ba2b0904a100fa795e3300a",
+    "started_at": "2026-12-01T09:44:00.035592+00:00",
+    "duration_seconds": 6.175,
+    "exit_code": 0,
+    "log": "/workspace/scratch/ab82f6119cab/orchestra-ui/tmp/endfield-motion-build.txt"
+  },
+  {
+    "name": "client-tests",
+    "command": [
+      "pnpm",
+      "vitest",
+      "run",
+      "tests/client",
+      "--reporter=dot"
+    ],
+    "candidate_commit": "f253a303e837953a4ba2b0904a100fa795e3300a",
+    "started_at": "2026-12-01T09:44:06.212379+00:00",
+    "duration_seconds": 25.15,
+    "exit_code": 1,
+    "log": "/workspace/scratch/ab82f6119cab/orchestra-ui/tmp/endfield-motion-client-tests.txt"
+  },
+  {
+    "name": "preview-build",
+    "command": [
+      "node",
+      "tmp/build-ui-preview.mjs"
+    ],
+    "candidate_commit": "f253a303e837953a4ba2b0904a100fa795e3300a",
+    "started_at": "2026-12-01T09:44:31.364418+00:00",
+    "duration_seconds": 0.483,
+    "exit_code": 0,
+    "log": "/workspace/scratch/ab82f6119cab/orchestra-ui/tmp/endfield-motion-preview-build.txt"
+  }
+]

@@ -1,0 +1,20 @@
+ℹ entry: tmp/orchestra-ui-qa-entry.tsx
+ℹ target: es2020
+ℹ tsconfig: tsconfig.json
+ℹ Build start
+ℹ Hint: consider adding deps.onlyBundle option to avoid unintended bundling of dependencies, or set deps.onlyBundle: false to disable this hint.
+See more at https://tsdown.dev/options/dependencies#deps-onlybundle
+Detected dependencies in bundle:
+- react
+- scheduler
+- react-dom
+- mdurl
+- uc.micro
+- entities
+- linkify-it
+- punycode.js
+- markdown-it
+ℹ tmp/ui-refresh/dist/panel.js  1.64 MB
+ℹ 1 files, total: 1.64 MB
+✔ Build complete in 150ms
+{"preview":"/workspace/scratch/ab82f6119cab/orchestra-ui/tmp/ui-refresh/dist/orchestra-ui-preview.html","bytes":1640409}

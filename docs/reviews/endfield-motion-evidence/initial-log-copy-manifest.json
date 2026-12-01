@@ -1,0 +1,44 @@
+[
+  {
+    "source": "tmp/endfield-motion-full-check-incomplete.txt",
+    "copy": "initial-full-check-incomplete.txt",
+    "source_sha256": "a46630828d96a61d60f95a5d00ef51a4b95570d8bbc4cead89aca00ac9dc2ab5",
+    "copy_sha256": "1bb9ad63bdb69f7d0cda208eee405a22f5a2910c1bd68e7bf1a88a2ebf4a293e",
+    "normalization": "Only trailing whitespace and trailing blank lines removed."
+  },
+  {
+    "source": "tmp/endfield-motion-full-check.txt",
+    "copy": "initial-full-check.txt",
+    "source_sha256": "593ca3a98a667321ae8b6604476944ffa1e1bffb348f8743dcfbbea5e27b2a07",
+    "copy_sha256": "593ca3a98a667321ae8b6604476944ffa1e1bffb348f8743dcfbbea5e27b2a07",
+    "normalization": "Only trailing whitespace and trailing blank lines removed."
+  },
+  {
+    "source": "tmp/endfield-motion-build.txt",
+    "copy": "initial-build.txt",
+    "source_sha256": "8e75664df6867ff6d0c6f45dc910d3e7b9d0d0106eba55df5696bd1a3ff90163",
+    "copy_sha256": "4f15b020f21b010655c0e9a1e39ffd550bd032bdfc9531d8023fc6bd53680d75",
+    "normalization": "Only trailing whitespace and trailing blank lines removed."
+  },
+  {
+    "source": "tmp/endfield-motion-client-tests.txt",
+    "copy": "initial-client-tests.txt",
+    "source_sha256": "fbbe5c7725ff565da5f956e60798a6887f37f4ee73e092df167c644bd166bff5",
+    "copy_sha256": "e74cf5434f534122232e3ec567bf3cffd89f64dd4841a82488d07f8b8a5318d3",
+    "normalization": "Only trailing whitespace and trailing blank lines removed."
+  },
+  {
+    "source": "tmp/endfield-motion-preview-build.txt",
+    "copy": "initial-preview-build.txt",
+    "source_sha256": "a2877a36e62275f332861b41d8e68d8dce1a72438b6004abf325f30803f7a625",
+    "copy_sha256": "a2877a36e62275f332861b41d8e68d8dce1a72438b6004abf325f30803f7a625",
+    "normalization": "Only trailing whitespace and trailing blank lines removed."
+  },
+  {
+    "source": "tmp/endfield-motion-validation.json",
+    "copy": "initial-validation.json",
+    "source_sha256": "8ff5a990d1c9260c23bca71e42779e0a45750298930c516a4d811947c3ccf117",
+    "copy_sha256": "8ff5a990d1c9260c23bca71e42779e0a45750298930c516a4d811947c3ccf117",
+    "normalization": "Only trailing whitespace and trailing blank lines removed."
+  }
+]

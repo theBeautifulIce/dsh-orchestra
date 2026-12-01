@@ -1,0 +1,192 @@
+{
+  "command": [
+    "node",
+    "--no-warnings",
+    "scripts/fault-inject.ts",
+    "--s6",
+    "--case",
+    "G-08",
+    "--out",
+    "/tmp/orchestra-endfield-g08-baseline-on_omk1_"
+  ],
+  "checkout": "/workspace/scratch/ab82f6119cab/baseline-ui-check",
+  "candidate_sha": "8a24413fe4eab031bc7b8eccbe154f09b9b336bd",
+  "exit_code": 0,
+  "duration_seconds": 32.558,
+  "started_at_utc": "2026-12-01T09:07:27Z",
+  "log": "/workspace/scratch/ab82f6119cab/orchestra-ui/tmp/endfield-g08-baseline.txt",
+  "output_directory": "/tmp/orchestra-endfield-g08-baseline-on_omk1_",
+  "case_source_unmodified_before": true,
+  "case_source_unmodified_after": true,
+  "environment_note": "Executed sequentially after parent typecheck/client completed; no claim that shared host was globally idle.",
+  "passed": true,
+  "failures": [],
+  "read_budgets": {
+    "actual": [
+      [
+        30,
+        30,
+        true
+      ],
+      [
+        30,
+        30,
+        true
+      ],
+      [
+        30,
+        30,
+        true
+      ],
+      [
+        30,
+        30,
+        true
+      ],
+      [
+        30,
+        30,
+        true
+      ],
+      [
+        30,
+        30,
+        true
+      ],
+      [
+        30,
+        30,
+        true
+      ],
+      [
+        30,
+        30,
+        true
+      ]
+    ],
+    "expected": [
+      [
+        30,
+        30,
+        true
+      ],
+      [
+        30,
+        30,
+        true
+      ],
+      [
+        30,
+        30,
+        true
+      ],
+      [
+        30,
+        30,
+        true
+      ],
+      [
+        30,
+        30,
+        true
+      ],
+      [
+        30,
+        30,
+        true
+      ],
+      [
+        30,
+        30,
+        true
+      ],
+      [
+        30,
+        30,
+        true
+      ]
+    ],
+    "passed": true
+  },
+  "timings": {
+    "baseline": {
+      "list_tasks": {
+        "p50": 10.175836999998864,
+        "p95": 12.482555000002321,
+        "max": 12.940975000001345,
+        "first_ms": 10.294676000001346,
+        "requests": 30,
+        "success": 30,
+        "budgetMs": 100
+      },
+      "get_run": {
+        "p50": 5.814771000001201,
+        "p95": 7.102022999999463,
+        "max": 7.375144999998156,
+        "first_ms": 5.404034999999567,
+        "requests": 30,
+        "success": 30,
+        "budgetMs": 150
+      },
+      "list_nodes": {
+        "p50": 20.05892500000118,
+        "p95": 23.23808999999892,
+        "max": 25.200284999998985,
+        "first_ms": 19.832320999998046,
+        "requests": 30,
+        "success": 30,
+        "budgetMs": 80
+      },
+      "list_events": {
+        "p50": 4.533103999998275,
+        "p95": 5.691604999999981,
+        "max": 7.593693999999232,
+        "first_ms": 4.31805600000007,
+        "requests": 30,
+        "success": 30,
+        "budgetMs": 50
+      }
+    },
+    "locked": {
+      "list_tasks": {
+        "p50": 15.221328999999969,
+        "p95": 19.732130000000325,
+        "max": 32.05398000000059,
+        "first_ms": 17.825228999998217,
+        "requests": 30,
+        "success": 30,
+        "budgetMs": 100
+      },
+      "get_run": {
+        "p50": 8.05452200000218,
+        "p95": 10.454866000000038,
+        "max": 10.4616500000011,
+        "first_ms": 8.181378999997833,
+        "requests": 30,
+        "success": 30,
+        "budgetMs": 150
+      },
+      "list_nodes": {
+        "p50": 21.628324999997858,
+        "p95": 24.989169000000402,
+        "max": 29.053624000000127,
+        "first_ms": 17.927271000000474,
+        "requests": 30,
+        "success": 30,
+        "budgetMs": 80
+      },
+      "list_events": {
+        "p50": 4.482382999998663,
+        "p95": 5.3682670000016515,
+        "max": 16.12615899999946,
+        "first_ms": 5.233428999999887,
+        "requests": 30,
+        "success": 30,
+        "budgetMs": 50
+      }
+    }
+  },
+  "reported_candidate_sha": "8a24413fe4eab031bc7b8eccbe154f09b9b336bd",
+  "reported_candidate_dirty": true,
+  "dirty_scope_note": "Diagnostic run only: relevant tracked case sources match the named commit. Reports retain their actual dirty flag (untracked dependencies and/or evidence); this is not gate-signing evidence."
+}

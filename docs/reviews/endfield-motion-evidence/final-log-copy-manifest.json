@@ -1,0 +1,37 @@
+[
+  {
+    "source": "tmp/endfield-motion-final-full-check.txt",
+    "copy": "final-full-check.txt",
+    "source_sha256": "37bf31ab9d736200507b75a10292112a24995eb33400b32d40ab0e9e682e5b56",
+    "copy_sha256": "37bf31ab9d736200507b75a10292112a24995eb33400b32d40ab0e9e682e5b56",
+    "normalization": "Only trailing whitespace and trailing blank lines removed."
+  },
+  {
+    "source": "tmp/endfield-motion-final-build.txt",
+    "copy": "final-build.txt",
+    "source_sha256": "38ecf9fcbfab8e7940ca0f5cb8a64706ed0ef77570247de3c2a6063603008ccd",
+    "copy_sha256": "bf08f67e465c08b6dabcd9ef1a9153b7d11e82ebdea8349b49214425a57a3120",
+    "normalization": "Only trailing whitespace and trailing blank lines removed."
+  },
+  {
+    "source": "tmp/endfield-motion-final-client-tests.txt",
+    "copy": "final-client-tests.txt",
+    "source_sha256": "86f9847363f5826ddc93a44f951433e3bf80a9ed7fb72779f40da8b192e0809a",
+    "copy_sha256": "c52bbbd9bf2e67b6f9936c9bf44331989aee887b6d0722234d4b4a6acc0f7be5",
+    "normalization": "Only trailing whitespace and trailing blank lines removed."
+  },
+  {
+    "source": "tmp/endfield-motion-final-preview-build.txt",
+    "copy": "final-preview-build.txt",
+    "source_sha256": "4b10d0b078c4d9158af71555fe0e551d16f178702b63bb64ac68eb9dfe5f3e1e",
+    "copy_sha256": "4b10d0b078c4d9158af71555fe0e551d16f178702b63bb64ac68eb9dfe5f3e1e",
+    "normalization": "Only trailing whitespace and trailing blank lines removed."
+  },
+  {
+    "source": "tmp/endfield-motion-final-validation.json",
+    "copy": "final-validation.json",
+    "source_sha256": "14f9c720ed7dff899e15de3fbf7e38f260e277167a6e1e0c1fe1158f170c9bd0",
+    "copy_sha256": "14f9c720ed7dff899e15de3fbf7e38f260e277167a6e1e0c1fe1158f170c9bd0",
+    "normalization": "Only trailing whitespace and trailing blank lines removed."
+  }
+]

@@ -1,0 +1,1678 @@
+$ pnpm typecheck && pnpm test && pnpm build
+$ node scripts/check-explicit-task-intake.mjs && tsc --noEmit
+PASS: retired task admission absent from production source; explicit preparation only
+$ vitest run
+
+ RUN  v4.1.8 /workspace/scratch/ab82f6119cab/orchestra-ui
+
+AssertionError [ERR_ASSERTION]: R0 observation directory already exists
+AssertionError [ERR_ASSERTION]: R0 observation directory already exists
+ ❯ tests/integration/fault-s6.spec.ts (6 tests | 1 failed) 13906ms
+     × rejects missing arguments and S6 variants before creating any evidence directory 7733ms
+[vitest-pool]: Timeout terminating forks worker for test files /workspace/scratch/ab82f6119cab/orchestra-ui/tests/integration/fault-clock-stream.spec.ts.
+ ❯ tests/unit/task-supervisor.spec.ts (25 tests | 1 failed) 5687ms
+   × supervisor and attention migrations preserve history on replay 203ms
+fatal: Not a valid object name 2f07617a2cfe1b5b8a069c0b1b3d73aad24549ce^{commit}
+fatal: Not a valid object name 2f07617a2cfe1b5b8a069c0b1b3d73aad24549ce^{commit}
+fatal: Not a valid object name 2f07617a2cfe1b5b8a069c0b1b3d73aad24549ce^{commit}
+fatal: Not a valid object name 2f07617a2cfe1b5b8a069c0b1b3d73aad24549ce^{commit}
+fatal: Not a valid object name 2f07617a2cfe1b5b8a069c0b1b3d73aad24549ce^{commit}
+fatal: Not a valid object name 2f07617a2cfe1b5b8a069c0b1b3d73aad24549ce^{commit}
+fatal: Not a valid object name 2f07617a2cfe1b5b8a069c0b1b3d73aad24549ce^{commit}
+fatal: Not a valid object name 2f07617a2cfe1b5b8a069c0b1b3d73aad24549ce^{commit}
+fatal: Not a valid object name 2f07617a2cfe1b5b8a069c0b1b3d73aad24549ce^{commit}
+fatal: Not a valid object name 2f07617a2cfe1b5b8a069c0b1b3d73aad24549ce^{commit}
+fatal: Not a valid object name 2f07617a2cfe1b5b8a069c0b1b3d73aad24549ce^{commit}
+fatal: Not a valid object name 2f07617a2cfe1b5b8a069c0b1b3d73aad24549ce^{commit}
+ ❯ tests/integration/model-escalation.spec.ts (10 tests | 1 failed) 2840ms
+   × counts two verified changes on the same node and uses the diagnosis on the next authorized rework dispatch 241ms
+ ❯ tests/integration/cancel.spec.ts (19 tests | 1 failed) 4335ms
+     × interrupted 缺 clock：类型层已禁止；运行期拿到空钟也要拒绝 154ms
+ ❯ tests/integration/fault-maintenance.spec.ts (3 tests | 3 failed) 251ms
+   × G-14 retains and independently replays migration, backup or cancellation receipts 71ms
+   × G-15 retains and independently replays migration, backup or cancellation receipts 89ms
+   × G-16 retains and independently replays migration, backup or cancellation receipts 89ms
+ ❯ tests/contract/decision-ordinary-abandon.spec.ts (7 tests | 2 failed) 2949ms
+   × reconciles an ordinary indeterminate_side_effect node with a verified applied effect 85ms
+   × reconciles an ordinary indeterminate_side_effect node with a verified not_applied effect 246ms
+ ❯ tests/contract/r11-source-bound-planning.spec.ts (5 tests | 4 failed) 1088ms
+   × profile planner compiles real source references into approved execution specs and rejects a stale hash 102ms
+   × profile plan with a real open condition persists as blocked and never starts 214ms
+   × R12i profile compilation completes a missing join binding before hashing; rejects an omitted independent branch 168ms
+   × R12l compiler restores an omitted fixed approval control before hashing, without inventing authorization 333ms
+ ❯ tests/integration/bridge-ledger.spec.ts (13 tests | 13 failed) 218ms
+     × 连续事件逐条落账并推进持久游标 85ms
+     × 同 seq 同 payload 幂等；不同 payload 协议冲突且不落账 47ms
+     × 跳号不落账：游标与 receipt 都不动 1ms
+     × 账本事务失败：游标不推进、receipt 不写、链不增长 1ms
+     × 提交后重启：从持久游标恢复，新 buffer 从 ack+1 接上 1ms
+     × 本地账本提交后宿主显式 ACK 失败：不回滚，重试幂等 1ms
+     × 缺口事件无法落账：游标保持未确认 1ms
+     × 事件自带 attempt/agent 与当前账本不一致 → 拒绝且不落账 1ms
+     × 旧 attempt 不污染新 attempt 的游标 1ms
+     × onEvent 失败只推进已落账位：重连从已处理位重放，不跳过该事件 1ms
+     × persisted=3、handled=0 时直接跳到 3：拒绝，避免漏处理的事件被静默跳过 1ms
+     × 重复事件回执带的是事件自己的序号与当前落账位，两者不能混用 0ms
+     × 消费器按事件序号推进：重放旧事件不会把处理位推到落账位 75ms
+ ❯ tests/integration/rework-runtime.spec.ts (11 tests | 7 failed) 2444ms
+     × keeps immutable actual snapshots across replay and protects legacy unknown consumers 141ms
+     × recovers on a second connection without duplicating an authorized successor 76ms
+     × creates a new reviewer per revision round without reusing the invalidated session 78ms
+     × holds known and legacy consumers before authorization, including direct lease calls 266ms
+     × refuses unbounded legacy topology and preserves multi-artifact sources 191ms
+     × never releases authorized collateral merely because the request is declined 213ms
+     × enforces approved extra dependencies in dispatch, direct lease, immutable snapshots and impact analysis 72ms
+ ❯ tests/integration/development-contract.spec.ts (9 tests | 2 failed) 2901ms
+     × rejects implicit selection, changed workflow, missing dependencies and unauthorized source 260ms
+     × ordinary nodes do not gain the development port, even with a locally configured profile 312ms
+ ❯ tests/integration/memory-batches.spec.ts (8 tests | 8 failed) 222ms
+     × 字段逐字对齐客户端契约，四个计数从 items 真数出来 212ms
+     × awaiting_human：allowed_resolutions 从裁决 payload 读；没绑裁决给空数组 4ms
+     × indeterminate 只给 abandon；别的状态一律 null；计数照样从 items 数 1ms
+     × task_id 过滤：只回这个任务的批次 1ms
+     × 游标分页：limit 生效，next_cursor 续页不重不漏 1ms
+     × 换了 task_id 再用旧游标报 CURSOR_FILTER_MISMATCH 1ms
+     × limit 越界报 RANGE_TOO_LARGE，非正整数报 PAYLOAD_SCHEMA_INVALID 1ms
+     × 只读：投影前后 memory_batches / memory_items / decisions 行数不变 1ms
+ ❯ tests/integration/shared-execution-context.spec.ts (2 tests | 1 failed) 3384ms
+   × 跨重开恢复旧运行版本，按新内容刷新，且无资料时保留原执行路径 184ms
+ ❯ tests/integration/g1.spec.ts (6 tests | 6 failed) 31ms
+     × G-01 事务 COMMIT 前杀进程：不留半条记录 24ms
+     × G-02 COMMIT 后未投递被杀：事件仍在，能按 fromSeq 重放 1ms
+     × G-08 长事务期间读不被拖死，写报 busy，队列溢出报 SERVICE_UNAVAILABLE 1ms
+     × G-09 订阅者离线后重放：断号检查通过 1ms
+     × G-14 迁移一半被杀后重跑：已提交步骤不重复执行 1ms
+     × G-15 备份被截断能检出、恢复被拒、线上库不变 1ms
+ ❯ tests/integration/g3-faults.spec.ts (10 tests | 10 failed) 142ms
+     × G-01：恢复后账本可对账 113ms
+     × G-02：恢复后账本可对账 1ms
+     × G-04：恢复后账本可对账 18ms
+     × G-06：恢复后账本可对账 1ms
+     × G-12：恢复后账本可对账 1ms
+     × G-16：恢复后账本可对账 1ms
+     × G-04：迟到上报被拒后 attempt 与 action_generation 都不变 1ms
+     × G-06：工具只执行一次，前后账本恰有一条 tool_started 与一条 tool_finished 1ms
+     × G-12：双击只留一笔 resolved，revision 前进到 2 1ms
+     × G-16：父取消只收可补偿子节点，不可逆子节点留在 started 等核验 1ms
+ ❯ tests/integration/g2.spec.ts (14 tests | 12 failed) 351ms
+     × 单节点 queued 到终态一条路径 324ms
+     × 重复上报只落一次 6ms
+     × 租约过期迟到上报被拒 1ms
+     × 取消后不产生新 attempt 1ms
+     × 终态必带证据：走到 verifying 再报 done，没证据就拒在证据门 5ms
+     × 无裸 blocked：没凭据的阻塞上报被拒，节点状态不动 1ms
+     × 带凭据的阻塞才算数：blocked_post 必须挂 verify_human 事件 1ms
+     × G-03 同一个 report_id 上报两次只落一次 1ms
+     × G-04 租约到期后原执行器迟到上报被拒 1ms
+     × G-05 工具执行中取消只立一次围栏 1ms
+     × G2-06 阻塞必须挂裁决卡：没卡不许卡住，有卡才落 blocked_post 1ms
+     × G2-04 已完节点取消不动状态、不产生新 attempt 1ms
+ ❯ tests/contract/s6-run-ownership.spec.ts (0 test)
+ ❯ tests/integration/task-local-root.spec.ts (0 test)
+ ❯ tests/contract/decision-ordinary-retry.spec.ts (0 test)
+ ❯ tests/contract/report-conflict-approval.spec.ts (0 test)
+ ❯ tests/integration/control-transition-guard.spec.ts (0 test)
+ ❯ tests/integration/local-dsh-host.spec.ts (0 test)
+ ❯ tests/unit/start-run.spec.ts (0 test)
+ ❯ tests/integration/wait.spec.ts (0 test)
+ ❯ tests/integration/wf-release-v1.spec.ts (0 test)
+ ❯ tests/integration/backup.spec.ts (0 test)
+ ❯ tests/contract/auth.spec.ts (0 test)
+ ❯ tests/contract/workflow-parallel-node.spec.ts (0 test)
+ ❯ tests/contract/workflow-routes.spec.ts (0 test)
+ ❯ tests/integration/task-run-binding.spec.ts (0 test)
+ ❯ tests/integration/confirm-start.spec.ts (0 test)
+ ❯ tests/client/rework-panel.spec.tsx (0 test)
+ ❯ tests/integration/lease.spec.ts (0 test)
+ ❯ tests/integration/workflow-active-counts.spec.ts (0 test)
+ ❯ tests/client/panel-style-switch.spec.tsx (0 test)
+ ❯ tests/contract/run-notes.spec.ts (0 test)
+ ❯ tests/integration/rework-process-restart.spec.ts (0 test)
+ ❯ tests/integration/rework-manual-dispatch.spec.ts (0 test)
+ ❯ tests/integration/run-close.spec.ts (0 test)
+ ❯ tests/contract/terminal-evidence-matrix.spec.ts (0 test)
+ ❯ tests/integration/rework-manifest.spec.ts (0 test)
+ ❯ tests/integration/fault-cancel-receipts.spec.ts (0 test)
+ ❯ tests/integration/memory-schema.spec.ts (0 test)
+ ❯ tests/integration/decisions.spec.ts (0 test)
+ ❯ tests/integration/task-plan-dispatch-after-disable.spec.ts (0 test)
+ ❯ tests/integration/task-attention-order.spec.ts (0 test)
+ ❯ tests/gate/g5-history.spec.ts (0 test)
+ ❯ tests/integration/evidence-strength.spec.ts (0 test)
+ ❯ tests/client/task-action-regressions.spec.tsx (0 test)
+ ❯ tests/contract/decision-memory-confirmation.spec.ts (0 test)
+ ❯ tests/integration/approval.spec.ts (0 test)
+ ❯ tests/integration/compensation.spec.ts (0 test)
+ ❯ tests/integration/chat-model-recovery.spec.ts (0 test)
+ ❯ tests/contract/artifact-content.spec.ts (0 test)
+ ❯ tests/client/s6-task-entry.spec.tsx (0 test)
+ ❯ tests/e2e/production-path.spec.ts (0 test)
+ ❯ tests/client/panel-screens.spec.tsx (0 test)
+ ❯ tests/integration/task-trigger-execution-readiness.spec.ts (0 test)
+ ❯ tests/integration/model-routing-settings.spec.ts (0 test)
+ ❯ tests/integration/task-summary-attention.spec.ts (0 test)
+ ❯ tests/contract/execution-capacity-settings.spec.ts (0 test)
+ ❯ tests/client/task-workspace-prototype.spec.tsx (0 test)
+ ❯ tests/integration/collaboration.spec.ts (0 test)
+ ❯ tests/contract/workflow-tool-node.spec.ts (0 test)
+ ❯ tests/integration/workflow-identity.spec.ts (0 test)
+ ❯ tests/client/workflow-editor.spec.tsx (0 test)
+ ❯ tests/integration/task-action-regressions.spec.ts (0 test)
+ ❯ tests/integration/node-runs.spec.ts (0 test)
+ ❯ tests/unit/execution-scheduler.spec.ts (0 test)
+ ❯ tests/integration/fault-tx-event.spec.ts (0 test)
+ ❯ tests/integration/task-triggers.spec.ts (0 test)
+ ❯ tests/client/dispatch-board-groups.spec.tsx (0 test)
+ ❯ tests/integration/hash-chain.spec.ts (0 test)
+ ❯ tests/client/panel-memory.spec.tsx (0 test)
+ ❯ tests/integration/rework-planning.spec.ts (0 test)
+ ❯ tests/client/dsh-local-panel.spec.tsx (0 test)
+ ❯ tests/integration/decision-display.spec.ts (0 test)
+ ❯ tests/integration/migrate.spec.ts (0 test)
+ ❯ tests/contract/s6-security.spec.ts (0 test)
+ ❯ tests/integration/chain-guard-entries.spec.ts (0 test)
+ ❯ tests/integration/lag.spec.ts (0 test)
+ ❯ tests/contract/workflow-branch-node.spec.ts (0 test)
+ ❯ tests/integration/decision-inbox-autonomy.spec.ts (0 test)
+ ❯ tests/integration/memory-permission.spec.ts (0 test)
+ ❯ tests/integration/workflow-draft-editor.spec.ts (0 test)
+ ❯ tests/integration/memory-graph-runtime.spec.ts (0 test)
+ ❯ tests/client/decision-panel.spec.tsx (0 test)
+ ❯ tests/integration/decision-priority-pagination.spec.ts (0 test)
+ ❯ tests/integration/dsh-execution-permissions.spec.ts (0 test)
+ ❯ tests/client/dispatch-flow-queue.spec.tsx (0 test)
+ ❯ tests/client/model-routing-settings.spec.tsx (0 test)
+ ❯ tests/client/settings-navigation.spec.tsx (0 test)
+ ❯ tests/contract/execution-concurrency.spec.ts (0 test)
+ ❯ tests/client/task-parallel-views.spec.tsx (0 test)
+ ❯ tests/client/planning-progress-race.spec.tsx (0 test)
+ ❯ tests/integration/retention.spec.ts (0 test)
+ ❯ tests/integration/local-task-index.spec.ts (0 test)
+ ❯ tests/integration/rework-extra-steps.spec.ts (0 test)
+ ❯ tests/integration/recovery-uncertain.spec.ts (0 test)
+ ❯ tests/contract/plan-material-access.spec.ts (0 test)
+ ❯ tests/client/dsh-task-center-pagination.spec.tsx (0 test)
+ ❯ tests/integration/workflow-tables.spec.ts (0 test)
+ ❯ tests/client/panel-status.spec.tsx (0 test)
+ ❯ tests/contract/decision-exit-matrix.spec.ts (0 test)
+ ❯ tests/client/task-flow-overview.spec.tsx (0 test)
+ ❯ tests/client/panel-visual.spec.tsx (0 test)
+ ❯ tests/client/task-plan-drafts.spec.tsx (0 test)
+ ❯ tests/client/workflow-canvas.spec.tsx (0 test)
+ ❯ tests/contract/workflow-approval-node.spec.ts (0 test)
+ ❯ tests/e2e/package-install.spec.ts (0 test)
+ ❯ tests/integration/native-chat-routing-settings.spec.ts (0 test)
+ ❯ tests/client/workflow-concurrency-settings.spec.tsx (0 test)
+ ❯ tests/contract/run-coordination.spec.ts (0 test)
+ ❯ tests/integration/workflow-draft-lifecycle.spec.ts (0 test)
+ ❯ tests/unit/task-planning-deadline.spec.ts (0 test)
+ ❯ tests/integration/parallel.spec.ts (0 test)
+ ❯ tests/integration/state-machine.spec.ts (0 test)
+ ❯ tests/integration/policy-branch.spec.ts (0 test)
+ ❯ tests/contract/workflow-policy-node.spec.ts (0 test)
+ ❯ tests/integration/recovery-action-checkpoint.spec.ts (0 test)
+ ❯ tests/client/panel-stream-integration.spec.tsx (0 test)
+ ❯ tests/client/dsh-artifact-links.spec.tsx (0 test)
+ ❯ tests/client/run-notes.spec.tsx (0 test)
+ ❯ tests/integration/migrate-s2.spec.ts (0 test)
+ ❯ tests/client/plan-material-panel.spec.tsx (0 test)
+ ❯ tests/client/planning-timeout-settings.spec.tsx (0 test)
+ ❯ tests/client/display-preferences.spec.tsx (0 test)
+ ❯ tests/client/endfield-motion.spec.tsx (0 test)
+ ❯ tests/client/panel-pagination.spec.tsx (0 test)
+ ❯ tests/integration/paused-rework-action.spec.ts (0 test)
+ ❯ tests/client/task-event-timeline.spec.tsx (0 test)
+ ❯ tests/client/runtime-topology.spec.tsx (0 test)
+ ❯ tests/integration/dsh-assist.spec.ts (0 test)
+ ❯ tests/contract/s5-control-routes.spec.ts (0 test)
+ ❯ tests/client/s6-product-acceptance.spec.tsx (0 test)
+ ❯ tests/client/chat-routing-settings.spec.tsx (0 test)
+ ❯ tests/unit/panel-no-sqlite.spec.ts (0 test)
+ ❯ tests/integration/native-command-settings.spec.ts (0 test)
+ ❯ tests/client/dsh-orchestra-notice.spec.tsx (0 test)
+ ❯ tests/client/run-coordination.spec.tsx (0 test)
+ ❯ tests/integration/chain-guard-execution.spec.ts (0 test)
+ ❯ tests/integration/workflow-queries.spec.ts (0 test)
+ ❯ tests/integration/transition-guard.spec.ts (0 test)
+ ❯ tests/contract/oncall-runbook.spec.ts (0 test)
+ ❯ tests/client/artifact-content.spec.tsx (0 test)
+ ❯ tests/integration/upgrade.spec.ts (0 test)
+ ❯ tests/integration/workflows.spec.ts (0 test)
+ ❯ tests/gate/gate-g6.spec.ts (0 test)
+ ❯ tests/integration/task-event-timeline.spec.ts (0 test)
+ ❯ tests/contract/workflow-design-node-readiness.spec.ts (0 test)
+ ❯ tests/unit/approver.spec.ts (0 test)
+ ❯ tests/integration/task-flow-summary.spec.ts (0 test)
+ ❯ tests/client/execution-permission-settings.spec.tsx (0 test)
+ ❯ tests/contract/workflow-concurrency-settings.spec.ts (0 test)
+ ❯ tests/contract/trial-circle.spec.ts (0 test)
+ ❯ tests/integration/clock.spec.ts (0 test)
+ ❯ tests/integration/dispatch-pinned-topology.spec.ts (0 test)
+ ❯ tests/client/dsh-panel-navigation.spec.tsx (0 test)
+ ❯ tests/client/overview-workbench.spec.tsx (0 test)
+ ❯ tests/integration/migrate-tool-seq.spec.ts (0 test)
+ ❯ tests/client/endfield-interactions.spec.tsx (0 test)
+ ❯ tests/integration/dsh-native-scope.spec.ts (0 test)
+ ❯ tests/client/flow-inline-detail.spec.tsx (0 test)
+ ❯ tests/integration/artifact-browser.spec.ts (0 test)
+ ❯ tests/integration/db-open.spec.ts (0 test)
+ ❯ tests/client/task-attempt-metering.spec.tsx (0 test)
+ ❯ tests/integration/local-dsh-native-lease.spec.ts (0 test)
+ ❯ tests/integration/recovery-unit-migration.spec.ts (0 test)
+ ❯ tests/client/receipt-action.spec.tsx (0 test)
+ ❯ tests/client/dsh-delivery-review-card.spec.tsx (0 test)
+ ❯ tests/unit/memory-canonical.spec.ts (0 test)
+ ❯ tests/integration/semantic-entry-fix.spec.ts (0 test)
+ ❯ tests/integration/dsh-model-selection.spec.ts (0 test)
+ ❯ tests/integration/soak.spec.ts (0 test)
+ ❯ tests/integration/fault-executor.spec.ts (0 test)
+ ❯ tests/contract/write-queue.spec.ts (0 test)
+ ❯ tests/client/dsh-orchestra-approval-card.spec.ts (0 test)
+ ❯ tests/unit/dsh-task-requirements.spec.ts (0 test)
+ ❯ tests/contract/execution-permissions.spec.ts (0 test)
+ ❯ tests/unit/dsh-json.spec.ts (0 test)
+ ❯ tests/unit/task-access.spec.ts (0 test)
+ ❯ tests/integration/semantic-draft-checkpoints.spec.ts (0 test)
+ ❯ tests/client/endfield-wordmark.spec.tsx (0 test)
+ ❯ tests/client/entry-material-picker.spec.tsx (0 test)
+ ❯ tests/integration/migration-cases.spec.ts (0 test)
+ ❯ tests/unit/perf-budget-evidence.spec.ts (0 test)
+ ❯ tests/unit/migrate-eol.spec.ts (0 test)
+ ❯ tests/integration/gate-artifact.spec.ts (0 test)
+ ❯ tests/client/command-settings.spec.tsx (0 test)
+ ❯ tests/client/event-stream.spec.ts (0 test)
+ ❯ tests/unit/public-read.spec.ts (0 test)
+ ❯ tests/unit/workflow-doc-save.spec.ts (0 test)
+ ❯ tests/client/dsh-orchestra-toolview.spec.tsx (0 test)
+ ❯ tests/unit/config.spec.ts (0 test)
+ ❯ tests/client/dsh-orchestra-slash.spec.ts (0 test)
+ ❯ tests/unit/memory-graph-schema.spec.ts (0 test)
+ ❯ tests/unit/bridge-buffer.spec.ts (0 test)
+ ❯ tests/unit/memory-eval.spec.ts (0 test)
+ ❯ tests/unit/execution-completion.spec.ts (0 test)
+ ❯ tests/unit/semantic-admission-transport.spec.ts (0 test)
+ ❯ tests/unit/lifecycle-audit-hardening.spec.ts (0 test)
+ ❯ tests/integration/execution-permission-settings.spec.ts (0 test)
+ ❯ tests/integration/material-progress-fix.spec.ts (0 test)
+ ❯ tests/unit/coordination-message.spec.ts (0 test)
+ ❯ tests/unit/audit-verdict.spec.ts (0 test)
+ ❯ tests/unit/run-tool.spec.ts (0 test)
+ ❯ tests/unit/session.spec.ts (0 test)
+ ❯ tests/integration/transition-rules.spec.ts (0 test)
+ ❯ tests/unit/dsh-private-notes.spec.ts (0 test)
+ ❯ tests/unit/bridge.spec.ts (0 test)
+ ❯ tests/unit/operator-language.spec.ts (0 test)
+ ❯ tests/unit/event-stream-server.spec.ts (0 test)
+ ❯ tests/unit/errors.spec.ts (0 test)
+ ❯ tests/unit/g5-evidence-generator.spec.ts (0 test)
+ ❯ tests/unit/workflow-doc-publish.spec.ts (0 test)
+ ❯ tests/unit/policy.spec.ts (0 test)
+ ❯ tests/unit/tools.spec.ts (0 test)
+ ❯ tests/unit/dsh-attempt-metering.spec.ts (0 test)
+ ❯ tests/unit/commands.spec.ts (0 test)
+ ❯ tests/unit/workflow-def.spec.ts (0 test)
+ ❯ tests/unit/canonical.spec.ts (0 test)
+ ❯ tests/client/gate-card.spec.tsx (0 test)
+ ❯ tests/unit/workflow-pin-text.spec.ts (0 test)
+ ❯ tests/unit/report-transition.spec.ts (0 test)
+ ❯ tests/unit/execution-cancels.spec.ts (0 test)
+ ❯ tests/unit/dispatch-retry.spec.ts (0 test)
+ ❯ tests/unit/chat-task-scope.spec.ts (0 test)
+ ❯ tests/integration/half-state.spec.ts (0 test)
+ ❯ tests/client/dsh-command-reservations.spec.ts (0 test)
+ ❯ tests/integration/fault-upgrade.spec.ts (0 test)
+ ❯ tests/e2e/smoke.spec.ts (0 test)
+ ❯ tests/unit/operation-id.spec.ts (0 test)
+ ❯ tests/integration/windows-readonly-host.spec.ts (0 test)
+ ❯ tests/integration/windows-control-pipe.spec.ts (0 test)
+ ❯ tests/e2e/model-routing-upgrade.spec.ts (0 test)
+ ❯ tests/client/task-status-view.spec.ts (0 test)
+ ❯ tests/client/memory-recovery-acceptance.spec.tsx (0 test)
+
+⎯⎯⎯⎯⎯ Failed Suites 221 ⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/client/artifact-content.spec.tsx [ tests/client/artifact-content.spec.tsx ]
+ FAIL  tests/client/chat-routing-settings.spec.tsx [ tests/client/chat-routing-settings.spec.tsx ]
+ FAIL  tests/client/command-settings.spec.tsx [ tests/client/command-settings.spec.tsx ]
+ FAIL  tests/client/decision-panel.spec.tsx [ tests/client/decision-panel.spec.tsx ]
+ FAIL  tests/client/dispatch-board-groups.spec.tsx [ tests/client/dispatch-board-groups.spec.tsx ]
+ FAIL  tests/client/dispatch-flow-queue.spec.tsx [ tests/client/dispatch-flow-queue.spec.tsx ]
+ FAIL  tests/client/display-preferences.spec.tsx [ tests/client/display-preferences.spec.tsx ]
+ FAIL  tests/client/dsh-artifact-links.spec.tsx [ tests/client/dsh-artifact-links.spec.tsx ]
+ FAIL  tests/client/dsh-command-reservations.spec.ts [ tests/client/dsh-command-reservations.spec.ts ]
+ FAIL  tests/client/dsh-delivery-review-card.spec.tsx [ tests/client/dsh-delivery-review-card.spec.tsx ]
+ FAIL  tests/client/dsh-local-panel.spec.tsx [ tests/client/dsh-local-panel.spec.tsx ]
+ FAIL  tests/client/dsh-orchestra-approval-card.spec.ts [ tests/client/dsh-orchestra-approval-card.spec.ts ]
+ FAIL  tests/client/dsh-orchestra-notice.spec.tsx [ tests/client/dsh-orchestra-notice.spec.tsx ]
+ FAIL  tests/client/dsh-orchestra-slash.spec.ts [ tests/client/dsh-orchestra-slash.spec.ts ]
+ FAIL  tests/client/dsh-orchestra-toolview.spec.tsx [ tests/client/dsh-orchestra-toolview.spec.tsx ]
+ FAIL  tests/client/dsh-panel-navigation.spec.tsx [ tests/client/dsh-panel-navigation.spec.tsx ]
+ FAIL  tests/client/dsh-task-center-pagination.spec.tsx [ tests/client/dsh-task-center-pagination.spec.tsx ]
+ FAIL  tests/client/endfield-interactions.spec.tsx [ tests/client/endfield-interactions.spec.tsx ]
+ FAIL  tests/client/endfield-motion.spec.tsx [ tests/client/endfield-motion.spec.tsx ]
+ FAIL  tests/client/endfield-wordmark.spec.tsx [ tests/client/endfield-wordmark.spec.tsx ]
+ FAIL  tests/client/entry-material-picker.spec.tsx [ tests/client/entry-material-picker.spec.tsx ]
+ FAIL  tests/client/event-stream.spec.ts [ tests/client/event-stream.spec.ts ]
+ FAIL  tests/client/execution-permission-settings.spec.tsx [ tests/client/execution-permission-settings.spec.tsx ]
+ FAIL  tests/client/flow-inline-detail.spec.tsx [ tests/client/flow-inline-detail.spec.tsx ]
+ FAIL  tests/client/gate-card.spec.tsx [ tests/client/gate-card.spec.tsx ]
+ FAIL  tests/client/memory-recovery-acceptance.spec.tsx [ tests/client/memory-recovery-acceptance.spec.tsx ]
+ FAIL  tests/client/model-routing-settings.spec.tsx [ tests/client/model-routing-settings.spec.tsx ]
+ FAIL  tests/client/overview-workbench.spec.tsx [ tests/client/overview-workbench.spec.tsx ]
+ FAIL  tests/client/panel-memory.spec.tsx [ tests/client/panel-memory.spec.tsx ]
+ FAIL  tests/client/panel-pagination.spec.tsx [ tests/client/panel-pagination.spec.tsx ]
+ FAIL  tests/client/panel-screens.spec.tsx [ tests/client/panel-screens.spec.tsx ]
+ FAIL  tests/client/panel-status.spec.tsx [ tests/client/panel-status.spec.tsx ]
+ FAIL  tests/client/panel-stream-integration.spec.tsx [ tests/client/panel-stream-integration.spec.tsx ]
+ FAIL  tests/client/panel-style-switch.spec.tsx [ tests/client/panel-style-switch.spec.tsx ]
+ FAIL  tests/client/panel-visual.spec.tsx [ tests/client/panel-visual.spec.tsx ]
+ FAIL  tests/client/plan-material-panel.spec.tsx [ tests/client/plan-material-panel.spec.tsx ]
+ FAIL  tests/client/planning-progress-race.spec.tsx [ tests/client/planning-progress-race.spec.tsx ]
+ FAIL  tests/client/planning-timeout-settings.spec.tsx [ tests/client/planning-timeout-settings.spec.tsx ]
+ FAIL  tests/client/receipt-action.spec.tsx [ tests/client/receipt-action.spec.tsx ]
+ FAIL  tests/client/rework-panel.spec.tsx [ tests/client/rework-panel.spec.tsx ]
+ FAIL  tests/client/run-coordination.spec.tsx [ tests/client/run-coordination.spec.tsx ]
+ FAIL  tests/client/run-notes.spec.tsx [ tests/client/run-notes.spec.tsx ]
+ FAIL  tests/client/runtime-topology.spec.tsx [ tests/client/runtime-topology.spec.tsx ]
+ FAIL  tests/client/s6-product-acceptance.spec.tsx [ tests/client/s6-product-acceptance.spec.tsx ]
+ FAIL  tests/client/s6-task-entry.spec.tsx [ tests/client/s6-task-entry.spec.tsx ]
+ FAIL  tests/client/settings-navigation.spec.tsx [ tests/client/settings-navigation.spec.tsx ]
+ FAIL  tests/client/task-action-regressions.spec.tsx [ tests/client/task-action-regressions.spec.tsx ]
+ FAIL  tests/client/task-attempt-metering.spec.tsx [ tests/client/task-attempt-metering.spec.tsx ]
+ FAIL  tests/client/task-event-timeline.spec.tsx [ tests/client/task-event-timeline.spec.tsx ]
+ FAIL  tests/client/task-flow-overview.spec.tsx [ tests/client/task-flow-overview.spec.tsx ]
+ FAIL  tests/client/task-parallel-views.spec.tsx [ tests/client/task-parallel-views.spec.tsx ]
+ FAIL  tests/client/task-plan-drafts.spec.tsx [ tests/client/task-plan-drafts.spec.tsx ]
+ FAIL  tests/client/task-status-view.spec.ts [ tests/client/task-status-view.spec.ts ]
+ FAIL  tests/client/task-workspace-prototype.spec.tsx [ tests/client/task-workspace-prototype.spec.tsx ]
+ FAIL  tests/client/workflow-canvas.spec.tsx [ tests/client/workflow-canvas.spec.tsx ]
+ FAIL  tests/client/workflow-concurrency-settings.spec.tsx [ tests/client/workflow-concurrency-settings.spec.tsx ]
+ FAIL  tests/client/workflow-editor.spec.tsx [ tests/client/workflow-editor.spec.tsx ]
+ FAIL  tests/e2e/model-routing-upgrade.spec.ts [ tests/e2e/model-routing-upgrade.spec.ts ]
+ FAIL  tests/e2e/package-install.spec.ts [ tests/e2e/package-install.spec.ts ]
+ FAIL  tests/e2e/production-path.spec.ts [ tests/e2e/production-path.spec.ts ]
+ FAIL  tests/e2e/smoke.spec.ts [ tests/e2e/smoke.spec.ts ]
+ FAIL  tests/contract/artifact-content.spec.ts [ tests/contract/artifact-content.spec.ts ]
+ FAIL  tests/contract/auth.spec.ts [ tests/contract/auth.spec.ts ]
+ FAIL  tests/contract/decision-exit-matrix.spec.ts [ tests/contract/decision-exit-matrix.spec.ts ]
+ FAIL  tests/contract/decision-memory-confirmation.spec.ts [ tests/contract/decision-memory-confirmation.spec.ts ]
+ FAIL  tests/contract/decision-ordinary-retry.spec.ts [ tests/contract/decision-ordinary-retry.spec.ts ]
+ FAIL  tests/contract/execution-capacity-settings.spec.ts [ tests/contract/execution-capacity-settings.spec.ts ]
+ FAIL  tests/contract/execution-concurrency.spec.ts [ tests/contract/execution-concurrency.spec.ts ]
+ FAIL  tests/contract/execution-permissions.spec.ts [ tests/contract/execution-permissions.spec.ts ]
+ FAIL  tests/contract/oncall-runbook.spec.ts [ tests/contract/oncall-runbook.spec.ts ]
+ FAIL  tests/contract/plan-material-access.spec.ts [ tests/contract/plan-material-access.spec.ts ]
+ FAIL  tests/contract/report-conflict-approval.spec.ts [ tests/contract/report-conflict-approval.spec.ts ]
+ FAIL  tests/contract/run-coordination.spec.ts [ tests/contract/run-coordination.spec.ts ]
+ FAIL  tests/contract/run-notes.spec.ts [ tests/contract/run-notes.spec.ts ]
+ FAIL  tests/contract/s5-control-routes.spec.ts [ tests/contract/s5-control-routes.spec.ts ]
+ FAIL  tests/contract/s6-run-ownership.spec.ts [ tests/contract/s6-run-ownership.spec.ts ]
+ FAIL  tests/contract/s6-security.spec.ts [ tests/contract/s6-security.spec.ts ]
+ FAIL  tests/contract/terminal-evidence-matrix.spec.ts [ tests/contract/terminal-evidence-matrix.spec.ts ]
+ FAIL  tests/contract/trial-circle.spec.ts [ tests/contract/trial-circle.spec.ts ]
+ FAIL  tests/contract/workflow-approval-node.spec.ts [ tests/contract/workflow-approval-node.spec.ts ]
+ FAIL  tests/contract/workflow-branch-node.spec.ts [ tests/contract/workflow-branch-node.spec.ts ]
+ FAIL  tests/contract/workflow-concurrency-settings.spec.ts [ tests/contract/workflow-concurrency-settings.spec.ts ]
+ FAIL  tests/contract/workflow-design-node-readiness.spec.ts [ tests/contract/workflow-design-node-readiness.spec.ts ]
+ FAIL  tests/contract/workflow-parallel-node.spec.ts [ tests/contract/workflow-parallel-node.spec.ts ]
+ FAIL  tests/contract/workflow-policy-node.spec.ts [ tests/contract/workflow-policy-node.spec.ts ]
+ FAIL  tests/contract/workflow-routes.spec.ts [ tests/contract/workflow-routes.spec.ts ]
+ FAIL  tests/contract/workflow-tool-node.spec.ts [ tests/contract/workflow-tool-node.spec.ts ]
+ FAIL  tests/contract/write-queue.spec.ts [ tests/contract/write-queue.spec.ts ]
+ FAIL  tests/gate/g5-history.spec.ts [ tests/gate/g5-history.spec.ts ]
+ FAIL  tests/gate/gate-g6.spec.ts [ tests/gate/gate-g6.spec.ts ]
+ FAIL  tests/integration/approval.spec.ts [ tests/integration/approval.spec.ts ]
+ FAIL  tests/integration/artifact-browser.spec.ts [ tests/integration/artifact-browser.spec.ts ]
+ FAIL  tests/integration/backup.spec.ts [ tests/integration/backup.spec.ts ]
+ FAIL  tests/integration/chain-guard-entries.spec.ts [ tests/integration/chain-guard-entries.spec.ts ]
+ FAIL  tests/integration/chain-guard-execution.spec.ts [ tests/integration/chain-guard-execution.spec.ts ]
+ FAIL  tests/integration/chat-model-recovery.spec.ts [ tests/integration/chat-model-recovery.spec.ts ]
+ FAIL  tests/integration/clock.spec.ts [ tests/integration/clock.spec.ts ]
+ FAIL  tests/integration/collaboration.spec.ts [ tests/integration/collaboration.spec.ts ]
+ FAIL  tests/integration/compensation.spec.ts [ tests/integration/compensation.spec.ts ]
+ FAIL  tests/integration/confirm-start.spec.ts [ tests/integration/confirm-start.spec.ts ]
+ FAIL  tests/integration/control-transition-guard.spec.ts [ tests/integration/control-transition-guard.spec.ts ]
+ FAIL  tests/integration/db-open.spec.ts [ tests/integration/db-open.spec.ts ]
+ FAIL  tests/integration/decision-display.spec.ts [ tests/integration/decision-display.spec.ts ]
+ FAIL  tests/integration/decision-inbox-autonomy.spec.ts [ tests/integration/decision-inbox-autonomy.spec.ts ]
+ FAIL  tests/integration/decision-priority-pagination.spec.ts [ tests/integration/decision-priority-pagination.spec.ts ]
+ FAIL  tests/integration/decisions.spec.ts [ tests/integration/decisions.spec.ts ]
+ FAIL  tests/integration/dispatch-pinned-topology.spec.ts [ tests/integration/dispatch-pinned-topology.spec.ts ]
+ FAIL  tests/integration/dsh-assist.spec.ts [ tests/integration/dsh-assist.spec.ts ]
+ FAIL  tests/integration/dsh-execution-permissions.spec.ts [ tests/integration/dsh-execution-permissions.spec.ts ]
+ FAIL  tests/integration/dsh-model-selection.spec.ts [ tests/integration/dsh-model-selection.spec.ts ]
+ FAIL  tests/integration/dsh-native-scope.spec.ts [ tests/integration/dsh-native-scope.spec.ts ]
+ FAIL  tests/integration/evidence-strength.spec.ts [ tests/integration/evidence-strength.spec.ts ]
+ FAIL  tests/integration/execution-permission-settings.spec.ts [ tests/integration/execution-permission-settings.spec.ts ]
+ FAIL  tests/integration/fault-cancel-receipts.spec.ts [ tests/integration/fault-cancel-receipts.spec.ts ]
+ FAIL  tests/integration/fault-executor.spec.ts [ tests/integration/fault-executor.spec.ts ]
+ FAIL  tests/integration/fault-tx-event.spec.ts [ tests/integration/fault-tx-event.spec.ts ]
+ FAIL  tests/integration/fault-upgrade.spec.ts [ tests/integration/fault-upgrade.spec.ts ]
+ FAIL  tests/integration/gate-artifact.spec.ts [ tests/integration/gate-artifact.spec.ts ]
+ FAIL  tests/integration/half-state.spec.ts [ tests/integration/half-state.spec.ts ]
+ FAIL  tests/integration/hash-chain.spec.ts [ tests/integration/hash-chain.spec.ts ]
+ FAIL  tests/integration/lag.spec.ts [ tests/integration/lag.spec.ts ]
+ FAIL  tests/integration/lease.spec.ts [ tests/integration/lease.spec.ts ]
+ FAIL  tests/integration/local-dsh-host.spec.ts [ tests/integration/local-dsh-host.spec.ts ]
+ FAIL  tests/integration/local-dsh-native-lease.spec.ts [ tests/integration/local-dsh-native-lease.spec.ts ]
+ FAIL  tests/integration/local-task-index.spec.ts [ tests/integration/local-task-index.spec.ts ]
+ FAIL  tests/integration/material-progress-fix.spec.ts [ tests/integration/material-progress-fix.spec.ts ]
+ FAIL  tests/integration/memory-graph-runtime.spec.ts [ tests/integration/memory-graph-runtime.spec.ts ]
+ FAIL  tests/integration/memory-permission.spec.ts [ tests/integration/memory-permission.spec.ts ]
+ FAIL  tests/integration/memory-schema.spec.ts [ tests/integration/memory-schema.spec.ts ]
+ FAIL  tests/integration/migrate-s2.spec.ts [ tests/integration/migrate-s2.spec.ts ]
+ FAIL  tests/integration/migrate-tool-seq.spec.ts [ tests/integration/migrate-tool-seq.spec.ts ]
+ FAIL  tests/integration/migrate.spec.ts [ tests/integration/migrate.spec.ts ]
+ FAIL  tests/integration/migration-cases.spec.ts [ tests/integration/migration-cases.spec.ts ]
+ FAIL  tests/integration/model-routing-settings.spec.ts [ tests/integration/model-routing-settings.spec.ts ]
+ FAIL  tests/integration/native-chat-routing-settings.spec.ts [ tests/integration/native-chat-routing-settings.spec.ts ]
+ FAIL  tests/integration/native-command-settings.spec.ts [ tests/integration/native-command-settings.spec.ts ]
+ FAIL  tests/integration/node-runs.spec.ts [ tests/integration/node-runs.spec.ts ]
+ FAIL  tests/integration/parallel.spec.ts [ tests/integration/parallel.spec.ts ]
+ FAIL  tests/integration/paused-rework-action.spec.ts [ tests/integration/paused-rework-action.spec.ts ]
+ FAIL  tests/integration/policy-branch.spec.ts [ tests/integration/policy-branch.spec.ts ]
+ FAIL  tests/integration/recovery-action-checkpoint.spec.ts [ tests/integration/recovery-action-checkpoint.spec.ts ]
+ FAIL  tests/integration/recovery-uncertain.spec.ts [ tests/integration/recovery-uncertain.spec.ts ]
+ FAIL  tests/integration/recovery-unit-migration.spec.ts [ tests/integration/recovery-unit-migration.spec.ts ]
+ FAIL  tests/integration/retention.spec.ts [ tests/integration/retention.spec.ts ]
+ FAIL  tests/integration/rework-extra-steps.spec.ts [ tests/integration/rework-extra-steps.spec.ts ]
+ FAIL  tests/integration/rework-manifest.spec.ts [ tests/integration/rework-manifest.spec.ts ]
+ FAIL  tests/integration/rework-manual-dispatch.spec.ts [ tests/integration/rework-manual-dispatch.spec.ts ]
+ FAIL  tests/integration/rework-planning.spec.ts [ tests/integration/rework-planning.spec.ts ]
+ FAIL  tests/integration/rework-process-restart.spec.ts [ tests/integration/rework-process-restart.spec.ts ]
+ FAIL  tests/integration/run-close.spec.ts [ tests/integration/run-close.spec.ts ]
+ FAIL  tests/integration/semantic-draft-checkpoints.spec.ts [ tests/integration/semantic-draft-checkpoints.spec.ts ]
+ FAIL  tests/integration/semantic-entry-fix.spec.ts [ tests/integration/semantic-entry-fix.spec.ts ]
+ FAIL  tests/integration/soak.spec.ts [ tests/integration/soak.spec.ts ]
+ FAIL  tests/integration/state-machine.spec.ts [ tests/integration/state-machine.spec.ts ]
+ FAIL  tests/integration/task-action-regressions.spec.ts [ tests/integration/task-action-regressions.spec.ts ]
+ FAIL  tests/integration/task-attention-order.spec.ts [ tests/integration/task-attention-order.spec.ts ]
+ FAIL  tests/integration/task-event-timeline.spec.ts [ tests/integration/task-event-timeline.spec.ts ]
+ FAIL  tests/integration/task-flow-summary.spec.ts [ tests/integration/task-flow-summary.spec.ts ]
+ FAIL  tests/integration/task-local-root.spec.ts [ tests/integration/task-local-root.spec.ts ]
+ FAIL  tests/integration/task-plan-dispatch-after-disable.spec.ts [ tests/integration/task-plan-dispatch-after-disable.spec.ts ]
+ FAIL  tests/integration/task-run-binding.spec.ts [ tests/integration/task-run-binding.spec.ts ]
+ FAIL  tests/integration/task-summary-attention.spec.ts [ tests/integration/task-summary-attention.spec.ts ]
+ FAIL  tests/integration/task-trigger-execution-readiness.spec.ts [ tests/integration/task-trigger-execution-readiness.spec.ts ]
+ FAIL  tests/integration/task-triggers.spec.ts [ tests/integration/task-triggers.spec.ts ]
+ FAIL  tests/integration/transition-guard.spec.ts [ tests/integration/transition-guard.spec.ts ]
+ FAIL  tests/integration/transition-rules.spec.ts [ tests/integration/transition-rules.spec.ts ]
+ FAIL  tests/integration/upgrade.spec.ts [ tests/integration/upgrade.spec.ts ]
+ FAIL  tests/integration/wait.spec.ts [ tests/integration/wait.spec.ts ]
+ FAIL  tests/integration/wf-release-v1.spec.ts [ tests/integration/wf-release-v1.spec.ts ]
+ FAIL  tests/integration/windows-control-pipe.spec.ts [ tests/integration/windows-control-pipe.spec.ts ]
+ FAIL  tests/integration/windows-readonly-host.spec.ts [ tests/integration/windows-readonly-host.spec.ts ]
+ FAIL  tests/integration/workflow-active-counts.spec.ts [ tests/integration/workflow-active-counts.spec.ts ]
+ FAIL  tests/integration/workflow-draft-editor.spec.ts [ tests/integration/workflow-draft-editor.spec.ts ]
+ FAIL  tests/integration/workflow-draft-lifecycle.spec.ts [ tests/integration/workflow-draft-lifecycle.spec.ts ]
+ FAIL  tests/integration/workflow-identity.spec.ts [ tests/integration/workflow-identity.spec.ts ]
+ FAIL  tests/integration/workflow-queries.spec.ts [ tests/integration/workflow-queries.spec.ts ]
+ FAIL  tests/integration/workflow-tables.spec.ts [ tests/integration/workflow-tables.spec.ts ]
+ FAIL  tests/integration/workflows.spec.ts [ tests/integration/workflows.spec.ts ]
+ FAIL  tests/unit/approver.spec.ts [ tests/unit/approver.spec.ts ]
+ FAIL  tests/unit/audit-verdict.spec.ts [ tests/unit/audit-verdict.spec.ts ]
+ FAIL  tests/unit/bridge-buffer.spec.ts [ tests/unit/bridge-buffer.spec.ts ]
+ FAIL  tests/unit/bridge.spec.ts [ tests/unit/bridge.spec.ts ]
+ FAIL  tests/unit/canonical.spec.ts [ tests/unit/canonical.spec.ts ]
+ FAIL  tests/unit/chat-task-scope.spec.ts [ tests/unit/chat-task-scope.spec.ts ]
+ FAIL  tests/unit/commands.spec.ts [ tests/unit/commands.spec.ts ]
+ FAIL  tests/unit/config.spec.ts [ tests/unit/config.spec.ts ]
+ FAIL  tests/unit/coordination-message.spec.ts [ tests/unit/coordination-message.spec.ts ]
+ FAIL  tests/unit/dispatch-retry.spec.ts [ tests/unit/dispatch-retry.spec.ts ]
+ FAIL  tests/unit/dsh-attempt-metering.spec.ts [ tests/unit/dsh-attempt-metering.spec.ts ]
+ FAIL  tests/unit/dsh-json.spec.ts [ tests/unit/dsh-json.spec.ts ]
+ FAIL  tests/unit/dsh-private-notes.spec.ts [ tests/unit/dsh-private-notes.spec.ts ]
+ FAIL  tests/unit/dsh-task-requirements.spec.ts [ tests/unit/dsh-task-requirements.spec.ts ]
+ FAIL  tests/unit/errors.spec.ts [ tests/unit/errors.spec.ts ]
+ FAIL  tests/unit/event-stream-server.spec.ts [ tests/unit/event-stream-server.spec.ts ]
+ FAIL  tests/unit/execution-cancels.spec.ts [ tests/unit/execution-cancels.spec.ts ]
+ FAIL  tests/unit/execution-completion.spec.ts [ tests/unit/execution-completion.spec.ts ]
+ FAIL  tests/unit/execution-scheduler.spec.ts [ tests/unit/execution-scheduler.spec.ts ]
+ FAIL  tests/unit/g5-evidence-generator.spec.ts [ tests/unit/g5-evidence-generator.spec.ts ]
+ FAIL  tests/unit/lifecycle-audit-hardening.spec.ts [ tests/unit/lifecycle-audit-hardening.spec.ts ]
+ FAIL  tests/unit/memory-canonical.spec.ts [ tests/unit/memory-canonical.spec.ts ]
+ FAIL  tests/unit/memory-eval.spec.ts [ tests/unit/memory-eval.spec.ts ]
+ FAIL  tests/unit/memory-graph-schema.spec.ts [ tests/unit/memory-graph-schema.spec.ts ]
+ FAIL  tests/unit/migrate-eol.spec.ts [ tests/unit/migrate-eol.spec.ts ]
+ FAIL  tests/unit/operation-id.spec.ts [ tests/unit/operation-id.spec.ts ]
+ FAIL  tests/unit/operator-language.spec.ts [ tests/unit/operator-language.spec.ts ]
+ FAIL  tests/unit/panel-no-sqlite.spec.ts [ tests/unit/panel-no-sqlite.spec.ts ]
+ FAIL  tests/unit/perf-budget-evidence.spec.ts [ tests/unit/perf-budget-evidence.spec.ts ]
+ FAIL  tests/unit/policy.spec.ts [ tests/unit/policy.spec.ts ]
+ FAIL  tests/unit/public-read.spec.ts [ tests/unit/public-read.spec.ts ]
+ FAIL  tests/unit/report-transition.spec.ts [ tests/unit/report-transition.spec.ts ]
+ FAIL  tests/unit/run-tool.spec.ts [ tests/unit/run-tool.spec.ts ]
+ FAIL  tests/unit/semantic-admission-transport.spec.ts [ tests/unit/semantic-admission-transport.spec.ts ]
+ FAIL  tests/unit/session.spec.ts [ tests/unit/session.spec.ts ]
+ FAIL  tests/unit/start-run.spec.ts [ tests/unit/start-run.spec.ts ]
+ FAIL  tests/unit/task-access.spec.ts [ tests/unit/task-access.spec.ts ]
+ FAIL  tests/unit/task-planning-deadline.spec.ts [ tests/unit/task-planning-deadline.spec.ts ]
+ FAIL  tests/unit/tools.spec.ts [ tests/unit/tools.spec.ts ]
+ FAIL  tests/unit/workflow-def.spec.ts [ tests/unit/workflow-def.spec.ts ]
+ FAIL  tests/unit/workflow-doc-publish.spec.ts [ tests/unit/workflow-doc-publish.spec.ts ]
+ FAIL  tests/unit/workflow-doc-save.spec.ts [ tests/unit/workflow-doc-save.spec.ts ]
+ FAIL  tests/unit/workflow-pin-text.spec.ts [ tests/unit/workflow-pin-text.spec.ts ]
+Error: ENOSPC: no space left on device, write
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/293]⎯
+
+
+⎯⎯⎯⎯⎯⎯ Failed Tests 72 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/contract/decision-ordinary-abandon.spec.ts > reconciles an ordinary indeterminate_side_effect node with a verified applied effect
+ FAIL  tests/contract/decision-ordinary-abandon.spec.ts > reconciles an ordinary indeterminate_side_effect node with a verified not_applied effect
+Error: database or disk is full
+ ❯ withTx src/infra/sqlite/driver.ts:169:12
+    167|     const result = fn(tx)
+    168|     const after = commits && ledgerHead(db.raw)
+    169|     db.raw.exec('COMMIT')
+       |            ^
+    170|     if (commits && typeof before === 'number' && typeof after === 'num…
+    171|       commits.push({ from: before + 1, to: after, atMs: performance.no…
+ ❯ execSchema src/infra/sqlite/driver.ts:206:5
+ ❯ applySteps src/infra/db/migrate.ts:73:10
+ ❯ createOrchestra src/index.ts:462:3
+ ❯ openServiceOrchestra src/index.ts:921:17
+ ❯ serveOrchestra src/index.ts:969:19
+ ❯ tests/contract/decision-ordinary-abandon.spec.ts:300:19
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/293]⎯
+
+ FAIL  tests/contract/r11-source-bound-planning.spec.ts > profile planner compiles real source references into approved execution specs and rejects a stale hash
+Error: database or disk is full
+ ❯ withTx src/infra/sqlite/driver.ts:169:12
+    167|     const result = fn(tx)
+    168|     const after = commits && ledgerHead(db.raw)
+    169|     db.raw.exec('COMMIT')
+       |            ^
+    170|     if (commits && typeof before === 'number' && typeof after === 'num…
+    171|       commits.push({ from: before + 1, to: after, atMs: performance.no…
+ ❯ execSchema src/infra/sqlite/driver.ts:206:5
+ ❯ applySteps src/infra/db/migrate.ts:73:10
+ ❯ fixture tests/contract/r11-source-bound-planning.spec.ts:30:7
+ ❯ tests/contract/r11-source-bound-planning.spec.ts:46:9
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/293]⎯
+
+ FAIL  tests/contract/r11-source-bound-planning.spec.ts > profile plan with a real open condition persists as blocked and never starts
+Error: database or disk is full
+ ❯ withTx src/infra/sqlite/driver.ts:169:12
+    167|     const result = fn(tx)
+    168|     const after = commits && ledgerHead(db.raw)
+    169|     db.raw.exec('COMMIT')
+       |            ^
+    170|     if (commits && typeof before === 'number' && typeof after === 'num…
+    171|       commits.push({ from: before + 1, to: after, atMs: performance.no…
+ ❯ execSchema src/infra/sqlite/driver.ts:206:5
+ ❯ applySteps src/infra/db/migrate.ts:73:10
+ ❯ fixture tests/contract/r11-source-bound-planning.spec.ts:30:7
+ ❯ tests/contract/r11-source-bound-planning.spec.ts:64:9
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/293]⎯
+
+ FAIL  tests/contract/r11-source-bound-planning.spec.ts > R12i profile compilation completes a missing join binding before hashing; rejects an omitted independent branch
+Error: database or disk is full
+ ❯ withTx src/infra/sqlite/driver.ts:169:12
+    167|     const result = fn(tx)
+    168|     const after = commits && ledgerHead(db.raw)
+    169|     db.raw.exec('COMMIT')
+       |            ^
+    170|     if (commits && typeof before === 'number' && typeof after === 'num…
+    171|       commits.push({ from: before + 1, to: after, atMs: performance.no…
+ ❯ execSchema src/infra/sqlite/driver.ts:206:5
+ ❯ applySteps src/infra/db/migrate.ts:73:10
+ ❯ fixture tests/contract/r11-source-bound-planning.spec.ts:30:7
+ ❯ tests/contract/r11-source-bound-planning.spec.ts:83:9
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/293]⎯
+
+ FAIL  tests/contract/r11-source-bound-planning.spec.ts > R12l compiler restores an omitted fixed approval control before hashing, without inventing authorization
+Error: database or disk is full
+ ❯ withTx src/infra/sqlite/driver.ts:169:12
+    167|     const result = fn(tx)
+    168|     const after = commits && ledgerHead(db.raw)
+    169|     db.raw.exec('COMMIT')
+       |            ^
+    170|     if (commits && typeof before === 'number' && typeof after === 'num…
+    171|       commits.push({ from: before + 1, to: after, atMs: performance.no…
+ ❯ execSchema src/infra/sqlite/driver.ts:206:5
+ ❯ applySteps src/infra/db/migrate.ts:73:10
+ ❯ fixture tests/contract/r11-source-bound-planning.spec.ts:30:7
+ ❯ tests/contract/r11-source-bound-planning.spec.ts:108:105
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[6/293]⎯
+
+ FAIL  tests/integration/bridge-ledger.spec.ts > R5-B 桥事件落账 > 连续事件逐条落账并推进持久游标
+Error: database or disk is full
+ ❯ withTx src/infra/sqlite/driver.ts:169:12
+    167|     const result = fn(tx)
+    168|     const after = commits && ledgerHead(db.raw)
+    169|     db.raw.exec('COMMIT')
+       |            ^
+    170|     if (commits && typeof before === 'number' && typeof after === 'num…
+    171|       commits.push({ from: before + 1, to: after, atMs: performance.no…
+ ❯ execSchema src/infra/sqlite/driver.ts:206:5
+ ❯ applySteps src/infra/db/migrate.ts:73:10
+ ❯ freshLedger tests/fixtures/ledger.ts:45:3
+ ❯ tests/integration/bridge-ledger.spec.ts:33:25
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[7/293]⎯
+
+ FAIL  tests/integration/bridge-ledger.spec.ts > R5-B 桥事件落账 > 同 seq 同 payload 幂等；不同 payload 协议冲突且不落账
+Error: database or disk is full
+ ❯ withTx src/infra/sqlite/driver.ts:169:12
+    167|     const result = fn(tx)
+    168|     const after = commits && ledgerHead(db.raw)
+    169|     db.raw.exec('COMMIT')
+       |            ^
+    170|     if (commits && typeof before === 'number' && typeof after === 'num…
+    171|       commits.push({ from: before + 1, to: after, atMs: performance.no…
+ ❯ execSchema src/infra/sqlite/driver.ts:206:5
+ ❯ applySteps src/infra/db/migrate.ts:73:10
+ ❯ freshLedger tests/fixtures/ledger.ts:45:3
+ ❯ tests/integration/bridge-ledger.spec.ts:48:25
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[8/293]⎯
+
+ FAIL  tests/integration/bridge-ledger.spec.ts > R5-B 桥事件落账 > 跳号不落账：游标与 receipt 都不动
+Error: database or disk is full
+ ❯ openDb src/infra/sqlite/driver.ts:96:11
+     94|     if (observation) instrument(raw, readonly, observation)
+     95|     if (!readonly) {
+     96|       raw.exec('PRAGMA journal_mode=WAL')
+       |           ^
+     97|       raw.exec('PRAGMA foreign_keys=ON')
+     98|       raw.exec('PRAGMA synchronous=FULL')
+ ❯ freshLedger tests/fixtures/ledger.ts:44:14
+ ❯ tests/integration/bridge-ledger.spec.ts:64:25
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[9/293]⎯
+
+ FAIL  tests/integration/bridge-ledger.spec.ts > R5-B 桥事件落账 > 账本事务失败：游标不推进、receipt 不写、链不增长
+Error: database or disk is full
+ ❯ openDb src/infra/sqlite/driver.ts:96:11
+     94|     if (observation) instrument(raw, readonly, observation)
+     95|     if (!readonly) {
+     96|       raw.exec('PRAGMA journal_mode=WAL')
+       |           ^
+     97|       raw.exec('PRAGMA foreign_keys=ON')
+     98|       raw.exec('PRAGMA synchronous=FULL')
+ ❯ freshLedger tests/fixtures/ledger.ts:44:14
+ ❯ tests/integration/bridge-ledger.spec.ts:75:25
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[10/293]⎯
+
+ FAIL  tests/integration/bridge-ledger.spec.ts > R5-B 桥事件落账 > 提交后重启：从持久游标恢复，新 buffer 从 ack+1 接上
+Error: database or disk is full
+ ❯ openDb src/infra/sqlite/driver.ts:96:11
+     94|     if (observation) instrument(raw, readonly, observation)
+     95|     if (!readonly) {
+     96|       raw.exec('PRAGMA journal_mode=WAL')
+       |           ^
+     97|       raw.exec('PRAGMA foreign_keys=ON')
+     98|       raw.exec('PRAGMA synchronous=FULL')
+ ❯ freshLedger tests/fixtures/ledger.ts:44:14
+ ❯ tests/integration/bridge-ledger.spec.ts:90:25
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[11/293]⎯
+
+ FAIL  tests/integration/bridge-ledger.spec.ts > R5-B 桥事件落账 > 本地账本提交后宿主显式 ACK 失败：不回滚，重试幂等
+Error: database or disk is full
+ ❯ openDb src/infra/sqlite/driver.ts:96:11
+     94|     if (observation) instrument(raw, readonly, observation)
+     95|     if (!readonly) {
+     96|       raw.exec('PRAGMA journal_mode=WAL')
+       |           ^
+     97|       raw.exec('PRAGMA foreign_keys=ON')
+     98|       raw.exec('PRAGMA synchronous=FULL')
+ ❯ freshLedger tests/fixtures/ledger.ts:44:14
+ ❯ tests/integration/bridge-ledger.spec.ts:109:25
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[12/293]⎯
+
+ FAIL  tests/integration/bridge-ledger.spec.ts > R5-B 桥事件落账 > 缺口事件无法落账：游标保持未确认
+Error: database or disk is full
+ ❯ openDb src/infra/sqlite/driver.ts:96:11
+     94|     if (observation) instrument(raw, readonly, observation)
+     95|     if (!readonly) {
+     96|       raw.exec('PRAGMA journal_mode=WAL')
+       |           ^
+     97|       raw.exec('PRAGMA foreign_keys=ON')
+     98|       raw.exec('PRAGMA synchronous=FULL')
+ ❯ freshLedger tests/fixtures/ledger.ts:44:14
+ ❯ tests/integration/bridge-ledger.spec.ts:130:25
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[13/293]⎯
+
+ FAIL  tests/integration/bridge-ledger.spec.ts > R5-B 桥事件落账 > 事件自带 attempt/agent 与当前账本不一致 → 拒绝且不落账
+Error: database or disk is full
+ ❯ openDb src/infra/sqlite/driver.ts:96:11
+     94|     if (observation) instrument(raw, readonly, observation)
+     95|     if (!readonly) {
+     96|       raw.exec('PRAGMA journal_mode=WAL')
+       |           ^
+     97|       raw.exec('PRAGMA foreign_keys=ON')
+     98|       raw.exec('PRAGMA synchronous=FULL')
+ ❯ freshLedger tests/fixtures/ledger.ts:44:14
+ ❯ tests/integration/bridge-ledger.spec.ts:144:25
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[14/293]⎯
+
+ FAIL  tests/integration/bridge-ledger.spec.ts > R5-B 桥事件落账 > 旧 attempt 不污染新 attempt 的游标
+Error: database or disk is full
+ ❯ openDb src/infra/sqlite/driver.ts:96:11
+     94|     if (observation) instrument(raw, readonly, observation)
+     95|     if (!readonly) {
+     96|       raw.exec('PRAGMA journal_mode=WAL')
+       |           ^
+     97|       raw.exec('PRAGMA foreign_keys=ON')
+     98|       raw.exec('PRAGMA synchronous=FULL')
+ ❯ freshLedger tests/fixtures/ledger.ts:44:14
+ ❯ tests/integration/bridge-ledger.spec.ts:156:25
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[15/293]⎯
+
+ FAIL  tests/integration/bridge-ledger.spec.ts > R5-B 桥事件落账 > onEvent 失败只推进已落账位：重连从已处理位重放，不跳过该事件
+Error: database or disk is full
+ ❯ openDb src/infra/sqlite/driver.ts:96:11
+     94|     if (observation) instrument(raw, readonly, observation)
+     95|     if (!readonly) {
+     96|       raw.exec('PRAGMA journal_mode=WAL')
+       |           ^
+     97|       raw.exec('PRAGMA foreign_keys=ON')
+     98|       raw.exec('PRAGMA synchronous=FULL')
+ ❯ freshLedger tests/fixtures/ledger.ts:44:14
+ ❯ tests/integration/bridge-ledger.spec.ts:171:25
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[16/293]⎯
+
+ FAIL  tests/integration/bridge-ledger.spec.ts > 处理游标必须逐条推进（G3 r11 P2-2） > persisted=3、handled=0 时直接跳到 3：拒绝，避免漏处理的事件被静默跳过
+Error: database or disk is full
+ ❯ openDb src/infra/sqlite/driver.ts:96:11
+     94|     if (observation) instrument(raw, readonly, observation)
+     95|     if (!readonly) {
+     96|       raw.exec('PRAGMA journal_mode=WAL')
+       |           ^
+     97|       raw.exec('PRAGMA foreign_keys=ON')
+     98|       raw.exec('PRAGMA synchronous=FULL')
+ ❯ freshLedger tests/fixtures/ledger.ts:44:14
+ ❯ tests/integration/bridge-ledger.spec.ts:198:25
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[17/293]⎯
+
+ FAIL  tests/integration/bridge-ledger.spec.ts > 处理游标必须逐条推进（G3 r11 P2-2） > 重复事件回执带的是事件自己的序号与当前落账位，两者不能混用
+Error: database or disk is full
+ ❯ openDb src/infra/sqlite/driver.ts:96:11
+     94|     if (observation) instrument(raw, readonly, observation)
+     95|     if (!readonly) {
+     96|       raw.exec('PRAGMA journal_mode=WAL')
+       |           ^
+     97|       raw.exec('PRAGMA foreign_keys=ON')
+     98|       raw.exec('PRAGMA synchronous=FULL')
+ ❯ freshLedger tests/fixtures/ledger.ts:44:14
+ ❯ tests/integration/bridge-ledger.spec.ts:216:25
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[18/293]⎯
+
+ FAIL  tests/integration/bridge-ledger.spec.ts > 处理游标必须逐条推进（G3 r11 P2-2） > 消费器按事件序号推进：重放旧事件不会把处理位推到落账位
+Error: database or disk is full
+ ❯ withTx src/infra/sqlite/driver.ts:169:12
+    167|     const result = fn(tx)
+    168|     const after = commits && ledgerHead(db.raw)
+    169|     db.raw.exec('COMMIT')
+       |            ^
+    170|     if (commits && typeof before === 'number' && typeof after === 'num…
+    171|       commits.push({ from: before + 1, to: after, atMs: performance.no…
+ ❯ execSchema src/infra/sqlite/driver.ts:206:5
+ ❯ applySteps src/infra/db/migrate.ts:73:10
+ ❯ freshLedger tests/fixtures/ledger.ts:45:3
+ ❯ tests/integration/bridge-ledger.spec.ts:228:25
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[19/293]⎯
+
+ FAIL  tests/integration/cancel.spec.ts > 取消时限必须带单调钟（S1 round61 P2-2） > interrupted 缺 clock：类型层已禁止；运行期拿到空钟也要拒绝
+Error: database or disk is full
+ ❯ withTx src/infra/sqlite/driver.ts:169:12
+    167|     const result = fn(tx)
+    168|     const after = commits && ledgerHead(db.raw)
+    169|     db.raw.exec('COMMIT')
+       |            ^
+    170|     if (commits && typeof before === 'number' && typeof after === 'num…
+    171|       commits.push({ from: before + 1, to: after, atMs: performance.no…
+ ❯ execSchema src/infra/sqlite/driver.ts:206:5
+ ❯ applySteps src/infra/db/migrate.ts:73:10
+ ❯ freshLedger tests/fixtures/ledger.ts:45:3
+ ❯ tests/integration/cancel.spec.ts:256:20
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[20/293]⎯
+
+ FAIL  tests/integration/development-contract.spec.ts > development contract on the production planning/host boundary > rejects implicit selection, changed workflow, missing dependencies and unauthorized source
+Error: ENOSPC: no space left on device, write
+ ❯ fixture tests/integration/development-contract.spec.ts:19:3
+
+ ❯ tests/integration/development-contract.spec.ts:39:112
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[21/293]⎯
+
+ FAIL  tests/integration/development-contract.spec.ts > development contract on the production planning/host boundary > ordinary nodes do not gain the development port, even with a locally configured profile
+Error: database or disk is full
+ ❯ withTx src/infra/sqlite/driver.ts:169:12
+    167|     const result = fn(tx)
+    168|     const after = commits && ledgerHead(db.raw)
+    169|     db.raw.exec('COMMIT')
+       |            ^
+    170|     if (commits && typeof before === 'number' && typeof after === 'num…
+    171|       commits.push({ from: before + 1, to: after, atMs: performance.no…
+ ❯ execSchema src/infra/sqlite/driver.ts:206:5
+ ❯ applySteps src/infra/db/migrate.ts:73:10
+ ❯ freshLedger tests/fixtures/ledger.ts:45:3
+ ❯ tests/integration/development-contract.spec.ts:48:131
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[22/293]⎯
+
+ FAIL  tests/integration/fault-maintenance.spec.ts > G-14 retains and independently replays migration, backup or cancellation receipts
+AssertionError: expected [ 'database or disk is full', …(9) ] to deeply equal []
+
+- Expected
++ Received
+
+- []
++ [
++   "database or disk is full",
++   "Missing sample IDs",
++   "Fault boundary was not reached",
++   "Missing before snapshot",
++   "Missing breakpoint snapshot",
++   "Missing after snapshot",
++   "Missing retained evidence files",
++   "Missing required query half_rows",
++   "Missing required query orphan_runs",
++   "Missing required query missing_events",
++ ]
+
+ ❯ tests/integration/fault-maintenance.spec.ts:12:29
+     10|   try {
+     11|     const report = await runFaultCase(id, { out, argv: ['--s6','--case…
+     12|     expect(report.failures).toEqual([])
+       |                             ^
+     13|     expect(report.passed).toBe(true)
+     14|     const directory = join(out, 'G6', id)
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[23/293]⎯
+
+ FAIL  tests/integration/fault-maintenance.spec.ts > G-15 retains and independently replays migration, backup or cancellation receipts
+Error: ENOSPC: no space left on device, write
+ ❯ writeFaultReport scripts/fault-report.ts:193:5
+    191|       passed: scenarioError === undefined && result.passed,
+    192|     }
+    193|     writeFileSync(join(directory, 'report.json'), JSON.stringify(repor…
+       |     ^
+    194|     renameSync(directory, destination)
+    195|     return report
+ ❯ tests/integration/fault-maintenance.spec.ts:11:20
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[24/293]⎯
+
+ FAIL  tests/integration/fault-maintenance.spec.ts > G-16 retains and independently replays migration, backup or cancellation receipts
+Error: ENOSPC: no space left on device, write
+ ❯ writeFaultReport scripts/fault-report.ts:193:5
+    191|       passed: scenarioError === undefined && result.passed,
+    192|     }
+    193|     writeFileSync(join(directory, 'report.json'), JSON.stringify(repor…
+       |     ^
+    194|     renameSync(directory, destination)
+    195|     return report
+ ❯ runFaultCase scripts/fault-inject.ts:1630:10
+ ❯ tests/integration/fault-maintenance.spec.ts:11:26
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[25/293]⎯
+
+ FAIL  tests/integration/fault-s6.spec.ts > S6 fault evidence > rejects missing arguments and S6 variants before creating any evidence directory
+Error: Test timed out in 5000ms.
+If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".
+ ❯ tests/integration/fault-s6.spec.ts:120:3
+    118|   })
+    119|
+    120|   it('rejects missing arguments and S6 variants before creating any ev…
+       |   ^
+    121|     const root = join(output(), 'unused')
+    122|     for (const options of [
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[26/293]⎯
+
+ FAIL  tests/integration/g1.spec.ts > G1 故障注入 > G-01 事务 COMMIT 前杀进程：不留半条记录
+Error: database or disk is full
+ ❯ openDb src/infra/sqlite/driver.ts:96:11
+     94|     if (observation) instrument(raw, readonly, observation)
+     95|     if (!readonly) {
+     96|       raw.exec('PRAGMA journal_mode=WAL')
+       |           ^
+     97|       raw.exec('PRAGMA foreign_keys=ON')
+     98|       raw.exec('PRAGMA synchronous=FULL')
+ ❯ freshLedger tests/fixtures/ledger.ts:44:14
+ ❯ caseG01 scripts/fault-inject.ts:196:29
+ ❯ runCase scripts/fault-inject.ts:1574:25
+ ❯ run tests/integration/g1.spec.ts:8:10
+ ❯ tests/integration/g1.spec.ts:13:23
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[27/293]⎯
+
+ FAIL  tests/integration/g1.spec.ts > G1 故障注入 > G-02 COMMIT 后未投递被杀：事件仍在，能按 fromSeq 重放
+Error: database or disk is full
+ ❯ openDb src/infra/sqlite/driver.ts:96:11
+     94|     if (observation) instrument(raw, readonly, observation)
+     95|     if (!readonly) {
+     96|       raw.exec('PRAGMA journal_mode=WAL')
+       |           ^
+     97|       raw.exec('PRAGMA foreign_keys=ON')
+     98|       raw.exec('PRAGMA synchronous=FULL')
+ ❯ freshLedger tests/fixtures/ledger.ts:44:14
+ ❯ caseG02 scripts/fault-inject.ts:220:24
+ ❯ runCase scripts/fault-inject.ts:1575:25
+ ❯ run tests/integration/g1.spec.ts:8:10
+ ❯ tests/integration/g1.spec.ts:18:23
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[28/293]⎯
+
+ FAIL  tests/integration/g1.spec.ts > G1 故障注入 > G-08 长事务期间读不被拖死，写报 busy，队列溢出报 SERVICE_UNAVAILABLE
+Error: database or disk is full
+ ❯ openDb src/infra/sqlite/driver.ts:96:11
+     94|     if (observation) instrument(raw, readonly, observation)
+     95|     if (!readonly) {
+     96|       raw.exec('PRAGMA journal_mode=WAL')
+       |           ^
+     97|       raw.exec('PRAGMA foreign_keys=ON')
+     98|       raw.exec('PRAGMA synchronous=FULL')
+ ❯ freshLedger tests/fixtures/ledger.ts:44:14
+ ❯ caseG08 scripts/fault-inject.ts:245:29
+ ❯ runCase scripts/fault-inject.ts:1581:25
+ ❯ run tests/integration/g1.spec.ts:8:10
+ ❯ tests/integration/g1.spec.ts:24:23
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[29/293]⎯
+
+ FAIL  tests/integration/g1.spec.ts > G1 故障注入 > G-09 订阅者离线后重放：断号检查通过
+Error: database or disk is full
+ ❯ openDb src/infra/sqlite/driver.ts:96:11
+     94|     if (observation) instrument(raw, readonly, observation)
+     95|     if (!readonly) {
+     96|       raw.exec('PRAGMA journal_mode=WAL')
+       |           ^
+     97|       raw.exec('PRAGMA foreign_keys=ON')
+     98|       raw.exec('PRAGMA synchronous=FULL')
+ ❯ freshLedger tests/fixtures/ledger.ts:44:14
+ ❯ caseG09 scripts/fault-inject.ts:314:24
+ ❯ runCase scripts/fault-inject.ts:1582:25
+ ❯ run tests/integration/g1.spec.ts:8:10
+ ❯ tests/integration/g1.spec.ts:30:23
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[30/293]⎯
+
+ FAIL  tests/integration/g1.spec.ts > G1 故障注入 > G-14 迁移一半被杀后重跑：已提交步骤不重复执行
+Error: database or disk is full
+ ❯ openDb src/infra/sqlite/driver.ts:96:11
+     94|     if (observation) instrument(raw, readonly, observation)
+     95|     if (!readonly) {
+     96|       raw.exec('PRAGMA journal_mode=WAL')
+       |           ^
+     97|       raw.exec('PRAGMA foreign_keys=ON')
+     98|       raw.exec('PRAGMA synchronous=FULL')
+ ❯ freshLedger tests/fixtures/ledger.ts:44:14
+ ❯ caseG14 scripts/fault-inject.ts:402:24
+ ❯ runCase scripts/fault-inject.ts:1586:25
+ ❯ run tests/integration/g1.spec.ts:8:10
+ ❯ tests/integration/g1.spec.ts:35:23
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[31/293]⎯
+
+ FAIL  tests/integration/g1.spec.ts > G1 故障注入 > G-15 备份被截断能检出、恢复被拒、线上库不变
+Error: database or disk is full
+ ❯ openDb src/infra/sqlite/driver.ts:96:11
+     94|     if (observation) instrument(raw, readonly, observation)
+     95|     if (!readonly) {
+     96|       raw.exec('PRAGMA journal_mode=WAL')
+       |           ^
+     97|       raw.exec('PRAGMA foreign_keys=ON')
+     98|       raw.exec('PRAGMA synchronous=FULL')
+ ❯ freshLedger tests/fixtures/ledger.ts:44:14
+ ❯ caseG15 scripts/fault-inject.ts:431:29
+ ❯ runCase scripts/fault-inject.ts:1587:25
+ ❯ run tests/integration/g1.spec.ts:8:10
+ ❯ tests/integration/g1.spec.ts:43:23
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[32/293]⎯
+
+ FAIL  tests/integration/g2.spec.ts > G2 门必过项 > 单节点 queued 到终态一条路径
+Error: database or disk is full
+ ❯ withTx src/infra/sqlite/driver.ts:169:12
+    167|     const result = fn(tx)
+    168|     const after = commits && ledgerHead(db.raw)
+    169|     db.raw.exec('COMMIT')
+       |            ^
+    170|     if (commits && typeof before === 'number' && typeof after === 'num…
+    171|       commits.push({ from: before + 1, to: after, atMs: performance.no…
+ ❯ inTx src/infra/db/tx.ts:13:10
+ ❯ lease tests/integration/g2.spec.ts:29:3
+ ❯ tests/integration/g2.spec.ts:59:5
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[33/293]⎯
+
+ FAIL  tests/integration/g2.spec.ts > G2 门必过项 > 重复上报只落一次
+Error: database or disk is full
+ ❯ openDb src/infra/sqlite/driver.ts:96:11
+     94|     if (observation) instrument(raw, readonly, observation)
+     95|     if (!readonly) {
+     96|       raw.exec('PRAGMA journal_mode=WAL')
+       |           ^
+     97|       raw.exec('PRAGMA foreign_keys=ON')
+     98|       raw.exec('PRAGMA synchronous=FULL')
+ ❯ freshLedger tests/fixtures/ledger.ts:44:14
+ ❯ tests/integration/g2.spec.ts:81:20
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[34/293]⎯
+
+ FAIL  tests/integration/g2.spec.ts > G2 门必过项 > 租约过期迟到上报被拒
+Error: database or disk is full
+ ❯ openDb src/infra/sqlite/driver.ts:96:11
+     94|     if (observation) instrument(raw, readonly, observation)
+     95|     if (!readonly) {
+     96|       raw.exec('PRAGMA journal_mode=WAL')
+       |           ^
+     97|       raw.exec('PRAGMA foreign_keys=ON')
+     98|       raw.exec('PRAGMA synchronous=FULL')
+ ❯ freshLedger tests/fixtures/ledger.ts:44:14
+ ❯ tests/integration/g2.spec.ts:93:20
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[35/293]⎯
+
+ FAIL  tests/integration/g2.spec.ts > G2 门必过项 > 取消后不产生新 attempt
+Error: database or disk is full
+ ❯ openDb src/infra/sqlite/driver.ts:96:11
+     94|     if (observation) instrument(raw, readonly, observation)
+     95|     if (!readonly) {
+     96|       raw.exec('PRAGMA journal_mode=WAL')
+       |           ^
+     97|       raw.exec('PRAGMA foreign_keys=ON')
+     98|       raw.exec('PRAGMA synchronous=FULL')
+ ❯ freshLedger tests/fixtures/ledger.ts:44:14
+ ❯ tests/integration/g2.spec.ts:108:20
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[36/293]⎯
+
+ FAIL  tests/integration/g2.spec.ts > G2 门必过项 > 终态必带证据：走到 verifying 再报 done，没证据就拒在证据门
+Error: database or disk is full
+ ❯ openDb src/infra/sqlite/driver.ts:96:11
+     94|     if (observation) instrument(raw, readonly, observation)
+     95|     if (!readonly) {
+     96|       raw.exec('PRAGMA journal_mode=WAL')
+       |           ^
+     97|       raw.exec('PRAGMA foreign_keys=ON')
+     98|       raw.exec('PRAGMA synchronous=FULL')
+ ❯ freshLedger tests/fixtures/ledger.ts:44:14
+ ❯ tests/integration/g2.spec.ts:120:20
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[37/293]⎯
+
+ FAIL  tests/integration/g2.spec.ts > G2 门必过项 > 无裸 blocked：没凭据的阻塞上报被拒，节点状态不动
+Error: database or disk is full
+ ❯ openDb src/infra/sqlite/driver.ts:96:11
+     94|     if (observation) instrument(raw, readonly, observation)
+     95|     if (!readonly) {
+     96|       raw.exec('PRAGMA journal_mode=WAL')
+       |           ^
+     97|       raw.exec('PRAGMA foreign_keys=ON')
+     98|       raw.exec('PRAGMA synchronous=FULL')
+ ❯ freshLedger tests/fixtures/ledger.ts:44:14
+ ❯ tests/integration/g2.spec.ts:144:20
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[38/293]⎯
+
+ FAIL  tests/integration/g2.spec.ts > G2 门必过项 > 带凭据的阻塞才算数：blocked_post 必须挂 verify_human 事件
+Error: database or disk is full
+ ❯ openDb src/infra/sqlite/driver.ts:96:11
+     94|     if (observation) instrument(raw, readonly, observation)
+     95|     if (!readonly) {
+     96|       raw.exec('PRAGMA journal_mode=WAL')
+       |           ^
+     97|       raw.exec('PRAGMA foreign_keys=ON')
+     98|       raw.exec('PRAGMA synchronous=FULL')
+ ❯ freshLedger tests/fixtures/ledger.ts:44:14
+ ❯ tests/integration/g2.spec.ts:162:20
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[39/293]⎯
+
+ FAIL  tests/integration/g2.spec.ts > G2 门必过项 > G-03 同一个 report_id 上报两次只落一次
+Error: database or disk is full
+ ❯ openDb src/infra/sqlite/driver.ts:96:11
+     94|     if (observation) instrument(raw, readonly, observation)
+     95|     if (!readonly) {
+     96|       raw.exec('PRAGMA journal_mode=WAL')
+       |           ^
+     97|       raw.exec('PRAGMA foreign_keys=ON')
+     98|       raw.exec('PRAGMA synchronous=FULL')
+ ❯ freshLedger tests/fixtures/ledger.ts:44:14
+ ❯ tests/integration/g2.spec.ts:189:20
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[40/293]⎯
+
+ FAIL  tests/integration/g2.spec.ts > G2 门必过项 > G-04 租约到期后原执行器迟到上报被拒
+Error: database or disk is full
+ ❯ openDb src/infra/sqlite/driver.ts:96:11
+     94|     if (observation) instrument(raw, readonly, observation)
+     95|     if (!readonly) {
+     96|       raw.exec('PRAGMA journal_mode=WAL')
+       |           ^
+     97|       raw.exec('PRAGMA foreign_keys=ON')
+     98|       raw.exec('PRAGMA synchronous=FULL')
+ ❯ freshLedger tests/fixtures/ledger.ts:44:14
+ ❯ tests/integration/g2.spec.ts:199:20
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[41/293]⎯
+
+ FAIL  tests/integration/g2.spec.ts > G2 门必过项 > G-05 工具执行中取消只立一次围栏
+Error: database or disk is full
+ ❯ openDb src/infra/sqlite/driver.ts:96:11
+     94|     if (observation) instrument(raw, readonly, observation)
+     95|     if (!readonly) {
+     96|       raw.exec('PRAGMA journal_mode=WAL')
+       |           ^
+     97|       raw.exec('PRAGMA foreign_keys=ON')
+     98|       raw.exec('PRAGMA synchronous=FULL')
+ ❯ freshLedger tests/fixtures/ledger.ts:44:14
+ ❯ tests/integration/g2.spec.ts:214:20
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[42/293]⎯
+
+ FAIL  tests/integration/g2.spec.ts > G2 门必过项 > G2-06 阻塞必须挂裁决卡：没卡不许卡住，有卡才落 blocked_post
+Error: database or disk is full
+ ❯ openDb src/infra/sqlite/driver.ts:96:11
+     94|     if (observation) instrument(raw, readonly, observation)
+     95|     if (!readonly) {
+     96|       raw.exec('PRAGMA journal_mode=WAL')
+       |           ^
+     97|       raw.exec('PRAGMA foreign_keys=ON')
+     98|       raw.exec('PRAGMA synchronous=FULL')
+ ❯ freshLedger tests/fixtures/ledger.ts:44:14
+ ❯ tests/integration/g2.spec.ts:237:20
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[43/293]⎯
+
+ FAIL  tests/integration/g2.spec.ts > G2 门必过项 > G2-04 已完节点取消不动状态、不产生新 attempt
+Error: database or disk is full
+ ❯ openDb src/infra/sqlite/driver.ts:96:11
+     94|     if (observation) instrument(raw, readonly, observation)
+     95|     if (!readonly) {
+     96|       raw.exec('PRAGMA journal_mode=WAL')
+       |           ^
+     97|       raw.exec('PRAGMA foreign_keys=ON')
+     98|       raw.exec('PRAGMA synchronous=FULL')
+ ❯ freshLedger tests/fixtures/ledger.ts:44:14
+ ❯ tests/integration/g2.spec.ts:253:20
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[44/293]⎯
+
+ FAIL  tests/integration/g3-faults.spec.ts > G3 故障注入 > G-01：恢复后账本可对账
+Error: database or disk is full
+ ❯ withTx src/infra/sqlite/driver.ts:169:12
+    167|     const result = fn(tx)
+    168|     const after = commits && ledgerHead(db.raw)
+    169|     db.raw.exec('COMMIT')
+       |            ^
+    170|     if (commits && typeof before === 'number' && typeof after === 'num…
+    171|       commits.push({ from: before + 1, to: after, atMs: performance.no…
+ ❯ execSchema src/infra/sqlite/driver.ts:206:5
+ ❯ applySteps src/infra/db/migrate.ts:73:10
+ ❯ freshLedger tests/fixtures/ledger.ts:45:3
+ ❯ caseG01 scripts/fault-inject.ts:196:29
+ ❯ runCase scripts/fault-inject.ts:1574:25
+ ❯ tests/integration/g3-faults.spec.ts:28:28
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[45/293]⎯
+
+ FAIL  tests/integration/g3-faults.spec.ts > G3 故障注入 > G-02：恢复后账本可对账
+Error: database or disk is full
+ ❯ openDb src/infra/sqlite/driver.ts:96:11
+     94|     if (observation) instrument(raw, readonly, observation)
+     95|     if (!readonly) {
+     96|       raw.exec('PRAGMA journal_mode=WAL')
+       |           ^
+     97|       raw.exec('PRAGMA foreign_keys=ON')
+     98|       raw.exec('PRAGMA synchronous=FULL')
+ ❯ freshLedger tests/fixtures/ledger.ts:44:14
+ ❯ caseG02 scripts/fault-inject.ts:220:24
+ ❯ runCase scripts/fault-inject.ts:1575:25
+ ❯ tests/integration/g3-faults.spec.ts:28:28
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[46/293]⎯
+
+ FAIL  tests/integration/g3-faults.spec.ts > G3 故障注入 > G-04：恢复后账本可对账
+Error: database or disk is full
+ ❯ openDb src/infra/sqlite/driver.ts:96:11
+     94|     if (observation) instrument(raw, readonly, observation)
+     95|     if (!readonly) {
+     96|       raw.exec('PRAGMA journal_mode=WAL')
+       |           ^
+     97|       raw.exec('PRAGMA foreign_keys=ON')
+     98|       raw.exec('PRAGMA synchronous=FULL')
+ ❯ freshLedger tests/fixtures/ledger.ts:44:14
+ ❯ caseG04 scripts/fault-inject.ts:515:24
+ ❯ runCase scripts/fault-inject.ts:1577:25
+ ❯ tests/integration/g3-faults.spec.ts:28:28
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[47/293]⎯
+
+ FAIL  tests/integration/g3-faults.spec.ts > G3 故障注入 > G-06：恢复后账本可对账
+Error: database or disk is full
+ ❯ openDb src/infra/sqlite/driver.ts:96:11
+     94|     if (observation) instrument(raw, readonly, observation)
+     95|     if (!readonly) {
+     96|       raw.exec('PRAGMA journal_mode=WAL')
+       |           ^
+     97|       raw.exec('PRAGMA foreign_keys=ON')
+     98|       raw.exec('PRAGMA synchronous=FULL')
+ ❯ freshLedger tests/fixtures/ledger.ts:44:14
+ ❯ caseG06 scripts/fault-inject.ts:540:29
+ ❯ runCase scripts/fault-inject.ts:1579:25
+ ❯ tests/integration/g3-faults.spec.ts:28:28
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[48/293]⎯
+
+ FAIL  tests/integration/g3-faults.spec.ts > G3 故障注入 > G-12：恢复后账本可对账
+Error: database or disk is full
+ ❯ openDb src/infra/sqlite/driver.ts:96:11
+     94|     if (observation) instrument(raw, readonly, observation)
+     95|     if (!readonly) {
+     96|       raw.exec('PRAGMA journal_mode=WAL')
+       |           ^
+     97|       raw.exec('PRAGMA foreign_keys=ON')
+     98|       raw.exec('PRAGMA synchronous=FULL')
+ ❯ freshLedger tests/fixtures/ledger.ts:44:14
+ ❯ caseG12 scripts/fault-inject.ts:574:24
+ ❯ runCase scripts/fault-inject.ts:1583:25
+ ❯ tests/integration/g3-faults.spec.ts:28:28
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[49/293]⎯
+
+ FAIL  tests/integration/g3-faults.spec.ts > G3 故障注入 > G-16：恢复后账本可对账
+Error: database or disk is full
+ ❯ openDb src/infra/sqlite/driver.ts:96:11
+     94|     if (observation) instrument(raw, readonly, observation)
+     95|     if (!readonly) {
+     96|       raw.exec('PRAGMA journal_mode=WAL')
+       |           ^
+     97|       raw.exec('PRAGMA foreign_keys=ON')
+     98|       raw.exec('PRAGMA synchronous=FULL')
+ ❯ freshLedger tests/fixtures/ledger.ts:44:14
+ ❯ caseG16 scripts/fault-inject.ts:602:24
+ ❯ runCase scripts/fault-inject.ts:1588:25
+ ❯ tests/integration/g3-faults.spec.ts:28:28
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[50/293]⎯
+
+ FAIL  tests/integration/g3-faults.spec.ts > G3 故障注入 > G-04：迟到上报被拒后 attempt 与 action_generation 都不变
+Error: database or disk is full
+ ❯ openDb src/infra/sqlite/driver.ts:96:11
+     94|     if (observation) instrument(raw, readonly, observation)
+     95|     if (!readonly) {
+     96|       raw.exec('PRAGMA journal_mode=WAL')
+       |           ^
+     97|       raw.exec('PRAGMA foreign_keys=ON')
+     98|       raw.exec('PRAGMA synchronous=FULL')
+ ❯ freshLedger tests/fixtures/ledger.ts:44:14
+ ❯ caseG04 scripts/fault-inject.ts:515:24
+ ❯ runCase scripts/fault-inject.ts:1577:25
+ ❯ tests/integration/g3-faults.spec.ts:35:26
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[51/293]⎯
+
+ FAIL  tests/integration/g3-faults.spec.ts > G3 故障注入 > G-06：工具只执行一次，前后账本恰有一条 tool_started 与一条 tool_finished
+Error: database or disk is full
+ ❯ openDb src/infra/sqlite/driver.ts:96:11
+     94|     if (observation) instrument(raw, readonly, observation)
+     95|     if (!readonly) {
+     96|       raw.exec('PRAGMA journal_mode=WAL')
+       |           ^
+     97|       raw.exec('PRAGMA foreign_keys=ON')
+     98|       raw.exec('PRAGMA synchronous=FULL')
+ ❯ freshLedger tests/fixtures/ledger.ts:44:14
+ ❯ caseG06 scripts/fault-inject.ts:540:29
+ ❯ runCase scripts/fault-inject.ts:1579:25
+ ❯ tests/integration/g3-faults.spec.ts:46:26
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[52/293]⎯
+
+ FAIL  tests/integration/g3-faults.spec.ts > G3 故障注入 > G-12：双击只留一笔 resolved，revision 前进到 2
+Error: database or disk is full
+ ❯ openDb src/infra/sqlite/driver.ts:96:11
+     94|     if (observation) instrument(raw, readonly, observation)
+     95|     if (!readonly) {
+     96|       raw.exec('PRAGMA journal_mode=WAL')
+       |           ^
+     97|       raw.exec('PRAGMA foreign_keys=ON')
+     98|       raw.exec('PRAGMA synchronous=FULL')
+ ❯ freshLedger tests/fixtures/ledger.ts:44:14
+ ❯ caseG12 scripts/fault-inject.ts:574:24
+ ❯ runCase scripts/fault-inject.ts:1583:25
+ ❯ tests/integration/g3-faults.spec.ts:55:26
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[53/293]⎯
+
+ FAIL  tests/integration/g3-faults.spec.ts > G3 故障注入 > G-16：父取消只收可补偿子节点，不可逆子节点留在 started 等核验
+Error: database or disk is full
+ ❯ openDb src/infra/sqlite/driver.ts:96:11
+     94|     if (observation) instrument(raw, readonly, observation)
+     95|     if (!readonly) {
+     96|       raw.exec('PRAGMA journal_mode=WAL')
+       |           ^
+     97|       raw.exec('PRAGMA foreign_keys=ON')
+     98|       raw.exec('PRAGMA synchronous=FULL')
+ ❯ freshLedger tests/fixtures/ledger.ts:44:14
+ ❯ caseG16 scripts/fault-inject.ts:602:24
+ ❯ runCase scripts/fault-inject.ts:1588:25
+ ❯ tests/integration/g3-faults.spec.ts:63:26
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[54/293]⎯
+
+ FAIL  tests/integration/memory-batches.spec.ts > 记忆批次只读投影 > 字段逐字对齐客户端契约，四个计数从 items 真数出来
+Error: database or disk is full
+ ❯ withTx src/infra/sqlite/driver.ts:169:12
+    167|     const result = fn(tx)
+    168|     const after = commits && ledgerHead(db.raw)
+    169|     db.raw.exec('COMMIT')
+       |            ^
+    170|     if (commits && typeof before === 'number' && typeof after === 'num…
+    171|       commits.push({ from: before + 1, to: after, atMs: performance.no…
+ ❯ execSchema src/infra/sqlite/driver.ts:206:5
+ ❯ applySteps src/infra/db/migrate.ts:73:10
+ ❯ freshLedger tests/fixtures/ledger.ts:45:3
+ ❯ tests/integration/memory-batches.spec.ts:154:20
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[55/293]⎯
+
+ FAIL  tests/integration/memory-batches.spec.ts > 记忆批次只读投影 > awaiting_human：allowed_resolutions 从裁决 payload 读；没绑裁决给空数组
+Error: database or disk is full
+ ❯ openDb src/infra/sqlite/driver.ts:96:11
+     94|     if (observation) instrument(raw, readonly, observation)
+     95|     if (!readonly) {
+     96|       raw.exec('PRAGMA journal_mode=WAL')
+       |           ^
+     97|       raw.exec('PRAGMA foreign_keys=ON')
+     98|       raw.exec('PRAGMA synchronous=FULL')
+ ❯ freshLedger tests/fixtures/ledger.ts:44:14
+ ❯ tests/integration/memory-batches.spec.ts:256:20
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[56/293]⎯
+
+ FAIL  tests/integration/memory-batches.spec.ts > 记忆批次只读投影 > indeterminate 只给 abandon；别的状态一律 null；计数照样从 items 数
+Error: database or disk is full
+ ❯ openDb src/infra/sqlite/driver.ts:96:11
+     94|     if (observation) instrument(raw, readonly, observation)
+     95|     if (!readonly) {
+     96|       raw.exec('PRAGMA journal_mode=WAL')
+       |           ^
+     97|       raw.exec('PRAGMA foreign_keys=ON')
+     98|       raw.exec('PRAGMA synchronous=FULL')
+ ❯ freshLedger tests/fixtures/ledger.ts:44:14
+ ❯ tests/integration/memory-batches.spec.ts:297:20
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[57/293]⎯
+
+ FAIL  tests/integration/memory-batches.spec.ts > 记忆批次只读投影 > task_id 过滤：只回这个任务的批次
+Error: database or disk is full
+ ❯ openDb src/infra/sqlite/driver.ts:96:11
+     94|     if (observation) instrument(raw, readonly, observation)
+     95|     if (!readonly) {
+     96|       raw.exec('PRAGMA journal_mode=WAL')
+       |           ^
+     97|       raw.exec('PRAGMA foreign_keys=ON')
+     98|       raw.exec('PRAGMA synchronous=FULL')
+ ❯ freshLedger tests/fixtures/ledger.ts:44:14
+ ❯ tests/integration/memory-batches.spec.ts:353:20
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[58/293]⎯
+
+ FAIL  tests/integration/memory-batches.spec.ts > 记忆批次只读投影 > 游标分页：limit 生效，next_cursor 续页不重不漏
+Error: database or disk is full
+ ❯ openDb src/infra/sqlite/driver.ts:96:11
+     94|     if (observation) instrument(raw, readonly, observation)
+     95|     if (!readonly) {
+     96|       raw.exec('PRAGMA journal_mode=WAL')
+       |           ^
+     97|       raw.exec('PRAGMA foreign_keys=ON')
+     98|       raw.exec('PRAGMA synchronous=FULL')
+ ❯ freshLedger tests/fixtures/ledger.ts:44:14
+ ❯ tests/integration/memory-batches.spec.ts:372:20
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[59/293]⎯
+
+ FAIL  tests/integration/memory-batches.spec.ts > 记忆批次只读投影 > 换了 task_id 再用旧游标报 CURSOR_FILTER_MISMATCH
+Error: database or disk is full
+ ❯ openDb src/infra/sqlite/driver.ts:96:11
+     94|     if (observation) instrument(raw, readonly, observation)
+     95|     if (!readonly) {
+     96|       raw.exec('PRAGMA journal_mode=WAL')
+       |           ^
+     97|       raw.exec('PRAGMA foreign_keys=ON')
+     98|       raw.exec('PRAGMA synchronous=FULL')
+ ❯ freshLedger tests/fixtures/ledger.ts:44:14
+ ❯ tests/integration/memory-batches.spec.ts:399:20
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[60/293]⎯
+
+ FAIL  tests/integration/memory-batches.spec.ts > 记忆批次只读投影 > limit 越界报 RANGE_TOO_LARGE，非正整数报 PAYLOAD_SCHEMA_INVALID
+Error: database or disk is full
+ ❯ openDb src/infra/sqlite/driver.ts:96:11
+     94|     if (observation) instrument(raw, readonly, observation)
+     95|     if (!readonly) {
+     96|       raw.exec('PRAGMA journal_mode=WAL')
+       |           ^
+     97|       raw.exec('PRAGMA foreign_keys=ON')
+     98|       raw.exec('PRAGMA synchronous=FULL')
+ ❯ freshLedger tests/fixtures/ledger.ts:44:14
+ ❯ tests/integration/memory-batches.spec.ts:416:20
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[61/293]⎯
+
+ FAIL  tests/integration/memory-batches.spec.ts > 记忆批次只读投影 > 只读：投影前后 memory_batches / memory_items / decisions 行数不变
+Error: database or disk is full
+ ❯ openDb src/infra/sqlite/driver.ts:96:11
+     94|     if (observation) instrument(raw, readonly, observation)
+     95|     if (!readonly) {
+     96|       raw.exec('PRAGMA journal_mode=WAL')
+       |           ^
+     97|       raw.exec('PRAGMA foreign_keys=ON')
+     98|       raw.exec('PRAGMA synchronous=FULL')
+ ❯ freshLedger tests/fixtures/ledger.ts:44:14
+ ❯ tests/integration/memory-batches.spec.ts:425:20
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[62/293]⎯
+
+ FAIL  tests/integration/model-escalation.spec.ts > counts two verified changes on the same node and uses the diagnosis on the next authorized rework dispatch
+Error: database or disk is full
+ ❯ Object.run src/infra/sqlite/driver.ts:137:36
+    135|     },
+    136|     run(sql: string, params: unknown[] = []) {
+    137|       const res = raw.prepare(sql).run(...(params as never[]))
+       |                                    ^
+    138|       return { changes: Number(res.changes), lastInsertRowid: Number(r…
+    139|     },
+ ❯ schedule src/service/rework-coordinator.ts:186:6
+ ❯ submitRequest src/service/rework-coordinator.ts:279:15
+ ❯ src/service/rework-coordinator.ts:299:193
+ ❯ runIdempotentCommand src/service/commands/idempotency.ts:97:18
+ ❯ src/service/rework-coordinator.ts:299:31
+ ❯ withTx src/infra/sqlite/driver.ts:167:20
+ ❯ Object.request src/service/rework-coordinator.ts:299:14
+ ❯ tests/integration/model-escalation.spec.ts:218:26
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[63/293]⎯
+
+ FAIL  tests/integration/rework-runtime.spec.ts > version-bound rework runtime > keeps immutable actual snapshots across replay and protects legacy unknown consumers
+Error: database or disk is full
+ ❯ withTx src/infra/sqlite/driver.ts:169:12
+    167|     const result = fn(tx)
+    168|     const after = commits && ledgerHead(db.raw)
+    169|     db.raw.exec('COMMIT')
+       |            ^
+    170|     if (commits && typeof before === 'number' && typeof after === 'num…
+    171|       commits.push({ from: before + 1, to: after, atMs: performance.no…
+ ❯ execSchema src/infra/sqlite/driver.ts:206:5
+ ❯ applySteps src/infra/db/migrate.ts:73:10
+ ❯ setup tests/integration/rework-runtime.spec.ts:25:2
+ ❯ tests/integration/rework-runtime.spec.ts:111:12
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[64/293]⎯
+
+ FAIL  tests/integration/rework-runtime.spec.ts > version-bound rework runtime > recovers on a second connection without duplicating an authorized successor
+Error: database or disk is full
+ ❯ withTx src/infra/sqlite/driver.ts:169:12
+    167|     const result = fn(tx)
+    168|     const after = commits && ledgerHead(db.raw)
+    169|     db.raw.exec('COMMIT')
+       |            ^
+    170|     if (commits && typeof before === 'number' && typeof after === 'num…
+    171|       commits.push({ from: before + 1, to: after, atMs: performance.no…
+ ❯ execSchema src/infra/sqlite/driver.ts:206:5
+ ❯ applySteps src/infra/db/migrate.ts:73:10
+ ❯ setup tests/integration/rework-runtime.spec.ts:25:2
+ ❯ tests/integration/rework-runtime.spec.ts:119:12
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[65/293]⎯
+
+ FAIL  tests/integration/rework-runtime.spec.ts > version-bound rework runtime > creates a new reviewer per revision round without reusing the invalidated session
+Error: database or disk is full
+ ❯ withTx src/infra/sqlite/driver.ts:169:12
+    167|     const result = fn(tx)
+    168|     const after = commits && ledgerHead(db.raw)
+    169|     db.raw.exec('COMMIT')
+       |            ^
+    170|     if (commits && typeof before === 'number' && typeof after === 'num…
+    171|       commits.push({ from: before + 1, to: after, atMs: performance.no…
+ ❯ execSchema src/infra/sqlite/driver.ts:206:5
+ ❯ applySteps src/infra/db/migrate.ts:73:10
+ ❯ setup tests/integration/rework-runtime.spec.ts:25:2
+ ❯ tests/integration/rework-runtime.spec.ts:129:12
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[66/293]⎯
+
+ FAIL  tests/integration/rework-runtime.spec.ts > version-bound rework runtime > holds known and legacy consumers before authorization, including direct lease calls
+Error: database or disk is full
+ ❯ withTx src/infra/sqlite/driver.ts:169:12
+    167|     const result = fn(tx)
+    168|     const after = commits && ledgerHead(db.raw)
+    169|     db.raw.exec('COMMIT')
+       |            ^
+    170|     if (commits && typeof before === 'number' && typeof after === 'num…
+    171|       commits.push({ from: before + 1, to: after, atMs: performance.no…
+ ❯ tests/integration/rework-runtime.spec.ts:148:3
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[67/293]⎯
+
+ FAIL  tests/integration/rework-runtime.spec.ts > version-bound rework runtime > refuses unbounded legacy topology and preserves multi-artifact sources
+Error: database or disk is full
+ ❯ bootstrap src/infra/sqlite/driver.ts:121:39
+    119| function bootstrap(db: Db): void {
+    120|   if (db.readonly) return
+    121|   for (const sql of BOOTSTRAP) db.raw.exec(sql)
+       |                                       ^
+    122| }
+    123|
+ ❯ execSchema src/infra/sqlite/driver.ts:193:3
+ ❯ applySteps src/infra/db/migrate.ts:73:10
+ ❯ setup tests/integration/rework-runtime.spec.ts:25:2
+ ❯ tests/integration/rework-runtime.spec.ts:161:16
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[68/293]⎯
+
+ FAIL  tests/integration/rework-runtime.spec.ts > version-bound rework runtime > never releases authorized collateral merely because the request is declined
+Error: database or disk is full
+ ❯ withTx src/infra/sqlite/driver.ts:169:12
+    167|     const result = fn(tx)
+    168|     const after = commits && ledgerHead(db.raw)
+    169|     db.raw.exec('COMMIT')
+       |            ^
+    170|     if (commits && typeof before === 'number' && typeof after === 'num…
+    171|       commits.push({ from: before + 1, to: after, atMs: performance.no…
+ ❯ tests/integration/rework-runtime.spec.ts:168:3
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[69/293]⎯
+
+ FAIL  tests/integration/rework-runtime.spec.ts > version-bound rework runtime > enforces approved extra dependencies in dispatch, direct lease, immutable snapshots and impact analysis
+Error: database or disk is full
+ ❯ withTx src/infra/sqlite/driver.ts:169:12
+    167|     const result = fn(tx)
+    168|     const after = commits && ledgerHead(db.raw)
+    169|     db.raw.exec('COMMIT')
+       |            ^
+    170|     if (commits && typeof before === 'number' && typeof after === 'num…
+    171|       commits.push({ from: before + 1, to: after, atMs: performance.no…
+ ❯ execSchema src/infra/sqlite/driver.ts:206:5
+ ❯ applySteps src/infra/db/migrate.ts:73:10
+ ❯ setup tests/integration/rework-runtime.spec.ts:25:2
+ ❯ tests/integration/rework-runtime.spec.ts:174:12
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[70/293]⎯
+
+ FAIL  tests/integration/shared-execution-context.spec.ts > 跨重开恢复旧运行版本，按新内容刷新，且无资料时保留原执行路径
+Error: database or disk is full
+ ❯ withTx src/infra/sqlite/driver.ts:169:12
+    167|     const result = fn(tx)
+    168|     const after = commits && ledgerHead(db.raw)
+    169|     db.raw.exec('COMMIT')
+       |            ^
+    170|     if (commits && typeof before === 'number' && typeof after === 'num…
+    171|       commits.push({ from: before + 1, to: after, atMs: performance.no…
+ ❯ execSchema src/infra/sqlite/driver.ts:206:5
+ ❯ applySteps src/infra/db/migrate.ts:73:10
+ ❯ createOrchestra src/index.ts:462:3
+ ❯ openServiceOrchestra src/index.ts:921:17
+ ❯ tests/integration/shared-execution-context.spec.ts:181:16
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[71/293]⎯
+
+ FAIL  tests/unit/task-supervisor.spec.ts > supervisor and attention migrations preserve history on replay
+AssertionError: Expected values to be strictly equal:
+
+87 !== 83
+
+
+- Expected
++ Received
+
+- 83
++ 87
+
+ ❯ tests/fixtures/task-supervisor-cases.ts:59:93
+
+ ❯ tests/fixtures/task-supervisor-cases.ts:40:117
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[72/293]⎯
+
+⎯⎯⎯⎯⎯⎯ Unhandled Errors ⎯⎯⎯⎯⎯⎯
+
+Vitest caught 1 unhandled error during the test run.
+This might cause false positive tests. Resolve unhandled errors to make sure your tests are not affected.
+
+⎯⎯⎯⎯⎯⎯ Unhandled Error ⎯⎯⎯⎯⎯⎯⎯
+Error: [vitest-pool]: Worker forks emitted error.
+ ❯ EventEmitter.<anonymous> ../../64c83f7d3d3d/repo/node_modules/.pnpm/vitest@4.1.8_@types+node@22.20.5_jsdom@29.1.1_vite@8.3.8_@types+node@22.20.5_yaml@2.9.1_/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3446:22
+ ❯ EventEmitter.emit node:events:514:28
+ ❯ ChildProcess.emitUnexpectedExit ../../64c83f7d3d3d/repo/node_modules/.pnpm/vitest@4.1.8_@types+node@22.20.5_jsdom@29.1.1_vite@8.3.8_@types+node@22.20.5_yaml@2.9.1_/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3013:22
+ ❯ ChildProcess.emit node:events:514:28
+ ❯ ChildProcess._handle.onexit node:internal/child_process:324:12
+
+Caused by: Error: Worker exited unexpectedly
+ ❯ ChildProcess.emitUnexpectedExit ../../64c83f7d3d3d/repo/node_modules/.pnpm/vitest@4.1.8_@types+node@22.20.5_jsdom@29.1.1_vite@8.3.8_@types+node@22.20.5_yaml@2.9.1_/node_modules/vitest/dist/chunks/cli-api.BfdDOPPI.js:3012:33
+ ❯ ChildProcess.emit node:events:514:28
+ ❯ ChildProcess._handle.onexit node:internal/child_process:324:12
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯
+
+
+ Test Files  236 failed | 38 passed (275)
+      Tests  72 failed | 1041 passed | 2 skipped (1117)
+     Errors  1 error
+   Start at  18:42:41
+   Duration  78.28s (transform 18.79s, setup 0ms, import 61.97s, tests 372.37s, environment 58.93s)
+
+[ELIFECYCLE] Test failed. See above for more details.
+[ELIFECYCLE] Command failed with exit code 1.

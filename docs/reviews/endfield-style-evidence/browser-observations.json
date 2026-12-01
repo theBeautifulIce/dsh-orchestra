@@ -1,0 +1,82 @@
+{
+  "stage": "Implementation screenshots before final ops-review-button treatment; no changes to task-center layout afterward",
+  "fixture": "Actual React components with labeled mock data; non-GET requests refused; no real host execution",
+  "checks": [
+    {
+      "width": 1366,
+      "main_client": 1134,
+      "main_scroll": 1134
+    },
+    {
+      "width": 768,
+      "main_client": 569,
+      "main_scroll": 569
+    },
+    {
+      "width": 390,
+      "main_client": 375,
+      "main_scroll": 375,
+      "detail_client": 317,
+      "detail_scroll": 317
+    },
+    {
+      "width": 320,
+      "route": "memory",
+      "main_client": 305,
+      "main_scroll": 305
+    }
+  ],
+  "switch": {
+    "draft_preserved": true,
+    "expanded_detail_preserved": true,
+    "reload_persists": true,
+    "outer_source_header_follows": true,
+    "classic_canvas": "rgb(255, 255, 255)"
+  },
+  "graph": {
+    "node_width": 168,
+    "node_height": 36,
+    "done_background": "rgb(22, 22, 22)",
+    "done_text": "rgb(255, 255, 255)",
+    "done_meta": "rgb(255, 255, 255)"
+  },
+  "host_sentinel": {
+    "background": "rgb(255, 255, 255)",
+    "font": "monospace"
+  },
+  "fixture_note": "Initial source-tool preview reported 1 unmatched GET for the event-stream endpoint; the temporary fixture now deliberately returns QA_STREAM_UNAVAILABLE and uses production polling fallback. That fixture adjustment has not been browser-rechecked.",
+  "final_browser_recheck": "BLOCKED: browser URL policy denied authority to observe page content; no retry, alternate surface or bypass was attempted. Final ops-review-button cut styling is source/client verified only.",
+  "host_validation": "NOT RUN: Windows DSH host, real business writes, G5/G6 gates",
+  "screenshots": [
+    {
+      "path": "/workspace/shared/orchestra-endfield/orchestra-classic.jpg",
+      "bytes": 103993,
+      "sha256": "0923bdd0717cff63a9d3bfb99f1f83d256ef0293de662fab7ab07c60c2957b87"
+    },
+    {
+      "path": "/workspace/shared/orchestra-endfield/orchestra-endfield-approvals.jpg",
+      "bytes": 111822,
+      "sha256": "4fc0b6a162f3f24990716097d22f65a68bdb2fa6f9bace38089f886a207717c5"
+    },
+    {
+      "path": "/workspace/shared/orchestra-endfield/orchestra-endfield-memory.jpg",
+      "bytes": 85312,
+      "sha256": "5296da784d0e8faa133a29e8b17b5831e0ebc776fd7825d8c424dba63d7c980b"
+    },
+    {
+      "path": "/workspace/shared/orchestra-endfield/orchestra-endfield-narrow.jpg",
+      "bytes": 36880,
+      "sha256": "0c7c257ead0f9d57bf4b460948c63ff956d756556ff128d20c1541c26c404d06"
+    },
+    {
+      "path": "/workspace/shared/orchestra-endfield/orchestra-endfield-overview.jpg",
+      "bytes": 90886,
+      "sha256": "33c51d4ea7db39b0d7a8099a9efdb920082c1abf74da50a4715169d25ed540d1"
+    },
+    {
+      "path": "/workspace/shared/orchestra-endfield/orchestra-endfield-tasks.jpg",
+      "bytes": 110553,
+      "sha256": "5bba96773a0822da7a1a78b77edff81f1535761e9f2c876d8dc1d3a31cd6ebe2"
+    }
+  ]
+}

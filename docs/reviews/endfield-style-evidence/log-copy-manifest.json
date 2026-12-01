@@ -1,0 +1,40 @@
+{
+  "normalization": "Only trailing whitespace and final blank lines trimmed in checked-in copies; original tmp logs remain unchanged.",
+  "files": [
+    {
+      "path": "build.txt",
+      "raw_sha256": "a97e449f280ad8c207116cbd3267f15ebf7b6a370880cd3ed16f4c6510ea7eec",
+      "copy_sha256": "a7ae4e80faf84a27f5c2b888c3c3e4d0df0331caa3a5f928b8a109103e9e989e"
+    },
+    {
+      "path": "client-tests-final.txt",
+      "raw_sha256": "f82d36bfc09bdbcec83fd1fb1f4120f83087a4ebbc485a7eb778542eacb0731f",
+      "copy_sha256": "0fa74e715da44b031a4d84f7e60d2c89c89f4861aa187e4a9428e02b28d627dd"
+    },
+    {
+      "path": "client-tests-initial.txt",
+      "raw_sha256": "2ae93527e7970a17f2c047771544fc956d1830fbb8ad0bbf45e72950f5eb7019",
+      "copy_sha256": "1582edf80b6df69970fecbe1ecd08b63cc605fcc688b23766dfa15d878a8ec19"
+    },
+    {
+      "path": "full-check-initial.txt",
+      "raw_sha256": "837745a8106b7a42c78847d754fc85e4fc5c11bb06369974615173d1fdf118ed",
+      "copy_sha256": "837745a8106b7a42c78847d754fc85e4fc5c11bb06369974615173d1fdf118ed"
+    },
+    {
+      "path": "g08-baseline.txt",
+      "raw_sha256": "e6cf26dbc21556e0658ec6958b4fb4d24d73941a1801fc09ebd0b67dc93c1d99",
+      "copy_sha256": "e6cf26dbc21556e0658ec6958b4fb4d24d73941a1801fc09ebd0b67dc93c1d99"
+    },
+    {
+      "path": "g08-candidate.txt",
+      "raw_sha256": "072153e6dfda6d1b264b1c6702d25a56815f9ed227a75823c2edb4e65ccc08e4",
+      "copy_sha256": "072153e6dfda6d1b264b1c6702d25a56815f9ed227a75823c2edb4e65ccc08e4"
+    },
+    {
+      "path": "typecheck-final.txt",
+      "raw_sha256": "84c13ec8187dee65556d3e2fe04d9d545d9acc12b6894fa524edb396b1ea2b81",
+      "copy_sha256": "84c13ec8187dee65556d3e2fe04d9d545d9acc12b6894fa524edb396b1ea2b81"
+    }
+  ]
+}

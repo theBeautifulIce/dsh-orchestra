@@ -1,0 +1,47 @@
+{
+  "full-check": {
+    "command": "pnpm check",
+    "candidate_sha": "26e4cde41c465576f287aa21489f0bd83aea1d22",
+    "exit_code": 1,
+    "duration_seconds": 149.716,
+    "started_at_utc": "2026-12-01T08:59:41Z",
+    "log": "/workspace/scratch/ab82f6119cab/orchestra-ui/tmp/endfield-full-check.txt"
+  },
+  "build": {
+    "command": "pnpm build",
+    "candidate_sha": "26e4cde41c465576f287aa21489f0bd83aea1d22",
+    "exit_code": 0,
+    "duration_seconds": 7.203,
+    "started_at_utc": "2026-12-01T09:03:09Z",
+    "log": "/workspace/scratch/ab82f6119cab/orchestra-ui/tmp/endfield-build.txt"
+  },
+  "client-tests": {
+    "command": "pnpm vitest run tests/client --reporter=dot",
+    "candidate_sha": "26e4cde41c465576f287aa21489f0bd83aea1d22",
+    "exit_code": 1,
+    "duration_seconds": 24.583,
+    "started_at_utc": "2026-12-01T09:03:16Z",
+    "log": "/workspace/scratch/ab82f6119cab/orchestra-ui/tmp/endfield-client-tests.txt"
+  },
+  "failure_comparison": {
+    "known_failures_present": [
+      "FAIL  tests/gate/g5-history.spec.ts > G6 范围从实际 G5 祖先计算，且候选、证据、独审和批准必须独立有序",
+      "FAIL  tests/gate/g5-history.spec.ts > 原始历史仍绑定原 G5，改写历史仅绑定固定的同树祖先",
+      "FAIL  tests/gate/g5-history.spec.ts > 同树复制或仅保存标签不能替代固定 G5 的祖先关系",
+      "FAIL  tests/integration/fault-s6.spec.ts > S6 fault evidence > rejects missing arguments and S6 variants before creating any evidence directory",
+      "FAIL  tests/unit/lifecycle-audit-hardening.spec.ts > uses a purpose-specific bounded deadline without restoring provider slots early (permission)",
+      "FAIL  tests/unit/task-supervisor.spec.ts > supervisor and attention migrations preserve history on replay"
+    ],
+    "new_failures": [
+      "FAIL  tests/client/panel-status.spec.tsx > WP-A 面板侧 G5 门禁 > Q-05 succeeded_with_unverified 在面板是独立黄色状态并带未验证数量",
+      "FAIL  tests/client/panel-status.spec.tsx > WP-A 面板侧 G5 门禁 > Q-06 failed_with_unverified 深红显示并带未验证角标",
+      "FAIL  tests/integration/fault-clock-stream.spec.ts > G-08 applies real default queue and SQLite backpressure while all four HTTP reads stay available"
+    ],
+    "prior_failures_absent": []
+  },
+  "revised_candidate_sha": "3d47db7b7200d92c656f2863b81544f474960136",
+  "revised_candidate_changes": [
+    "tests/client/panel-status.spec.tsx"
+  ],
+  "revised_production_diff_exit_code": 0
+}

@@ -1,0 +1,26 @@
+{
+  "observed_at": "2026-12-01T09:46:54.809102+00:00",
+  "usage": {
+    "/tmp": {
+      "total_bytes": 5225697280,
+      "available_bytes": 20004864,
+      "used_bytes": 5205692416
+    },
+    "/workspace/scratch/ab82f6119cab": {
+      "total_bytes": 20957446144,
+      "available_bytes": 17924239360,
+      "used_bytes": 1942687744
+    },
+    "/dev/shm": {
+      "total_bytes": 5225697280,
+      "available_bytes": 5225697280,
+      "used_bytes": 0
+    }
+  },
+  "errors_observed": [
+    "ENOSPC: no space left on device, write",
+    "database or disk is full"
+  ],
+  "next_run_temp_directory": "/workspace/scratch/ab82f6119cab/motion-test-tmp",
+  "note": "Shared /tmp is not cleaned or modified. Subsequent validation uses a task-owned TMPDIR on the workspace volume; source, thresholds, test selection and timeouts remain unchanged."
+}

@@ -1,0 +1,152 @@
+{
+  "candidate_commit": "025a1592c4fbf3966009c6479ed86facf5d34554",
+  "prior_log": "docs/reviews/ui-presentation-evidence/unchanged-baseline-comparison.txt",
+  "final_log": "docs/reviews/endfield-motion-evidence/final-full-check.txt",
+  "failed_tests_equal_prior_baseline": true,
+  "final_failed_tests": [
+    "FAIL  tests/gate/g5-history.spec.ts > G6 范围从实际 G5 祖先计算，且候选、证据、独审和批准必须独立有序",
+    "FAIL  tests/gate/g5-history.spec.ts > 原始历史仍绑定原 G5，改写历史仅绑定固定的同树祖先",
+    "FAIL  tests/gate/g5-history.spec.ts > 同树复制或仅保存标签不能替代固定 G5 的祖先关系",
+    "FAIL  tests/integration/fault-s6.spec.ts > S6 fault evidence > rejects missing arguments and S6 variants before creating any evidence directory",
+    "FAIL  tests/unit/lifecycle-audit-hardening.spec.ts > uses a purpose-specific bounded deadline without restoring provider slots early (permission)",
+    "FAIL  tests/unit/task-supervisor.spec.ts > supervisor and attention migrations preserve history on replay"
+  ],
+  "new_failures": [],
+  "missing_prior_failures": [],
+  "related_blobs_unchanged": true,
+  "related_blobs": [
+    {
+      "path": "tests/gate/g5-history.spec.ts",
+      "final_blob": "324e020bb3a3192570b17deb307cf04bbd95279d",
+      "prior_blobs": {
+        "8a24413fe4eab031bc7b8eccbe154f09b9b336bd": "324e020bb3a3192570b17deb307cf04bbd95279d",
+        "824190dc0c588a89388c80be8114ecc41c2d22e2": "324e020bb3a3192570b17deb307cf04bbd95279d",
+        "26e4cde41c465576f287aa21489f0bd83aea1d22": "324e020bb3a3192570b17deb307cf04bbd95279d"
+      },
+      "identical": true
+    },
+    {
+      "path": "scripts/gate-g6.ts",
+      "final_blob": "fb780ee12c0972f598614225b431959eaf506151",
+      "prior_blobs": {
+        "8a24413fe4eab031bc7b8eccbe154f09b9b336bd": "fb780ee12c0972f598614225b431959eaf506151",
+        "824190dc0c588a89388c80be8114ecc41c2d22e2": "fb780ee12c0972f598614225b431959eaf506151",
+        "26e4cde41c465576f287aa21489f0bd83aea1d22": "fb780ee12c0972f598614225b431959eaf506151"
+      },
+      "identical": true
+    },
+    {
+      "path": "tests/unit/task-supervisor.spec.ts",
+      "final_blob": "e2a1f5255798865bab942474edf5a36210c6a2ad",
+      "prior_blobs": {
+        "8a24413fe4eab031bc7b8eccbe154f09b9b336bd": "e2a1f5255798865bab942474edf5a36210c6a2ad",
+        "824190dc0c588a89388c80be8114ecc41c2d22e2": "e2a1f5255798865bab942474edf5a36210c6a2ad",
+        "26e4cde41c465576f287aa21489f0bd83aea1d22": "e2a1f5255798865bab942474edf5a36210c6a2ad"
+      },
+      "identical": true
+    },
+    {
+      "path": "tests/fixtures/task-supervisor-cases.ts",
+      "final_blob": "59df3488ddcea1000de7fd62c423eb2b94e62488",
+      "prior_blobs": {
+        "8a24413fe4eab031bc7b8eccbe154f09b9b336bd": "59df3488ddcea1000de7fd62c423eb2b94e62488",
+        "824190dc0c588a89388c80be8114ecc41c2d22e2": "59df3488ddcea1000de7fd62c423eb2b94e62488",
+        "26e4cde41c465576f287aa21489f0bd83aea1d22": "59df3488ddcea1000de7fd62c423eb2b94e62488"
+      },
+      "identical": true
+    },
+    {
+      "path": "src/infra/db/migrate.ts",
+      "final_blob": "a97b767ca6c1046f64659e27b9f549a00abae369",
+      "prior_blobs": {
+        "8a24413fe4eab031bc7b8eccbe154f09b9b336bd": "a97b767ca6c1046f64659e27b9f549a00abae369",
+        "824190dc0c588a89388c80be8114ecc41c2d22e2": "a97b767ca6c1046f64659e27b9f549a00abae369",
+        "26e4cde41c465576f287aa21489f0bd83aea1d22": "a97b767ca6c1046f64659e27b9f549a00abae369"
+      },
+      "identical": true
+    },
+    {
+      "path": "tests/unit/lifecycle-audit-hardening.spec.ts",
+      "final_blob": "560700cdc6884b89dac4f2cc68838a4ec3391c87",
+      "prior_blobs": {
+        "8a24413fe4eab031bc7b8eccbe154f09b9b336bd": "560700cdc6884b89dac4f2cc68838a4ec3391c87",
+        "824190dc0c588a89388c80be8114ecc41c2d22e2": "560700cdc6884b89dac4f2cc68838a4ec3391c87",
+        "26e4cde41c465576f287aa21489f0bd83aea1d22": "560700cdc6884b89dac4f2cc68838a4ec3391c87"
+      },
+      "identical": true
+    },
+    {
+      "path": "src/executor/dsh-json.ts",
+      "final_blob": "cbe2a8c7aa7905e53c591f186fc2acb43e7f3a1f",
+      "prior_blobs": {
+        "8a24413fe4eab031bc7b8eccbe154f09b9b336bd": "cbe2a8c7aa7905e53c591f186fc2acb43e7f3a1f",
+        "824190dc0c588a89388c80be8114ecc41c2d22e2": "cbe2a8c7aa7905e53c591f186fc2acb43e7f3a1f",
+        "26e4cde41c465576f287aa21489f0bd83aea1d22": "cbe2a8c7aa7905e53c591f186fc2acb43e7f3a1f"
+      },
+      "identical": true
+    },
+    {
+      "path": "src/core/execution-permissions.ts",
+      "final_blob": "b5a01e59d73a4115309fd24b5936825d1ed06bab",
+      "prior_blobs": {
+        "8a24413fe4eab031bc7b8eccbe154f09b9b336bd": "b5a01e59d73a4115309fd24b5936825d1ed06bab",
+        "824190dc0c588a89388c80be8114ecc41c2d22e2": "b5a01e59d73a4115309fd24b5936825d1ed06bab",
+        "26e4cde41c465576f287aa21489f0bd83aea1d22": "b5a01e59d73a4115309fd24b5936825d1ed06bab"
+      },
+      "identical": true
+    },
+    {
+      "path": "tests/integration/fault-s6.spec.ts",
+      "final_blob": "f9feea2fd93b51c2d72e9038751e8188bbf11e56",
+      "prior_blobs": {
+        "8a24413fe4eab031bc7b8eccbe154f09b9b336bd": "f9feea2fd93b51c2d72e9038751e8188bbf11e56",
+        "824190dc0c588a89388c80be8114ecc41c2d22e2": "f9feea2fd93b51c2d72e9038751e8188bbf11e56",
+        "26e4cde41c465576f287aa21489f0bd83aea1d22": "f9feea2fd93b51c2d72e9038751e8188bbf11e56"
+      },
+      "identical": true
+    },
+    {
+      "path": "scripts/fault-inject.ts",
+      "final_blob": "81bb092c5ec02984a6e062e5ec9de887dad6dc57",
+      "prior_blobs": {
+        "8a24413fe4eab031bc7b8eccbe154f09b9b336bd": "81bb092c5ec02984a6e062e5ec9de887dad6dc57",
+        "824190dc0c588a89388c80be8114ecc41c2d22e2": "81bb092c5ec02984a6e062e5ec9de887dad6dc57",
+        "26e4cde41c465576f287aa21489f0bd83aea1d22": "81bb092c5ec02984a6e062e5ec9de887dad6dc57"
+      },
+      "identical": true
+    },
+    {
+      "path": "scripts/fault-g01.ts",
+      "final_blob": "5c7e7f1baa2e6a919e734fe95be6f372e6b96eb5",
+      "prior_blobs": {
+        "8a24413fe4eab031bc7b8eccbe154f09b9b336bd": "5c7e7f1baa2e6a919e734fe95be6f372e6b96eb5",
+        "824190dc0c588a89388c80be8114ecc41c2d22e2": "5c7e7f1baa2e6a919e734fe95be6f372e6b96eb5",
+        "26e4cde41c465576f287aa21489f0bd83aea1d22": "5c7e7f1baa2e6a919e734fe95be6f372e6b96eb5"
+      },
+      "identical": true
+    },
+    {
+      "path": "package.json",
+      "final_blob": "56d6db6839941e5181aff90d285b111faf155638",
+      "prior_blobs": {
+        "8a24413fe4eab031bc7b8eccbe154f09b9b336bd": "56d6db6839941e5181aff90d285b111faf155638",
+        "824190dc0c588a89388c80be8114ecc41c2d22e2": "56d6db6839941e5181aff90d285b111faf155638",
+        "26e4cde41c465576f287aa21489f0bd83aea1d22": "56d6db6839941e5181aff90d285b111faf155638"
+      },
+      "identical": true
+    },
+    {
+      "path": "pnpm-lock.yaml",
+      "final_blob": "f406b4f7ff9f854787989713ccf20482960c7f24",
+      "prior_blobs": {
+        "8a24413fe4eab031bc7b8eccbe154f09b9b336bd": "f406b4f7ff9f854787989713ccf20482960c7f24",
+        "824190dc0c588a89388c80be8114ecc41c2d22e2": "f406b4f7ff9f854787989713ccf20482960c7f24",
+        "26e4cde41c465576f287aa21489f0bd83aea1d22": "f406b4f7ff9f854787989713ccf20482960c7f24"
+      },
+      "identical": true
+    }
+  ],
+  "final_log_enospc_occurrences": 0,
+  "g08_in_failed_set": false,
+  "prior_log_scope": "Targeted comparison on the earlier unchanged baseline; not the earlier initial UI full-check run."
+}

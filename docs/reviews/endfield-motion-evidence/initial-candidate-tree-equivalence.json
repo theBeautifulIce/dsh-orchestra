@@ -1,0 +1,13 @@
+{
+  "local_candidate": "f253a303e837953a4ba2b0904a100fa795e3300a",
+  "github_candidate": "e9f6fcd44cb7ff579258dea5f234218c84c99cb2",
+  "local_tree": "80960458f527963dfc7a629d7552a0916979105a",
+  "github_tree": "80960458f527963dfc7a629d7552a0916979105a",
+  "local_parent": "3d47db7b7200d92c656f2863b81544f474960136",
+  "github_parent": "fc2cfa483171d217ec0b504ed1c80ad94a612950",
+  "local_parent_tree": "61be13db3afd0b5ed2d0c651787b39e05d079199",
+  "github_parent_tree": "61be13db3afd0b5ed2d0c651787b39e05d079199",
+  "full_tree_diff_exit_code": 0,
+  "reference_commit": "96702a36317b4c76538d1a20ed6beaae4e6067e2",
+  "note": "The local candidate was executed; the GitHub object differs only in commit metadata. No test rerun on the GitHub SHA is claimed."
+}

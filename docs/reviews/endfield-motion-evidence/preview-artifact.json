@@ -1,0 +1,13 @@
+{
+  "local_candidate": "025a1592c4fbf3966009c6479ed86facf5d34554",
+  "path": "/workspace/scratch/ab82f6119cab/deliverables/orchestra-endfield-motion-preview.html",
+  "bytes": 1640409,
+  "sha256": "7525f7ee68da3ad09e4ea834894f19fb9404bfca9baae18d6a07cba0c4b31bb2",
+  "self_contained": true,
+  "has_embedded_font": true,
+  "connect_none_csp": true,
+  "example_data_label": true,
+  "default_style": "classic",
+  "browser_validation": "NOT RUN: earlier URL policy denied access; no retries or alternative browser surfaces used. Existing screenshots are pre-motion static-stage evidence, not final-motion observations.",
+  "windows_dsh_validation": "NOT RUN"
+}

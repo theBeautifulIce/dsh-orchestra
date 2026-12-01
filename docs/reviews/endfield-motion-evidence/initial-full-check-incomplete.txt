@@ -1,0 +1,6 @@
+$ pnpm typecheck && pnpm test && pnpm build
+$ node scripts/check-explicit-task-intake.mjs && tsc --noEmit
+PASS: retired task admission absent from production source; explicit preparation only
+$ vitest run
+
+ RUN  v4.1.8 /workspace/scratch/ab82f6119cab/orchestra-ui

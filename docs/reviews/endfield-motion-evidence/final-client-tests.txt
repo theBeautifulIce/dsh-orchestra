@@ -1,0 +1,443 @@
+
+ RUN  v4.1.8 /workspace/scratch/ab82f6119cab/orchestra-ui
+
+···························································································································································································································································································································stderr | tests/client/panel-stream-contract.spec.tsx > Q-17/Q-18 面板迟到快照不倒退，断号整页重取并续传，重复事件只显示一行
+Warning: An update to PanelApp inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at PanelApp (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/app.tsx:68:76)
+
+stderr | tests/client/panel-stream-contract.spec.tsx > Q-17/Q-18 面板迟到快照不倒退，断号整页重取并续传，重复事件只显示一行
+Warning: An update to ActivityList inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at ActivityList (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/activity-screen.tsx:103:25)
+    at section
+    at ActivityScreen (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/activity-screen.tsx:58:27)
+    at div
+    at main
+    at div
+    at div
+    at div
+    at PanelShell (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/shell.tsx:127:85)
+    at PanelApp (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/app.tsx:68:76)
+Warning: An update to ActivityList inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at ActivityList (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/activity-screen.tsx:103:25)
+    at section
+    at ActivityScreen (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/activity-screen.tsx:58:27)
+    at div
+    at main
+    at div
+    at div
+    at div
+    at PanelShell (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/shell.tsx:127:85)
+    at PanelApp (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/app.tsx:68:76)
+
+·····stderr | tests/client/panel-stream-contract.spec.tsx > Q-17/Q-18 面板迟到快照不倒退，断号整页重取并续传，重复事件只显示一行
+Warning: An update to PanelApp inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at PanelApp (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/app.tsx:68:76)
+
+stderr | tests/client/panel-stream-contract.spec.tsx > Q-17/Q-18 面板迟到快照不倒退，断号整页重取并续传，重复事件只显示一行
+Warning: An update to ActivityList inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at ActivityList (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/activity-screen.tsx:103:25)
+    at section
+    at ActivityScreen (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/activity-screen.tsx:58:27)
+    at div
+    at main
+    at div
+    at div
+    at div
+    at PanelShell (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/shell.tsx:127:85)
+    at PanelApp (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/app.tsx:68:76)
+Warning: An update to ActivityList inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at ActivityList (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/activity-screen.tsx:103:25)
+    at section
+    at ActivityScreen (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/activity-screen.tsx:58:27)
+    at div
+    at main
+    at div
+    at div
+    at div
+    at PanelShell (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/shell.tsx:127:85)
+    at PanelApp (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/app.tsx:68:76)
+
+stderr | tests/client/panel-stream-contract.spec.tsx > Q-17/Q-18 面板迟到快照不倒退，断号整页重取并续传，重复事件只显示一行
+Warning: An update to ActivityList inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at ActivityList (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/activity-screen.tsx:103:25)
+    at section
+    at ActivityScreen (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/activity-screen.tsx:58:27)
+    at div
+    at main
+    at div
+    at div
+    at div
+    at PanelShell (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/shell.tsx:127:85)
+    at PanelApp (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/app.tsx:68:76)
+Warning: An update to ActivityList inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at ActivityList (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/activity-screen.tsx:103:25)
+    at section
+    at ActivityScreen (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/activity-screen.tsx:58:27)
+    at div
+    at main
+    at div
+    at div
+    at div
+    at PanelShell (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/shell.tsx:127:85)
+    at PanelApp (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/app.tsx:68:76)
+
+stderr | tests/client/panel-stream-contract.spec.tsx > Q-17/Q-18 面板迟到快照不倒退，断号整页重取并续传，重复事件只显示一行
+Warning: An update to ActivityList inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at ActivityList (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/activity-screen.tsx:103:25)
+    at section
+    at ActivityScreen (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/activity-screen.tsx:58:27)
+    at div
+    at main
+    at div
+    at div
+    at div
+    at PanelShell (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/shell.tsx:127:85)
+    at PanelApp (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/app.tsx:68:76)
+
+stderr | tests/client/panel-stream-contract.spec.tsx > Q-17/Q-18 面板迟到快照不倒退，断号整页重取并续传，重复事件只显示一行
+Warning: An update to PanelApp inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at PanelApp (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/app.tsx:68:76)
+Warning: An update to PanelApp inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at PanelApp (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/app.tsx:68:76)
+Warning: An update to PanelApp inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at PanelApp (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/app.tsx:68:76)
+
+stderr | tests/client/panel-stream-contract.spec.tsx > Q-17/Q-18 面板迟到快照不倒退，断号整页重取并续传，重复事件只显示一行
+Warning: An update to ActivityList inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at ActivityList (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/activity-screen.tsx:103:25)
+    at section
+    at ActivityScreen (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/activity-screen.tsx:58:27)
+    at div
+    at main
+    at div
+    at div
+    at div
+    at PanelShell (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/shell.tsx:127:85)
+    at PanelApp (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/app.tsx:68:76)
+Warning: An update to ActivityList inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at ActivityList (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/activity-screen.tsx:103:25)
+    at section
+    at ActivityScreen (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/activity-screen.tsx:58:27)
+    at div
+    at main
+    at div
+    at div
+    at div
+    at PanelShell (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/shell.tsx:127:85)
+    at PanelApp (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/app.tsx:68:76)
+
+·····stderr | tests/client/panel-stream-contract.spec.tsx > Q-17/Q-18 面板迟到快照不倒退，断号整页重取并续传，重复事件只显示一行
+Warning: An update to PanelApp inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at PanelApp (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/app.tsx:68:76)
+
+stderr | tests/client/panel-stream-contract.spec.tsx > Q-17/Q-18 面板迟到快照不倒退，断号整页重取并续传，重复事件只显示一行
+Warning: An update to ActivityList inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at ActivityList (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/activity-screen.tsx:103:25)
+    at section
+    at ActivityScreen (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/activity-screen.tsx:58:27)
+    at div
+    at main
+    at div
+    at div
+    at div
+    at PanelShell (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/shell.tsx:127:85)
+    at PanelApp (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/app.tsx:68:76)
+Warning: An update to ActivityList inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at ActivityList (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/activity-screen.tsx:103:25)
+    at section
+    at ActivityScreen (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/activity-screen.tsx:58:27)
+    at div
+    at main
+    at div
+    at div
+    at div
+    at PanelShell (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/shell.tsx:127:85)
+    at PanelApp (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/app.tsx:68:76)
+
+··stderr | tests/client/panel-stream-contract.spec.tsx > Q-17/Q-18 面板迟到快照不倒退，断号整页重取并续传，重复事件只显示一行
+Warning: An update to ActivityList inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at ActivityList (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/activity-screen.tsx:103:25)
+    at section
+    at ActivityScreen (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/activity-screen.tsx:58:27)
+    at div
+    at main
+    at div
+    at div
+    at div
+    at PanelShell (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/shell.tsx:127:85)
+    at PanelApp (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/app.tsx:68:76)
+Warning: An update to ActivityList inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at ActivityList (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/activity-screen.tsx:103:25)
+    at section
+    at ActivityScreen (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/activity-screen.tsx:58:27)
+    at div
+    at main
+    at div
+    at div
+    at div
+    at PanelShell (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/shell.tsx:127:85)
+    at PanelApp (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/app.tsx:68:76)
+
+stderr | tests/client/panel-stream-contract.spec.tsx > Q-17/Q-18 面板迟到快照不倒退，断号整页重取并续传，重复事件只显示一行
+Warning: An update to ActivityList inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at ActivityList (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/activity-screen.tsx:103:25)
+    at section
+    at ActivityScreen (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/activity-screen.tsx:58:27)
+    at div
+    at main
+    at div
+    at div
+    at div
+    at PanelShell (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/shell.tsx:127:85)
+    at PanelApp (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/app.tsx:68:76)
+
+·····stderr | tests/client/artifact-content.spec.tsx > removes downloaded preview text and actions at the deadline even without a new metadata response
+Warning: An update to ArtifactContent inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at ArtifactContent (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/artifact-content.tsx:62:28)
+
+·······················stderr | tests/client/panel-stream-contract.spec.tsx > Q-17 / Q-20 设置页断号时新一轮账本、健康与模型读取完成后恢复写入
+Warning: An update to PanelHost inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at PanelHost (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel-host.tsx:27:117)
+
+stderr | tests/client/panel-stream-contract.spec.tsx > Q-17 / Q-20 设置页断号时新一轮账本、健康与模型读取完成后恢复写入
+Warning: An update to PanelApp inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at PanelApp (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/app.tsx:68:76)
+    at PanelHost (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel-host.tsx:27:117)
+Warning: An update to PanelApp inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at PanelApp (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/app.tsx:68:76)
+    at PanelHost (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel-host.tsx:27:117)
+Warning: An update to PanelApp inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at PanelApp (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel/app.tsx:68:76)
+    at PanelHost (/workspace/scratch/ab82f6119cab/orchestra-ui/src/client/panel-host.tsx:27:117)
+
+··········································-
+
+ Test Files  57 passed | 1 skipped (58)
+      Tests  397 passed | 1 skipped (398)
+   Start at  18:52:37
+   Duration  23.19s (transform 18.47s, setup 0ms, import 42.27s, tests 58.94s, environment 57.81s)

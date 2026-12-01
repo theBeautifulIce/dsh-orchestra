@@ -1,0 +1,18 @@
+{
+  "local_candidate": "025a1592c4fbf3966009c6479ed86facf5d34554",
+  "github_candidate": "930314432f2ba8b6ead074ba49278dc46f0979d2",
+  "local_tree": "2306c35493aac9cebbdac33678eb43a07bb5b5cc",
+  "github_tree": "2306c35493aac9cebbdac33678eb43a07bb5b5cc",
+  "local_parent": "f253a303e837953a4ba2b0904a100fa795e3300a",
+  "github_parent": "e9f6fcd44cb7ff579258dea5f234218c84c99cb2",
+  "local_parent_tree": "80960458f527963dfc7a629d7552a0916979105a",
+  "github_parent_tree": "80960458f527963dfc7a629d7552a0916979105a",
+  "full_tree_diff_exit_code": 0,
+  "parent_tree_diff_exit_code": 0,
+  "change_from_initial_motion_candidate": [
+    "src/client/panel/endfield-motion.ts",
+    "tests/client/endfield-motion.spec.tsx"
+  ],
+  "reference_commit": "96702a36317b4c76538d1a20ed6beaae4e6067e2",
+  "note": "The final local candidate is executed with the recorded task-owned TMPDIR. The GitHub object differs only in commit metadata. No test rerun on the GitHub SHA is claimed."
+}

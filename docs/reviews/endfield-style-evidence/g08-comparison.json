@@ -1,0 +1,279 @@
+{
+  "full_suite_failure": "read_budgets: observed value differed from the expected value",
+  "full_suite_raw_metrics_retained": false,
+  "raw_metrics_limit": "The original Vitest helper removes its temporary directory in finally. The aggregate failure does not identify which original route, count or latency condition differed.",
+  "all_compared_case_blobs_identical": true,
+  "case_sources": [
+    {
+      "path": "tests/integration/fault-clock-stream.spec.ts",
+      "identical": true,
+      "blobs": {
+        "8a24413fe4eab031bc7b8eccbe154f09b9b336bd": "5722c75442f53f5404220fcd25bb7aa1d953e3ce",
+        "824190dc0c588a89388c80be8114ecc41c2d22e2": "5722c75442f53f5404220fcd25bb7aa1d953e3ce",
+        "3d47db7b7200d92c656f2863b81544f474960136": "5722c75442f53f5404220fcd25bb7aa1d953e3ce"
+      }
+    },
+    {
+      "path": "scripts/fault-clock-stream.ts",
+      "identical": true,
+      "blobs": {
+        "8a24413fe4eab031bc7b8eccbe154f09b9b336bd": "18261c33be45b198cbe498c17b6e7489018b4ae7",
+        "824190dc0c588a89388c80be8114ecc41c2d22e2": "18261c33be45b198cbe498c17b6e7489018b4ae7",
+        "3d47db7b7200d92c656f2863b81544f474960136": "18261c33be45b198cbe498c17b6e7489018b4ae7"
+      }
+    },
+    {
+      "path": "scripts/fault-write-queue.ts",
+      "identical": true,
+      "blobs": {
+        "8a24413fe4eab031bc7b8eccbe154f09b9b336bd": "e4495609dced6cb3be85f227417ae08ba3f62414",
+        "824190dc0c588a89388c80be8114ecc41c2d22e2": "e4495609dced6cb3be85f227417ae08ba3f62414",
+        "3d47db7b7200d92c656f2863b81544f474960136": "e4495609dced6cb3be85f227417ae08ba3f62414"
+      }
+    },
+    {
+      "path": "scripts/perf-budget-evidence.ts",
+      "identical": true,
+      "blobs": {
+        "8a24413fe4eab031bc7b8eccbe154f09b9b336bd": "fe31a4e568c72a1240fa82daf53963019735d42a",
+        "824190dc0c588a89388c80be8114ecc41c2d22e2": "fe31a4e568c72a1240fa82daf53963019735d42a",
+        "3d47db7b7200d92c656f2863b81544f474960136": "fe31a4e568c72a1240fa82daf53963019735d42a"
+      }
+    },
+    {
+      "path": "scripts/fault-report.ts",
+      "identical": true,
+      "blobs": {
+        "8a24413fe4eab031bc7b8eccbe154f09b9b336bd": "8f82b1eb68a59114ad07fa7ed9fdc08643b134e7",
+        "824190dc0c588a89388c80be8114ecc41c2d22e2": "8f82b1eb68a59114ad07fa7ed9fdc08643b134e7",
+        "3d47db7b7200d92c656f2863b81544f474960136": "8f82b1eb68a59114ad07fa7ed9fdc08643b134e7"
+      }
+    },
+    {
+      "path": "scripts/fault-clock-support.ts",
+      "identical": true,
+      "blobs": {
+        "8a24413fe4eab031bc7b8eccbe154f09b9b336bd": "7e584abb7d16498de57bcf59e019dc475767a750",
+        "824190dc0c588a89388c80be8114ecc41c2d22e2": "7e584abb7d16498de57bcf59e019dc475767a750",
+        "3d47db7b7200d92c656f2863b81544f474960136": "7e584abb7d16498de57bcf59e019dc475767a750"
+      }
+    },
+    {
+      "path": "tests/fixtures/ledger.ts",
+      "identical": true,
+      "blobs": {
+        "8a24413fe4eab031bc7b8eccbe154f09b9b336bd": "224b117cd5e8703fda79cee65718f6c3c15fb4d7",
+        "824190dc0c588a89388c80be8114ecc41c2d22e2": "224b117cd5e8703fda79cee65718f6c3c15fb4d7",
+        "3d47db7b7200d92c656f2863b81544f474960136": "224b117cd5e8703fda79cee65718f6c3c15fb4d7"
+      }
+    }
+  ],
+  "isolated_runs": [
+    {
+      "label": "candidate",
+      "candidate_sha": "3d47db7b7200d92c656f2863b81544f474960136",
+      "duration_seconds": 33.1,
+      "exit_code": 0,
+      "passed": true,
+      "failures": [],
+      "read_budgets": {
+        "actual": [
+          [
+            30,
+            30,
+            true
+          ],
+          [
+            30,
+            30,
+            true
+          ],
+          [
+            30,
+            30,
+            true
+          ],
+          [
+            30,
+            30,
+            true
+          ],
+          [
+            30,
+            30,
+            true
+          ],
+          [
+            30,
+            30,
+            true
+          ],
+          [
+            30,
+            30,
+            true
+          ],
+          [
+            30,
+            30,
+            true
+          ]
+        ],
+        "expected": [
+          [
+            30,
+            30,
+            true
+          ],
+          [
+            30,
+            30,
+            true
+          ],
+          [
+            30,
+            30,
+            true
+          ],
+          [
+            30,
+            30,
+            true
+          ],
+          [
+            30,
+            30,
+            true
+          ],
+          [
+            30,
+            30,
+            true
+          ],
+          [
+            30,
+            30,
+            true
+          ],
+          [
+            30,
+            30,
+            true
+          ]
+        ],
+        "passed": true
+      },
+      "max_p95_ms_by_route": {
+        "list_tasks": 29.466164999998,
+        "get_run": 9.601284999997006,
+        "list_nodes": 35.46746799999892,
+        "list_events": 9.152322000001732
+      },
+      "all_samples_successful": true
+    },
+    {
+      "label": "baseline",
+      "candidate_sha": "8a24413fe4eab031bc7b8eccbe154f09b9b336bd",
+      "duration_seconds": 32.558,
+      "exit_code": 0,
+      "passed": true,
+      "failures": [],
+      "read_budgets": {
+        "actual": [
+          [
+            30,
+            30,
+            true
+          ],
+          [
+            30,
+            30,
+            true
+          ],
+          [
+            30,
+            30,
+            true
+          ],
+          [
+            30,
+            30,
+            true
+          ],
+          [
+            30,
+            30,
+            true
+          ],
+          [
+            30,
+            30,
+            true
+          ],
+          [
+            30,
+            30,
+            true
+          ],
+          [
+            30,
+            30,
+            true
+          ]
+        ],
+        "expected": [
+          [
+            30,
+            30,
+            true
+          ],
+          [
+            30,
+            30,
+            true
+          ],
+          [
+            30,
+            30,
+            true
+          ],
+          [
+            30,
+            30,
+            true
+          ],
+          [
+            30,
+            30,
+            true
+          ],
+          [
+            30,
+            30,
+            true
+          ],
+          [
+            30,
+            30,
+            true
+          ],
+          [
+            30,
+            30,
+            true
+          ]
+        ],
+        "passed": true
+      },
+      "max_p95_ms_by_route": {
+        "list_tasks": 19.732130000000325,
+        "get_run": 10.454866000000038,
+        "list_nodes": 24.989169000000402,
+        "list_events": 5.691604999999981
+      },
+      "all_samples_successful": true
+    }
+  ],
+  "interpretation": "The unchanged case passed sequential isolated executions on candidate and prior baseline with original thresholds. This is consistent with sensitivity to shared full-suite load, not proof of the precise original slow route or a green full suite.",
+  "gate_signing_evidence": false
+}

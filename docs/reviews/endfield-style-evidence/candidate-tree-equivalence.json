@@ -1,0 +1,49 @@
+{
+  "reviewed_candidate": "fc2cfa483171d217ec0b504ed1c80ad94a612950",
+  "local_tested_candidate": "3d47db7b7200d92c656f2863b81544f474960136",
+  "tree": "61be13db3afd0b5ed2d0c651787b39e05d079199",
+  "local_initial_candidate": "26e4cde41c465576f287aa21489f0bd83aea1d22",
+  "github_initial_candidate": "e02e06ba31164f06b9816e557f470b924ff4d331",
+  "initial_tree": "8eb4cf8986ab7a166dd4ea46e847ada0a923d446",
+  "base": "824190dc0c588a89388c80be8114ecc41c2d22e2",
+  "commands": [
+    {
+      "argv": [
+        "git",
+        "diff",
+        "--exit-code",
+        "3d47db7b7200d92c656f2863b81544f474960136",
+        "fc2cfa483171d217ec0b504ed1c80ad94a612950"
+      ],
+      "exit_code": 0,
+      "output": ""
+    },
+    {
+      "argv": [
+        "git",
+        "diff",
+        "--exit-code",
+        "26e4cde41c465576f287aa21489f0bd83aea1d22",
+        "e02e06ba31164f06b9816e557f470b924ff4d331"
+      ],
+      "exit_code": 0,
+      "output": ""
+    },
+    {
+      "argv": [
+        "git",
+        "diff",
+        "--exit-code",
+        "26e4cde41c465576f287aa21489f0bd83aea1d22",
+        "3d47db7b7200d92c656f2863b81544f474960136",
+        "--",
+        "src",
+        "package.json",
+        "pnpm-lock.yaml",
+        "tsdown.config.ts"
+      ],
+      "exit_code": 0,
+      "output": ""
+    }
+  ]
+}
