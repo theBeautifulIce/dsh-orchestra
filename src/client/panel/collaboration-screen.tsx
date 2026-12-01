@@ -76,7 +76,7 @@ export function CollaborationScreen({ client, reloadVersion, onSnapshot, onOpenR
   const shown = detail?.scope.scope_id === scopeId ? detail : undefined
   const participantNames = collaborationMemberNames(shown?.members ?? [])
   return <section className="ops-page">
-    <header className="ops-page-header"><h1>协作核验</h1>
+    <header className="ops-page-header"><h1 data-orchestra-motion="title">协作核验</h1>
       {scopes && scopes.length > 0 && <label className="ops-actions">协作范围 <select className="ops-field" value={scopeId} onChange={(event) => {
         setSelected(event.target.value); setReview(undefined)
       }}>{scopes.map((scope) => <option key={scope.scope_id} value={scope.scope_id}>{scope.title}</option>)}</select></label>}

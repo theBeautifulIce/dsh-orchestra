@@ -69,7 +69,7 @@ export function ExecutionHistory({ api, taskId, runId, nodeId, reloadVersion }: 
       <option value="">全部</option><option value="tool">工具调用</option><option value="report">执行报告</option><option value="model">模型派发</option>
     </select></label>}
     {loading && <p role="status">正在读取执行日志…</p>}
-    {failed && <p role="alert">执行日志读取失败。 <button type="button" className="ops-button" onClick={() => refresh((value) => value + 1)}>重试</button></p>}
+    {failed && <p role="alert" data-orchestra-motion="notice">执行日志读取失败。 <button type="button" className="ops-button" onClick={() => refresh((value) => value + 1)}>重试</button></p>}
     {!failed && !loading && items?.length === 0 && <p>此范围内没有已保存的节点日志。</p>}
     {!failed && !loading && items?.length && shown?.length === 0 ? <p>已加载的记录没有符合筛选条件的事件。</p> : null}
     {shown?.length ? <ol style={{ listStyle: 'none', margin: 0, padding: 0 }}>

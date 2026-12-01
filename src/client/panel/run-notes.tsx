@@ -69,19 +69,19 @@ function RunNotesBody({ client, runId, reloadVersion }: RunNotesProps) {
     } finally { submitting.current = false; setSaving(false) }
   }
 
-  return <section className="task-drawer-card ops-run-notes" aria-label="本次运行便条">
+  return <section className="task-drawer-card ops-run-notes" data-orchestra-motion="block" aria-label="本次运行便条">
     <style>{RUN_NOTES_CSS}</style>
     <header className="ops-run-notes-head">
       <h3>本次运行便条</h3>
       <p id={helpId}>便条供本次运行中的协作参考，不是审批、执行指令或验收证据。</p>
     </header>
     {loadError && <div className="ops-run-notes-state">
-      <p role="alert">暂时无法读取本次运行便条。{items?.length ? '以下是上次读取的内容。' : ''}</p>
+      <p role="alert" data-orchestra-motion="notice">暂时无法读取本次运行便条。{items?.length ? '以下是上次读取的内容。' : ''}</p>
       <button type="button" className="ops-button" onClick={() => setRevision((value) => value + 1)}>重试读取</button>
     </div>}
     {items?.length ? <ul className="ops-run-notes-list">
       {items.map((note) => <li key={note.note_id}>
-        <p className="ops-run-note-meta"><strong>{note.source === 'human' ? '操作人' : '步骤 ' + note.author}</strong>
+        <p className="ops-run-note-meta" data-orchestra-motion="row"><strong>{note.source === 'human' ? '操作人' : '步骤 ' + note.author}</strong>
           {note.attempt !== null && <span>第 {note.attempt} 次尝试</span>}
           <time dateTime={note.created_at}>{new Date(note.created_at).toLocaleString()}</time></p>
         <p className="ops-run-note-text">{note.body}</p>
@@ -96,13 +96,13 @@ function RunNotesBody({ client, runId, reloadVersion }: RunNotesProps) {
         onChange={(event) => { setBody(event.target.value); setSaved(false) }} />
       <div className="ops-run-notes-actions">
         <span id={countId} className="ops-run-notes-count" data-invalid={digits > 500}>{digits} / 500 字</span>
-        <PanelCommandButton className="ops-button--primary" type="submit" disabled={saving || !body.trim() || digits > 500}>
+        <PanelCommandButton className="ops-button--primary" type="submit" disabled={saving || !body.trim() || digits > 500} aria-busy={saving}>
           {saving ? '正在添加…' : '添加便条'}
         </PanelCommandButton>
       </div>
-      {digits > 500 && <p role="alert">便条最多 500 字，请缩短后再添加。</p>}
-      {saveError && <p role="alert" className="ops-run-notes-error">{saveError}。原内容已保留；相同内容重试将沿用原操作编号。</p>}
-      {saved && <p role="status" className="ops-run-notes-success">便条已添加。</p>}
+      {digits > 500 && <p role="alert" data-orchestra-motion="notice">便条最多 500 字，请缩短后再添加。</p>}
+      {saveError && <p role="alert" data-orchestra-motion="notice" className="ops-run-notes-error">{saveError}。原内容已保留；相同内容重试将沿用原操作编号。</p>}
+      {saved && <p role="status" className="ops-run-notes-success" data-orchestra-motion="notice">便条已添加。</p>}
     </form>
   </section>
 }

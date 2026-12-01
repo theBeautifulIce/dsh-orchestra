@@ -92,7 +92,7 @@ export function ExecutionCapacitySettings({ client, reloadVersion = 0, onSnapsho
     } finally { setBusy(false) }
   }
 
-  return <section className="ops-surface" aria-labelledby="execution-capacity-title">
+  return <section className="ops-surface" data-orchestra-motion="block" aria-labelledby="execution-capacity-title">
     <style>{styles}</style>
     <header className="ops-surface-head">
       <h2 id="execution-capacity-title" tabIndex={-1} className="ops-settings-anchor">执行与排队</h2>
@@ -123,9 +123,9 @@ export function ExecutionCapacitySettings({ client, reloadVersion = 0, onSnapsho
         <button className="ops-button ops-button--link" type="button" disabled={busy || Boolean(pending)}
           onClick={() => { setNotice(undefined); setReload((value) => value + 1) }}>重新读取执行设置</button>
       </div>
-      {busy && <p role="status">正在确认操作结果…</p>}
+      {busy && <p role="status" data-orchestra-loading="true">正在确认操作结果…</p>}
       {!busy && !notice && loaded !== version && <p role="status">正在读取执行与排队设置…</p>}
-      {notice && <p role={notice.error ? 'alert' : 'status'}>{notice.message}</p>}
+      {notice && <p role={notice.error ? 'alert' : 'status'} data-orchestra-motion="notice" data-orchestra-result={notice.error ? undefined : 'success'}>{notice.message}</p>}
     </form>
   </section>
 }

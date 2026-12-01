@@ -162,7 +162,7 @@ export function WorkflowConcurrencySettings({ client, reloadVersion = 0, onSnaps
     } finally { setBusy(false) }
   }
 
-  return <section className="ops-surface" aria-labelledby="workflow-concurrency-title">
+  return <section className="ops-surface" data-orchestra-motion="block" aria-labelledby="workflow-concurrency-title">
     <header className="ops-surface-head">
       <h2 id="workflow-concurrency-title" className="ops-settings-anchor" tabIndex={-1}>Workflow 并发</h2>
     </header>
@@ -187,7 +187,7 @@ export function WorkflowConcurrencySettings({ client, reloadVersion = 0, onSnaps
           </select>
         </label>}
       </div>
-      {(workflowError || workflowId && nodes === null) && <div role="alert" className="ops-actions">
+      {(workflowError || workflowId && nodes === null) && <div role="alert" data-orchestra-motion="notice" className="ops-actions">
         <span>{workflowError ? '暂时无法完整读取已发布的 Workflow。' : '暂时无法读取这个 Workflow 的已发布步骤。'}</span>
         <button type="button" className="ops-button" onClick={() => setChoiceReload((value) => value + 1)}>重读应用范围</button>
       </div>}
@@ -209,9 +209,9 @@ export function WorkflowConcurrencySettings({ client, reloadVersion = 0, onSnaps
             ? '当前宿主未提供受限助手能力' : `当前生效 ${valueLabel(saved.values[key], key)}`}</span>
         </label>)}
       </div>}
-      {helperBlocked && <p role="alert">请先将助手数改为继承或关闭，再保存此范围的设置。</p>}
-      {conflict && <p role="alert">此目标的设置已被其他操作更新。请舍弃本地修改，再基于最新设置编辑。</p>}
-      {readError?.key === key && readError.version === version && <p role="alert">暂时无法读取此目标的 Workflow 并发设置。</p>}
+      {helperBlocked && <p role="alert" data-orchestra-motion="notice">请先将助手数改为继承或关闭，再保存此范围的设置。</p>}
+      {conflict && <p role="alert" data-orchestra-motion="notice">此目标的设置已被其他操作更新。请舍弃本地修改，再基于最新设置编辑。</p>}
+      {readError?.key === key && readError.version === version && <p role="alert" data-orchestra-motion="notice">暂时无法读取此目标的 Workflow 并发设置。</p>}
       {!ready && (readError?.key !== key || readError.version !== version) && <p role="status">正在读取 Workflow 并发设置…</p>}
       {notice && <p role={notice.error ? 'alert' : 'status'}>{notice.message}</p>}
       {busy && <p role="status">正在确认操作结果…</p>}

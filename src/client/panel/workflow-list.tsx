@@ -101,7 +101,7 @@ export function WorkflowListScreen({ api, onSelectWorkflow, reloadVersion = 0, o
   return <section aria-labelledby="workflow-list-title" className="ops-page">
     <header className="ops-page-header">
       <div>
-        <h1 id="workflow-list-title">Workflow 管理</h1>
+        <h1 data-orchestra-motion="title" id="workflow-list-title">Workflow 管理</h1>
         <p className="ops-meta">维护可复用的流程；校验草稿、演练后再发布新版本。</p>
         {!commands && <p className="ops-meta">只读访问</p>}
       </div>
@@ -124,7 +124,7 @@ export function WorkflowListScreen({ api, onSelectWorkflow, reloadVersion = 0, o
             {creating ? '正在新建…' : '创建草稿'}
           </PanelCommandButton>
         </div>
-        {createError && <p role="alert" style={errorTextStyle}>{createError}</p>}
+        {createError && <p role="alert" data-orchestra-motion="notice" style={errorTextStyle}>{createError}</p>}
       </form>
     )}
     <div className="ops-surface">
@@ -140,14 +140,14 @@ export function WorkflowListScreen({ api, onSelectWorkflow, reloadVersion = 0, o
     </form>
     <button type="button" onClick={refresh} disabled={loading} className="ops-button">{loading ? '正在更新…' : '刷新'}</button>
     </div>
-    {failed && <div role="alert" className="ops-empty"><span>{COPY.queryFailed} </span><button type="button" onClick={refresh} className="ops-button">{COPY.retry}</button></div>}
+    {failed && <div role="alert" data-orchestra-motion="notice" className="ops-empty"><span>{COPY.queryFailed} </span><button type="button" onClick={refresh} className="ops-button">{COPY.retry}</button></div>}
     {loading && items.length === 0 && <p role="status" className="ops-empty">正在读取流程…</p>}
     {!loading && !failed && items.length === 0 && <p className="ops-empty">{query || status ? '没有符合条件的 Workflow。' : '当前没有已保存的流程'}</p>}
     {items.length > 0 && <div className="ops-table-scroll">
       <table className="ops-table ops-table--wide" aria-label="Workflow 列表">
         <thead><tr><th scope="col">名称</th><th scope="col">启用状态</th><th scope="col">版本</th><th scope="col">步骤</th>
           <th scope="col">活跃任务</th><th scope="col">最近发布</th><th scope="col">操作</th></tr></thead>
-        <tbody>{items.map((workflow) => <tr key={workflow.workflow_id}>
+        <tbody>{items.map((workflow) => <tr key={workflow.workflow_id} data-orchestra-motion="row">
           <td><strong>{workflow.name}</strong><p className="ops-meta">
             {workflow.scope === 'task_local' ? '任务专属' : workflow.scope === 'reusable' ? '可复用' : <UnknownState value={workflow.scope} />}
             </p><details><summary>查看登记明细</summary><p>流程编号 <code>{workflow.workflow_id}</code> · 范围 <code>{workflow.scope}</code> · 状态 <code>{workflow.status}</code></p></details></td>
@@ -212,7 +212,7 @@ function GenerateWorkflow({ commands, onCreated }: { commands: WorkflowCommandsA
         <PanelCommandButton type="button" disabled={!!busy} onClick={() => { void create() }}>确认保存草稿</PanelCommandButton>
       </section>}
     </> : <p style={mutedStyle}>启用宿主的 Workflow 生成能力后，可以从这里生成草稿。</p>}
-    {error && <p role="alert" style={errorTextStyle}>{error}</p>}
+    {error && <p role="alert" data-orchestra-motion="notice" style={errorTextStyle}>{error}</p>}
   </section>
 }
 

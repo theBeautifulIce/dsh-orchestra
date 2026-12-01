@@ -66,7 +66,7 @@ export function CollaborationMembers({ client, selected, onChange, disabled }: {
       </option>)}
     </select></label>
     {next && <button className="ops-button" type="button" disabled={loading} onClick={() => setCursor(next!)}>更多运行</button>}
-    {error && <p role="alert">{error} <button className="ops-button" type="button" onClick={() => setRetry((value) => value + 1)}>重新读取</button></p>}
+    {error && <p role="alert" data-orchestra-motion="notice">{error} <button className="ops-button" type="button" onClick={() => setRetry((value) => value + 1)}>重新读取</button></p>}
     {run && !nodes && !error && <p role="status">正在读取本次运行的步骤…</p>}
     {run && nodes && eligible.length === 0 && <p>本页没有可选的智能体步骤。</p>}
     {run && nodes?.length === 200 && <p>当前列出前 200 条中的智能体步骤。后续步骤可通过下方的节点运行 ID 添加。</p>}

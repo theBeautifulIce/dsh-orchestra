@@ -41,7 +41,7 @@ export function ExecutionPermissionSettings({ client, reloadVersion, writable }:
       setBusy(false)
     }
   }
-  return <section className="ops-surface" aria-labelledby="execution-permissions-title">
+  return <section className="ops-surface" data-orchestra-motion="block" aria-labelledby="execution-permissions-title">
     <header className="ops-surface-head"><h2 id="execution-permissions-title" className="ops-settings-anchor" tabIndex={-1}>执行权限</h2></header>
     <div className="ops-inset ops-setting-body">
       <p id="execution-permissions-scope" className="ops-setting-help">对本机 DSH 用户的新执行尝试生效。正在执行的任务保持原设置。</p>
@@ -52,14 +52,14 @@ export function ExecutionPermissionSettings({ client, reloadVersion, writable }:
             ? choices.find(choice => choice.mode === view.mode)?.description : '选择执行工具时使用的权限与审批方式。'}</p>
         </div>
         <div className="ops-setting-control">
-          {busy ? <p className="ops-setting-feedback" role="status">正在确认执行权限设置是否已保存…</p> : error ? <>
-            <p className="ops-setting-feedback" role="alert">{error}</p>
+          {busy ? <p className="ops-setting-feedback" data-orchestra-motion="notice" role="status">正在确认执行权限设置是否已保存…</p> : error ? <>
+            <p className="ops-setting-feedback" data-orchestra-motion="notice" role="alert">{error}</p>
             <button className="ops-button" type="button" onClick={() => setReload(value => value + 1)}>重新读取执行权限设置</button>
           </> : view ? <select id="execution-permission-mode" className="ops-field" aria-label="执行权限模式"
             aria-describedby="execution-permissions-scope execution-permissions-description execution-permissions-boundary" value={view.mode}
             disabled={!writable} onChange={event => { void change(event.currentTarget.value as ExecutionPermissionMode) }}>
             {choices.map(choice => <option key={choice.mode} value={choice.mode}>{choice.label}</option>)}
-          </select> : <p className="ops-setting-feedback" role="status">正在读取执行权限设置…</p>}
+          </select> : <p className="ops-setting-feedback" data-orchestra-motion="notice" role="status">正在读取执行权限设置…</p>}
         </div>
       </div>
       <p id="execution-permissions-boundary" className="ops-setting-note">全权限设置不会绕过节点限制。普通节点仅执行已确认的只读工具，其他能力会提示缺口。</p>

@@ -254,7 +254,7 @@ export function PanelApp(props: PanelAppProps) {
         reloadVersion={reloadVersion} onSnapshot={onSnapshot} onOpenDecisions={() => { setRoute('decisions') }} onOpenTasks={() => setRoute('tasks')} />
   } else if (route === 'settings') {
     screen = <section className="ops-page ops-settings-page"><header className="ops-page-header"><div>
-      <h1>设置</h1><p className="ops-meta">管理会话、模型与执行方式，查看当前服务和记忆能力。</p>
+      <h1 data-orchestra-motion="title">设置</h1><p className="ops-meta">管理会话、模型与执行方式，查看当前服务和记忆能力。</p>
     </div></header><div className="ops-settings-section">
       {props.nativeCommandSettingsEnabled && <CommandSettings client={client} reloadVersion={settingsReloadVersion} writable={writesEnabled.current} clientCommands={props.clientCommands} />}
       {props.nativeExecutionPermissionsEnabled && <ExecutionPermissionSettings client={client} reloadVersion={settingsReloadVersion} writable={writesEnabled.current} />}

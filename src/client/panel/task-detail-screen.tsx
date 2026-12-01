@@ -30,6 +30,7 @@ import { nodeExecutionLabel } from './task-node-status.ts'
 import { RunNotes } from './run-notes.tsx'
 import { RunCoordination } from './run-coordination.tsx'
 import type { ApiClient } from '../api/client.ts'
+import { useEndfieldDismissal } from './endfield-dismissal.ts'
 
 export type TaskDetailScreenProps = {
   api: ResourcesApi
@@ -136,7 +137,7 @@ export function TaskDetailScreen({
     return () => { active = false; abort.abort() }
   }, [api, taskId, selectedRunId, showRun, reload, reloadVersion])
   const resetScroll = () => { if (body.current) body.current.scrollTop = 0 }
-  const closeDetail = () => { dialog.current?.close?.(); onBack() }
+  const closeDetail = useEndfieldDismissal(dialog, () => { dialog.current?.close?.(); onBack() })
   const returnToTask = () => { setShowRun(false); resetScroll() }
   const openRun = (selected: RunSummary) => {
     setRunSelection({ api, taskId, run: selected })
@@ -144,7 +145,7 @@ export function TaskDetailScreen({
     setShowRun(true)
     resetScroll()
   }
-  return <dialog ref={dialog} id="task-inspector" className="task-inspector" aria-labelledby="task-detail-title"
+  return <dialog ref={dialog} id="task-inspector" className="task-inspector" data-orchestra-motion="detail" aria-labelledby="task-detail-title"
     onCancel={(event) => { event.preventDefault(); closeDetail() }}>
     <style>{TASK_INSPECTOR_CSS}</style>
     <header className="task-inspector-top">
@@ -178,7 +179,7 @@ export function TaskDetailScreen({
       </div>}
     </header>
     <div className="task-inspector-content" ref={body}>
-      {loading && !data && <p role="status" style={mutedStyle}>正在读取任务详情…</p>}
+      {loading && !data && <p role="status" data-orchestra-loading="true" style={mutedStyle}>正在读取任务详情…</p>}
       {failed && <ReadError onRetry={() => setReload((n) => n + 1)} />}
       {showRun && <div className="task-inspector-back"><button className="task-quiet-button" type="button" onClick={returnToTask}>返回任务</button></div>}
       {showRun && !failed && detailFailed && <ReadError onRetry={() => setReload((n) => n + 1)} />}
@@ -262,7 +263,7 @@ function RunStopAction({ run, title, stopRun, decisionId, onOpenDecision, onRefr
       <PanelCommandButton disabled={busy} onClick={() => void submit()}>{busy ? '正在请求停止…' : '确认停止'}</PanelCommandButton>
       <button type="button" className="task-quiet-button" disabled={busy} onClick={() => { setConfirming(false); setError('') }}>返回</button>
     </> : <PanelCommandButton onClick={() => setConfirming(true)}>停止这次运行</PanelCommandButton>}
-    {error && <span role="alert">{error}</span>}
+    {error && <span role="alert" data-orchestra-motion="notice">{error}</span>}
   </div>
 }
 
@@ -276,7 +277,7 @@ function TaskOverview({ data, latest, api, reloadVersion, commands, triggerComma
   return <>
     <section className="task-drawer-section" aria-label="任务概况">
       <header><h3>目标与验收</h3></header>
-      <div className="task-drawer-card">
+      <div className="task-drawer-card" data-orchestra-motion="block">
         <strong>{task.title || '未命名任务'}</strong>
         <TaskPlanBrief api={api} taskId={task.task_id} />
         {task.attention_reason && <p style={mutedStyle}>{operatorReason(task.attention_reason)}</p>}
@@ -291,7 +292,7 @@ function TaskOverview({ data, latest, api, reloadVersion, commands, triggerComma
     </section>}
     <section className="task-drawer-section">
       <header><h3>最近一次运行</h3>{latest && <button className="task-quiet-button" type="button" onClick={() => onOpenRun(latest)}>完整运行</button>}</header>
-      <div className="task-drawer-card">
+      <div className="task-drawer-card" data-orchestra-motion="block">
         {latest
           ? <><div><RunStatusLabel status={latest.status} displayStatus={latest.display_status} />{latest.settling ? ' · 正在收尾' : ''}</div>
               <p style={mutedStyle}>{formatTaskDate(latest.started_at ?? latest.created_at)} · {taskOriginLabel(latest)}{durationSuffix(latest)}</p>
@@ -301,7 +302,7 @@ function TaskOverview({ data, latest, api, reloadVersion, commands, triggerComma
     </section>
     <section className="task-drawer-section">
       <header><h3>编排与资源</h3></header>
-      <div className="task-drawer-card">
+      <div className="task-drawer-card" data-orchestra-motion="block">
         <dl className="task-run-facts">
           <div><dt>工作流</dt><dd>{workflow?.doc?.name || (latest?.workflow_id || task.workflow_id ? '已关联，名称暂不可用' : '未关联')}</dd></div>
           <div><dt>固定版本</dt><dd>{nextVersion != null ? `v${nextVersion}` : '未记录'}</dd></div>
@@ -315,7 +316,7 @@ function TaskOverview({ data, latest, api, reloadVersion, commands, triggerComma
     </section>
     {(commands || task.archived_at) && <section className="task-drawer-section">
       <header><h3>归档</h3></header>
-      <div className="task-drawer-card">
+      <div className="task-drawer-card" data-orchestra-motion="block">
         {task.archived_at && <p style={mutedStyle}>归档于 {formatTaskDate(task.archived_at)}</p>}
         {commands && <ArchiveAction task={task} commands={commands} onChange={onArchiveChanged} />}
       </div>
@@ -360,10 +361,10 @@ function TaskTriggerCard({ api, task, commands, reloadVersion }: {
 
   if (readError) return <ReadError onRetry={() => setRetry((count) => count + 1)} />
   if (trigger === undefined) return <p role="status" style={mutedStyle}>正在读取触发配置…</p>
-  if (!trigger) return <div className="task-drawer-card task-schedule-card">此任务没有已登记的触发配置。</div>
+  if (!trigger) return <div className="task-drawer-card task-schedule-card" data-orchestra-motion="block">此任务没有已登记的触发配置。</div>
   const scheduled = trigger.kind === 'scheduled'
   const zone = trigger.time_zone ?? undefined
-  return <div className="task-drawer-card task-schedule-card">
+  return <div className="task-drawer-card task-schedule-card" data-orchestra-motion="block">
     <dl className="task-run-facts">
       <div><dt>{scheduled ? '排期' : '事件类型'}</dt><dd>{scheduled ? `每天 ${trigger.daily_time}` : trigger.event_type}</dd></div>
       <div><dt>{scheduled ? '下次触发' : '触发器状态'}</dt><dd>{!trigger.enabled ? '已暂停'
@@ -374,7 +375,7 @@ function TaskTriggerCard({ api, task, commands, reloadVersion }: {
     {commands && <PanelCommandButton disabled={writing} style={{ ...quietButtonStyle, marginTop: 9 }} onClick={() => { void toggle(trigger) }}>
       {writing ? '正在更新…' : trigger.enabled ? '暂停触发' : '恢复触发'}
     </PanelCommandButton>}
-    {writeError && <p role="alert" style={mutedStyle}>{writeError}</p>}
+    {writeError && <p role="alert" data-orchestra-motion="notice" style={mutedStyle}>{writeError}</p>}
   </div>
 }
 
@@ -406,8 +407,8 @@ function RunHistory({ data, api, selectedRunId, onOpenRun }: {
       {loading ? '正在读取…' : '加载更早的运行'}
     </button>}
     {error instanceof ApiError && error.code === 'CURSOR_EXPIRED'
-      ? <p role="alert">翻页位置已过期。<button type="button" className="task-quiet-button" onClick={() => { setMore([]); setNext(undefined); setError(undefined) }}>返回最近运行</button></p>
-      : Boolean(error) && <p role="alert" style={mutedStyle}>读取失败，请重试。</p>}
+      ? <p role="alert" data-orchestra-motion="notice">翻页位置已过期。<button type="button" className="task-quiet-button" onClick={() => { setMore([]); setNext(undefined); setError(undefined) }}>返回最近运行</button></p>
+      : Boolean(error) && <p role="alert" data-orchestra-motion="notice" style={mutedStyle}>读取失败，请重试。</p>}
   </section>
 }
 
@@ -448,7 +449,7 @@ function TaskOrchestration({ api, task, run, reloadVersion, reworkEnabled, onOpe
       renderEvidence={(node) => <><ExecutionHistory key={node.node_run_id} api={api} nodeId={node.node_run_id} reloadVersion={reloadVersion} />
         <section><h4>执行证据</h4><NodeEvidence key={node.node_run_id} api={api} node={node} reloadVersion={reloadVersion} onOpenDecision={onOpenDecision} /></section></>} />}
     {topology.loading && <p role="status">正在读取本次运行拓扑…</p>}
-    {topology.failed && <p role="alert">运行拓扑读取失败，请刷新后重试。</p>}
+    {topology.failed && <p role="alert" data-orchestra-motion="notice">运行拓扑读取失败，请刷新后重试。</p>}
     {workflow?.doc && !topology.failed && !topology.loading && <details className="task-flow-graph" onToggle={(event) => setShowGraph(event.currentTarget.open)}>
       <summary>{reworkEnabled && run ? '查看本次运行流程图' : '查看固定流程图'} · {workflow.doc.name}</summary>
       {showGraph && <WorkflowCanvasView definition={workflow.definition} readOnly runtimeCompact inspectNodes runtimeTopology={topology.data} canvasId="task-drawer-flow" runtimeNodes={nodes} />}
@@ -496,7 +497,7 @@ function StartMemory({ runId, commands, onOpenMemory }: { runId: string; command
       : <form onSubmit={(event) => { event.preventDefault(); void submit() }} style={{ display: 'grid', gap: 8, marginTop: 8 }}>
         <label style={{ display: 'grid', gap: 6 }}>希望下次复用什么？<textarea className="ops-field" rows={3} style={{ width: '100%', resize: 'vertical' }} value={reason} required maxLength={500} placeholder="例如：保留这次核对数据口径的步骤和验证依据" disabled={state === 'busy' || state === 'unknown'} onChange={(event) => setReason(event.target.value)} /></label>
         <p style={mutedStyle}>系统会从本次运行提议记忆条目。请在审批中心核对，获批条目的写入结果可在「记忆」中查看。</p>
-        {state === 'error' && <p role="alert">{errorText}</p>}
+        {state === 'error' && <p role="alert" data-orchestra-motion="notice">{errorText}</p>}
         {state === 'unknown' && <p role="status">结果暂不可确认。再次查询会保留原回执编号。</p>}
         <PanelCommandButton type="submit" disabled={state === 'busy' || !reason.trim()}>{state === 'unknown' ? '查询或重试' : '发起整理'}</PanelCommandButton>
       </form>}
@@ -560,7 +561,7 @@ function RunDetails({ api, run, task, tab, reloadVersion, onSnapshot, onOpenDeci
   const topology = useRunTopology(api, stepsTab ? run.run_id : undefined, reworkEnabled, reloadVersion + retry)
   return <>
     {run.run_id === task.current_run_id && <PendingNotices task={task} />}
-    {tab === '步骤' && <div className="task-drawer-card">
+    {tab === '步骤' && <div className="task-drawer-card" data-orchestra-motion="block">
       <dl className="task-run-facts">
         <div><dt>触发来源</dt><dd>{taskOriginLabel(run)}</dd></div>
         {run.scheduled_for && <div><dt>计划时间</dt><dd>{formatTaskDate(run.scheduled_for)}</dd></div>}
@@ -573,7 +574,7 @@ function RunDetails({ api, run, task, tab, reloadVersion, onSnapshot, onOpenDeci
         <p>运行编号 <code>{run.run_id}</code> · 状态 <code>{run.status}</code></p>
       </details>
     </div>}
-    {tab === '步骤' && verifying && delivery.artifacts && !delivery.failed && <section className="task-drawer-card">
+    {tab === '步骤' && verifying && delivery.artifacts && !delivery.failed && <section className="task-drawer-card" data-orchestra-motion="block">
       <h3 style={sectionTitleStyle}>交付进展</h3>
       <DeliveryProgress artifacts={delivery.artifacts} requirements={delivery.requirements} nodes={nodes} />
       <button type="button" className="task-quiet-button" onClick={onOpenResult}>查看交付产物</button>
@@ -623,7 +624,7 @@ const PROJECT_HASH_SCOPE = {
 function RunProjectContext({ context }: { context: NonNullable<RunSummary['project_context']> }) {
   const readCount = context.sources.filter((source) => source.status === 'available').length
   const optionalBriefMissing = context.sources.some((source) => source.path === 'ORCHESTRA.md' && source.status === 'missing')
-  return <details className="task-drawer-card">
+  return <details className="task-drawer-card" data-orchestra-motion="block">
     <summary>本次派单的项目资料{readCount ? ` · 已读取 ${readCount} 项` : optionalBriefMissing ? ' · 未提供可选项目说明' : ''}</summary>
     <p style={mutedStyle}>这些资料提供项目说明。任务指定文件的读取结果可在「执行证据」中查看。</p>
     <ul>
@@ -826,7 +827,7 @@ function EvidenceList({ api, nodes, reloadVersion, onOpenDecision }: {
 }
 
 function ReadError({ onRetry }: { onRetry: () => void }) {
-  return <div role="alert" style={errorStyle}><span>{COPY.queryFailed}</span><button type="button" onClick={onRetry} style={quietButtonStyle}>{COPY.retry}</button></div>
+  return <div role="alert" data-orchestra-motion="notice" style={errorStyle}><span>{COPY.queryFailed}</span><button type="button" onClick={onRetry} style={quietButtonStyle}>{COPY.retry}</button></div>
 }
 
 function RunStatusLabel({ status, displayStatus }: { status: string; displayStatus: string }) {

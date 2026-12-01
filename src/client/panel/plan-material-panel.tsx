@@ -66,7 +66,7 @@ export function PlanMaterialList({ plan, api }: { plan: TaskPlanView; api: Resou
     })}</ul>
     <p>授权到期或撤回后，后续读取将被拒绝。已交给执行步骤的内容仍可能用于当前结果。</p>
     {!plan.launch && <p>材料失效后，请重新授权，或调整目标并重新规划后再启动。</p>}
-    {failure && <p role="alert">{failure}</p>}
+    {failure && <p role="alert" data-orchestra-motion="notice">{failure}</p>}
   </section>
 }
 

@@ -267,7 +267,7 @@ export function WorkflowCanvasView({
     return runtimeNodesPartial ? '执行状态暂不可用' : '尚无运行记录'
   }
 
-  return <div data-canvas-id={canvasId ?? 'workflow-canvas'} data-canvas-root="true" data-canvas-readonly={readOnly ? 'true' : 'false'} style={rootStyle}>
+  return <div data-canvas-id={canvasId ?? 'workflow-canvas'} data-canvas-root="true" data-orchestra-motion="block" data-canvas-readonly={readOnly ? 'true' : 'false'} style={rootStyle}>
     {!compact && <div style={workspace ? workspaceToolbar : toolbarStyle}>
       <div>
         {!workspace && <><h3 style={sectionTitleStyle}>节点条</h3>
@@ -305,7 +305,7 @@ export function WorkflowCanvasView({
         {!workspace && <p style={mutedStyle}>{readOnly ? '已发布版本只读，不能改。' : '整理按拓扑序重排节点位置。'}</p>}
       </div>
     </div>}
-    {alert && <p role="alert" data-canvas-alert="true" style={alertStyle}>{alert}</p>}
+    {alert && <p role="alert" data-orchestra-motion="notice" data-canvas-alert="true" style={alertStyle}>{alert}</p>}
     {doc === null && <p style={mutedStyle}>流程定义 JSON 还没解析成对象，画布暂时是空的。</p>}
     <div className={workspace && inspectNodes ? 'ops-workflow-stage' : undefined}
       style={inspectNodes && !workspace ? (repairOverlaps ? taskInspectionLayout : inspectionLayout) : undefined}>

@@ -7,6 +7,9 @@ import { PANEL_THEME_CSS } from './panel-theme.ts'
 import { RouteIcon } from './route-icons.tsx'
 import { useDisplayPreferences } from './display-preferences.ts'
 import { PanelStyleSwitch } from './panel-style-switch.tsx'
+import { useEndfieldMotion } from './endfield-motion.ts'
+import { useEndfieldSelectionMotion } from './endfield-selection-motion.ts'
+import { EndfieldWordmark } from './endfield-wordmark.tsx'
 
 export const PANEL_ROUTES = [
   { id: 'overview', label: '总览' },
@@ -69,6 +72,9 @@ export function UnknownState(_props: { value: string }) {
 
 export function PanelShell(props: PanelShellProps) {
   const { preferences, persistent } = useDisplayPreferences()
+  const viewport = useRef<HTMLDivElement>(null)
+  useEndfieldMotion(viewport, preferences.panelStyle, props.protocolMismatch ? 'protocol-error' : props.activeRoute)
+  useEndfieldSelectionMotion(viewport, preferences.panelStyle, Boolean(props.protocolMismatch))
   const content = useRef<HTMLElement>(null)
   const settingsMenuId = useId()
   const [activeSettingsSection, setActiveSettingsSection] = useState<string>()
@@ -99,11 +105,11 @@ export function PanelShell(props: PanelShellProps) {
   }
 
   if (props.protocolMismatch) {
-    return <div className="ops-panel-viewport" data-orchestra-style={preferences.panelStyle} style={appStyle}>
+    return <div ref={viewport} className="ops-panel-viewport" data-orchestra-style={preferences.panelStyle} style={appStyle}>
       <style>{PANEL_LAYOUT_CSS}</style>
       <style>{PANEL_THEME_CSS}</style>
       <main role="alert" className="ops-panel-protocol-error">
-        <h1 style={{ fontSize: FONT_PX.title }}>{COPY.protocolMismatch}</h1>
+        <h1 data-orchestra-motion="notice" style={{ fontSize: FONT_PX.title }}>{COPY.protocolMismatch}</h1>
       </main>
     </div>
   }
@@ -115,7 +121,7 @@ export function PanelShell(props: PanelShellProps) {
   const commandsEnabled = props.serviceConnected && !isStale
   const commandsUnavailableReason = !props.serviceConnected ? COPY.serviceDown : COPY.staleNotice
   return <CommandsEnabledContext.Provider value={{ enabled: commandsEnabled, reason: commandsUnavailableReason }}>
-    <div className="ops-panel-viewport" data-orchestra-style={preferences.panelStyle} style={appStyle}>
+    <div ref={viewport} className="ops-panel-viewport" data-orchestra-style={preferences.panelStyle} style={appStyle}>
       <style>{PANEL_LAYOUT_CSS}</style>
       <style>{PANEL_THEME_CSS}</style>
       <button type="button" className="ops-skip-link" aria-controls="panel-content"
@@ -128,7 +134,7 @@ export function PanelShell(props: PanelShellProps) {
                 <rect width="28" height="28" rx="8" fill="currentColor" />
                 <path d="M8 9v10m6-14v14m6-7v7" stroke="white" strokeWidth="2" strokeLinecap="round" />
               </svg>
-              <span>Orchestra</span>
+              <EndfieldWordmark enabled={preferences.panelStyle === 'endfield'} />
             </div>
             <p className="ops-shell-caption">任务与协作工作台</p>
           </div>
@@ -168,7 +174,7 @@ export function PanelShell(props: PanelShellProps) {
               </span>
             </div>
           </header>
-          {(!props.serviceConnected || isStale) && <div role="status" className="ops-connection-notice">
+          {(!props.serviceConnected || isStale) && <div role="status" className="ops-connection-notice" data-orchestra-motion="notice">
             {COPY.staleNotice}。刷新成功后可继续写入。
           </div>}
           <main id="panel-content" ref={content} tabIndex={0}>

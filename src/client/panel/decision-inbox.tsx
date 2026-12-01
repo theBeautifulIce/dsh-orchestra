@@ -190,7 +190,7 @@ export function DecisionInbox({ api, commands, rework, reworkPlannerEnabled, rel
   return <section aria-labelledby="decision-inbox-title" className="ops-page ops-decisions-page">
     <style>{REVIEW_LAYOUT_CSS}</style>
     <header className="ops-page-header">
-      <div><h1 id="decision-inbox-title">审批中心</h1><p className="ops-meta">{scopeLabel ? `这里显示${scopeLabel}的审批事项。` : '先核对上下文与证据，再处理需要你决定的事项。'}</p></div>
+      <div><h1 data-orchestra-motion="title" id="decision-inbox-title">审批中心</h1><p className="ops-meta">{scopeLabel ? `这里显示${scopeLabel}的审批事项。` : '先核对上下文与证据，再处理需要你决定的事项。'}</p></div>
       {decisionId && onShowAll && <button type="button" className="ops-button" onClick={onShowAll}>查看全部决定</button>}
       <button type="button" onClick={refresh} disabled={loading} className="ops-button">{loading ? '正在更新…' : '刷新'}</button>
     </header>
@@ -220,8 +220,8 @@ export function DecisionInbox({ api, commands, rework, reworkPlannerEnabled, rel
     </div>
     </div>
     {notice && <p role={notice.tone === 'error' ? 'alert' : 'status'} style={notice.tone === 'error' ? errorTextStyle : mutedStyle}>{notice.text}</p>}
-    {failed && <div role="alert" style={errorStyle}><span>{COPY.queryFailed}</span><button type="button" onClick={refresh} style={buttonStyle}>{COPY.retry}</button></div>}
-    {loading && <p role="status" style={mutedStyle}>正在读取决定事项…</p>}
+    {failed && <div role="alert" data-orchestra-motion="notice" style={errorStyle}><span>{COPY.queryFailed}</span><button type="button" onClick={refresh} style={buttonStyle}>{COPY.retry}</button></div>}
+    {loading && <p role="status" data-orchestra-loading="true" style={mutedStyle}>正在读取决定事项…</p>}
     {!loading && !failed && items.length === 0 && <p className="ops-surface ops-empty">{scopeLabel}{history
       ? '还没有已处理的决定。' : COPY.emptyDecisions}{scopeLabel && !history && ' 可从任务所在会话的审批通知打开对应待办。'}</p>}
     <div className="ops-decision-grid" data-focused={decisionId ? 'true' : undefined}>
@@ -356,7 +356,7 @@ function DecisionCard(props: {
       onManage={props.onManage}
     />
   }
-  return <article className="ops-decision-card">
+  return <article className="ops-decision-card" data-orchestra-motion="block">
     <header className="ops-decision-header">
       <h2>{description.title}</h2>
       <strong className="ops-decision-state" data-tone={decision.status === 'resolved' ? 'resolved'
@@ -472,7 +472,7 @@ function MemoryApprovalCardView(props: {
   const approve = card.buttons.find((button) => button.resolution === 'approved' && choices.includes(button.resolution))
   const decline = card.buttons.find((button) => button.resolution === 'rejected' && choices.includes(button.resolution))
   const incomplete = approve === undefined || decline === undefined
-  return <article className="ops-decision-card">
+  return <article className="ops-decision-card" data-orchestra-motion="block">
     <header className="ops-decision-header">
       <h2>{card.title}</h2>
       <strong className="ops-decision-state" data-tone={decision.status === 'blocked_for_human' ? 'warning' : undefined}>

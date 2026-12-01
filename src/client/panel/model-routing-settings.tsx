@@ -275,7 +275,7 @@ export function ModelRoutingSettings({ client, reloadVersion = 0, onSnapshot, pl
     } finally { setBusy(false) }
   }
 
-  return <section aria-labelledby="model-routing-title" className="ops-surface">
+  return <section aria-labelledby="model-routing-title" className="ops-surface" data-orchestra-motion="block">
     <header className="ops-surface-head"><h2 id="model-routing-title">模型设置</h2></header>
     <div className="ops-inset ops-stack">
     {saved ? <form onSubmit={(event) => { event.preventDefault(); void save() }} style={form}>
@@ -283,7 +283,7 @@ export function ModelRoutingSettings({ client, reloadVersion = 0, onSnapshot, pl
       {!!saved.unavailable_providers?.length && <p role="status">部分供应商的目录读取失败（{saved.unavailable_providers.join('、')}）。请检查 DSH 中的连接后重新读取。</p>}
       {conflicts.length > 0 && <section aria-labelledby="model-conflicts-title" className="ops-inset" style={fieldList}>
         <h3 id="model-conflicts-title">模型设置有冲突</h3>
-        <p role="alert">其他操作已修改以下设置。请逐项选择采用最新设置，或确认保存时覆盖为你的修改。</p>
+        <p role="alert" data-orchestra-motion="notice">其他操作已修改以下设置。请逐项选择采用最新设置，或确认保存时覆盖为你的修改。</p>
         <ul style={fieldList}>{conflicts.map(({ key, label, latest, mine, resolve }) => <li key={key}>
           <strong>{label}</strong>
           <dl className="ops-meta" style={{ overflowWrap: 'anywhere' }}><dt>最新设置</dt><dd>{latest}</dd><dt>我的修改</dt><dd>{mine}</dd></dl>

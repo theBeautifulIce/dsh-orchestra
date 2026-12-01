@@ -1,6 +1,7 @@
 import { ENDFIELD_COLOR, THEMED_COLOR as COLOR } from './tokens.ts'
 import { SAIRA_FONT_CSS } from './fonts/saira.ts'
 import { ENDFIELD_DETAIL_CSS } from './endfield-detail-theme.ts'
+import { ENDFIELD_MOTION_CSS } from './endfield-motion-theme.ts'
 
 const endfield = '.ops-panel-viewport[data-orchestra-style="endfield"]'
 const focus = '.local-center-focus[data-orchestra-style="endfield"]'
@@ -146,4 +147,5 @@ ${focus} .local-center-back button:focus-visible { outline-color: currentColor; 
   .ops-panel-viewport .ops-style-choice { padding-inline: 9px; }
 }
 ${ENDFIELD_DETAIL_CSS}
+${ENDFIELD_MOTION_CSS}
 `

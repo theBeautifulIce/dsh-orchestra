@@ -229,7 +229,7 @@ export function TaskListScreen({ api, onSelectTask, selectedTaskId, reloadVersio
     <header className="task-page-header">
       <div>
       <p className="task-scope" role="status">{scopeLabel}中的任务</p>
-        <h1 id="tasks-title" style={titleStyle}>{filter.archived ? '归档箱' : '任务'}</h1>
+        <h1 data-orchestra-motion="title" id="tasks-title" style={titleStyle}>{filter.archived ? '归档箱' : '任务'}</h1>
       <p style={mutedStyle}>{filter.archived ? '归档任务仍可查看运行记录、结果与证据，也可以取回。'
         : '展开任务可查看进度，打开成果可核对本次交付。'}</p>
       </div>
@@ -274,7 +274,7 @@ export function TaskListScreen({ api, onSelectTask, selectedTaskId, reloadVersio
       <button type="button" className="task-archive-toggle" style={quietButtonStyle}
         onClick={() => updateFilter({ archived: filter.archived ? undefined : '1' })}>{filter.archived ? '返回任务' : '归档箱'}</button>
     </div>
-    {dateInvalid && <p role="alert" style={mutedStyle}>开始日期应早于或等于结束日期。</p>}
+    {dateInvalid && <p role="alert" data-orchestra-motion="notice" style={mutedStyle}>开始日期应早于或等于结束日期。</p>}
     <div className="task-toolbar task-viewbar">
       <label>类型 <select value={filter.trigger_kind ?? ''} onChange={(event) => updateFilter({ trigger_kind: (event.target.value || undefined) as ListTasksParams['trigger_kind'] })}>
         <option value="">全部类型</option>{Object.entries(ORIGINS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
@@ -292,11 +292,11 @@ export function TaskListScreen({ api, onSelectTask, selectedTaskId, reloadVersio
       </div>}
     </div>
 
-    {error && <div role="alert" style={errorStyle}>
+    {error && <div role="alert" data-orchestra-motion="notice" style={errorStyle}>
       <span>{COPY.queryFailed}</span>
       <button type="button" onClick={refresh} style={quietButtonStyle}>{COPY.retry}</button>
     </div>}
-    {loading && <p role="status" style={mutedStyle}>正在读取任务…</p>}
+    {loading && <p role="status" data-orchestra-loading="true" style={mutedStyle}>正在读取任务…</p>}
     {!loading && !error && items.length === 0 && <div style={emptyStyle}>{filter.archived ? '归档箱没有符合条件的任务。'
       : Object.values(filter).some(Boolean) ? '没有符合筛选条件的任务。'
         : COPY.emptyTasks}</div>}
@@ -342,7 +342,7 @@ function dateBounds(period: string, from: string, to: string): Pick<ListTasksPar
 function TaskTable({ tasks, archived, selectedTaskId, onSelect }: { tasks: TaskSummary[]; archived: boolean; selectedTaskId?: string | null; onSelect: TaskListScreenProps['onSelectTask'] }) {
   return <div className="task-table-scroll"><table className="task-table" aria-label={archived ? '归档任务' : '任务列表'}>
     <thead><tr><th scope="col">任务</th><th scope="col">下一步</th><th scope="col">状态</th><th scope="col">关注事项</th><th scope="col">运行</th><th scope="col">{archived ? '归档时间' : '更新时间'}</th></tr></thead>
-    <tbody>{tasks.map((task) => <tr key={task.task_id} data-selected={selectedTaskId === task.task_id || undefined}>
+    <tbody>{tasks.map((task) => <tr key={task.task_id} data-orchestra-motion="row" data-selected={selectedTaskId === task.task_id || undefined}>
       <td data-label="任务"><button className="task-link" type="button" onClick={(event) => onSelect(task.task_id, event.currentTarget)}>{task.title || '未命名任务'}</button>
         <small>{taskOriginLabel(task)} · {taskAutonomyLabel(task)}</small></td>
       <td data-label="下一步">{task.next_action
@@ -397,7 +397,7 @@ function TaskCard({ task, selected, compact, onSelect, expanded, onExpand, steps
     || hasUnverified || taskColumn(task) === 'attention'
   // 没有待办也没有异常时，来源/版本这类调试信息让位给标题、进度与结果（T10）。
   const quiet = !actionable
-  return <article className="task-card" data-selected={selected || undefined} data-board-task-id={task.task_id} data-board-run-id={task.current_run_id ?? undefined}>
+  return <article className="task-card" data-orchestra-motion="row" data-selected={selected || undefined} data-board-task-id={task.task_id} data-board-run-id={task.current_run_id ?? undefined}>
     <div className="task-card-status">
       <span style={tone ? { color: tone } : undefined}>{status ?? <UnknownState value={task.display_status || task.status} />}</span>
       {!quiet && task.workflow_version !== null && <span>v{task.workflow_version}</span>}
@@ -451,7 +451,7 @@ function CardSteps({ snapshot: { nodes, partial, failed, refresh, loadMore }, op
   snapshot: ReturnType<typeof useRunStepSnapshot>; openBranches: Set<string>
 }) {
   return <>
-    {failed && <p role="alert">{nodes ? '步骤刷新失败，仍显示上次读取结果。' : '步骤读取失败。'}
+    {failed && <p role="alert" data-orchestra-motion="notice">{nodes ? '步骤刷新失败，仍显示上次读取结果。' : '步骤读取失败。'}
       <button className="task-quiet-button" type="button" data-task-card-focus="retry-steps" onClick={refresh}>重试</button></p>}
     {!nodes && !failed && <p role="status">正在读取步骤…</p>}
     {nodes && <TaskStepOverview nodes={nodes} partial={partial} onLoadMore={loadMore} openBranches={openBranches} />}

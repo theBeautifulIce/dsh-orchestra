@@ -74,7 +74,7 @@ export function PlanningTimeoutSettings({ client, reloadVersion = 0, onSnapshot 
     } finally { setBusy(false) }
   }
 
-  return <section className="ops-surface planning-timeouts" aria-labelledby="planning-timeouts-title">
+  return <section className="ops-surface planning-timeouts" data-orchestra-motion="block" aria-labelledby="planning-timeouts-title">
     <style>{PLANNING_TIMEOUT_STYLES}</style>
     <header className="ops-surface-head"><h2 id="planning-timeouts-title" className="ops-settings-anchor" tabIndex={-1}>规划时限</h2></header>
     <form className="planning-timeouts-form" noValidate onSubmit={(event) => { event.preventDefault(); void save(false) }}>
@@ -119,9 +119,9 @@ export function PlanningTimeoutSettings({ client, reloadVersion = 0, onSnapshot 
           <button className="ops-button ops-button--link" type="button" disabled={busy || Boolean(pending)}
             onClick={() => { setNotice(undefined); setReload((value) => value + 1) }}>重新读取规划时限</button>
         </div>
-        {busy && <p className="planning-timeouts-status" role="status">正在确认操作结果…</p>}
-        {!busy && !notice && loaded !== version && <p className="planning-timeouts-status" role="status">正在读取规划时限…</p>}
-        {notice && <p className="planning-timeouts-status" role={notice.error ? 'alert' : 'status'}>{notice.message}</p>}
+        {busy && <p className="planning-timeouts-status" data-orchestra-motion="notice" role="status">正在确认操作结果…</p>}
+        {!busy && !notice && loaded !== version && <p className="planning-timeouts-status" data-orchestra-motion="notice" role="status">正在读取规划时限…</p>}
+        {notice && <p className="planning-timeouts-status" data-orchestra-motion="notice" role={notice.error ? 'alert' : 'status'}>{notice.message}</p>}
       </div>
     </form>
   </section>

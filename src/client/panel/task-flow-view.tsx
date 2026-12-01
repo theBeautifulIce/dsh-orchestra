@@ -48,7 +48,7 @@ function TaskRunQueue({ api, task, reloadVersion }: { api: ResourcesApi; task: T
       <h2>队列 · {task.title || '未命名任务'}</h2>
       <p>按所选任务的当前运行查看步骤。</p>
     </header>
-    {failed ? <p role="alert" className="task-flow-empty">队列读取失败。<button className="task-quiet-button" type="button" onClick={refresh}>重试</button></p>
+    {failed ? <p role="alert" data-orchestra-motion="notice" className="task-flow-empty">队列读取失败。<button className="task-quiet-button" type="button" onClick={refresh}>重试</button></p>
       : !nodes ? <p role="status" className="task-flow-empty">正在读取队列…</p>
         : <TaskStepOverview nodes={nodes} partial={partial} onLoadMore={loadMore} queue />}
   </section>
@@ -95,8 +95,8 @@ function TaskRunFlow({ api, task, reloadVersion, onOpenTask, reworkEnabled }: {
       </dl>}
       <button type="button" className="task-quiet-button" onClick={(event) => onOpenTask(event.currentTarget)}>打开任务详情</button>
     </header>
-    {runError && <p role="alert" className="task-flow-empty">运行信息读取失败。<button className="task-quiet-button" type="button" onClick={() => setRetry((n) => n + 1)}>重试</button></p>}
-    {nodeError && <p role="alert" className="task-flow-empty">执行步骤读取失败。<button className="task-quiet-button" type="button" onClick={refreshNodes}>重试</button></p>}
+    {runError && <p role="alert" data-orchestra-motion="notice" className="task-flow-empty">运行信息读取失败。<button className="task-quiet-button" type="button" onClick={() => setRetry((n) => n + 1)}>重试</button></p>}
+    {nodeError && <p role="alert" data-orchestra-motion="notice" className="task-flow-empty">执行步骤读取失败。<button className="task-quiet-button" type="button" onClick={refreshNodes}>重试</button></p>}
     {partial && <p className="task-flow-empty">部分步骤或较新的尝试未显示。{loadMore && <button type="button" className="task-quiet-button" onClick={loadMore}>继续读取步骤</button>}</p>}
     {runtimeDoc && !topology.failed && !topology.loading && <WorkflowDependencyView doc={runtimeDoc} nodes={nodes} />}
     {hasRun && !nodes && !nodeError && <p role="status" className="task-flow-empty">正在读取执行步骤…</p>}
@@ -107,7 +107,7 @@ function TaskRunFlow({ api, task, reloadVersion, onOpenTask, reworkEnabled }: {
     {reworkEnabled && task.current_run_id && <ReworkPanel api={api} runId={task.current_run_id} reloadVersion={reloadVersion} compact />}
     {workflow?.error && <p className="task-flow-empty" role="status">当前固定版本的流程定义暂时不可读取。</p>}
     {topology.loading && <p role="status">正在读取本次运行拓扑…</p>}
-    {topology.failed && <p role="alert">运行拓扑读取失败，请刷新后重试。</p>}
+    {topology.failed && <p role="alert" data-orchestra-motion="notice">运行拓扑读取失败，请刷新后重试。</p>}
     {workflow?.doc && !topology.failed && !topology.loading && <details className="task-flow-graph">
       <summary>{reworkEnabled ? '查看本次运行流程图' : '查看固定流程图'} · {workflow.doc.name || '流程'} v{run?.workflow_version ?? task.workflow_version}</summary>
       <WorkflowCanvasView definition={workflow.definition} readOnly runtimeCompact inspectNodes runtimeNodesPartial={partial}

@@ -31,7 +31,7 @@ export function WorkflowDependencyView({ doc, nodes }: { doc: CanvasDoc; nodes?:
   const title = (id: string) => attempts.get(id)?.title || byId.get(id)?.title || '未命名步骤'
   const names = (ids: Set<string>) => [...ids].map(title).join('、')
 
-  return <section className="ops-surface ops-inset" aria-label="流程步骤依赖">
+  return <section className="ops-surface ops-inset" data-orchestra-motion="block" aria-label="流程步骤依赖">
     <h3 style={{ margin: '0 0 8px' }}>步骤依赖</h3>
     <ol style={layersStyle}>
       {[...levels].sort(([left], [right]) => left - right).map(([layer, peers]) => <li key={layer}>

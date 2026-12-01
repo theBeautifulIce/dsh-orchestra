@@ -192,7 +192,7 @@ function Timeline({ api, scope, reloadVersion }: Props) {
     <p role="status" ref={pageHeading} tabIndex={-1} className="ops-meta" style={caption}>
       第 {cursors.length + 1} 页{loading ? ' · 正在读取…' : current ? ` · ${current.events.length} 条` : ''}
     </p>
-    {loadFailed && <p role="alert" style={caption}>事件读取失败。 <button type="button" className="ops-button"
+    {loadFailed && <p role="alert" data-orchestra-motion="notice" style={caption}>事件读取失败。 <button type="button" className="ops-button"
       onClick={() => { setFailed(undefined); setRetry((value) => value + 1) }}>重试本页</button></p>}
     {current?.events.length === 0 && <p className="ops-meta" style={caption}>
       {filter === 'all' ? '这个范围暂无已记录事件。' : '这个范围没有符合筛选的记录。'}

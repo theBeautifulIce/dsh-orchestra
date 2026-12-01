@@ -178,7 +178,7 @@ function StepInspection({ step, steps, doc, titles, onOpenRun, onOpenResult, onO
       {node && node.execution_count > 0 && ` · ${node.execution_count} 条工具执行记录`}
       {node && Boolean(node.projection_missing?.length) && ' · 部分信息暂不可用'}
     </p>
-    {(waiting || verifying || waitingReview || node?.hang_reason || heartbeat || decisions.length > 0) && <div className="task-step-attention" data-tone={phase.tone}>
+    {(waiting || verifying || waitingReview || node?.hang_reason || heartbeat || decisions.length > 0) && <div className="task-step-attention" data-orchestra-motion="notice" data-tone={phase.tone}>
       {waiting && <p>{waiting}</p>}
       {verifying && <p>系统正在核验这一步的执行结果，核验结束后会更新步骤状态。已登记的产物可在运行的「结果」中查看。</p>}
       {waitingReview && <p>{decisions.length ? '这一步正在等待人工处理，打开审批可查看需要核对的内容。' : '这一步的结果仍待人工处理，可在运行的「证据」中查看现有记录。'}</p>}
@@ -210,7 +210,7 @@ function StepInspection({ step, steps, doc, titles, onOpenRun, onOpenResult, onO
     {(assignment || description || step.definition?.raw.runtime_step != null || node) && <details className="task-step-more"
       onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary>{node && renderEvidence ? '更多详情与执行日志' : '更多步骤详情'}</summary>
-      {open && <div className="task-step-more-body">
+      {open && <div className="task-step-more-body" data-orchestra-motion="detail">
         {step.definition?.raw.runtime_step != null && <p>运行中新增 · 来源角色：{String((step.definition.raw.runtime_step as { source_title: string }).source_title)}</p>}
         {description && <section><h5>步骤职责</h5><p>{description}</p></section>}
         {assignment && <section><h5>模型诊断</h5>

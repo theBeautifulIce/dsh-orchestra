@@ -99,7 +99,7 @@ export function ReworkPanel({ api, commands, runId, runStatus, reloadVersion = 0
     <h2 style={{ fontSize: FONT_PX.section, margin: '0 0 8px' }}>成果审核与返工</h2>
     {initialTarget?.request_id && !loading && !items.some(item=>item.request_id===initialTarget.request_id) && <p role="status">这条返工待办已变化，请刷新任务后重新打开。</p>}
     {loading && <p role="status">正在读取返工记录…</p>}
-    {failed && <p role="alert">返工记录读取失败。<button className="ops-button" type="button" onClick={() => setRetry(n => n + 1)}>重试</button></p>}
+    {failed && <p role="alert" data-orchestra-motion="notice">返工记录读取失败。<button className="ops-button" type="button" onClick={() => setRetry(n => n + 1)}>重试</button></p>}
     {!loading && !failed && items.length === 0 && <p>这次运行还没有返工记录。要改稿时可在下方提交具体意见。</p>}
     {items.filter(item => !runId || item.run_id === runId).map(item => compact ? <p key={item.request_id}>{labels[item.status] ?? operatorStatus(item.status)} · 第 {item.round_no} 轮 · {item.reason}</p>
       : <ReworkCard initialTarget={initialTarget?.request_id===item.request_id?initialTarget:undefined} key={item.request_id + ':' + item.revision} api={api} item={item} commands={commands} plannerEnabled={plannerEnabled} onChanged={() => setRetry(n => n + 1)} />)}

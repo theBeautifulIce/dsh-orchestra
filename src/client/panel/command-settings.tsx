@@ -26,7 +26,7 @@ export function CommandSettings({ client, reloadVersion = 0, clientCommands }: {
     return () => request.abort()
   }, [api, reloadVersion, reload, clientCommands])
   const conflicts = check && !check.available ? check.conflicts.map(row => row.label).join('；') : undefined
-  return <section className="ops-surface" aria-labelledby="task-command-title">
+  return <section className="ops-surface" data-orchestra-motion="block" aria-labelledby="task-command-title">
     <header className="ops-surface-head"><h2 id="task-command-title" className="ops-settings-anchor" tabIndex={-1}>任务命令</h2></header>
     <div className="ops-inset ops-setting-body">
       <div className="ops-setting-row">
@@ -36,7 +36,7 @@ export function CommandSettings({ client, reloadVersion = 0, clientCommands }: {
         </div>
         <div className="ops-setting-control"><input id="task-command-input" className="ops-field" value={'/' + DEFAULT_TASK_COMMAND} readOnly aria-describedby="task-command-feedback" /></div>
       </div>
-      <p id="task-command-feedback" className="ops-setting-feedback" role={error || conflicts ? 'alert' : 'status'}>
+      <p id="task-command-feedback" className="ops-setting-feedback" data-orchestra-motion="notice" role={error || conflicts ? 'alert' : 'status'}>
         {error ?? (conflicts ? `/${DEFAULT_TASK_COMMAND} 不可用：${conflicts}。请先解除宿主冲突。` : !view ? '正在读取任务命令…' : `/${DEFAULT_TASK_COMMAND} 可用。`)}
       </p>
       <div className="ops-actions"><button type="button" className="ops-button" onClick={() => setReload(value => value + 1)}>重新检查</button></div>

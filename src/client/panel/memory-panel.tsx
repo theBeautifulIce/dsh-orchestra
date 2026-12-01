@@ -171,7 +171,7 @@ function MemoryPanelContent({ api, recovery, memoryEnabled, proposalOnly, reload
     <style>{REVIEW_LAYOUT_CSS}</style>
     <header className="ops-page-header">
       <div>
-        <h1 id="memory-panel-title">记忆管理</h1>
+        <h1 data-orchestra-motion="title" id="memory-panel-title">记忆管理</h1>
         <p className="ops-meta">{readOnly ? '当前宿主未启用记忆整理，页面为只读。连接正常时，仍可查看已有条目和历史整理结果。'
           : proposalOnly ? '当前工作区开放记忆提议和来源核对，写入尚未开放。'
             : memoryEnabled ? '把成功任务中值得复用的经验整理成条目，核对提议和来源后，再批准写入。'
@@ -184,16 +184,16 @@ function MemoryPanelContent({ api, recovery, memoryEnabled, proposalOnly, reload
       </label>}
     </header>
     {result?.status === 'ready' && notice && <p role={notice.tone === 'error' ? 'alert' : 'status'} style={notice.tone === 'error' ? errorTextStyle : mutedStyle}>{notice.text}</p>}
-    {result?.status === 'failed' && <div role="alert" style={errorStyle}><span>记忆{COPY.queryFailed}</span><button type="button" onClick={() => setRetry((value) => value + 1)} className="ops-review-button">{COPY.retry}</button></div>}
-    {!result && <p role="status" style={mutedStyle}>正在读取记忆…</p>}
+    {result?.status === 'failed' && <div role="alert" data-orchestra-motion="notice" style={errorStyle}><span>记忆{COPY.queryFailed}</span><button type="button" onClick={() => setRetry((value) => value + 1)} className="ops-review-button">{COPY.retry}</button></div>}
+    {!result && <p role="status" data-orchestra-loading="true" style={mutedStyle}>正在读取记忆…</p>}
 
     {result?.status === 'ready' && <div className="ops-memory-grid">
-    <section aria-labelledby="memory-q1-title" className="ops-memory-section ops-memory-written">
+    <section aria-labelledby="memory-q1-title" className="ops-memory-section ops-memory-written" data-orchestra-motion="block">
       <h2 id="memory-q1-title">已写入条目</h2>
       {writtenItems.length === 0
         ? <p style={mutedStyle}>这次还没有记下东西。</p>
         : <ul className="ops-memory-entries">
-          {writtenItems.map(({ item, key }, index) => <li key={key}>
+          {writtenItems.map(({ item, key }, index) => <li key={key} data-orchestra-motion="row">
             <div className="ops-memory-entry-header">
               <p className="ops-memory-entry-title">{item.title}</p>
               <span className="ops-memory-layer">层：{item.layer}</span>
@@ -206,7 +206,7 @@ function MemoryPanelContent({ api, recovery, memoryEnabled, proposalOnly, reload
               aria-expanded={openedItem === key}
               aria-controls={`${itemDetailsId}-${index}`}
             >{openedItem === key ? '收起' : '展开看全文与来源'}</button>
-            {openedItem === key && <div id={`${itemDetailsId}-${index}`} className="ops-memory-detail">
+            {openedItem === key && <div id={`${itemDetailsId}-${index}`} className="ops-memory-detail" data-orchestra-motion="detail">
               <p style={mutedStyle}>全文：{item.content ?? NOT_PROVIDED}</p>
               <p style={mutedStyle}>来源：{item.source ?? NOT_PROVIDED}</p>
             </div>}
@@ -215,7 +215,7 @@ function MemoryPanelContent({ api, recovery, memoryEnabled, proposalOnly, reload
     </section>
 
     <div className="ops-memory-side">
-    <section aria-labelledby="memory-q2-title" className="ops-memory-section">
+    <section aria-labelledby="memory-q2-title" className="ops-memory-section" data-orchestra-motion="block">
       <h2 id="memory-q2-title">{!readOnly && proposalOnly ? '提议与来源' : '审批与对账'}</h2>
       {awaitingBatches.length === 0
         ? <p style={mutedStyle}>{!readOnly && proposalOnly ? '没有可查看的提议' : '没有待确认'}</p>
@@ -228,7 +228,7 @@ function MemoryPanelContent({ api, recovery, memoryEnabled, proposalOnly, reload
         </>}
       {!readOnly && batches.filter((batch) => batch.recovery_available).map((batch) => {
         const inspection = proof?.batch_id === batch.batch_id ? proof : null
-        return <div key={batch.batch_id} className="ops-memory-batch">
+        return <div key={batch.batch_id} className="ops-memory-batch" data-orchestra-motion="row">
           <PanelCommandButton disabled={!recovery || busy} onClick={() => { void inspectBatch(batch) }} className="ops-review-button">
             核对记忆写入
           </PanelCommandButton>
@@ -243,14 +243,14 @@ function MemoryPanelContent({ api, recovery, memoryEnabled, proposalOnly, reload
       })}
     </section>
 
-    <section aria-labelledby="memory-q3-title" className="ops-memory-section">
+    <section aria-labelledby="memory-q3-title" className="ops-memory-section" data-orchestra-motion="block">
       <h2 id="memory-q3-title">未写入条目</h2>
       {notWrittenBatches.length === 0
         ? <p style={mutedStyle}>这次没有没写成的条目。</p>
         : notWrittenBatches.map((batch) => {
           const hideItems = batch.status === 'indeterminate'
           const notWritten = batch.items.filter((item) => item.status !== 'applied')
-          return <div key={batch.batch_id} className="ops-memory-batch">
+          return <div key={batch.batch_id} className="ops-memory-batch" data-orchestra-motion="row">
             <p style={statusStyle}>{batchStateText(batch, readOnly)}</p>
             {!readOnly && <p style={mutedStyle}>{NEXT_STEP[batch.status] ?? '可以再让管家处理一次。'}</p>}
             {!hideItems && notWritten.map((item) => <p key={item.client_key} style={mutedStyle}>
@@ -260,7 +260,7 @@ function MemoryPanelContent({ api, recovery, memoryEnabled, proposalOnly, reload
         })}
     </section>
 
-    <section aria-labelledby="memory-q4-title" className="ops-memory-section">
+    <section aria-labelledby="memory-q4-title" className="ops-memory-section" data-orchestra-motion="block">
       <h2 id="memory-q4-title">整理状态</h2>
       {readOnly ? <p style={mutedStyle}>{latest ? '以上是最近一次整理的记录。' : '暂无整理记录。'}</p>
         : !latest ? <div><p style={mutedStyle}>要记录这次任务的经验，打开成功运行的「结果」，选择「整理为记忆」，写下希望保留的内容。</p>

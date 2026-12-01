@@ -248,7 +248,7 @@ export function WorkflowEditor({ commands, workflow, onRefresh, snapshotStale = 
     onRefresh()
   }
 
-  return <section aria-labelledby="workflow-editor-title" className="ops-surface">
+  return <section aria-labelledby="workflow-editor-title" className="ops-surface" data-orchestra-motion="block">
     <header className="ops-surface-head">
       <div>
         <h2 id="workflow-editor-title">{draft ? '草稿画布' : '版本编辑'}</h2>
@@ -284,7 +284,7 @@ export function WorkflowEditor({ commands, workflow, onRefresh, snapshotStale = 
           />
           <p style={mutedStyle}>{DEFINITION_NOTE}</p>
         </details>
-        {parseError && <p role="alert" style={errorTextStyle}>定义 JSON 解析失败：{parseError}</p>}
+        {parseError && <p role="alert" data-orchestra-motion="notice" style={errorTextStyle}>定义 JSON 解析失败：{parseError}</p>}
       </>
     )}
     {(structuralIssues.length > 0 || qualityIssues.length > 0) && <div>
@@ -335,12 +335,12 @@ export function WorkflowEditor({ commands, workflow, onRefresh, snapshotStale = 
       </div>
     )}
     {conflict && (
-      <div role="alert" style={conflictStyle}>
+      <div role="alert" data-orchestra-motion="notice" style={conflictStyle}>
         <span>{conflict}</span>
         <button type="button" style={buttonStyle} onClick={reloadDraft}>重新加载</button>
       </div>
     )}
-    {commandError && <p role="alert" style={errorTextStyle}>{commandError}</p>}
+    {commandError && <p role="alert" data-orchestra-motion="notice" style={errorTextStyle}>{commandError}</p>}
     {receipt && (
       <details style={receiptStyle}>
         <summary><strong>{receipt.title}回执</strong> · {receipt.summary}</summary>

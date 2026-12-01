@@ -106,7 +106,7 @@ export function TaskTriggerManager({ api, commands, onChanged }: {
         onClick={() => switchView('event')}>提交触发事件</button>
     </div>
     {view === 'rules' && <form aria-label="新建触发任务" style={formStyle} onSubmit={(event) => { event.preventDefault(); void submitRule() }}>
-      {readError && <p role="alert">无法读取已发布流程。 <button className="ops-button" type="button" onClick={() => retryWorkflows((value) => value + 1)}>重试</button></p>}
+      {readError && <p role="alert" data-orchestra-motion="notice">无法读取已发布流程。 <button className="ops-button" type="button" onClick={() => retryWorkflows((value) => value + 1)}>重试</button></p>}
       {!readError && !workflows && <p role="status">正在读取已发布流程…</p>}
       {!readError && workflows?.length === 0 && <p>发布一个可复用流程后即可登记触发任务。</p>}
       {Boolean(workflows?.length) && <>

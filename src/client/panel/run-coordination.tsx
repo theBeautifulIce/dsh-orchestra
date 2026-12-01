@@ -37,12 +37,12 @@ function CoordinationBody({client,runId,reloadVersion}:{client:ApiClient;runId:s
     } catch {if(current.current){setWriteError('暂未确认知悉结果，请刷新后重试。');setRefresh(value=>value+1)}}
     finally{inFlight.current=false;if(current.current)setBusy(undefined)}
   }
-  return <section className="task-drawer-card ops-run-coordination" aria-label="运行协作">
+  return <section className="task-drawer-card ops-run-coordination" data-orchestra-motion="block" aria-label="运行协作">
     <style>{css}</style>
     <header><h3>运行协作</h3><p>查看代理之间的求助、交接和问题上报。协作不会阻塞任务，也不能替代授权或验收。</p></header>
     <div className="coord-head"><strong>{items ? `${pending.length} 项待关注 · ${items.length} 条协作记录`:'正在读取协作记录…'}</strong><button type="button" className="ops-button" onClick={()=>setRefresh(value=>value+1)}>刷新</button></div>
-    {error&&<p role="alert">无法读取当前协作记录。请刷新。{items?'以下为上次读取内容。':''}</p>}
-    {writeError&&<p role="alert">{writeError}</p>}
+    {error&&<p role="alert" data-orchestra-motion="notice">无法读取当前协作记录。请刷新。{items?'以下为上次读取内容。':''}</p>}
+    {writeError&&<p role="alert" data-orchestra-motion="notice">{writeError}</p>}
     {items?.length===0&&<p className="coord-empty">本次运行暂无协作记录。发现问题的代理可主动提交，不需要你手动协调。</p>}
     {items&&items.length>0&&<ul>{[...items].sort((a,b)=>Number(pending.includes(b))-Number(pending.includes(a))||b.created_ms-a.created_ms).map(row=><li key={row.id}>
       <div className="coord-head"><strong>{kinds[row.kind]} · {states[row.state]}</strong><span>{new Date(row.created_ms).toLocaleString()}</span></div>

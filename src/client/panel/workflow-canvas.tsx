@@ -73,7 +73,7 @@ export function WorkflowCanvas({ api, workflowId, onBack, onOpenRun, reloadVersi
     <header className="ops-page-header">
       <div>
         <button type="button" onClick={onBack} className="ops-button ops-button--link" style={{ paddingInline: 0 }}>← 返回流程列表</button>
-        <h1 id="workflow-canvas-title">{workflow?.workflow.name ?? 'Workflow 详情'}</h1>
+        <h1 data-orchestra-motion="title" id="workflow-canvas-title">{workflow?.workflow.name ?? 'Workflow 详情'}</h1>
         {workflow && <div className="ops-actions ops-meta">
           <WorkflowStatusBadge status={workflow.workflow.status} />
           <span>{workflow.current ? `已发布 v${workflow.current.version}` : '未发布'}</span>
@@ -93,8 +93,8 @@ export function WorkflowCanvas({ api, workflowId, onBack, onOpenRun, reloadVersi
         <PanelCommandButton className="ops-button ops-button--primary" disabled={statusBusy || loading || failed} onClick={() => { void changeStatus() }}>确认{action}</PanelCommandButton>
       </div>
     </div>}
-    {statusProblem && <p role="alert" className="ops-meta">{statusProblem}</p>}
-    {failed && <div role="alert" style={errorStyle}><span>{COPY.queryFailed}</span><button type="button" onClick={reload} className="ops-button">{COPY.retry}</button></div>}
+    {statusProblem && <p role="alert" data-orchestra-motion="notice" className="ops-meta">{statusProblem}</p>}
+    {failed && <div role="alert" data-orchestra-motion="notice" style={errorStyle}><span>{COPY.queryFailed}</span><button type="button" onClick={reload} className="ops-button">{COPY.retry}</button></div>}
     {loading && !workflow && <p role="status" className="ops-meta">正在读取流程定义…</p>}
     {workflow && <>
       <div role="group" aria-label="流程视图" className="ops-tabs">
@@ -183,7 +183,7 @@ function WorkflowRuns({ api, workflowId, reloadVersion, onSnapshot, onOpenRun }:
 
   return <section aria-label="历史运行" className="ops-surface">
     <header className="ops-surface-head"><h2>历史运行</h2></header>
-    {failed && <div role="alert" className="ops-empty">{COPY.queryFailed} <button type="button" className="ops-button" onClick={() => { setCursor(undefined); refresh((value) => value + 1) }}>{COPY.retry}</button></div>}
+    {failed && <div role="alert" data-orchestra-motion="notice" className="ops-empty">{COPY.queryFailed} <button type="button" className="ops-button" onClick={() => { setCursor(undefined); refresh((value) => value + 1) }}>{COPY.retry}</button></div>}
     {!failed && !runs && <p role="status" className="ops-empty">正在读取运行记录…</p>}
     {!failed && runs?.length === 0 && <p className="ops-empty">此流程还没有运行记录。</p>}
     {runs && runs.length > 0 && <div className="ops-table-scroll"><table className="ops-table ops-table--wide">

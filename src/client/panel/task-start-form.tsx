@@ -91,7 +91,7 @@ function TaskStartFormBody({ api, commands, onCreated, onOpenRun, collaborationE
     } finally { setBusy(false) }
   }
   return <form className="task-launch-form" onSubmit={(event) => { void submit(event) }} aria-label="从已发布流程创建任务">
-    {failed && <p role="alert">暂时无法读取已发布流程。 <button type="button"
+    {failed && <p role="alert" data-orchestra-motion="notice">暂时无法读取已发布流程。 <button type="button"
       onClick={() => setPage({ ...page })}>重试读取</button></p>}
     {nextCursor && !failed && <button type="button" disabled={pageLoading || busy}
       onClick={() => setPage({ cursor: nextCursor })}>加载更多流程</button>}

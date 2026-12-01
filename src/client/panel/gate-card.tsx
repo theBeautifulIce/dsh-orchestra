@@ -11,7 +11,7 @@ const content = {
 
 export function GateCard({ state }: { state: ReleaseGateCardState }) {
   const [conclusion, waitingOn, nextAction] = content[state]
-  return <section aria-labelledby="release-gate-title" className="ops-surface">
+  return <section aria-labelledby="release-gate-title" className="ops-surface" data-orchestra-motion="block">
     <header className="ops-surface-head"><h2 id="release-gate-title">S6 · G6 发布门</h2></header>
     <p>{conclusion}</p>
     <dl>

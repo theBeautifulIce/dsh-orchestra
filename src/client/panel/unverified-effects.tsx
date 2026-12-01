@@ -63,7 +63,7 @@ export function UnverifiedEffects({ api, reloadVersion = 0, onSnapshot, client, 
   function refresh() { setCursor(undefined); setRetry((value) => value + 1) }
   return <section aria-labelledby="unverified-title" className="ops-page">
     <header className="ops-page-header">
-      <div><h1 id="unverified-title">操作核验</h1><p className="ops-meta">{VERIFY_BANNER}</p></div>
+      <div><h1 data-orchestra-motion="title" id="unverified-title">操作核验</h1><p className="ops-meta">{VERIFY_BANNER}</p></div>
       <div className="ops-actions">
       <label style={toggleStyle}>
         <input
@@ -77,10 +77,10 @@ export function UnverifiedEffects({ api, reloadVersion = 0, onSnapshot, client, 
       <button type="button" onClick={refresh} disabled={loading} className="ops-button">{loading ? '正在更新…' : '刷新'}</button>
       </div>
     </header>
-    {failed && <div role="alert" style={errorStyle}><span>{COPY.queryFailed}</span><button type="button" onClick={refresh} style={buttonStyle}>{COPY.retry}</button></div>}
+    {failed && <div role="alert" data-orchestra-motion="notice" style={errorStyle}><span>{COPY.queryFailed}</span><button type="button" onClick={refresh} style={buttonStyle}>{COPY.retry}</button></div>}
     {loading && <p role="status" style={mutedStyle}>正在读取待核实事项…</p>}
     {!loading && !failed && items.length === 0 && <p className="ops-surface ops-empty">{COPY.emptyEffects}</p>}
-    <div className="ops-card-grid">
+    <div className="ops-card-grid" data-orchestra-motion="block">
     {items.map((effect) => <EffectCard key={effect.node_run_id} effect={effect} developerView={developerView} onOpenDecision={onOpenDecision}>
       {client && <EffectEvidenceReview api={api} client={client} nodeId={effect.node_run_id} onResolved={refresh} />}
     </EffectCard>)}

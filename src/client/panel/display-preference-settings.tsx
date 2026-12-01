@@ -6,7 +6,7 @@ import {
 export function DisplayPreferenceSettings() {
   const { preferences, persistent } = useDisplayPreferences()
 
-  return <section className="ops-surface" aria-label="显示偏好">
+  return <section className="ops-surface" data-orchestra-motion="block" aria-label="显示偏好">
     <header className="ops-surface-head">
       <h2 id="display-preferences-title" tabIndex={-1} className="ops-settings-anchor">显示偏好</h2>
       <button type="button" className="ops-button" onClick={resetDisplayPreferences}>恢复显示默认值</button>

@@ -63,15 +63,15 @@ export function OverviewScreen({ api, reloadVersion, onSnapshot, onNavigate, onS
   return <section aria-labelledby="overview-title" className="ops-page ops-overview">
     <style>{OVERVIEW_LAYOUT_CSS}</style>
     <header className="ops-page-header">
-      <div><p className="ops-overview-eyebrow">ORCHESTRA WORKSPACE</p><h1 id="overview-title">总览</h1>
+      <div><p className="ops-overview-eyebrow">ORCHESTRA WORKSPACE</p><h1 data-orchestra-motion="title" id="overview-title">总览</h1>
         <p className="ops-overview-intro">从需要你确认的事项开始，查看任务进展和交付结果。</p></div>
       <button type="button" className="ops-button" onClick={() => onNavigate('tasks')}>打开任务工作台 <span aria-hidden="true">↗</span></button>
     </header>
-    {failed && <div role="alert" className="ops-overview-notice">
+    {failed && <div role="alert" data-orchestra-motion="notice" className="ops-overview-notice">
       <span>{data ? '总览读取失败，以下内容可能不是最新状态。' : '总览读取失败。'}</span>
       <button type="button" className="ops-button" onClick={() => refresh((value) => value + 1)}>重试</button>
     </div>}
-    {!failed && loading && <p role="status" className="ops-meta">{data ? '正在更新总览…' : '正在读取总览…'}</p>}
+    {!failed && loading && <p role="status" data-orchestra-loading="true" className="ops-meta">{data ? '正在更新总览…' : '正在读取总览…'}</p>}
     {data?.summary.release_gate && <GateCard state={data.summary.release_gate} />}
 
     {data && lanes && <>
@@ -132,7 +132,7 @@ export function OverviewScreen({ api, reloadVersion, onSnapshot, onNavigate, onS
         <header className="ops-surface-head"><h2 id="overview-workflows-title">Workflow</h2>
           <button type="button" className="ops-overview-link" onClick={() => onNavigate('workflows')}>查看全部 <span aria-hidden="true">→</span></button></header>
         {data?.workflows.length === 0 && <p className="ops-overview-empty">当前没有流程。</p>}
-        {data?.workflows.map((workflow) => <div key={workflow.workflow_id} className="ops-overview-workflow">
+        {data?.workflows.map((workflow) => <div key={workflow.workflow_id} className="ops-overview-workflow" data-orchestra-motion="row">
           <div><strong>{workflow.name}</strong><p className="ops-meta">{workflow.node_count ?? '未知'} 个节点 · {workflow.active_task_count} 个活跃任务</p></div>
           <span className="ops-status">{workflow.current_version === null ? '待发布' : `v${workflow.current_version}`}</span>
         </div>)}
@@ -145,14 +145,14 @@ export function OverviewScreen({ api, reloadVersion, onSnapshot, onNavigate, onS
 function AttentionSignal({ count, label, hint, tone, onClick }: {
   count: number; label: string; hint: string; tone: 'warning' | 'blue'; onClick: () => void
 }) {
-  return <button type="button" className="ops-overview-signal" data-tone={count > 0 ? tone : 'neutral'} onClick={onClick}>
+  return <button type="button" className="ops-overview-signal" data-orchestra-motion="block" data-tone={count > 0 ? tone : 'neutral'} onClick={onClick}>
     <span className="ops-overview-signal-top"><span>{label}</span><span aria-hidden="true">↗</span></span>
     <strong>{count}</strong><span className="ops-meta">{hint}</span>
   </button>
 }
 
 function Shortcut({ title, description, onClick }: { title: string; description: string; onClick: () => void }) {
-  return <button type="button" className="ops-overview-shortcut" onClick={onClick}>
+  return <button type="button" className="ops-overview-shortcut" data-orchestra-motion="block" onClick={onClick}>
     <span><strong>{title}</strong><span className="ops-meta">{description}</span></span><span aria-hidden="true">→</span>
   </button>
 }
@@ -165,7 +165,7 @@ function OverviewTask({ task, onSelect }: {
   const progress = typeof task.step_total === 'number' && task.step_total > 0
     && typeof task.step_done === 'number' && task.step_done >= 0 && task.step_done <= task.step_total
     ? { total: task.step_total, done: task.step_done } : null
-  return <article className="ops-overview-task" data-task-id={task.task_id}>
+  return <article className="ops-overview-task" data-orchestra-motion="row" data-task-id={task.task_id}>
     <div className="ops-overview-task-body">
       <div className="ops-overview-task-heading">
         <button type="button" className="ops-overview-task-title" onClick={(event) => onSelect(task.task_id, event.currentTarget, task.current_run_id ?? undefined)}>{task.title}</button>

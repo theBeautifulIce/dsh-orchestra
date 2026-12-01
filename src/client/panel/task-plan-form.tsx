@@ -306,7 +306,7 @@ function TaskPlanFormBody({api,commands,onStarted,onOpenRun,workflowRequest,onCl
       </details>}
       {capability === 'loading' && <p role="status" style={descriptionStyle}>检查主脑规划服务…</p>}
       {capability === 'unavailable' && <p role="status" style={descriptionStyle}>当前宿主尚未启用主脑规划。</p>}
-      {capability === 'error' && <p role="alert" style={descriptionStyle}>暂时无法获取主脑规划状态。</p>}
+      {capability === 'error' && <p role="alert" data-orchestra-motion="notice" style={descriptionStyle}>暂时无法获取主脑规划状态。</p>}
       {capability === 'enabled' && !plan && <div>
         <p style={descriptionStyle}>需要本地材料时，请先在这里生成计划，再在「为本次任务补充材料」中选择文件和可读取步骤，最后确认启动。</p>
         <form onSubmit={(event) => { void propose(event) }} style={contentStyle} aria-busy={busy === 'propose'}>
@@ -375,7 +375,7 @@ function TaskPlanFormBody({api,commands,onStarted,onOpenRun,workflowRequest,onCl
           }}>查看本次运行</button>}
         </div>}
       </section>}
-      {failure && <p role="alert" style={{ ...descriptionStyle, color: COLOR.danger }}>{failure}</p>}
+      {failure && <p role="alert" data-orchestra-motion="notice" style={{ ...descriptionStyle, color: COLOR.danger }}>{failure}</p>}
     </div>
   </details></>
 }

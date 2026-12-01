@@ -112,7 +112,7 @@ function ArtifactContentReader({ api, artifact, onAcquired, autoPreview }: Artif
       <button type="button" className="ops-button" disabled={pending !== null} onClick={() => { void load('download') }}>下载产物</button>
     </div>
     {pending && <p role="status" style={noteStyle}>正在读取并核验产物…</p>}
-    {notice && <p role="alert" style={noteStyle}>{notice}</p>}
+    {notice && <p role="alert" data-orchestra-motion="notice" style={noteStyle}>{notice}</p>}
     {preview && <>
       {preview.truncated && <p style={noteStyle}>预览仅显示前 32 KiB，可下载完整产物。</p>}
       {isMarkdown(artifact) && !preview.truncated

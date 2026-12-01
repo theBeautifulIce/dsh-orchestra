@@ -116,7 +116,7 @@ export function TaskFlowOverview({api,tasks,reloadVersion,onOpenTask,refreshing,
   return <section className="flow-monitor" aria-label="全局流程监控">
     <header className="flow-monitor-head"><div><h2>流程监控</h2><p>{scopeLabel}</p></div><span>已加载 {tasks.length}/{allCount} 项{hasMore?' · 仍有更多任务':''}{refreshing?' · 正在刷新':''}</span></header>
     <div className="flow-monitor-counts" aria-label="当前筛选任务统计"><span>执行中 <strong>{count('running')}</strong></span><span title="含执行失败、待核对及需处理的异常；不等于待审批数">异常 / 待处理 <strong>{count('attention')}</strong></span><span>待执行 <strong>{count('upcoming')}</strong></span><span title="不含上方异常分组中的已结束任务">其他已结束 <strong>{count('finished')}</strong></span></div>
-    {failed&&<p role="status" className="flow-monitor-warning">刷新失败，保留上次成功读取的快照；状态可能已变化。</p>}
+    {failed&&<p role="status" className="flow-monitor-warning" data-orchestra-motion="notice">刷新失败，保留上次成功读取的快照；状态可能已变化。</p>}
     <div className="flow-monitor-columns" aria-hidden="true"><span>任务 / 进度</span><span>执行流程</span></div>
     {ordered.map(task=>{
       const flow=task.flow?.run_id===task.current_run_id?task.flow:undefined,steps=flow?.steps??[],groups=new Map<string,FlowStep[]>()
@@ -124,7 +124,7 @@ export function TaskFlowOverview({api,tasks,reloadVersion,onOpenTask,refreshing,
       const runs=[...groups].sort(([a],[b])=>Number(b===task.current_run_id)-Number(a===task.current_run_id)),status=taskCardStatus(task),taskKey=keyForTask?.(task)??task.task_id,key=taskKey
       const open=(button:HTMLButtonElement,runId?:string,action?:TaskNextAction)=>onOpenTaskRow?onOpenTaskRow(task,button,runId??task.current_run_id??undefined,action):onOpenTask(task.task_id,button,runId??task.current_run_id??undefined,action)
       const total=task.step_total??0,done=task.step_done??0
-      return <article key={taskKey} className="flow-monitor-task" data-flow-task={task.task_id}>
+      return <article key={taskKey} className="flow-monitor-task" data-orchestra-motion="row" data-flow-task={task.task_id}>
         <div className="flow-monitor-task-main">
           <div className="flow-monitor-task-info">
             <div className="flow-monitor-task-titleline"><h3 className="flow-monitor-title" title={task.title}>{task.title||'未命名任务'}</h3>{flow&&<FlowMeta flow={flow}/>}</div>{originLabelForTask&&<small className="flow-monitor-origin">{originLabelForTask(task)}</small>}
@@ -134,14 +134,14 @@ export function TaskFlowOverview({api,tasks,reloadVersion,onOpenTask,refreshing,
           <div className="flow-monitor-task-body">
             <div className="flow-monitor-flow-head">{task.next_action&&!readOnlyForTask?.(task)&&<button type="button" className="task-quiet-button" onClick={e=>open(e.currentTarget,task.next_action!.run_id??undefined,task.next_action)}>{task.next_action.label}</button>}</div>
             {!task.current_run_id?<p className="flow-monitor-muted">尚未创建运行{task.next_trigger_at?` · 下次 ${formatTaskDate(task.next_trigger_at)}`:''}</p>:!flow?<p role="status" className="flow-monitor-muted">{refreshing?'正在读取流程状态…':'本次运行摘要暂不可用，请刷新或查看详情。'}</p>:<>
-              {flow.omitted>0&&<p className="flow-monitor-warning">显示 {steps.length}/{flow.total} 步 · 另有 {flow.omitted} 步未载入</p>}
+              {flow.omitted>0&&<p className="flow-monitor-warning" data-orchestra-motion="notice">显示 {steps.length}/{flow.total} 步 · 另有 {flow.omitted} 步未载入</p>}
               {!steps.length&&<p className="flow-monitor-muted">暂无执行步骤记录。</p>}
               {runs.map(([id,list])=><RunStrip key={id} steps={list} title={id===task.current_run_id?'根流程':`子流程 · ${id.slice(-8)}`} showTitle={runs.length>1} capturedAt={flow.captured_at} onOpen={open}/>)}
             </>}
             <CurrentSituation steps={steps} task={task}/>
           </div>
         </div>
-        {detail===key&&<div className="flow-monitor-detail"><FlowInlineDetail key={key} api={apiForTask?.(task)??api} task={task} reloadVersion={reloadVersion} onManage={(button,runId)=>onManageTaskRow?onManageTaskRow(task,button,runId):open(button,runId)} originLabel={originLabelForTask?.(task)} readOnly={readOnlyForTask?.(task)}/></div>}
+        {detail===key&&<div className="flow-monitor-detail" data-orchestra-motion="detail"><FlowInlineDetail key={key} api={apiForTask?.(task)??api} task={task} reloadVersion={reloadVersion} onManage={(button,runId)=>onManageTaskRow?onManageTaskRow(task,button,runId):open(button,runId)} originLabel={originLabelForTask?.(task)} readOnly={readOnlyForTask?.(task)}/></div>}
       </article>
     })}
   </section>
