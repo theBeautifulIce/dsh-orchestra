@@ -1,0 +1,2 @@
+$ node scripts/check-explicit-task-intake.mjs && tsc --noEmit
+PASS: retired task admission absent from production source; explicit preparation only

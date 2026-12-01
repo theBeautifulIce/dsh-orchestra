@@ -1,0 +1,8 @@
+
+ RUN  v4.1.8 /workspace/scratch/ab82f6119cab/orchestra-ui
+
+
+ Test Files  53 passed | 1 skipped (54)
+      Tests  347 passed | 1 skipped (348)
+   Start at  17:00:46
+   Duration  21.48s (transform 16.75s, setup 0ms, import 38.55s, tests 55.07s, environment 54.38s)

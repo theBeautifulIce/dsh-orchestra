@@ -1,0 +1,193 @@
+
+ RUN  v4.1.8 /workspace/scratch/ab82f6119cab/baseline-ui-check
+
+ ✓ tests/unit/lifecycle-audit-hardening.spec.ts > isolates a queued workflow-limit lookup failure from both the previous and following task 7ms
+ ✓ tests/unit/lifecycle-audit-hardening.spec.ts > a failed notification remains pending while other runs report; abort and explicit stop end the scan 1ms
+ ✓ tests/unit/lifecycle-audit-hardening.spec.ts > uses a purpose-specific bounded deadline without restoring provider slots early (admission) 9ms
+ × tests/unit/task-supervisor.spec.ts > supervisor and attention migrations preserve history on replay 312ms
+   → Expected values to be strictly equal:
+
+87 !== 83
+
+ ✓ tests/unit/task-supervisor.spec.ts > same-run request, nonblocking reply, duplicate retries and reference-only result 242ms
+ ✓ tests/unit/task-supervisor.spec.ts > recipient cannot send a direct reverse request while the original request is pending 147ms
+ ✓ tests/unit/task-supervisor.spec.ts > cross-run, self, third-party and forged executor identity denied 125ms
+ ✓ tests/unit/task-supervisor.spec.ts > signed attempt still needs a corroborated pure policy; non-pure nodes cannot send or receive coordination 185ms
+ ✓ tests/unit/task-supervisor.spec.ts > scope restrictions block peer forwarding but preserve owner reports 162ms
+ ✓ tests/unit/task-supervisor.spec.ts > cycle is rejected; closing an edge allows new communication 147ms
+ ✓ tests/unit/task-supervisor.spec.ts > expiry, operator awareness and exact acknowledgement replay 128ms
+ ✓ tests/unit/task-supervisor.spec.ts > acknowledgement before sweep still idempotent 132ms
+ ✓ tests/unit/task-supervisor.spec.ts > recipient termination or replacement settles request without redispatch 142ms
+ ✓ tests/unit/task-supervisor.spec.ts > the active recipient can answer once after a signed sender completion without reopening the sender 143ms
+ ✓ tests/unit/task-supervisor.spec.ts > terminal-sender allowance preserves expiry, withdrawal, cancellation and fenced attempts 155ms
+ ✓ tests/unit/task-supervisor.spec.ts > terminal-sender allowance cannot use a unsigned attempt 146ms
+ ✓ tests/unit/task-supervisor.spec.ts > terminal-sender allowance cannot use a changed generation attempt 138ms
+ ✓ tests/unit/task-supervisor.spec.ts > terminal-sender allowance cannot use a replaced attempt 282ms
+ ✓ tests/unit/task-supervisor.spec.ts > terminal-sender allowance cannot use a fenced attempt 182ms
+ ✓ tests/unit/task-supervisor.spec.ts > stale generation, expired lease, cancel and fence reject tool calls 143ms
+ ✓ tests/unit/task-supervisor.spec.ts > answered reply remains available after target exits; no new attempt inherits message 141ms
+ ✓ tests/unit/task-supervisor.spec.ts > message bodies stay out of general events; tampering and replay of old rows fail closed 151ms
+ ✓ tests/unit/task-supervisor.spec.ts > bounded input, source quota, withdrawal and no untrusted fields 164ms
+ ✓ tests/unit/task-supervisor.spec.ts > rollback emits no wake; successful commit emits one hint; callbacks cannot undo commits 162ms
+ × tests/gate/g5-history.spec.ts > 原始历史仍绑定原 G5，改写历史仅绑定固定的同树祖先 27ms
+   → Command failed: git update-ref refs/heads/main 8abbf0f0bc14c0a9e006625528d38e7288ccefba
+fatal: update_ref failed for ref 'refs/heads/main': trying to write ref 'refs/heads/main' with nonexistent object 8abbf0f0bc14c0a9e006625528d38e7288ccefba
+
+ × tests/gate/g5-history.spec.ts > 同树复制或仅保存标签不能替代固定 G5 的祖先关系 37ms
+   → Command failed: git update-ref refs/tags/original-g5 8abbf0f0bc14c0a9e006625528d38e7288ccefba
+fatal: update_ref failed for ref 'refs/tags/original-g5': trying to write ref 'refs/tags/original-g5' with nonexistent object 8abbf0f0bc14c0a9e006625528d38e7288ccefba
+
+ × tests/gate/g5-history.spec.ts > G6 范围从实际 G5 祖先计算，且候选、证据、独审和批准必须独立有序 13ms
+   → Command failed: git update-ref refs/heads/main 8abbf0f0bc14c0a9e006625528d38e7288ccefba
+fatal: update_ref failed for ref 'refs/heads/main': trying to write ref 'refs/heads/main' with nonexistent object 8abbf0f0bc14c0a9e006625528d38e7288ccefba
+
+ ✓ tests/gate/g5-history.spec.ts > 缺少原 G5 对象时不能把改写提交当作已验证的签门快照 601ms
+ ✓ tests/gate/g5-history.spec.ts > 固定别名内容被替换或历史不完整时仍拒绝核验 76ms
+ ✓ tests/unit/task-supervisor.spec.ts > supervisor coalesces commit bursts, isolates job errors, fallback and close 363ms
+ ✓ tests/gate/gate-g5.spec.ts > G5 门规格注册（scripts/gate-check.ts） > G5 必过清单就是规格 §11.2 的全量口径，含 Q-52b 与六个子项 5ms
+ ✓ tests/gate/gate-g5.spec.ts > G5 门规格注册（scripts/gate-check.ts） > 每条必过项都有一句中文判定语 3ms
+ ✓ tests/gate/gate-g5.spec.ts > G5 门规格注册（scripts/gate-check.ts） > items / content / evidenceMap / evidenceFiles 一一对应 4ms
+ ✓ tests/gate/gate-g5.spec.ts > G5 门规格注册（scripts/gate-check.ts） > 不变量至少三条，语句是中文，证据都已在 evidenceFiles 里声明 2ms
+ ✓ tests/gate/gate-g5.spec.ts > G5 门规格注册（scripts/gate-check.ts） > G5 门元数据固定：scopeBase / prevGate / gateFile / requireVerdict / excludes 0ms
+ ✓ tests/gate/gate-g5.spec.ts > G5 门规格注册（scripts/gate-check.ts） > 固定起始列表为 G1–G4，且前四道门仍使用原基线、前序门、路径和结论要求 1ms
+ ✓ tests/gate/gate-g5.spec.ts > GateArtifact 结论推导（src/core/gate-artifact.ts） > 必过项里有一条 fail：结论是 fail，failed_items 记下这条 id 1ms
+ ✓ tests/gate/gate-g5.spec.ts > GateArtifact 结论推导（src/core/gate-artifact.ts） > 全 pass 的无 run 门：结论是 pass，failed_items 为空 0ms
+ ✓ tests/gate/gate-g5.spec.ts > GateArtifact 结论推导（src/core/gate-artifact.ts） > run_terminal 是 failed 时，即使必过项全过结论也是 fail 0ms
+ ✓ tests/gate/gate-g5.spec.ts > GateArtifact 结论推导（src/core/gate-artifact.ts） > 无 run 的门三字段固定：gate_run_id=null、run_terminal=not_applicable、producer=human 0ms
+ ✓ tests/gate/gate-g5.spec.ts > GateArtifact 结论推导（src/core/gate-artifact.ts） > 前序链与审计三字段原样保留：previous_artifact_hash / audit_round / audit_report / audit_report_sha256 0ms
+ ✓ tests/gate/gate-g5.spec.ts > GateArtifact 结论推导（src/core/gate-artifact.ts） > 工件里不放 record_hash / artifact_hash 自指字段 1ms
+ ✓ tests/gate/gate-g5.spec.ts > 哈希原像（门检查脚本口径） > 候选哈希按 [{path, sha256}] 取原像并按 path 升序归一 0ms
+ ✓ tests/gate/gate-g5.spec.ts > 哈希原像（门检查脚本口径） > 变更范围哈希按 path 去重升序 0ms
+ ✓ tests/gate/gate-g5.spec.ts > 哈希原像（门检查脚本口径） > 证据索引哈希按 id 升序 0ms
+ ✓ tests/gate/gate-g5.spec.ts > 哈希原像（门检查脚本口径） > 不变量哈希按 id 升序 0ms
+ ✓ tests/gate/gate-g5.spec.ts > 哈希原像（门检查脚本口径） > 正文哈希先把自锚归一再取 SHA256 0ms
+ ✓ tests/gate/gate-g5.spec.ts > 哈希原像（门检查脚本口径） > artifact_hash = SHA256(canonical_json(artifact)) 0ms
+ ✓ tests/gate/gate-g5.spec.ts > 哈希口径对拍（scripts/gate-check.ts ↔ src/core/gate-artifact.ts） > 依次提交 G1–G5 正式记录及修改 G5 正文时，五道门的候选和哈希保持稳定 1040ms
+ ✓ tests/unit/task-supervisor.spec.ts > normal close cancels an event wake that has not started yet 238ms
+ ✓ tests/unit/task-supervisor.spec.ts > session publication independent and event wake coalesced 367ms
+ ✓ tests/unit/task-supervisor.spec.ts > bounded delivery has stable identity per revision, excludes already consumed messages 398ms
+ × tests/unit/lifecycle-audit-hardening.spec.ts > uses a purpose-specific bounded deadline without restoring provider slots early (permission) 5009ms
+   → Test timed out in 5000ms.
+If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".
+ ✓ tests/unit/lifecycle-audit-hardening.spec.ts > compresses only the generic structured-output guide 1ms
+ ✓ tests/integration/fault-s6.spec.ts > S6 fault evidence > publishes independently replayable G-01 reports in distinct roots and refuses to overwrite them 2872ms
+ ✓ tests/integration/fault-s6.spec.ts > S6 fault evidence > fails on a real committed business change in the rollback checkpoint 651ms
+ ✓ tests/gate/gate-g5.spec.ts > 哈希口径对拍（scripts/gate-check.ts ↔ src/core/gate-artifact.ts） > G5 真实候选清单：candidate_hash 与 change_scope_hash 两边一致 4547ms
+ ✓ tests/gate/gate-g5.spec.ts > 哈希口径对拍（scripts/gate-check.ts ↔ src/core/gate-artifact.ts） > 正文 body_hash：脚本 bodyHash 与模块 bodyHashOf 对同一份正文一致 1ms
+ ✓ tests/gate/gate-g5.spec.ts > 哈希口径对拍（scripts/gate-check.ts ↔ src/core/gate-artifact.ts） > 工件字段集合与脚本 GATE_FIELDS 的 20 项一一对应 0ms
+ ✓ tests/gate/gate-g5.spec.ts > 阶段闸（src/core/config.ts 的能力表） > S5 阶段不提供 release 能力：requireCapability 抛 FORBIDDEN 2ms
+ ✓ tests/gate/gate-g5.spec.ts > 阶段闸（src/core/config.ts 的能力表） > S6 才提供 release 能力 1ms
+ ✓ tests/gate/gate-g5.spec.ts > 阶段闸（src/core/config.ts 的能力表） > S1 还没有 panel 能力，S5 有 panel 与 memory 但没有 release 0ms
+ ✓ tests/integration/fault-s6.spec.ts > S6 fault evidence > retains a failed report if the scenario or its evidence is missing 20ms
+ ✓ tests/integration/fault-s6.spec.ts > S6 fault evidence > fails on wrong SQL, missing/wrong bindings, absent checkpoints and reversed expectations 5ms
+ × tests/integration/fault-s6.spec.ts > S6 fault evidence > rejects missing arguments and S6 variants before creating any evidence directory 5012ms
+   → Test timed out in 5000ms.
+If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".
+ ✓ tests/integration/fault-s6.spec.ts > S6 fault evidence > rejects historical output paths and directory aliases before writing 5ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 6 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/gate/g5-history.spec.ts > 原始历史仍绑定原 G5，改写历史仅绑定固定的同树祖先
+Error: Command failed: git update-ref refs/heads/main 8abbf0f0bc14c0a9e006625528d38e7288ccefba
+fatal: update_ref failed for ref 'refs/heads/main': trying to write ref 'refs/heads/main' with nonexistent object 8abbf0f0bc14c0a9e006625528d38e7288ccefba
+
+ ❯ git tests/gate/g5-history.spec.ts:11:10
+      9| const source = fileURLToPath(new URL('../..', import.meta.url))
+     10| function git(root: string, args: string[], input?: string | Buffer): B…
+     11|   return execFileSync('git', args, { cwd: root, input, stdio: ['pipe',…
+       |          ^
+     12| }
+     13| function text(root: string, ...args: string[]) { return git(root, args…
+ ❯ withHistory tests/gate/g5-history.spec.ts:25:5
+ ❯ tests/gate/g5-history.spec.ts:37:3
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯
+Serialized Error: { status: 128, signal: null, output: [ null, '<Buffer(0) ...>', '<Buffer(155) ...>' ], pid: 87, stdout: '<Buffer(0) ...>', stderr: '<Buffer(155) ...>' }
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/6]⎯
+
+ FAIL  tests/gate/g5-history.spec.ts > 同树复制或仅保存标签不能替代固定 G5 的祖先关系
+Error: Command failed: git update-ref refs/tags/original-g5 8abbf0f0bc14c0a9e006625528d38e7288ccefba
+fatal: update_ref failed for ref 'refs/tags/original-g5': trying to write ref 'refs/tags/original-g5' with nonexistent object 8abbf0f0bc14c0a9e006625528d38e7288ccefba
+
+ ❯ git tests/gate/g5-history.spec.ts:11:10
+      9| const source = fileURLToPath(new URL('../..', import.meta.url))
+     10| function git(root: string, args: string[], input?: string | Buffer): B…
+     11|   return execFileSync('git', args, { cwd: root, input, stdio: ['pipe',…
+       |          ^
+     12| }
+     13| function text(root: string, ...args: string[]) { return git(root, args…
+ ❯ tests/gate/g5-history.spec.ts:55:5
+ ❯ withHistory tests/gate/g5-history.spec.ts:26:5
+ ❯ tests/gate/g5-history.spec.ts:52:3
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯
+Serialized Error: { status: 128, signal: null, output: [ null, '<Buffer(0) ...>', '<Buffer(167) ...>' ], pid: 101, stdout: '<Buffer(0) ...>', stderr: '<Buffer(167) ...>' }
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/6]⎯
+
+ FAIL  tests/gate/g5-history.spec.ts > G6 范围从实际 G5 祖先计算，且候选、证据、独审和批准必须独立有序
+Error: Command failed: git update-ref refs/heads/main 8abbf0f0bc14c0a9e006625528d38e7288ccefba
+fatal: update_ref failed for ref 'refs/heads/main': trying to write ref 'refs/heads/main' with nonexistent object 8abbf0f0bc14c0a9e006625528d38e7288ccefba
+
+ ❯ git tests/gate/g5-history.spec.ts:11:10
+      9| const source = fileURLToPath(new URL('../..', import.meta.url))
+     10| function git(root: string, args: string[], input?: string | Buffer): B…
+     11|   return execFileSync('git', args, { cwd: root, input, stdio: ['pipe',…
+       |          ^
+     12| }
+     13| function text(root: string, ...args: string[]) { return git(root, args…
+ ❯ withHistory tests/gate/g5-history.spec.ts:25:5
+ ❯ tests/gate/g5-history.spec.ts:64:5
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯
+Serialized Error: { status: 128, signal: null, output: [ null, '<Buffer(0) ...>', '<Buffer(155) ...>' ], pid: 108, stdout: '<Buffer(0) ...>', stderr: '<Buffer(155) ...>' }
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/6]⎯
+
+ FAIL  tests/integration/fault-s6.spec.ts > S6 fault evidence > rejects missing arguments and S6 variants before creating any evidence directory
+Error: Test timed out in 5000ms.
+If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".
+ ❯ tests/integration/fault-s6.spec.ts:120:3
+    118|   })
+    119|
+    120|   it('rejects missing arguments and S6 variants before creating any ev…
+       |   ^
+    121|     const root = join(output(), 'unused')
+    122|     for (const options of [
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/6]⎯
+
+ FAIL  tests/unit/lifecycle-audit-hardening.spec.ts > uses a purpose-specific bounded deadline without restoring provider slots early (permission)
+Error: Test timed out in 5000ms.
+If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".
+ ❯ tests/unit/lifecycle-audit-hardening.spec.ts:42:46
+     40|
+     41| type Runtime = NonNullable<Parameters<typeof createDshJsonCompletion>[…
+     42| it.each(['admission', 'permission'] as const)('uses a purpose-specific…
+       |                                              ^
+     43|   vi.useFakeTimers()
+     44|   const gate = Promise.withResolvers<void>()
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/6]⎯
+
+ FAIL  tests/unit/task-supervisor.spec.ts > supervisor and attention migrations preserve history on replay
+AssertionError: Expected values to be strictly equal:
+
+87 !== 83
+
+
+- Expected
++ Received
+
+- 83
++ 87
+
+ ❯ tests/fixtures/task-supervisor-cases.ts:59:93
+
+ ❯ tests/fixtures/task-supervisor-cases.ts:40:117
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[6/6]⎯
+
+
+ Test Files  4 failed | 1 passed (5)
+      Tests  6 failed | 60 passed (66)
+   Start at  16:54:15
+   Duration  12.57s (transform 7.90s, setup 0ms, import 11.12s, tests 24.87s, environment 1ms)
