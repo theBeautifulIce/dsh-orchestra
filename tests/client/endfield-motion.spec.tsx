@@ -199,6 +199,32 @@ it('展开当前可见详情入场，关闭立即取消，再次展开可以重�
   expect(view.text()).toContain('原始完整内容')
 })
 
+it.each(['endfield', 'classic', 'reduced'] as const)('%s 下先挂载关闭的对话框，再原生打开时遵守入场门控，关闭立即取消', async (mode) => {
+  if (mode === 'reduced') Object.defineProperty(preference, 'matches', { value: false, configurable: true })
+  const view = await mount(<Screen style={mode === 'classic' ? 'classic' : 'endfield'}>
+    <dialog data-orchestra-motion="detail" data-rect="0,0,0,0">待确认的真实内容</dialog>
+  </Screen>)
+  const dialog = view.container.querySelector('dialog')!
+  const focused = document.activeElement
+  await paint()
+  expect(dialog.open).toBe(false)
+  expect(played).toHaveLength(0)
+
+  await act(async () => {
+    dialog.open = true
+    dialog.setAttribute('data-rect', '200,80,360,260')
+  })
+  await paint()
+  expect(dialog.open).toBe(true)
+  expect(document.activeElement).toBe(focused)
+  expect(played).toHaveLength(mode === 'endfield' ? 1 : 0)
+  if (mode === 'endfield') expect(played[0]?.element).toBe(dialog)
+  await act(async () => { dialog.open = false })
+  if (mode === 'endfield') expect(played[0]?.animation.cancel).toHaveBeenCalledOnce()
+  expect(dialog.open).toBe(false)
+  expect(view.text()).toContain('待确认的真实内容')
+})
+
 it('加载完成仅播放首次内容，提示的真实状态变化可单独反馈', async () => {
   const content = (busy: boolean, tone: string) => <Screen>
     <section aria-busy={busy}><p id="loaded" data-orchestra-motion="row">任务结果</p></section>

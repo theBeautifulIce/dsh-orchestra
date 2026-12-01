@@ -187,7 +187,7 @@ export function useEndfieldMotion(ref: RefObject<HTMLElement | null>, style: Pan
         }
         const target = record.target as Element
         if (target.getAttribute(record.attributeName!) === record.oldValue) continue
-        if (record.attributeName === 'open' && target.tagName === 'DETAILS') {
+        if (record.attributeName === 'open' && (target.tagName === 'DETAILS' || target.tagName === 'DIALOG')) {
           if (target.hasAttribute('open')) enqueue(target, true)
           else cancelWithin(target)
         } else if (record.attributeName === 'aria-busy') {
