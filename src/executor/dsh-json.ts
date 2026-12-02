@@ -2,6 +2,7 @@ import { beginPlanningEvidence, evidenceFinish, evidenceHash, evidenceRoute, evi
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import { OrchError } from '../core/errors.ts'
+import type { PlanningStage } from '../core/diagnostic-fields.ts'
 import { ORCHESTRA_STRUCTURED_COMMUNICATION_GUIDE } from '../core/communication.ts'
 import { NATIVE_REVIEW_TIMEOUT_MS } from '../core/execution-permissions.ts'
 
@@ -78,12 +79,14 @@ export function createDshJsonCompletion(llm: Llm | undefined, purpose: 'admissio
   }
   return async (route: JsonModelRoute | undefined, instructions: string, input: unknown,
     signal: AbortSignal, assertCurrent: () => void, needsCorrection?: (raw: unknown) => boolean | string | JsonCorrection | undefined,
-    onPrepared?: (route: JsonModelRoute) => void): Promise<unknown> => {
-    if (signal.aborted) throw unavailable()
+    onPrepared?: (route: JsonModelRoute) => void, limits?: {maximumMs:number;idleMs:number;stage?:PlanningStage}): Promise<unknown> => {
+    const callerFailure=()=>signal.reason instanceof OrchError?signal.reason:unavailable()
+    if (signal.aborted) throw callerFailure()
     if (!route) throw failure('semantic_model_missing')
     const body = JSON.stringify(input)
     if (typeof body !== 'string' || Buffer.byteLength(body, 'utf8') > MAX_JSON_INPUT_BYTES) throw failure('semantic_input_limit')
-    const deadline = performance.now() + (admission ? SEMANTIC_ADMISSION_TIMEOUT_MS : NATIVE_REVIEW_TIMEOUT_MS)
+    const configuredLimits=admission?limits:undefined
+    const deadline = performance.now() + (admission ? configuredLimits?.maximumMs??SEMANTIC_ADMISSION_TIMEOUT_MS : NATIVE_REVIEW_TIMEOUT_MS)
     if (active < 2) active++
     else {
       if (!admission || waiting.size >= 2 || allDraining()) throw failure('semantic_busy')
@@ -92,7 +95,7 @@ export function createDshJsonCompletion(llm: Llm | undefined, purpose: 'admissio
       await new Promise<void>((resolve, reject) => {
         const cleanup = () => { waiting.delete(grant); clearTimeout(timer); signal.removeEventListener('abort', cancel) }
         const grant = () => { cleanup(); resolve() }
-        const cancel = () => { cleanup(); reject(unavailable()) }
+        const cancel = () => { cleanup(); reject(callerFailure()) }
         const busy = () => { cleanup(); reject(failure('semantic_busy')) }
         const timer = setTimeout(busy, 8_000)
         timer.unref()
@@ -102,18 +105,23 @@ export function createDshJsonCompletion(llm: Llm | undefined, purpose: 'admissio
       })
     }
     const local = new AbortController()
-    const timeoutReason = admission
+    let timeoutReason = admission
       ? new OrchError('OPERATION_TIMEOUT', '任务理解超时，尚未开始执行', { reason: 'semantic_timeout' })
       : unavailable()
     // Long reasoning turns can still be making progress at the normal deadline. Count actual provider text only.
-    let lastContent = -Infinity
+    let lastContent = configuredLimits?performance.now():-Infinity
     const onDeadline = () => {
       const now = performance.now()
-      const remaining = admission ? Math.min(lastContent + ACTIVE_STREAM_GRACE_MS, deadline + MAX_ADMISSION_EXTENSION_MS) - now : 0
+      const remaining = configuredLimits?Math.min(lastContent+configuredLimits.idleMs,deadline)-now:admission ? Math.min(lastContent + ACTIVE_STREAM_GRACE_MS, deadline + MAX_ADMISSION_EXTENSION_MS) - now : 0
       if (remaining > 0) { timeout = setTimeout(onDeadline, Math.ceil(remaining)); timeout.unref() }
-      else local.abort(timeoutReason)
+      else {
+        if(admission&&configuredLimits)timeoutReason=new OrchError('OPERATION_TIMEOUT','任务理解超过已配置时限，尚未开始执行',{
+          reason:'semantic_timeout',boundary:now>=deadline?'maximum':'inactivity',...(configuredLimits.stage&&{planning_stage:configuredLimits.stage}),
+        })
+        local.abort(timeoutReason)
+      }
     }
-    let timeout = setTimeout(onDeadline, Math.max(1, deadline - performance.now()))
+    let timeout = setTimeout(onDeadline, Math.max(1, Math.min(deadline-performance.now(),configuredLimits?.idleMs??Infinity)))
     timeout.unref()
     const lifetime = AbortSignal.any([local.signal, signal])
     running.add(lifetime)
@@ -240,8 +248,9 @@ export function createDshJsonCompletion(llm: Llm | undefined, purpose: 'admissio
     try { return await Promise.race([work, aborted]) }
     catch (error) {
       if (!signal.aborted && local.signal.reason === timeoutReason) throw timeoutReason
-      if (signal.aborted) throw unavailable()
+      if (signal.aborted) throw callerFailure()
       if (error instanceof JsonFailure) throw failure(error.reason)
+      if (error instanceof OrchError) throw error
       throw unavailable()
     }
     finally {

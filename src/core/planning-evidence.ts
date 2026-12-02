@@ -1,14 +1,16 @@
-// Observation only: never feed a receipt back into admission, execution or approvals.
+// Observations never authorize work. The separate in-memory route pin below
+// belongs to this live request only; no persisted receipt is read as authority.
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
 import { sha256Hex } from './canonical.ts'
 import { OrchError } from './errors.ts'
 
 export const PLANNING_EVIDENCE_EVENT = 'chat.planning_observation' as const
-export type EvidencePhase = 'handoff'|'handoff_context'|'requirements_preparation'|'workflow_generation'|'plan_generation'|'rework'|'standalone_workflow'|'unclassified'
+export type EvidencePhase = 'handoff'|'handoff_context'|'materials'|'requirements_preparation'|'workflow_generation'|'plan_generation'|'rework'|'standalone_workflow'|'unclassified'
 type Scope = {source_scope:string;request_key:string|null;entry:'orc'|'panel'}
 type RecordValue = Record<string,unknown>
-type Trace = {identity:Scope;id:string;seq:number;failures:number;closed:boolean;sink:(record:RecordValue)=>void}
+type PlanningRoute = {provider:string;model:string;reasoningEffort?:string|null}
+type Trace = {route?:PlanningRoute;routePrepared?:boolean;identity:Scope;id:string;seq:number;failures:number;closed:boolean;sink:(record:RecordValue)=>void}
 const local = new AsyncLocalStorage<{trace:Trace;phase:EvidencePhase}>()
 function emit(trace:Trace,event:string,fields:RecordValue={}) {
   if(trace.closed)return
@@ -50,6 +52,24 @@ export async function withPlanningEvidence<T>(identity:Scope,sink:Trace['sink'],
 }
 export function inPlanningPhase<T>(phase:EvidencePhase,work:()=>T):T {
   const scope=local.getStore();return scope?local.run({...scope,phase},work):work()
+}
+/** One resolved model route for a scoped planning request. Neither execution
+ * nor a native approval/review may inherit this temporary planning route. */
+export function pinnedPlanningRoute():PlanningRoute|undefined {
+  const scope=local.getStore()
+  return scope&&!scope.trace.closed&&['handoff','handoff_context','requirements_preparation','workflow_generation','plan_generation','unclassified'].includes(scope.phase)?scope.trace.route:undefined
+}
+export function pinPlanningRoute(route:PlanningRoute,effective=false):PlanningRoute {
+  const scope=local.getStore()
+  if(scope&&!scope.trace.closed&&['handoff','handoff_context','requirements_preparation','workflow_generation','plan_generation','unclassified'].includes(scope.phase)){
+    const prior=scope.trace.route
+    const resolveDefault=effective&&!scope.trace.routePrepared&&prior?.reasoningEffort==null
+    if(prior&&(prior.provider!==route.provider||prior.model!==route.model||(!resolveDefault&&(prior.reasoningEffort??null)!==(route.reasoningEffort??null))))throw new OrchError('CONFIRMATION_MISMATCH','本次规划模型路由已变化',{reason:'semantic_config_mismatch'})
+    if(!prior||resolveDefault)scope.trace.route=Object.freeze({...route})
+    if(effective)scope.trace.routePrepared=true
+    return scope.trace.route!
+  }
+  return route
 }
 export function beginPlanningEvidence(kind:'stage'|'direct_model'|'planner_child',variant:string,signal:AbortSignal,fields:RecordValue={},abortSnapshot?:()=>RecordValue) {
   const current=local.getStore()

@@ -50,6 +50,7 @@ function fixture(mode: ExecutionPermissionMode, review: unknown = { decision: 'a
   let resultEvent!: (exec: ToolExecution, result: ToolExecutionResult) => void
   let guard!: (exec: ToolExecution) => string | undefined
   const restrict = vi.fn()
+  const concludeTurn=vi.fn()
   const preset = { names: ['danger-full-access', 'workspace-write'], current: () => 'workspace-write',
     set: (_session: unknown, name: string) => { presetWrites.push(name) } }
   const get = (name: string): unknown => name === 'tools' ? toolRegistry : name === 'permissionPresets' ? preset
@@ -137,11 +138,14 @@ function fixture(mode: ExecutionPermissionMode, review: unknown = { decision: 'a
     token: Symbol(id), signal: new AbortController().signal }) as unknown as ToolExecution
   function finishText(text: string) {
     appendSessionEvent(childSession!, 'assistant/message', { message: { content: [{ type: 'text', text }] } })
-    appendSessionEvent(childSession!, 'turn/end', { reason: { kind: 'completed' } })
+    finishTurn()
+  }
+  function finishTurn() {
+    appendSessionEvent(childSession!, 'turn/end', { turn:1, reason: { kind: 'completed' } })
     markIdle()
     idle.resolve()
   }
-  return { host, start, tools, pending, nativeReviews, reviewRoutes, presetWrites, restrict, events, prompts, call, listSkills,
+  return { host, start, tools, pending, nativeReviews, reviewRoutes, presetWrites, restrict, events, prompts, call, listSkills,concludeTurn,
     enablePublicSkill: () => { publicSkill = true },
     hasLocalTool: (name: string) => local.has(name),
     schemas: () => toolRegistry.schemas(),
@@ -149,18 +153,18 @@ function fixture(mode: ExecutionPermissionMode, review: unknown = { decision: 'a
     sessionEvent(type: string, data: any, sessionId = childSessionId) {
       return appendSessionEvent(sessionId === childSessionId ? childSession! : { id: sessionId }, type, data)
     },
-    toolCall(callId: string, input: object) {
-      return appendSessionEvent(childSession!, 'tool/call', { turn: 1, step: 1, callId,
+    toolCall(callId: string, input: object, step=1) {
+      return appendSessionEvent(childSession!, 'tool/call', { turn: 1, step, callId,
         name: 'orchestra_rework', arguments: JSON.stringify(input) })
     },
-    toolResult(callId: string, text: string, options: { isError?: boolean; sessionId?: string } = {}) {
+    toolResult(callId: string, text: string, options: { isError?: boolean; sessionId?: string;step?:number } = {}) {
       const { isError, sessionId = childSessionId } = options
-      return appendSessionEvent(sessionId === childSessionId ? childSession! : { id: sessionId }, 'tool/result', { turn: 1, step: 1, message: {
+      return appendSessionEvent(sessionId === childSessionId ? childSession! : { id: sessionId }, 'tool/result', { turn: 1, step: options.step??1, message: {
         role: 'tool', source: { kind: 'tool', callId }, toolCallId: callId,
         ...(isError ? { isError: true } : {}), content: [{ type: 'text', text }],
       } })
     },
-    stepEnd() { appendSessionEvent(childSession!, 'step/end', { turn: 1, step: 1 }) },
+    stepEnd(step=1) { appendSessionEvent(childSession!, 'step/end', { turn: 1, step }) },
     revokeSource: () => { authorized = false },
     replaceSource: () => { live.set('source', {}) },
     parent: parent as unknown as Agent,
@@ -173,7 +177,7 @@ function fixture(mode: ExecutionPermissionMode, review: unknown = { decision: 'a
       expect(decision).toEqual({ kind: 'allow' })
       expect(guard(execution)).toBeUndefined()
       const result = await around(execution, async () => {
-        const value = await local.get(name)!.execute(input, { ...execution, deferContext() {}, concludeTurn() {} })
+        const value = await local.get(name)!.execute(input, { ...execution, deferContext() {}, concludeTurn })
         if (typeof value !== 'object' || value === null || !('text' in value) || typeof value.text !== 'string') {
           throw new Error('Expected an internal tool text receipt')
         }
@@ -183,6 +187,7 @@ function fixture(mode: ExecutionPermissionMode, review: unknown = { decision: 'a
     },
     finishCall: (exec: ToolExecution, result: ToolExecutionResult = { content: [], isError: false, value: {} }) => resultEvent(exec, result),
     finishText,
+    finishTurn,
     finish(report: unknown = { status: 'done', output: { summary: '已核对公开资讯。', completion: { outcome: 'completed' } } }) {
       finishText(JSON.stringify(report))
     },
@@ -300,7 +305,33 @@ it('主脑缺失路由不得回退，宿主要求人工与通用代码只产生�
     expect(await f.pre(f.call('read','host-ask'),{kind:'ask',reason:'host asks'})).toEqual({kind:'ask',reason:'host asks'})
     expect((await f.pre(f.call('run_code','opaque'))).kind).toBe('ask')
     expect(f.nativeReviews.mock.calls.map(([r])=>[r.reason_code,r.decision])).toEqual([['brain_unavailable','ask'],['host_requires_human','ask'],['opaque_code_human','ask']])
+    expect(f.pending).toHaveBeenCalledTimes(3)
+    for (const [notice] of f.pending.mock.calls as unknown as Array<[{ mode: string; requiresHuman?: boolean }]>) {
+      expect(notice).toMatchObject({ mode: 'brain', requiresHuman: true })
+    }
   }finally{await f.host.close()}
+})
+
+it('主脑审核未结束不产生人工待办；实际升级ASK后标明人工介入且关闭时结清', async () => {
+  const entered = Promise.withResolvers<void>()
+  const route = Promise.withResolvers<{ provider: string; model: string }>()
+  const f = fixture('brain', { decision: 'ask_user', effect: 'unknown', reason: '需要用户核对范围。' }, undefined, undefined, undefined,
+    { resolveNativeReviewModel: () => { entered.resolve(); return route.promise } })
+  try {
+    await f.start()
+    const checking = f.pre(f.call('read', 'pending-review'))
+    await entered.promise
+    expect(f.pending).not.toHaveBeenCalled()
+    expect(f.nativeReviews).not.toHaveBeenCalled()
+    route.resolve({ provider: 'p', model: 'm' })
+    expect((await checking).kind).toBe('ask')
+    expect(f.pending).toHaveBeenCalledOnce()
+    expect(f.pending).toHaveBeenCalledWith(expect.objectContaining({ mode: 'brain', requiresHuman: true, callId: 'pending-review' }))
+    const settle = f.pending.mock.results[0]!.value
+    expect(settle).not.toHaveBeenCalled()
+    await f.host.close()
+    expect(settle).toHaveBeenCalledOnce()
+  } finally { route.resolve({ provider: 'p', model: 'm' }); await f.host.close() }
 })
 
 it('账本登记失败不能将主脑批准转成执行，来源撤权阻止已登记调用',async()=>{
@@ -713,4 +744,77 @@ it.each(['full', 'inherit', 'user', 'brain'] as const)('offline/read boundary al
       expect(next).not.toHaveBeenCalled()
     }
   } finally { await f.host.close() }
+})
+
+
+it('最后一项成果的显式完成报告与已提交回执相符时停止工具并避免重复补报', async()=>{
+  const targets={texts:[{index:2,title:'report',fileName:'report.md'}],files:[]}
+  const feedback=vi.fn<NonNullable<Options['rework']>>((_binding,input)=>reworkReceipt(input))
+  const f=fixture('full',undefined,undefined,feedback,()=>targets)
+  try {
+    const spawned=await f.start()
+    const report={status:'done',output:{completion:{outcome:'completed'},summary:'已完成全部工作'}}
+    const input={action:'publish_text_result',deliverable_index:2,text:'结果正文',final_report:report}
+    expect(reworkSchema(f).parameters.properties).toHaveProperty('final_report')
+    f.sessionEvent('assistant/message',{turn:1,step:1,message:{content:[{type:'tool-call',id:'final-publication',name:'orchestra_rework',arguments:JSON.stringify(input)}]}})
+    f.toolCall('final-publication',input)
+    const receipt=await f.executeLocal('orchestra_rework',input,'final-publication')
+    f.toolResult('final-publication',JSON.stringify(receipt));f.stepEnd()
+    expect(f.concludeTurn).toHaveBeenCalledOnce()
+    expect(f.restrict).toHaveBeenCalledWith({allow:[]})
+    expect(f.hasLocalTool('orchestra_rework')).toBe(false)
+    expect(f.guard(f.call('read'))).toBeTruthy()
+    f.finishTurn()
+    await f.host.bridge.whenIdle({executorAgentId:spawned.agentId,timeoutMs:1000})
+    const iter=f.host.bridge.listen({executorAgentId:spawned.agentId,attempt:1,fromSeq:0},new AbortController().signal)[Symbol.asyncIterator]()
+    try {await expect(iter.next()).resolves.toMatchObject({value:{type:'turn',payload:{report}}})}finally{await iter.return?.()}
+    expect(f.prompts).toHaveLength(1)
+    expect(feedback).toHaveBeenCalledTimes(1)
+    expect(feedback.mock.calls[0]?.[1]).not.toHaveProperty('final_report')
+  }finally{await f.host.close()}
+})
+
+it.each(['missing','error'] as const)('最终登记%s回执：保持工具并允许同目标幂等重试',async lost=>{
+  const targets={texts:[{index:2,title:'report',fileName:'report.md'}],files:[]}
+  const feedback=vi.fn<NonNullable<Options['rework']>>((_binding,input)=>reworkReceipt(input))
+  const f=fixture('full',undefined,undefined,feedback,()=>targets)
+  try{
+    const spawned=await f.start()
+    const report={status:'done',output:{completion:{outcome:'completed'},summary:'已核对完成'}}
+    const input={action:'publish_text_result',deliverable_index:2,text:'完整正文',final_report:report}
+    for(const [step,id] of [[1,'lost'],[2,'retry']] as const){
+      f.sessionEvent('assistant/message',{turn:1,step,message:{content:[{type:'tool-call',id,name:'orchestra_rework',arguments:JSON.stringify(input)}]}})
+      f.toolCall(id,input,step)
+      const receipt=await f.executeLocal('orchestra_rework',input,id)
+      if(step===2||lost==='error')f.toolResult(id,JSON.stringify(receipt),{step,...(step===1?{isError:true}:{})})
+      f.stepEnd(step)
+      expect(f.hasLocalTool('orchestra_rework')).toBe(step===1)
+    }
+    expect(feedback.mock.calls[0]?.[1]).toMatchObject({operation_id:(feedback.mock.calls[1]?.[1] as {operation_id:string}).operation_id})
+    f.finishTurn()
+    await f.host.bridge.whenIdle({executorAgentId:spawned.agentId,timeoutMs:1000})
+    expect(f.prompts).toHaveLength(1)
+  }finally{await f.host.close()}
+})
+
+it('同批有后续工具时，最终报告不提前收口且普通JSON完成仍可使用',async()=>{
+  const feedback=vi.fn<NonNullable<Options['rework']>>((_binding,input)=>reworkReceipt(input))
+  const f=fixture('full',undefined,undefined,feedback,()=>({texts:[{index:2,title:'report',fileName:'report.md'}],files:[]}))
+  try{
+    const spawned=await f.start()
+    const input={action:'publish_text_result',deliverable_index:2,text:'正文',final_report:{status:'done',output:{completion:{outcome:'completed'},summary:'登记'}}}
+    f.sessionEvent('assistant/message',{turn:1,step:1,message:{content:[
+      {type:'tool-call',id:'publication',name:'orchestra_rework',arguments:JSON.stringify(input)},
+      {type:'tool-call',id:'later-read',name:'read',arguments:'{}'},
+    ]}})
+    f.toolCall('publication',input)
+    const receipt=await f.executeLocal('orchestra_rework',input,'publication')
+    f.toolResult('publication',JSON.stringify(receipt));f.stepEnd()
+    expect(f.concludeTurn).not.toHaveBeenCalled()
+    expect(f.hasLocalTool('orchestra_rework')).toBe(true)
+    expect(f.guard(f.call('read'))).toBeUndefined()
+    f.finish()
+    await f.host.bridge.whenIdle({executorAgentId:spawned.agentId,timeoutMs:1000})
+    expect(f.prompts).toHaveLength(1)
+  }finally{await f.host.close()}
 })

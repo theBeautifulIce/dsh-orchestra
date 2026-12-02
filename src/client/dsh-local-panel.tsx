@@ -28,6 +28,14 @@ export type DshLocalPanelSources = {
   workspaces: { list: Store<WorkspaceList> }
 }
 
+// Global history is usable before the source stores arrive. Stable empty
+// snapshots keep the same task-center component mounted across that lifecycle.
+const emptySessions: SessionList = { byId: {} }
+const emptyWorkspaces: WorkspaceList = { items: [], archivedSessionIds: [] }
+const noSubscription = () => () => {}
+const noSessions = { list: { getSnapshot: () => emptySessions, subscribe: noSubscription } }
+const noWorkspaces = { list: { getSnapshot: () => emptyWorkspaces, subscribe: noSubscription } }
+
 export function isDshLocalShell(href: string): boolean {
   const url = new URL(href)
   if (url.username || url.password) return false
@@ -92,8 +100,8 @@ export function createLocalSessionFetcher(sources: DshLocalPanelSources, workspa
     && workspaceForSession(sessionId, sources.workspaces.list.getSnapshot()) === workspaceId)
 }
 
-export function DshLocalPanel({ sessions, workspaces, clientCommands, initialLocation }: DshLocalPanelSources & {
-  clientCommands?: ClientCommandReservations; initialLocation?: PanelReceiptLocation
+export function DshLocalPanel({ sessions = noSessions, workspaces = noWorkspaces, clientCommands, initialLocation, receiptNavigation }: Partial<DshLocalPanelSources> & {
+  clientCommands?: ClientCommandReservations; initialLocation?: PanelReceiptLocation; receiptNavigation?: import('./dsh-panel-navigation.ts').ReceiptNavigationControl
 }) {
   const sessionList = useSyncExternalStore(
     listener => sessions.list.subscribe(listener), () => sessions.list.getSnapshot(),
@@ -110,5 +118,5 @@ export function DshLocalPanel({ sessions, workspaces, clientCommands, initialLoc
 
   // Selection is only the context for creating work / source tools. Global task
   // visibility and identity never depend on which conversation is open.
-  return <DshTaskCenter sourceFetcher={fetcher} initialLocation={initialLocation} clientCommands={clientCommands} />
+  return <DshTaskCenter sourceFetcher={fetcher} initialLocation={initialLocation} receiptNavigation={receiptNavigation} clientCommands={clientCommands} />
 }

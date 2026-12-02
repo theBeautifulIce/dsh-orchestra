@@ -4,17 +4,19 @@ import { performance } from 'node:perf_hooks'
 import { priorityRank } from '../core/decision-priority.ts'
 import { canonicalJson, sha256Hex } from '../core/canonical.ts'
 import { OrchError } from '../core/errors.ts'
-import type { GlobalDecisionRow, TaskLedgerOrigin } from '../core/local-task-center.ts'
+import type { GlobalDecisionRow, GlobalTaskView, TaskLedgerOrigin } from '../core/local-task-center.ts'
 import type { TaskLane } from '../core/task-workspace.ts'
 import { authorizeLedger, legacyOrigins, listLedgerIds, publicOrigin, sourceState, withLocalLedger,
   type LedgerOrigin, type LocalRegistry } from './local-task-ownership.ts'
 import { withReadTxOnReader, type ReadCtx } from './queries/read-tx.ts'
 import { CURSOR_TTL_MS } from './queries/cursor.ts'
+import { MEMORY_RECOVERY_COLUMN, ordinaryDecisionHostStopConfirmed } from './decision/choices.ts'
+import type { OrdinaryRecoveryCard } from './decision/ordinary-recovery.ts'
 
-export type LocalIndexParams = { query?: string; workspace?: string; archived?: boolean; cursor?: string; decisionCursor?: string; limit?: number; view?: 'tasks' | 'decisions' }
+export type LocalIndexParams = { query?: string; workspace?: string; archived?: boolean; cursor?: string; decisionCursor?: string; limit?: number; view?: GlobalTaskView }
 export type IndexedTask = { task_id: string; title: string; lane: TaskLane; archived: number; sort_at: string; sort_weight: number; current_run_id: string | null }
 export type IndexedTaskRow = IndexedTask & { origin: TaskLedgerOrigin }
-type IndexedDecision = Omit<GlobalDecisionRow, 'origin' | 'workflow_approval' | 'confirm_required' | 'summary_truncated'> & { workflow_approval: number; confirm_required: number; summary_truncated: number }
+type IndexedDecision = Omit<GlobalDecisionRow, 'origin' | 'workflow_approval' | 'confirm_required' | 'summary_truncated' | 'host_stop_confirmed'> & { workflow_approval: number; confirm_required: number; summary_truncated: number }
 const ROW_CAP = 100000
 const SCAN_BUDGET_MS = 15000
 const LANE_RANK: Record<TaskLane, number> = { running: 0, attention: 1, upcoming: 2, finished: 3 }
@@ -23,17 +25,24 @@ const TASK_SELECT = `SELECT o.task_id,t.title,o.lane,o.archived,o.sort_at,o.sort
 // Only the human-facing subject is projected. Do not leak raw payloads or action tokens into the cross-ledger list.
 const safePayload = "CASE WHEN json_valid(d.payload_json) THEN d.payload_json ELSE '{}' END"
 const subject = `COALESCE(${['target_summary','title','summary'].map(k=>`CASE WHEN json_type(${safePayload}, '$.${k}')='text' AND length(trim(json_extract(${safePayload}, '$.${k}')))>0 THEN json_extract(${safePayload}, '$.${k}') END`).join(',')})`
-const DECISION_SELECT = `SELECT d.decision_id,d.run_id,r.task_id,t.title,d.kind,d.status,d.created_at,
+const DECISION_COLUMNS = `d.decision_id,d.run_id,r.task_id,t.title,d.kind,d.status,d.created_at,
   substr(${subject},1,500) AS target_summary, COALESCE(length(${subject})>500,0) AS summary_truncated,
   CASE WHEN d.kind='pre_execution' AND d.approver='human' AND json_extract(${safePayload}, '$.node_type')='approval'
     AND EXISTS (SELECT 1 FROM node_runs n WHERE n.node_run_id=d.node_run_id AND n.run_id=d.run_id AND n.node_type='approval') THEN 1 ELSE 0 END AS workflow_approval,
-  d.expires_at,d.confirm_required,d.priority
-  FROM human_decision_inbox h JOIN decisions d ON d.decision_id=h.decision_id
+  d.expires_at,d.confirm_required,d.priority`
+const DECISION_FROM = ` FROM human_decision_inbox h JOIN decisions d ON d.decision_id=h.decision_id
   JOIN runs r ON r.run_id=d.run_id JOIN tasks t ON t.task_id=r.task_id`
+const DECISION_SELECT = `SELECT ${DECISION_COLUMNS}${DECISION_FROM}`
+const decisionRow = (d: IndexedDecision, origin: TaskLedgerOrigin): GlobalDecisionRow => ({
+  ...d, workflow_approval: d.workflow_approval === 1, confirm_required: d.confirm_required === 1,
+  summary_truncated: d.summary_truncated === 1, origin,
+})
 const cmp = (a: string, b: string) => a === b ? 0 : a < b ? -1 : 1
 const folded = (s: string) => s.trim().toLocaleLowerCase()
 const digest = (value: unknown) => sha256Hex(canonicalJson(value))
 export function normalizeIndexParams(params: LocalIndexParams) {
+  if (params.view === 'overview' && (params.query || params.workspace || params.archived || params.cursor || params.decisionCursor))
+    throw new OrchError('PAYLOAD_SCHEMA_INVALID', '全局总览不接受列表筛选或分页游标')
   const limit = params.limit ?? 20
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 20 || (params.query?.length ?? 0) > 1024 || (params.workspace?.length ?? 0) > 256)
     throw new OrchError('PAYLOAD_SCHEMA_INVALID', '任务索引筛选或分页大小无效')
@@ -79,6 +88,7 @@ export async function scanLocalTaskProjection(directory: string, registry: Local
   const ids = listLedgerIds(directory), legacy = legacyOrigins(registry, human, ids)
   const observed: { origin: LedgerOrigin; state: TaskLedgerOrigin['source_state'] }[] = []
   const profileKeys=new Set<string>()
+  let profileRead = false
   const activeProfile=profile?profileActivationPresent(directory,profile,master):false
   const unavailable = new Set<string>(), tasks: IndexedTaskRow[] = [], decisions: GlobalDecisionRow[] = []
   let i = 0
@@ -100,7 +110,7 @@ export async function scanLocalTaskProjection(directory: string, registry: Local
       const origin = {...publicOrigin(result.origin, result.state),...(activeProfile&&{read_only:true})}
       observed.push({ origin: result.origin, state: result.state })
       for (const t of result.tasks) if (matches(t)) tasks.push({ ...t, origin })
-      for (const d of result.decisions) if (matches(d)) decisions.push({ ...d, workflow_approval:d.workflow_approval===1, confirm_required:d.confirm_required===1, summary_truncated:d.summary_truncated===1, origin })
+      for (const d of result.decisions) if (matches(d)) decisions.push(decisionRow(d, origin))
     } catch (error) {
       if (error instanceof OrchError && error.code === 'RANGE_TOO_LARGE') throw error
       unavailable.add(id)
@@ -117,15 +127,16 @@ export async function scanLocalTaskProjection(directory: string, registry: Local
         const byScope=new Map([...sources].map(([id,entry])=>[entry.origin.identity,{id,...entry}]))
         const visible=JSON.stringify([...sources.values()].filter(e=>!filter.workspace||e.origin.workspaceId===filter.workspace).map(e=>e.origin.identity))
         const foundTasks=ctx.tx.all<IndexedTask&{source_scope:string}>(TASK_SELECT.replace('SELECT o.task_id','SELECT lts.source_scope,o.task_id')+' JOIN local_task_sources lts USING(task_id) WHERE o.archived=? AND lts.source_scope IN (SELECT value FROM json_each(?)) LIMIT ?',[Number(filter.archived),visible,ROW_CAP+1])
-        const foundDecisions=ctx.tx.all<IndexedDecision&{source_scope:string}>(DECISION_SELECT.replace('SELECT d.decision_id','SELECT lts.source_scope,d.decision_id')+' JOIN local_task_sources lts ON lts.task_id=r.task_id WHERE lts.source_scope IN (SELECT value FROM json_each(?)) LIMIT ?',[visible,ROW_CAP+1])
+        const foundDecisions=ctx.tx.all<IndexedDecision&{source_scope:string}>(`SELECT lts.source_scope,${DECISION_COLUMNS}${DECISION_FROM} JOIN local_task_sources lts ON lts.task_id=r.task_id WHERE lts.source_scope IN (SELECT value FROM json_each(?)) LIMIT ?`,[visible,ROW_CAP+1])
         if(foundTasks.length>ROW_CAP||foundDecisions.length>ROW_CAP)throw new OrchError('RANGE_TOO_LARGE','全局账本索引超过上限')
         for(const [id,entry] of sources){
           if(ids.has(id))throw new OrchError('FORBIDDEN','新旧账本索引身份冲突')
           profileKeys.add(id);observed.push(entry)
         }
         for(const {source_scope,...row} of foundTasks){const entry=byScope.get(source_scope);if(entry&&(!filter.workspace||entry.origin.workspaceId===filter.workspace)&&matches(row))tasks.push({...row,origin:profilePublicOrigin(profile,entry.origin,entry.state)})}
-        for(const {source_scope,...row} of foundDecisions){const entry=byScope.get(source_scope);if(entry&&(!filter.workspace||entry.origin.workspaceId===filter.workspace)&&matches(row))decisions.push({...row,workflow_approval:row.workflow_approval===1,confirm_required:row.confirm_required===1,summary_truncated:row.summary_truncated===1,origin:profilePublicOrigin(profile,entry.origin,entry.state)})}
+        for(const {source_scope,...row} of foundDecisions){const entry=byScope.get(source_scope);if(entry&&(!filter.workspace||entry.origin.workspaceId===filter.workspace)&&matches(row))decisions.push(decisionRow(row,profilePublicOrigin(profile,entry.origin,entry.state)))}
       })
+      profileRead = true
     }catch(error){if(error instanceof OrchError&&['RANGE_TOO_LARGE','FORBIDDEN'].includes(error.code))throw error;unavailable.add(profile.identity)}
   }
   if(tasks.length>ROW_CAP||decisions.length>ROW_CAP)throw new OrchError('RANGE_TOO_LARGE','任务索引超过上限，请按工作区筛选')
@@ -137,6 +148,20 @@ export async function scanLocalTaskProjection(directory: string, registry: Local
   }
   assertCurrent()
   tasks.sort((a,b)=>LANE_RANK[a.lane]-LANE_RANK[b.lane]||b.sort_weight-a.sort_weight||cmp(b.sort_at,a.sort_at)||cmp(a.origin.ledger_id,b.origin.ledger_id)||cmp(a.task_id,b.task_id))
+  const lane_counts: Record<TaskLane, number> = { upcoming: 0, running: 0, attention: 0, finished: 0 }
+  const previews: IndexedTaskRow[] = []
+  for (const task of tasks) {
+    lane_counts[task.lane]++
+    if (params.view === 'overview' && lane_counts[task.lane] <= 4) previews.push(task)
+  }
+  const summary = { now, legacy, profileKeys, activeProfile, assertCurrent, checkBudget: check, lane_counts,
+    total: tasks.length, pending_decisions: decisions.length,
+    workspaces: registry.list().map(w=>({id:w.id,label:w.path.split(/[\\/]/).filter(Boolean).at(-1)??w.id})),
+    ledger_count: observed.length-profileKeys.size+Number(profileRead), unavailable_ledgers: unavailable.size }
+  if (params.view === 'overview') {
+    assertCurrent()
+    return { ...summary, page: previews, decisions: [], next_cursor: null, decision_next_cursor: null }
+  }
   decisions.sort((a,b)=>priorityRank(b.priority)-priorityRank(a.priority)||cmp(a.created_at,b.created_at)||cmp(a.origin.ledger_id,b.origin.ledger_id)||cmp(a.decision_id,b.decision_id))
   const baseFilter = { query: filter.query, workspace: filter.workspace, limit: filter.limit }
   const taskFilter = digest({ ...baseFilter, archived: filter.archived }), decisionFilter = digest(baseFilter)
@@ -147,16 +172,12 @@ export async function scanLocalTaskProjection(directory: string, registry: Local
   const taskRevision = digest([unavailableIds, tasks]), decisionRevision = digest([unavailableIds, decisions])
   const offset = cursorOffset(params.cursor, 'task', taskFilter, taskRevision, tasks.length, now)
   const dOffset = cursorOffset(params.decisionCursor, 'decision', decisionFilter, decisionRevision, decisions.length, now)
-  const lane_counts: Record<TaskLane, number> = { upcoming: 0, running: 0, attention: 0, finished: 0 }
-  for (const t of tasks) lane_counts[t.lane]++
   const page = tasks.slice(offset, offset+filter.limit)
   assertCurrent()
-  return { now, page, legacy, profileKeys, activeProfile, assertCurrent, checkBudget: check, lane_counts, total: tasks.length, pending_decisions: decisions.length,
+  return { ...summary, page,
     decisions: decisions.slice(dOffset,dOffset+filter.limit),
     next_cursor: offset+filter.limit < tasks.length ? cursorFor('task',taskFilter,taskRevision,offset+filter.limit,now) : null,
     decision_next_cursor: dOffset+filter.limit < decisions.length ? cursorFor('decision',decisionFilter,decisionRevision,dOffset+filter.limit,now) : null,
-    workspaces: registry.list().map(w=>({id:w.id,label:w.path.split(/[\\/]/).filter(Boolean).at(-1)??w.id})),
-    ledger_count: observed.length-profileKeys.size+(profileKeys.size?1:0), unavailable_ledgers: unavailable.size,
   }
 }
 
@@ -170,4 +191,31 @@ export function assertIndexedTaskRows(ctx: ReadCtx, rows: readonly IndexedTaskRo
     const row = byId.get(expected.task_id)
     if (!row || digest({...row,origin}) !== digest(expected)) localIndexChanged(params)
   }
+}
+
+/** Read stop evidence only for current-page recovery decisions. The inbox row,
+ * task membership and authorized source must still match the indexed snapshot. */
+export function readIndexedDecisionStops(ctx: ReadCtx, rows: readonly GlobalDecisionRow[], origin: TaskLedgerOrigin,
+  params: LocalIndexParams, evidence: { ledgerSecret: string; now: number }, scope?: string): GlobalDecisionRow[] {
+  if (!rows.length) return []
+  const source = scope === undefined ? '' : ' AND EXISTS (SELECT 1 FROM local_task_sources WHERE task_id=r.task_id AND source_scope=?)'
+  const actual = ctx.tx.all<IndexedDecision & OrdinaryRecoveryCard & { memory_recovery: number }>(
+    `SELECT ${DECISION_COLUMNS},d.node_run_id,d.payload_json,${MEMORY_RECOVERY_COLUMN}${DECISION_FROM}
+     WHERE d.decision_id IN (${rows.map(() => '?').join(',')})${source}`,
+    [...rows.map(row => row.decision_id), ...(scope === undefined ? [] : [scope])],
+  )
+  const byId = new Map(actual.map(row => [row.decision_id, row]))
+  return rows.filter(expected => {
+    const row = byId.get(expected.decision_id)
+    if (!row) localIndexChanged(params)
+    const { node_run_id, payload_json, memory_recovery, ...indexed } = row
+    if (digest(decisionRow(indexed, origin)) !== digest(expected)) localIndexChanged(params)
+    try {
+      return ordinaryDecisionHostStopConfirmed(ctx.tx, { decision_id: row.decision_id, run_id: row.run_id, kind: row.kind,
+        node_run_id, payload_json, memory_recovery }, evidence)
+    } catch {
+      // An unreadable stop record cannot replace the still-valid inbox summary.
+      return false
+    }
+  })
 }

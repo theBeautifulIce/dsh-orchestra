@@ -1,11 +1,80 @@
 import { z } from 'zod'
+import { requiresPanelLaunch } from './source-instructions.ts'
 import { sha256Hex } from './canonical.ts'
+import { adoptsPreviousInstruction } from './command-handoff.ts'
 import { validWorkflowReference } from './task-workflow-pin.ts'
+import { abandonsEarlierWorkspaceInstruction, assessWorkspaceFileCitation, needsWorkspaceDeliveryScope, readWorkspaceFileDirective, workspaceInstructionDisposition } from './workspace-file-directive.ts'
 
 const identifier = z.string().trim().min(1).max(128)
 const evidence = {
   source_message_id: identifier,
   quote: z.string().trim().min(1).max(2000),
+}
+// A required effect in the source workspace. This citation grants no file access.
+export const workspaceFileRequirementSchema = z.strictObject({
+  ...evidence,
+  path: z.string().min(1).max(240).refine(path => Boolean(path.trim())),
+})
+type WorkspaceFileRequirement = z.infer<typeof workspaceFileRequirementSchema>
+
+function citesWorkspaceFileRequirement(source: string, { quote, path }: WorkspaceFileRequirement) {
+  if (!quote.includes(path)) return false
+  const separator = /[。！？；.!?;\r\n]/u
+  for (let at = source.indexOf(quote); at !== -1; at = source.indexOf(quote, at + 1)) {
+    // A clipped excerpt can drop a negation or turn a quoted example into a task.
+    // Check the citation boundaries without inferring an intent from the prose.
+    const before = source.slice(0, at).replace(/[ \t]+$/u, '').at(-1)
+    const after = source.slice(at + quote.length).replace(/^[ \t]+/u, '')[0]
+    if ((!before || separator.test(before)) && (!after || separator.test(after) || separator.test(quote.at(-1)!))) return true
+  }
+  return false
+}
+
+export function bindWorkspaceFileRequirements(
+  selected: readonly { message_id: string; text: string }[],
+  sources: ReadonlyMap<string, string>,
+  reported: readonly WorkspaceFileRequirement[] = [],
+  currentText?: string,
+) {
+  const selectedIds = new Set(selected.map(source => source.message_id))
+  const requirements: WorkspaceFileRequirement[] = []
+  let needsClarification = false
+  for (const requirement of reported) {
+    const source = sources.get(requirement.source_message_id)
+    if (!source || !citesWorkspaceFileRequirement(source, requirement)) {
+      requirements.push(requirement) // The stored contract rejects foreign or clipped evidence.
+      continue
+    }
+    const assessment = assessWorkspaceFileCitation(source, requirement.quote, requirement.path)
+    if (assessment === 'inactive') continue
+    if (!selectedIds.has(requirement.source_message_id)) {
+      if (!currentText || !abandonsEarlierWorkspaceInstruction(currentText)) needsClarification = true
+      continue
+    }
+    if (assessment === 'required') requirements.push(requirement)
+    else needsClarification = true
+  }
+  for (const source of selected) {
+    const directive = readWorkspaceFileDirective(source.text)
+    if (!directive) {
+      if (!requirements.some(item => item.source_message_id === source.message_id) && needsWorkspaceDeliveryScope(source.text)) needsClarification = true
+      continue
+    }
+    const { path } = directive
+    const disposition = workspaceInstructionDisposition(source.text)
+    if (disposition === 'conflict') needsClarification = true
+    if (disposition !== 'operative') continue
+    if (directive.readback === 'different_file') {
+      // An exact quotation can still name two different files. Its model label
+      // cannot change which one the user actually asked to read.
+      needsClarification = true
+      continue
+    }
+    if (requirements.some(r => r.source_message_id === source.message_id && r.path === path)) continue
+    if (directive.readback === 'unresolved') needsClarification = true
+    else requirements.push({ source_message_id: source.message_id, quote: source.text.trim(), path })
+  }
+  return { requirements, needsClarification }
 }
 // Optional display metadata: source-bound, never execution authority.
 export const workflowReferenceSchema = z.strictObject({ ...evidence, name: z.string().trim().min(1).max(120), version: z.string().regex(/^[1-9]\d{0,14}$/u).optional() })
@@ -156,16 +225,23 @@ export const storedRequirementsContractSchema = z.strictObject({
   start_policy: z.enum(['immediate', 'plan_only']),
   sources: z.array(z.strictObject({ message_id: identifier, text: z.string().min(1).max(8000) })).min(1).max(20),
   constraints: z.array(taskRequirementSchema).max(40),
+  workspace_file_requirements: z.array(workspaceFileRequirementSchema).min(1).max(20).optional(),
   timing: z.strictObject(evidence).optional(),
   workflow_references: z.array(workflowReferenceSchema).min(1).max(20).optional(),
   handoff: z.strictObject({ protocol:z.literal('orc-handoff-v1'), command_message_id:identifier,
     snapshot_sha256:z.string().regex(/^[0-9a-f]{64}$/u), proposed_brief:z.string().min(1).max(2000),
     references:z.array(z.strictObject({message_id:identifier,role:z.enum(['user','assistant']),text:z.string().min(1).max(8000),sha256:z.string().regex(/^[0-9a-f]{64}$/u)})).max(16),
-    omitted:z.number().int().nonnegative(),non_text:z.number().int().nonnegative(),task_title:taskTitleCitationSchema.optional() }).optional(),
+    omitted:z.number().int().nonnegative(),non_text:z.number().int().nonnegative(),adopted_message_id:identifier.optional(),task_title:taskTitleCitationSchema.optional() }).optional(),
 }).superRefine((contract, ctx) => {
   const sources = new Map(contract.sources.map(source => [source.message_id, source.text]))
   if (sources.size !== contract.sources.length) {
     ctx.addIssue({ code: 'custom', path: ['sources'], message: '需求来源消息不能重复' })
+  }
+  for (const [index, requirement] of (contract.workspace_file_requirements ?? []).entries()) {
+    const source = sources.get(requirement.source_message_id)
+    if (!source || !citesWorkspaceFileRequirement(source, requirement)) {
+      ctx.addIssue({ code: 'custom', path: ['workspace_file_requirements', index, 'quote'], message: '工作区文件路径和写入、读回要求须引用同一用户消息的完整原句' })
+    }
   }
   if (contract.workflow_references) {
     if (contract.start_policy !== 'plan_only') ctx.addIssue({code:'custom',path:['start_policy'],message:'文字流程引用只供人工核对，不授予启动权'})
@@ -178,6 +254,8 @@ export const storedRequirementsContractSchema = z.strictObject({
     const h=contract.handoff
     if (!sources.has(h.command_message_id)||new Set(h.references.map(r=>r.message_id)).size!==h.references.length||h.references.some(r=>r.message_id===h.command_message_id||sha256Hex(r.text)!==r.sha256||(r.role==='user'?sources.get(r.message_id)!==r.text:sources.has(r.message_id))))
       ctx.addIssue({code:'custom',path:['handoff'],message:'交接原文引用与来源或指纹不一致'})
+    if(h.adopted_message_id&&(!adoptsPreviousInstruction(sources.get(h.command_message_id)??'')||h.references.findLast(r=>r.role==='user')?.message_id!==h.adopted_message_id))
+      ctx.addIssue({code:'custom',path:['handoff','adopted_message_id'],message:'采纳的上一条要求须绑定已认证用户原文'})
     if(h.task_title&&!validTaskTitleCitation(sources,h.task_title))ctx.addIssue({code:'custom',path:['handoff','task_title'],message:'任务名称必须引用真实用户原文'})
   }
   const ids = new Set(contract.constraints.map(constraint => constraint.id))
@@ -268,8 +346,13 @@ export function mergeRequirementsContracts(previous: RequirementsContract, next:
     constraints.push({ ...constraint, id: 'c' + (constraints.length + 1) })
   }
   const workflow_references = [...new Map([...(previous.workflow_references ?? []), ...(next.workflow_references ?? [])].map(ref => [JSON.stringify(ref), ref] as const)).values()]
-  const timing = previous.start_policy === 'plan_only' ? previous.timing : next.timing
+  const workspace_file_requirements = [...new Map([
+    ...(previous.workspace_file_requirements ?? []), ...(next.workspace_file_requirements ?? []),
+  ].map(requirement => [JSON.stringify(requirement), requirement] as const)).values()]
+  const previousRequiresConfirmation = requiresPanelLaunch(previous)
+  const timing = previousRequiresConfirmation ? previous.timing : next.timing
   return requirementsContractSchema.parse({ version: 1,
-    start_policy: previous.start_policy === 'plan_only' ? 'plan_only' : next.start_policy,
-    sources, constraints, ...(workflow_references.length && {workflow_references}), ...(timing && { timing }), ...(previous.handoff&&{handoff:previous.handoff}) })
+    start_policy: previousRequiresConfirmation || requiresPanelLaunch(next) ? 'plan_only' : 'immediate',
+    sources, constraints, ...(workspace_file_requirements.length && { workspace_file_requirements }),
+    ...(workflow_references.length && {workflow_references}), ...(timing && { timing }), ...(previous.handoff&&{handoff:previous.handoff}) })
 }

@@ -1,5 +1,6 @@
 import { canonicalJson, sha256Hex } from './canonical.ts'
 import { OrchError } from './errors.ts'
+import { PROPOSED_STARTUP_CONDITION_CHECK, PROPOSED_STARTUP_CONDITION_PREFIX } from './plan-quality-language.ts'
 
 /** Host-produced binding, never a model supplied grant. The enclosing plan
  * content hash covers this binding, the source requirements, and quality. */
@@ -25,7 +26,7 @@ const hash=(value:unknown)=>sha256Hex(canonicalJson(value))
 export function engineV2ConditionIssues(risks:readonly Risk[]):string[] {
   const issues:string[]=[]
   for(const risk of risks){
-    if(risk.precondition_unmet)issues.push(`主脑提出待核对的启动条件（尚未证实缺失）：${risk.description}；建议核对：${risk.mitigation}`)
+    if(risk.precondition_unmet)issues.push(`${PROPOSED_STARTUP_CONDITION_PREFIX}${risk.description}${PROPOSED_STARTUP_CONDITION_CHECK}${risk.mitigation}`)
     else if(risk.runtime_guard!==undefined||risk.guard_constraint_id!==undefined||risk.partial_result!==undefined)
       issues.push(`风险文字不能通过控制项或部分交付引用解除独立条件：${risk.description}。请按实际条件重新规划。`)
     else if(risk.severity==='high')issues.push(`尚未澄清的高风险：${risk.description}；处理方式：${risk.mitigation}`)

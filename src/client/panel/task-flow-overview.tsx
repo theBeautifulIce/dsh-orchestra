@@ -21,15 +21,15 @@ function phase(step:FlowStep){
   return {...p,label:labels[step.execution_state]??p.label}
 }
 function elapsed(step:FlowStep,at:string){
-  if(!step.started_at)return ''
-  const active=flowFocus(step)==='active',end=active?at:step.ended_at
-  if(!end)return ''
-  const n=(Date.parse(end)-Date.parse(step.started_at))/1000
-  return Number.isFinite(n)&&n>=0?(n<60?` · ${n.toFixed(n<10?1:0)}s`:` · ${Math.floor(n/60)}m${Math.floor(n%60)}s`):''
+  const timing = step.observed_timing
+  const end = timing?.ended_at ?? (flowFocus(step) === 'active' ? at : '')
+  const n = (Date.parse(end) - Date.parse(timing?.started_at ?? '')) / 1000
+  if (!Number.isFinite(n) || n < 0) return timing || step.started_at || step.ended_at ? '用时未记录' : ''
+  return n < 60 ? `${n.toFixed(n < 10 ? 1 : 0)}s` : `${Math.floor(n / 60)}m${Math.floor(n % 60)}s`
 }
 const statusSymbol:Record<string,string>={done:'✓',active:'▶',failed:'×',blocked:'!',waiting:'○'}
 function StepButton({step,capturedAt,onOpen,style,labels}:{step:FlowStep;capturedAt:string;onOpen:(button:HTMLButtonElement,runId:string)=>void;style?:{left:number;top:number;width:number;height:number};labels:ReadonlyMap<string,string>}){
-  const p=phase(step),duration=elapsed(step,capturedAt).replace(/^ · /,''),waits=step.waiting_on?.map(id=>labels.get(id)||id),details=[step.title,p.label,duration,step.block_reason&&operatorReason(step.block_reason),waits?.length?'等待 '+waits.join('、'):'',step.attempt>1?'第 '+step.attempt+' 次尝试':'',step.node_run_id,step.started_at&&`开始 ${step.started_at}`,step.ended_at&&`结束 ${step.ended_at}`].filter(Boolean).join(' · ')
+  const p=phase(step),duration=elapsed(step,capturedAt),waits=step.waiting_on?.map(id=>labels.get(id)||id),timing=step.observed_timing,details=[step.title,p.label,duration,step.block_reason&&operatorReason(step.block_reason),waits?.length?'等待 '+waits.join('、'):'',step.attempt>1?'第 '+step.attempt+' 次尝试':'',step.node_run_id,timing?.started_at&&`开始 ${timing.started_at}`,timing?.ended_at&&`结束 ${timing.ended_at}`].filter(Boolean).join(' · ')
   return <button type="button" className="flow-monitor-node" style={style} data-tone={p.tone} data-flow-node={step.node_run_id} data-flow-focus={flowFocus(step)??undefined} title={details} aria-label={details} onClick={e=>onOpen(e.currentTarget,step.run_id)}><span className="flow-monitor-node-main"><i aria-hidden="true">{statusSymbol[p.tone]??'○'}</i><strong>{step.title}</strong>{duration&&<small>{duration}</small>}</span><span className="flow-monitor-node-fact">{p.label}{step.attempt>1?` · 第 ${step.attempt} 次`:''}</span></button>
 }
 function RunStrip({steps,title,capturedAt,onOpen,showTitle}:{steps:FlowStep[];title:string;capturedAt:string;onOpen:(button:HTMLButtonElement,runId:string)=>void;showTitle:boolean}){

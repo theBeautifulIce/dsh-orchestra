@@ -5,6 +5,46 @@ import { createDshExecutor, createDshPlanningCallback, MODEL_CATALOG_TIMEOUT_MS 
 import type { ModelReasoning } from '../../src/executor/model-routing.ts'
 import type { RequirementsContract } from '../../src/core/task-requirements.ts'
 import { PUBLIC_READ_TOOL } from '../../src/executor/public-read.ts'
+import { sha256Hex } from '../../src/core/canonical.ts'
+
+it.each([
+  ['plan',false],['workflow',false],['plan',true],['workflow',true],
+  ['plan','source-only'],['workflow','source-only'],['plan','unbound-source'],
+  ['plan','execution-only'],['workflow','execution-only'],
+] as const)('material bytes and recorded hashes match the actual %s child prompt (approval=%s)',async(purpose,approval)=>{
+  const route={provider:'fixture',model:'planner',reasoningEffort:'high'}
+  const materialBody='ONLY_AUTHORIZED_MATERIAL_7319\n项目,金额\nA,125\nB,75'
+  const materialSource=approval==='unbound-source'?'earlier-attachment':'source'
+  const material={id:'material-id',name:'inputs.csv',digest:sha256Hex(materialBody),bytes:Buffer.byteLength(materialBody),source_message_id:materialSource,body:materialBody}
+  const goal=approval==='source-only'?'必须先让我确认计划，在确认前不得读取材料正文、计算或执行。':
+    approval==='execution-only'?'按原始材料核对并交付，只在计算中使用这份附件。':'按原始材料核对并交付'
+  const contract:RequirementsContract={version:1,start_policy:'plan_only',sources:[{message_id:'source',text:goal}],
+    constraints:approval===true?[{id:'approval',kind:'approval_before',scope:'task',reviewer:{kind:'operator'},source_message_id:'source',quote:goal}]:[]}
+  const events:unknown[]=[],prompts:string[]=[],receipts:Record<string,unknown>[]=[]
+  const create=vi.fn(async()=>({agent:{session:{id:'material-planning-child',snapshotEvents:()=>[...events]},
+    followup(message:{content:{text:string}[]}){
+      prompts.push(message.content[0]!.text)
+      events.push({type:'request/header',data:{header:{config:route}}},
+        {type:'assistant/message',data:{message:{content:[{type:'text',text:'{}'}]}}},
+        {type:'turn/end',data:{reason:{kind:'completed'}}})
+    },whenIdle:async()=>{}},dispose:async()=>{}}))
+  type Options=Parameters<typeof createDshPlanningCallback>[0]
+  const parent={session:{id:'material-parent',header:{cwd:process.cwd()}},ctx:{agents:{create}}} as unknown as NonNullable<ReturnType<Options['parent']>>
+  const context={agents:{get:()=>parent},llm:{listModels:async()=>[{id:route.model}],resolveModelInfo:async()=>({reasoning:{efforts:[{id:'high'}]}})}} as unknown as Context
+  await withPlanningEvidence({source_scope:'material-scope',request_key:'material-request',entry:'orc'},record=>receipts.push(record),()=>
+    inPlanningPhase(purpose==='plan'?'plan_generation':'workflow_generation',()=>createDshPlanningCallback({context,parent:()=>parent,model:route},purpose)({
+      goal,requirements_contract:contract,planning_materials:[material],
+    })))
+  expect(create).toHaveBeenCalledOnce();expect(prompts).toHaveLength(1)
+  const prompt=prompts[0]!,serialized=prompt.split('\n').at(-1)!,offered=JSON.parse(serialized)
+  expect(offered.planning_materials[0]).toMatchObject({id:material.id,name:material.name,digest:material.digest,bytes:material.bytes,source_message_id:materialSource})
+  if(approval){expect(prompt).not.toContain('ONLY_AUTHORIZED_MATERIAL_7319');expect(offered.planning_materials[0].body).toContain('批准后')}
+  else {expect(offered.planning_materials[0].body).toBe(materialBody);expect(sha256Hex(offered.planning_materials[0].body)).toBe(material.digest)}
+  expect(receipts.find(r=>r.event==='call_started')).toMatchObject({input:{sha256:sha256Hex(serialized),bytes:Buffer.byteLength(serialized)}})
+  expect(receipts.find(r=>r.event==='turn_submitted')).toMatchObject({prompt:{sha256:sha256Hex(prompt),bytes:Buffer.byteLength(prompt)}})
+  expect(receipts.find(r=>r.event==='child_bound')).toMatchObject({child_session_id:'material-planning-child',parent_session_id:'material-parent'})
+  expect(JSON.stringify(receipts)).not.toContain('ONLY_AUTHORIZED_MATERIAL_7319')
+})
 
 it('目录刷新可单飞、有界重试，关闭或超时的迟到结果不得替换目录', async () => {
   const snapshot = (model: string) => ({ profiles: [{ ref: 'p/' + model, provider: 'p', model, capacity: 'standard' as const }] })

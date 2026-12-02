@@ -8,14 +8,19 @@ import { agentEvents, type Agent } from '@deepseek-ai/dsh-agent'
 import { expect, it, vi } from 'vitest'
 import { serveOrchestra, type serveDshOrchestra, type TaskPlanProposal, type TaskPlanningOptions } from '../../src/index.ts'
 import { createLocalSourceResourceRouter } from '../../src/service/local-execution-resources.ts'
+import { evaluateTaskPlanQuality } from '../../src/service/task-planning.ts'
+import { compileEngineV2Contract } from '../../src/core/engine-v2-contract.ts'
+import { createExplicitFormPreparation } from '../../src/core/explicit-form-intake.ts'
+import { requiresHandoffReview } from '../../src/core/command-handoff.ts'
 import { OrchError } from '../../src/core/errors.ts'
-import { sha256Hex } from '../../src/core/canonical.ts'
+import { canonicalJson, sha256Hex } from '../../src/core/canonical.ts'
 import { decisionId, uuidv7 } from '../../src/core/ids.ts'
 import { BridgeClient } from '../../src/executor/bridge.ts'
 import { ReadOnlyToolRunner, ToolRegistry } from '../../src/executor/tools.ts'
 import { appendEvent, appendNodeRunEvent } from '../../src/infra/db/ledger.ts'
 import { withTx } from '../../src/infra/sqlite/driver.ts'
 import { openDecision } from '../../src/service/commands/decisions.ts'
+import { openOrdinaryRecoveryDecision, recordOrdinaryHostStop } from '../../src/service/decision/ordinary-recovery.ts'
 import { transitionNode } from '../../src/service/commands/node-state.ts'
 import { installConfiguredLocalDshHost, localDshHostConfig } from '../../src/service/local-dsh-host.ts'
 import { planningTimeoutDefaults } from '../../src/service/planning-settings.ts'
@@ -48,18 +53,20 @@ type Guard = Parameters<Context['tools']['guard']>[0]
 type Service = Awaited<ReturnType<typeof serveDshOrchestra>>
 
 async function fixture(options: { profile?: string; version?: string; enabled?: false | 'desktop'; host?: string;
+  nativeFileReader?: (ref:{attachmentId:string;name:string;bytes:number},signal:AbortSignal)=>AsyncIterable<Uint8Array>;
   interpret?: (input: SemanticInput) => unknown | Promise<unknown>;
   routing?: { enabled: boolean }; reportRequirements?: string[]; planningError?: OrchError; dispatchPlans?: boolean; approvalPolicy?: 'ask' | 'never';
   handoff?: (snapshot: HandoffSnapshot) => unknown | Promise<unknown> } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'orchestra-native-chat-'))
   const ctx = new Context()
+  if(options.nativeFileReader)ctx.provide('attachments',{readFileStream:options.nativeFileReader})
   const commandNames: string[] = []
   ctx.provide('commands', { list: () => commandNames.map(name => ({ name, description: '已有命令' })) })
   ctx.provide('skills', { list: async () => [] })
   const agents = new Map<string, Agent>()
   const conversations = new Map<string, string[]>()
   const routes: string[] = []
-  const notices: Array<{ sessionId: string; message: Message; target: 'nextTurn' | 'nextStep' }> = []
+  const notices: Array<{ sessionId: string; message: Message; target: 'nextTurn' | 'nextStep' | 'direct' }> = []
   let tool: Definition | undefined
   let activation: Activation | undefined
   let guard: Guard | undefined
@@ -263,15 +270,22 @@ async function fixture(options: { profile?: string; version?: string; enabled?: 
   }
 
   function session(workspace: string, sessionId: string, header: Record<string, unknown> = {}) {
-    const events: Array<{ type: string; data: unknown }> = []
+    const events: Array<{ type: string; data: unknown; seq?: number }> = []
     const nextTurn: Message[] = []
     const nextStep: Message[] = []
     const signal = new AbortController()
     let turn = 0
     const agent = {
-      id: sessionId, status: 'running', model: { current: () => ({ provider: 'fixture', model: 'model' }) },
+      ctx, id: sessionId, status: 'running', model: { current: () => ({ provider: 'fixture', model: 'model' }) },
       inbox: { nextTurn, nextStep },
-      session: { id: sessionId, header: { cwd: directory, ...header }, snapshotEvents: () => [...events] },
+      session: { id: sessionId, header: { cwd: directory, ...header }, snapshotEvents: () => [...events],
+        append(type: string, data: unknown) {
+          const event = { type, data: structuredClone(data), seq: events.length + 1 }
+          events.push(event)
+          if(type === 'user/message') notices.push({sessionId, message: event.data as Message, target: 'direct'})
+          return event
+        },
+      },
       followup(message: Message) {
         const recorded = structuredClone(message)
         nextTurn.push(recorded)
@@ -610,6 +624,208 @@ it('opens one real Desktop profile writer and binds independent native tasks to 
     expect(db.raw.prepare('SELECT status FROM decisions WHERE decision_id=?').get(aDecision)).toMatchObject({ status: 'pending' })
     expect(db.raw.prepare('SELECT status FROM decisions WHERE decision_id=?').get(bDecision)).toMatchObject({ status: 'pending' })
     expect(count(writer, 'runs')).toBe(2)
+  } finally { await test.close() }
+})
+
+it.each([
+  ['chat/text_result', 'workspace-readback-proof.txt', '请在当前隔离测试工作区按正常流程生成一个单文本成果：创建 workspace-readback-proof.txt，内容仅为“合成验收记录”。完成后读取核对，并向当前来源会话发送简短终态结果。'],
+  ['artifact', '验收记录 1.txt', '请在来源工作区创建 "验收记录 1.txt"，并读回核对。'],
+  ['chat/text_result', 'proof.txt', '请在来源工作区创建 proof.txt 并写入内容“合成记录”，然后读回核对。'],
+  ['chat/text_result', 'proof.txt', '只制定计划，不启动。请在来源工作区创建 proof.txt 并写入内容“合成记录”，然后读回核对。'],
+  ['artifact', 'proof.txt', 'Create "proof.txt" in the source workspace and write the text "synthetic", then read it back.'],
+  ['chat/text_result', 'workspace proof.txt', 'Create "workspace proof.txt" in the source workspace, then read it back to verify its contents.'],
+] as const)('blocks a required workspace write and readback omitted by both models before starting a source-bound plan with %s (%s)', async (kind, path, quote) => {
+  const test = await fixture({ dispatchPlans: true, handoff: snapshot => ({
+    proposed_brief: snapshot.current.text,
+    source_message_ids: [snapshot.current.message_id], constraints: [], open_conditions: [],
+  }) })
+  const plan = test.planner.getMockImplementation()!
+  test.planner.mockImplementation(async input => ({
+    ...await plan(input),
+    deliverables: [{ title: path, node_id: 'draft', goal_ids: ['goal'], acceptance: kind === 'artifact'
+      ? { kind, file_name: path, minimum_bytes: 1 } : { kind } }],
+  }))
+  try {
+    const human = test.session('work', 'parent')
+    const message = user(`/orc ${quote}`)
+    const admitted = await human.admit(message)
+    const receipt = await human.call()
+    expect(receipt).toMatchObject({ state: 'quality_blocked', issues: [expect.stringContaining(path)] })
+    expect(admitted.kind).toBe('enter')
+    if (admitted.kind === 'enter') {
+      expect(admitted.messages).toContainEqual(expect.objectContaining({source:expect.objectContaining({blockedPlanId:receipt.plan_id})}))
+      const text = admitted.messages.flatMap(m => m.content.filter(b => b.type === 'text').map(b => b.text)).join('\n')
+      expect(text).toContain('计划草稿已保存，编号 ' + receipt.plan_id)
+      expect(text).toContain('本次没有创建运行')
+      expect(text).toContain('修订这份草稿')
+    }
+    const writer = test.profileService!
+    const persisted = writer.orchestra.db.raw.prepare('SELECT input_json, proposal_json FROM task_plans WHERE plan_id=?').get(receipt.plan_id)!
+    const brief: Parameters<typeof evaluateTaskPlanQuality>[0] = JSON.parse(String(persisted.input_json))
+    const proposal: TaskPlanProposal = JSON.parse(String(persisted.proposal_json))
+    expect(brief.requirements_contract?.workspace_file_requirements).toEqual([
+      { path, source_message_id: message.id, quote },
+    ])
+    expect(proposal).toMatchObject({
+      planning_protocol: 'source-bound-v2', steps: [{ node_id: 'draft', tools: [] }],
+    })
+
+    // Recreate the pre-upgrade contract shape and rebind it as it was then.
+    delete brief.requirements_contract!.workspace_file_requirements
+    const { workflow_hash, source_scope } = proposal.engine_contract!
+    const oldProposal = { ...proposal, engine_contract: compileEngineV2Contract(brief, proposal, workflow_hash, source_scope) }
+    const workflow = test.planner.mock.lastCall![0].workflows[0]
+    const launchQuality = evaluateTaskPlanQuality(brief, oldProposal, workflow)
+    expect(launchQuality.ready).toBe(false)
+    expect(launchQuality.checks.find(check => check.check === 'deliverables')?.issues).toContainEqual(expect.stringContaining(path))
+    const approvedQuality = evaluateTaskPlanQuality(brief, oldProposal, workflow, true)
+    expect(approvedQuality.checks.find(check => check.check === 'deliverables')?.issues).not.toContainEqual(expect.stringContaining(path))
+
+    expect(count(writer, 'runs')).toBe(0)
+    expect(test.spawn).not.toHaveBeenCalled()
+    expect(test.approval).not.toHaveBeenCalled()
+  } finally { await test.close() }
+})
+
+it.each([
+  '不要读写工作区文件。仅在会话登记以「workspace-readback-proof.txt」为标题的正文。',
+  '仅演练：说明怎样在来源工作区创建 workspace-readback-proof.txt，并读回核对。',
+  'Dry run only: describe how to create workspace-readback-proof.txt and read it back in the source workspace.',
+  '举例：「在来源工作区创建 workspace-readback-proof.txt，并读回核对。」请只复述例子。',
+  'Create "workspace-readback-proof.txt" in the source workspace, then read it back. The above is only an example for the documentation. Do not create or read any files.',
+  '请在来源工作区创建 workspace-readback-proof.txt 并读回核对。上述内容仅为演示，请勿创建或读取文件。',
+])('still accepts chat text named like a file despite a model falsely reporting a required write (%s)', async (quote) => {
+  const path = 'workspace-readback-proof.txt'
+  const restriction = '不要读写工作区文件'
+  const test = await fixture({ handoff: snapshot => ({
+    proposed_brief: snapshot.current.text,
+    source_message_ids: [snapshot.current.message_id], open_conditions: [], constraints: quote.startsWith(restriction) ? [
+      { id: 'no-write', kind: 'no_workspace_files', source_message_id: snapshot.current.message_id, quote: restriction },
+      { id: 'no-read', kind: 'no_workspace_read', source_message_id: snapshot.current.message_id, quote: restriction },
+    ] : [], workspace_file_requirements: [{ source_message_id: snapshot.current.message_id, quote, path }],
+  }) })
+  const plan = test.planner.getMockImplementation()!
+  test.planner.mockImplementation(async input => ({
+    ...await plan(input),
+    deliverables: [{ title: path, node_id: 'draft', goal_ids: ['goal'], acceptance: { kind: 'chat/text_result' } }],
+  }))
+  try {
+    const human = test.session('work', 'parent')
+    await human.admit(user(`/orc ${quote}`))
+    await expect(human.call()).resolves.toMatchObject({ state: 'started' })
+    expect(count(test.profileService!, 'runs')).toBe(1)
+  } finally { await test.close() }
+})
+
+it.each(['current citation', 'adopted citation'] as const)('keeps an exact %s requiring file creation when only the planner misses it', async (mode) => {
+  const path = 'cited-proof.txt'
+  const quote = `请在来源工作区创建 ${path} 并写入内容“本轮合成文字”，然后读回核对。`
+  const adoption = mode === 'adopted citation'
+  const test = await fixture({ dispatchPlans: true, handoff: snapshot => {
+    const cited = adoption ? snapshot.context.find(source => source.role === 'user' && source.text === quote)! : snapshot.current
+    return { proposed_brief: snapshot.current.text, constraints: [], open_conditions: [],
+      source_message_ids: adoption ? [snapshot.current.message_id, cited.message_id] : [cited.message_id],
+      workspace_file_requirements: [{ source_message_id: cited.message_id, quote, path }] }
+  } })
+  const propose = test.planner.getMockImplementation()!
+  test.planner.mockImplementation(async input => ({ ...(await propose(input)),
+    deliverables: [{ title: path, goal_ids: ['goal'], node_id: 'draft', acceptance: { kind: 'chat/text_result' } }] }))
+  try {
+    const human = test.session('work', 'file-citation')
+    const prior = user(quote)
+    if (adoption) await human.admit(prior)
+    const command = user(adoption ? '/orc 按上一条要求办。' : `/orc ${quote}`)
+    await human.admit(command)
+    const receipt = await human.call()
+    expect(receipt).toMatchObject({ state: 'quality_blocked', issues: [expect.stringContaining(path)] })
+    const writer = test.profileService!
+    const row = writer.orchestra.db.raw.prepare('SELECT input_json FROM task_plans WHERE plan_id=?').get(receipt.plan_id)!
+    const contract = JSON.parse(String(row.input_json)).requirements_contract
+    expect(contract.workspace_file_requirements).toEqual([{ source_message_id: adoption ? prior.id : command.id, quote, path }])
+    if (adoption) {
+      expect(contract.handoff).toMatchObject({ adopted_message_id: prior.id, references: [expect.objectContaining({
+        message_id: prior.id, role: 'user', text: quote, sha256: sha256Hex(quote),
+      })] })
+      expect(requiresHandoffReview(contract.handoff)).toBe(true)
+    }
+    expect(count(writer, 'runs')).toBe(0)
+    expect(test.approval).not.toHaveBeenCalled()
+    expect(test.spawn).not.toHaveBeenCalled()
+  } finally { await test.close() }
+})
+
+it.each([
+  '请在来源工作区创建 uncertain-proof.txt，并读回核对。随后不要创建或读回文件。',
+  '请在来源工作区创建 uncertain-proof.txt。是否需要读回请再商量。',
+  'Create "uncertain-proof.txt" in the source workspace, then read "another.txt" back.',
+])('asks the operator to resolve a valid but uncertain file scope before a plan or run (%s)', async quote => {
+  const test = await fixture({ handoff: snapshot => ({ proposed_brief: snapshot.current.text,
+    source_message_ids: [snapshot.current.message_id], constraints: [], open_conditions: [],
+    workspace_file_requirements: [{ source_message_id: snapshot.current.message_id, quote, path: 'uncertain-proof.txt' }] }) })
+  try {
+    const human = test.session('work', 'file-scope-conflict')
+    await human.admit(user(`/orc ${quote}`))
+    await expect(human.call()).resolves.toMatchObject({ state: 'clarification_required', message: expect.stringContaining('实际创建') })
+    expect(test.planner).not.toHaveBeenCalled()
+    expect(test.approval).not.toHaveBeenCalled()
+    expect(count(test.profileService!, 'runs')).toBe(0)
+  } finally { await test.close() }
+})
+
+it('rejects an approved pre-upgrade form draft before creating a run and preserves its original form on revision', async () => {
+  const test = await fixture({ handoff: snapshot => ({ proposed_brief: snapshot.current.text,
+    source_message_ids: [snapshot.current.message_id], constraints: [], open_conditions: [], plan_only: true }) })
+  try {
+    const session = test.session('work', 'historical-form')
+    await session.admit(user('/orc 整理一段用于建立测试来源的正文'))
+    expect(await session.call()).toMatchObject({ state: 'plan_ready' })
+    const writer = test.profileService!
+    const db = writer.orchestra.db
+    const actor = 'local-dsh:fixture'
+    const scope = test.profileScopeFor('historical-form')!
+    const planning = test.planningForSession('historical-form')
+    const now = new Date().toISOString()
+    const path = 'frozen.txt'
+    const input = { goal: `请在来源工作区创建 ${path}，并读回核对。`, requirements: [] }
+    const form = createExplicitFormPreparation(input)
+    const contract = { version: 1 as const, start_policy: 'plan_only' as const, sources: [form.current], constraints: [] }
+    const { view } = await planning.propose({ ...input, requirements_contract: contract }, actor, now)
+    expect(view.proposal.planning_protocol).toBe('source-bound-v2')
+    expect(view.brief.requirements_contract).toEqual(contract)
+    expect(view.quality.checks.filter(check => !check.passed)).toEqual([
+      { check: 'deliverables', passed: false, issues: [expect.stringContaining(path)] },
+    ])
+
+    // Construct the immutable row a pre-upgrade writer would have produced.
+    const quality = { ready: true, checks: view.quality.checks.map(check => ({ ...check, passed: true, issues: [] })) }
+    const workflow_hash = view.proposal.engine_contract!.workflow_hash
+    const content_hash = sha256Hex(canonicalJson({ schema: 2, brief: view.brief, proposal: view.proposal, quality, workflow_hash }))
+    const plan_id = uuidv7()
+    withTx(db, tx => {
+      tx.run(`INSERT INTO task_plans (plan_id, created_by, input_json, proposal_json, quality_json, workflow_hash, content_hash,
+        launch_operation_id, created_at, owner_task_id, auto_workflow_id, contract_version)
+        SELECT ?, created_by, input_json, proposal_json, ?, workflow_hash, ?, ?, created_at, owner_task_id, auto_workflow_id, contract_version
+        FROM task_plans WHERE plan_id=?`, [plan_id, JSON.stringify(quality), content_hash, uuidv7(), view.plan_id])
+      tx.run('INSERT INTO local_plan_sources(plan_id,source_scope) VALUES(?,?)', [plan_id, scope])
+    })
+    expect(() => planning.confirm({ plan_id, content_hash, confirmed: true }, actor, now)).toThrow('从原请求重新准备')
+    expect(count(writer, 'runs')).toBe(0)
+    expect(test.approval).not.toHaveBeenCalled()
+    expect(test.spawn).not.toHaveBeenCalled()
+
+    const revision = { goal: '补充验收说明', requirements: [], revises: { plan_id, content_hash } }
+    const newForm = createExplicitFormPreparation(revision, view.brief)
+    const successor = await planning.propose({ ...revision, requirements_contract: { ...contract, sources: [newForm.current] } }, actor, now)
+    expect(successor.view.quality).toMatchObject({ ready: false, checks: expect.arrayContaining([
+      expect.objectContaining({ check: 'deliverables', issues: [expect.stringContaining(path)] }),
+    ]) })
+    const uncertain = await planning.propose({ ...input, requirements_contract: { ...contract,
+      sources: [{ message_id: 'unverified-form', text: input.goal }],
+    } }, actor, now)
+    expect(uncertain.view.quality).toMatchObject({ ready: false, checks: expect.arrayContaining([
+      expect.objectContaining({ check: 'deliverables', issues: [expect.stringContaining('核对工作区范围')] }),
+    ]) })
+    expect(count(writer, 'runs')).toBe(0)
   } finally { await test.close() }
 })
 
@@ -1057,14 +1273,15 @@ it('acknowledges once, keeps recoverable progress quiet, and reports a late bloc
     }))
     withTx(db, (tx) => tx.run("UPDATE node_runs SET status = 'done' WHERE node_run_id = ?", [lateNode]))
     await runScan()
-    expect(test.notices).toHaveLength(2)
+    expect(test.notices).toHaveLength(3)
+    expect(test.notices[2]!.message.content[0]).not.toMatchObject({text:expect.stringContaining('原始报告缺少复核证据')})
 
     withTx(db, (tx) => tx.run("UPDATE runs SET status = 'failed', ended_at = ? WHERE run_id = ?", [now, runId]))
     await runScan()
     await runScan()
-    expect(test.notices).toHaveLength(3)
-    expect(test.notices[2]?.message.source).toMatchObject({ summary: expect.stringContaining('运行失败') })
-    await human.admit(test.notices[2]!.message, false)
+    expect(test.notices).toHaveLength(4)
+    expect(test.notices[3]?.message.source).toMatchObject({ summary: expect.stringContaining('运行失败') })
+    await human.admit(test.notices[3]!.message, false)
     await runScan()
     expect(db.raw.prepare('SELECT reported_key FROM chat_task_receipts').all()).toEqual(expect.arrayContaining([
       { reported_key: 'delivered:terminal:failed' }, { reported_key: 'delivered:terminal:cancelled' },
@@ -1792,6 +2009,34 @@ it('returns a durable plan-only preview with no execution and no native approval
   } finally { await test.close() }
 })
 
+it.each(['为本次会议整理清单，只制定计划，不启动任务。', '先给我一份周报计划，确认后再执行。',
+  '为本次会议整理清单，先别执行。','为本次会议整理清单，请不要开始执行任务。',
+  '为本次会议整理清单，计划给我看，等我批准后再执行。',
+  '如果已有项目清单，照其格式整理周会材料，不过这次只制定计划，不启动任务。',
+  '为本次会议整理清单，除非我批准，否则别启动任务。', '为本次会议整理清单，如果我没有确认，就不要启动任务。',
+  '为本次会议整理清单，除非我批准「方案审核」步骤，否则别启动整项任务。',
+  '为本次会议整理清单，必须先由我批准「方案审核」步骤，再启动整项任务。'])(
+  'an authenticated planning-only request stays a draft until its exact plan is confirmed (%s)', async goal => {
+    const test = await fixture({handoff: snapshot => ({proposed_brief:snapshot.current.text,
+      source_message_ids:[snapshot.current.message_id], constraints:[], open_conditions:[]})})
+    try {
+      const human = test.session('work', 'source-plan-confirmation')
+      await human.admit(user('/orc ' + goal))
+      const receipt = await human.call()
+      expect(receipt).toMatchObject({state:'plan_ready', plan_id:expect.any(String)})
+      const service = test.serviceForSession('source-plan-confirmation')!
+      expect(count(service, 'runs')).toBe(0)
+      expect(test.approval).not.toHaveBeenCalled()
+      const row = service.orchestra.db.raw.prepare('SELECT content_hash,created_by FROM task_plans WHERE plan_id=?').get(String(receipt.plan_id))!
+      const command = {plan_id:String(receipt.plan_id), content_hash:String(row.content_hash), confirmed:true as const}
+      const planning = test.planningForSession('source-plan-confirmation')
+      const now = new Date().toISOString()
+      const result = planning.confirm(command, String(row.created_by), now)
+      expect(planning.confirm(command, String(row.created_by), now)).toMatchObject({run_id:result.run_id, replayed:true})
+      expect(count(service, 'runs')).toBe(1)
+    } finally { await test.close() }
+  })
+
 it('ordinary hold, acknowledgments and fabricated note capability do not create a task',async()=>{
  const test=await fixture()
  try{
@@ -2004,12 +2249,87 @@ it.each(['new', 'actions', 'decision', 'blocked'] as const)
     await vi.advanceTimersByTimeAsync(4000)
     expect(test.notices).toHaveLength(1)
     expect(db.raw.prepare('SELECT reported_key FROM chat_task_receipts').get()?.reported_key)
-      .toMatch(/^delivered:actions:v2:/u)
+      .toMatch(/^delivered:actions:v3:/u)
     expect(count(test.serviceForSession('parent')!, 'runs')).toBe(1)
   } finally { await test.close(); vi.useRealTimers() }
 })
 
-it('原生工具审批在来源会话通知，持续等待不重复，新审批会再次通知', async () => {
+it.each(['正在使用', '会话先于账本恢复'] as const)('同一审批获宿主停止回执后给来源会话一次更新，保留人工核验（%s）', async mode => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  const test = await fixture({ routing: { enabled: false } })
+  try {
+    let human = test.session('work', 'parent')
+    await human.admit(user('/orc 整理办公材料并交付审核报告'))
+    const { run_id: runId } = await human.call()
+    const { db, runtime } = test.serviceForSession('parent')!.orchestra
+    const decision = decisionId()
+    const now = new Date().toISOString()
+    const nodeId = withTx(db, tx => {
+      const node = tx.get<{ node_run_id: string }>("SELECT node_run_id FROM node_runs WHERE run_id=? AND node_type='agent' ORDER BY seq LIMIT 1", [runId])!
+      tx.run("UPDATE node_runs SET status='stopping', attempt=1, action_generation=1, executor_agent_id='sample-worker' WHERE node_run_id=?", [node.node_run_id])
+      expect(openOrdinaryRecoveryDecision(tx, runtime.secret, node.node_run_id, 'action_overrun', now, decision)).toBe(true)
+      return node.node_run_id
+    })
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(test.notices).toHaveLength(1)
+    expect(test.notices[0]!.message.content).toContainEqual(expect.objectContaining({ text: expect.stringContaining('执行超时，等待处理') }))
+    await human.admit(test.notices[0]!.message, false)
+    if (mode === '会话先于账本恢复') {
+      const history = structuredClone(human.events)
+      human.dispatch.emit('agent/disposed', {})
+      human = test.session('work', 'parent')
+      human.events.push(...history)
+      Object.assign(human.agent, { status: 'idle' })
+      const service = test.services.get('parent')!
+      test.services.delete('parent')
+      try { await human.dispatch.serial('agent/created', { source: 'resume' }) }
+      finally { test.services.set('parent', service) }
+      const other = test.session('other-workspace', 'other-source')
+      await other.dispatch.serial('agent/created', { source: 'startup' })
+    }
+    const approvalCount = test.approval.mock.calls.length
+    const planCount = test.planner.mock.calls.length
+    withTx(db, tx => recordOrdinaryHostStop(tx, runtime.secret, {
+      nodeRunId: nodeId, attempt: 1, generation: 1, agentId: 'sample-worker', stoppedAt: now,
+    }))
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(test.notices).toHaveLength(2)
+    const notice = test.notices[1]!
+    expect(notice.sessionId).toBe('parent')
+    expect(notice.message.content).toContainEqual(expect.objectContaining({ text: expect.stringContaining('执行已停止，结果待核验') }))
+    if (mode === '会话先于账本恢复') {
+      expect(notice.target).toBe('direct')
+      await vi.advanceTimersByTimeAsync(6000)
+      expect(test.notices).toHaveLength(2)
+      expect(human.nextStep).toHaveLength(0)
+      expect(human.nextTurn).toHaveLength(0)
+      expect(test.services.has('other-source')).toBe(false)
+      expect(test.planner).toHaveBeenCalledTimes(planCount)
+      expect(test.approval).toHaveBeenCalledTimes(approvalCount)
+      expect(test.spawn).not.toHaveBeenCalled()
+      expect(db.raw.prepare('SELECT status,resolved_by FROM decisions WHERE decision_id=?').get(decision))
+        .toMatchObject({ status: 'pending', resolved_by: null })
+      expect(db.raw.prepare('SELECT reported_key FROM chat_task_receipts').get()?.reported_key).toMatch(/^delivered:actions:v3:/u)
+      return
+    }
+    await human.admit(notice.message, false)
+    const review = await human.call({ action: 'review', decision_title: '执行已停止，结果待核验' })
+    expect(review).toMatchObject({ kind: 'panel_review', location: { decisionId: decision, runId } })
+    const fromOlderNotice = await human.call({ action: 'review', decision_title: '执行超时，等待处理' })
+    expect(fromOlderNotice).toMatchObject({ kind: 'panel_review', title: '执行已停止，结果待核验', location: { decisionId: decision, runId } })
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(test.notices).toHaveLength(2)
+    expect(db.raw.prepare('SELECT status,resolved_by FROM decisions WHERE decision_id=?').get(decision))
+      .toMatchObject({ status: 'pending', resolved_by: null })
+    withTx(db, tx => openDecision(tx, { decisionId: decisionId(), runId, nodeRunId: null, kind: 'action_overrun',
+      approver: 'human', payload: {} }))
+    const ambiguous = await human.call({ action: 'review', decision_title: '执行超时，等待处理' })
+    expect(ambiguous).toMatchObject({ state: 'error', code: 'RESOLUTION_NOT_AVAILABLE' })
+    expect(test.approval).not.toHaveBeenCalled()
+  } finally { await test.close(); vi.useRealTimers() }
+})
+
+it('只通知真实人工工具审批；内部主脑等待不进入快照，人工待办清除一次', async () => {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
   const test = await fixture()
   try {
@@ -2018,7 +2338,8 @@ it('原生工具审批在来源会话通知，持续等待不重复，新审批�
     const { run_id: runId } = await human.call()
     const service = test.serviceForSession('parent')!
     let pending: ReturnType<NonNullable<Service['pendingNativeApprovals']>> = [{ requestId: 'approval-1', nodeRunId: 'step-1',
-      executorSessionId: 'execution-session', tool: 'bili_hot', mode: 'user' }]
+      executorSessionId: 'execution-session', tool: 'bili_hot', mode: 'user' }, { requestId: 'approval-2', nodeRunId: 'step-2',
+      executorSessionId: 'execution-session', tool: 'read', mode: 'brain' }]
     service.pendingNativeApprovals = id => id === runId ? pending : []
     await vi.advanceTimersByTimeAsync(2000)
     expect(test.notices).toHaveLength(1)
@@ -2027,16 +2348,154 @@ it('原生工具审批在来源会话通知，持续等待不重复，新审批�
       content: [{ type: 'text', text: expect.stringContaining('bili_hot') }],
     } })
     expect(test.notices[0]!.message.content[0]).toMatchObject({ text: expect.stringContaining('执行会话：execution-session') })
+    expect(test.notices[0]!.message.content[0]).not.toMatchObject({ text: expect.stringContaining('主脑判断') })
+    expect((await human.call({ action: 'status' })).nativeApprovals).toHaveLength(1)
     await human.admit(test.notices[0]!.message, false)
     await vi.advanceTimersByTimeAsync(4000)
     expect(test.notices).toHaveLength(1)
-    pending = []
-    await vi.advanceTimersByTimeAsync(2000)
-    pending = [{ requestId: 'approval-2', nodeRunId: 'step-1', executorSessionId: 'execution-session', tool: 'read', mode: 'brain' }]
+    pending = pending.slice(1)
     await vi.advanceTimersByTimeAsync(2000)
     expect(test.notices).toHaveLength(2)
-    expect(test.notices[1]!.message.content[0]).toMatchObject({ text: expect.stringContaining('主脑判断或你的授权') })
+    expect(test.notices[1]!.message.content[0]).not.toMatchObject({ text: expect.stringContaining('等待工具授权') })
+    expect(test.notices[1]!.message.content[0]).not.toMatchObject({ text: expect.stringContaining('主脑判断') })
+    expect(test.notices[1]!.message.content[0]).not.toMatchObject({ text: expect.stringContaining('bili_hot') })
+    await human.admit(test.notices[1]!.message, false)
+    pending = []
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(test.notices).toHaveLength(2)
+    expect(test.notices[1]!.message.source).toMatchObject({ taskLocation: { kind: 'task', runId } })
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(test.notices).toHaveLength(2)
+    pending = [{ requestId: 'approval-3', nodeRunId: 'step-1', executorSessionId: 'execution-session', tool: 'read', mode: 'brain' }]
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(test.notices).toHaveLength(2)
+    // A configured brain mode may still reach an authoritative host ASK.
+    // Only that explicit escalation, not the configuration itself, is actionable.
+    pending = pending.map(item => ({ ...item, requiresHuman: true }))
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(test.notices).toHaveLength(3)
+    expect(test.notices[2]!.message.content[0]).toMatchObject({ text: expect.stringContaining('工具「read」需要你的授权') })
+    expect(test.notices[2]!.message.content[0]).not.toMatchObject({ text: expect.stringContaining('主脑判断') })
+    await human.admit(test.notices[2]!.message, false)
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(test.notices).toHaveLength(3)
   } finally { await test.close(); vi.useRealTimers() }
+})
+
+it.each(['idle', 'running'] as const)('来源%s：仅主脑内部等待不注入消息或待办，真实人工升级后才通知', async status => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  const test = await fixture()
+  try {
+    const human = test.session('work', 'parent')
+    await human.admit(user('/orc 整理办公材料并交付审核报告'))
+    const { run_id: runId } = await human.call()
+    Object.assign(human.agent, { status })
+    const service = test.serviceForSession('parent')!
+    let pending: ReturnType<NonNullable<Service['pendingNativeApprovals']>> = [{ requestId: 'brain-only', nodeRunId: 'step-1',
+      executorSessionId: 'execution-session', tool: 'read', mode: 'brain' }]
+    service.pendingNativeApprovals = id => id === runId ? pending : []
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(test.notices).toHaveLength(0)
+    expect(human.nextTurn).toHaveLength(0)
+    expect(human.nextStep).toHaveLength(0)
+    if (status === 'running') {
+      expect(await human.call({ action: 'status' })).toMatchObject({ nativeApprovals: [], attention_links: [] })
+    } else {
+      // An idle source may receive deterministic notices, but it is not an
+      // authenticated active model turn entitled to execute a status tool.
+      expect(await human.call({ action: 'status' })).toMatchObject({ state: 'error', code: 'FORBIDDEN' })
+      expect(service.pendingNativeApprovals(runId)).toEqual(pending)
+    }
+    pending = pending.map(item => ({ ...item, requiresHuman: true }))
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(test.notices).toHaveLength(1)
+    expect(test.notices[0]!.message.content[0]).toMatchObject({ text: expect.stringContaining('需要你的授权') })
+    expect(test.notices[0]!.message.content[0]).not.toMatchObject({ text: expect.stringContaining('主脑判断') })
+    expect(test.approval).not.toHaveBeenCalled()
+    // The notification is only a navigation hint; it must not approve the tool.
+    expect(service.pendingNativeApprovals(runId)).toEqual(pending)
+  } finally { await test.close(); vi.useRealTimers() }
+})
+
+it('旧版已投递的主脑等待待办只清除一次，不重新催促', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  const test = await fixture()
+  try {
+    const human = test.session('work', 'parent')
+    await human.admit(user('/orc 整理办公材料并交付审核报告'))
+    const { run_id: runId } = await human.call()
+    const service = test.serviceForSession('parent')!
+    service.pendingNativeApprovals = id => id === runId ? [{ requestId: 'old-brain', nodeRunId: 'step-1',
+      executorSessionId: 'execution-session', tool: 'read', mode: 'brain' }] : []
+    const oldAction = ['native_approval', 'old-brain', 'execution-session', 'read', 'brain']
+    const oldSnapshot = sha256Hex(JSON.stringify([sha256Hex(JSON.stringify(oldAction))]))
+    reportFixtureChatRun(service.orchestra.db, runId, 'delivered:actions:v3:1:' + oldSnapshot)
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(test.notices).toHaveLength(1)
+    expect(test.notices[0]!.message.content[0]).not.toMatchObject({ text: expect.stringContaining('主脑判断') })
+    expect(test.notices[0]!.message.content[0]).not.toMatchObject({ text: expect.stringContaining('宿主审批卡') })
+    await human.admit(test.notices[0]!.message, false)
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(test.notices).toHaveLength(1)
+    expect(service.orchestra.db.raw.prepare('SELECT reported_key FROM chat_task_receipts').get()?.reported_key)
+      .toBe('delivered:actions:v3:2:' + sha256Hex(JSON.stringify([])))
+  } finally { await test.close(); vi.useRealTimers() }
+})
+
+it.each([false,true])('空闲通知A→AB→A保留新代次，失败flush与来源重载不重复或假确认（flush失败=%s）', async failedFlush => {
+  vi.useFakeTimers({toFake:['setInterval','clearInterval']})
+  const test=await fixture({routing:{enabled:false}})
+  try{
+    const human=test.session('work','parent')
+    await human.admit(user('/orc 整理办公材料并交付审核报告'))
+    const {run_id:runId}=await human.call()
+    let service=test.serviceForSession('parent')!
+    const a={requestId:'approval-A',nodeRunId:'step-1',executorSessionId:'execution-session',tool:'read',mode:'user' as const}
+    const b={...a,requestId:'approval-B',tool:'bili_hot'}
+    let pending=[a]
+    const bindApprovals=()=>{service.pendingNativeApprovals=id=>id===runId?pending:[]}
+    bindApprovals()
+    const readKey=()=>String(service.orchestra.db.raw.prepare('SELECT reported_key FROM chat_task_receipts').get()?.reported_key)
+    Object.assign(human.agent,{status:'idle'})
+    test.flush.mockResolvedValue(!failedFlush)
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(test.notices).toHaveLength(1)
+    expect(readKey()).toMatch(new RegExp(`^${failedFlush?'pending':'delivered'}:actions:v3:1:`))
+    pending=[a,b]
+    await vi.advanceTimersByTimeAsync(2000)
+    pending=[a]
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(test.notices).toHaveLength(3)
+    expect(new Set(test.notices.map(n=>n.message.id)).size).toBe(3)
+    expect(test.notices.every(n=>n.target==='direct')).toBe(true)
+    expect(test.notices[2]!.message.content[0]).not.toMatchObject({text:expect.stringContaining('bili_hot')})
+    expect(readKey()).toMatch(new RegExp(`^${failedFlush?'pending':'delivered'}:actions:v3:3:`))
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(test.notices).toHaveLength(3)
+    // Reopen the real SQLite ledger and reconstruct the source Agent from its
+    // persisted transcript; no in-memory queue/claim identity is carried over.
+    service=await test.restart('parent')
+    bindApprovals()
+    const restored=test.session('work','parent')
+    restored.events.push(...structuredClone(human.events))
+    await restored.admit(user('查看当前进度'))
+    Object.assign(restored.agent,{status:'idle'})
+    test.flush.mockResolvedValue(true)
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(test.notices).toHaveLength(3)
+    expect(readKey()).toMatch(/^delivered:actions:v3:3:/u)
+    pending=[]
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(test.notices).toHaveLength(4)
+    expect(readKey()).toMatch(/^delivered:actions:v3:4:/u)
+    expect(test.notices[3]!.message.source).toMatchObject({directReceipt:true,taskLocation:{runId}})
+    withTx(service.orchestra.db,tx=>tx.run("UPDATE runs SET status='cancelled',ended_at=? WHERE run_id=?",[new Date().toISOString(),runId]))
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(test.notices).toHaveLength(5)
+    expect(readKey()).toBe('delivered:terminal:cancelled')
+    expect(restored.nextStep).toHaveLength(0)
+    expect(restored.nextTurn).toHaveLength(0)
+  }finally{await test.close();vi.useRealTimers()}
 })
 
 it('flush期间才消费的通知留到下一次耐久检查再确认', async () => {
@@ -2693,4 +3152,113 @@ it('R12r fresh legacy or workflow option requests never enter planning',async()=
   }
   expect(test.handoff).not.toHaveBeenCalled();expect(test.planner).not.toHaveBeenCalled();expect(test.profileService).toBeUndefined()
  }finally{await test.close()}
+})
+
+it.each(['current','history'] as const)('official native file reaches the actual profile planning input once (%s)',async placement=>{
+ const body='项目,金额\nA,125\nB,75',bytes=Buffer.from(body)
+ const digest='f4f1030af9a681d45a8541dbe7c68c89e830a9fae945d55f507ce9c6d2b860f8'
+ const file={attachmentId:'sha256:'+digest,name:'inputs.csv',bytes:24}
+ const reader=vi.fn(async function*(actual:typeof file){expect(actual).toEqual(file);yield bytes})
+ const test=await fixture({nativeFileReader:reader,handoff:snapshot=>({proposed_brief:'核对原始材料并交付报告',
+  source_message_ids:[...snapshot.context.map(m=>m.message_id),snapshot.current.message_id],constraints:[],open_conditions:[]})})
+ try{
+  const original=test.planner.getMockImplementation()!
+  test.planner.mockImplementation(async offered=>{
+   expect(offered.planning_materials).toMatchObject([{name:'inputs.csv',body,digest,bytes:24}])
+   const plan=await original(offered)
+   return {...plan,steps:plan.steps.map(step=>({...step,material_refs:offered.planning_materials!.map(m=>m.id)}))}
+  })
+  const human=test.session('work','official-material-'+placement)
+  const materialMessage={...user(placement==='current'?'/orc 核对原始材料并交付报告':'稍后使用这份原始材料'),
+   content:[{type:'text' as const,text:placement==='current'?'/orc 核对原始材料并交付报告':'稍后使用这份原始材料'},
+    {type:'file' as const,attachment:file}]} as unknown as Message
+  if(placement==='history'){
+   await human.admit(materialMessage)
+   expect(reader).not.toHaveBeenCalled();expect(test.planner).not.toHaveBeenCalled()
+  }
+  const command=placement==='current'?materialMessage:user('/orc 开始做吧')
+  await human.admit(command)
+  const receipt=await human.call()
+  expect(receipt).toMatchObject({state:'plan_ready'})
+  expect(reader).toHaveBeenCalledOnce();expect(test.planner).toHaveBeenCalledOnce()
+  const service=test.serviceForSession('official-material-'+placement)!,db=service.orchestra.db
+  expect(count(service,'runs')).toBe(0)
+  const row=db.raw.prepare('SELECT input_json FROM task_plans WHERE plan_id=?').get(receipt.plan_id)!
+  expect(JSON.parse(String(row.input_json))).toMatchObject({materials:[{digest,source:{attachment_id:file.attachmentId,message_id:materialMessage.id}}]})
+  const verified=db.raw.prepare("SELECT payload_redacted FROM events WHERE type='chat.handoff_materials_verified'").get()!
+  expect(JSON.parse(String(verified.payload_redacted))).toMatchObject({materials:[{sha256:digest,bytes:24,source_message_id:materialMessage.id}],planner_visibility:'reference_data'})
+  expect(String(verified.payload_redacted)).not.toContain(body)
+  await human.admit(command)
+  expect(await human.call()).toMatchObject({state:'plan_ready',plan_id:receipt.plan_id})
+  expect(reader).toHaveBeenCalledOnce();expect(test.planner).toHaveBeenCalledOnce()
+ }finally{await test.close()}
+})
+
+it('native original missing gives a source-bound diagnosis and never asks the planner or starts a run',async()=>{
+ const test=await fixture({nativeFileReader:async function*(){throw Object.assign(new Error('PRIVATE/attachment/path'),{code:'ATTACHMENT_NOT_FOUND'})}})
+ try{
+  const human=test.session('work','missing-native-material')
+  const command={...user('/orc 核对这份原件'),content:[{type:'text',text:'/orc 核对这份原件'},
+   {type:'file',attachment:{attachmentId:'sha256:'+'a'.repeat(64),name:'inputs.csv',bytes:24}}]} as unknown as Message
+  await human.admit(command)
+  const result=await human.call()
+  expect(result).toMatchObject({state:'error',reason:'material_original_missing',diagnostic:{reason:'material_original_missing',run_state:'not_started',persistence:'journal'}})
+  expect(test.planner).not.toHaveBeenCalled()
+  expect(count(test.serviceForSession('missing-native-material')!,'runs')).toBe(0)
+  expect(JSON.stringify(result)).not.toContain('PRIVATE')
+ }finally{await test.close()}
+})
+
+it('正式状态结果在报告泵从未见到待办时仍记录同一来源的清空与观测次序', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  const test = await fixture()
+  try {
+    const human = test.session('work', 'status-only')
+    await human.admit(user('/orc 整理办公材料并交付审核报告'))
+    const started = await human.call()
+    expect(started).toMatchObject({ state: 'started', run_id: expect.any(String) })
+    const { run_id: runId } = started
+    const service = test.serviceForSession('status-only')!
+    const db = service.orchestra.db
+    const actor = test.serve.mock.calls[0]?.[0].localProfileAuthority?.human
+    const sourceScope = test.profileScopeFor('status-only')
+    if (!actor || !sourceScope) throw new Error('Missing authenticated profile fixture source')
+    const findReceipts = () => db.raw.prepare(`
+      SELECT c.reported_key FROM chat_task_receipts c JOIN task_plans p USING(plan_id)
+      JOIN start_run_operations o ON p.launch_operation_id=o.operation_id
+      WHERE p.created_by=? AND c.source_scope=? AND o.run_id=?
+    `).all(actor, sourceScope, runId)
+    const previousReceipts = findReceipts()
+    expect(previousReceipts).toHaveLength(1)
+    const previousPlannerCalls = test.planner.mock.calls.length
+    const action = { action: 'status', run_id: runId }
+    const output = test.registered().tool.output
+    human.events.push({ type: 'tool/call', data: { callId: 'status-read' }, seq: 18 })
+    service.pendingNativeApprovals = id => id === runId ? [{
+      requestId: 'status-only-ask', nodeRunId: 'step-1', executorSessionId: 'executor', tool: 'read', mode: 'user',
+    }] : []
+    const before = await human.invoke(action)
+    const taskId = JSON.parse(before.text).task_id
+    const taskLocation = { kind: 'task', workspaceId: 'work', sessionId: 'status-only', taskId, runId }
+    const beforeMeta = output.presentationMeta?.(action, before)
+    expect(beforeMeta).toMatchObject({ attentionSnapshot: { taskLocation, final: false,
+      order: { sourceEventSeq: 18, observation: expect.any(Number) } }, attentionLinks: [{ location: taskLocation }] })
+
+    service.pendingNativeApprovals = () => []
+    const after = await human.invoke(action)
+    const afterMeta = output.presentationMeta?.(action, after)
+    const orderOf = (value: unknown) =>
+      (value as { attentionSnapshot: { order: { observation: number } } }).attentionSnapshot.order.observation
+    expect(afterMeta).toMatchObject({ attentionSnapshot: { taskLocation, final: false,
+      order: { sourceEventSeq: 18, observation: expect.any(Number) } }, attentionLinks: [] })
+    expect(orderOf(afterMeta)).toBeGreaterThan(orderOf(beforeMeta))
+    expect(JSON.parse(after.text)).not.toHaveProperty('attentionSnapshot')
+    expect(output.presentationMeta?.({ action: 'artifact' }, after)).not.toHaveProperty('attentionSnapshot')
+    expect(findReceipts()).toEqual(previousReceipts)
+
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(test.notices).toHaveLength(0)
+    expect(findReceipts()).toEqual(previousReceipts)
+    expect(test.planner.mock.calls).toHaveLength(previousPlannerCalls)
+  } finally { await test.close(); vi.useRealTimers() }
 })

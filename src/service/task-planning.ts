@@ -1,11 +1,14 @@
 import { PLANNING_EVIDENCE_EVENT, beginPlanningEvidence, inPlanningPhase, withPlanningEvidence } from '../core/planning-evidence.ts'
-import { createExplicitFormPreparation, assertLegacyFormSources } from '../core/explicit-form-intake.ts'
+import { createExplicitFormPreparation, assertLegacyFormSources, frozenLegacyFormSource, storedExplicitFormSources, type FormSource } from '../core/explicit-form-intake.ts'
+import { readWorkspaceFileDirective } from '../core/workspace-file-directive.ts'
+import { requiresPanelLaunch } from '../core/source-instructions.ts'
 import { generatedGraphPositions } from '../core/generated-graph.ts'
-import { handoffPlanningSources, requiresHandoffReview } from '../core/command-handoff.ts'
+import { adoptsPreviousInstruction, handoffPlanningSources, requiresHandoffReview } from '../core/command-handoff.ts'
+import { handoffMaterialDigest, mayShowPlanningMaterial } from '../core/handoff-materials.ts'
 import { chatDeliveryPreference, originalTitleKey } from '../core/chat-delivery-preference.ts'
 import { DEV_PREFIX, developmentReceiptName, developmentRule, type DevelopmentRuntimeGuard, type DevelopmentRule } from '../core/development-contract.ts'
 import { PLAN_RUNTIME_GUARDS, fixedWorkflowRiskGuard, planRiskIssue, type PlanRuntimeGuard } from '../core/plan-risk.ts'
-import { authorizesDataGap, contractAgentRoster, explicitApprovalNames, requestedTaskTitle, requirementsContractSchema, storedRequirementsContractSchema, constraintBindingSchema, mergeRequirementsContracts, type RequirementsContract } from '../core/task-requirements.ts'
+import { authorizesDataGap, bindWorkspaceFileRequirements, contractAgentRoster, explicitApprovalNames, requestedTaskTitle, requirementsContractSchema, storedRequirementsContractSchema, constraintBindingSchema, mergeRequirementsContracts, type RequirementsContract } from '../core/task-requirements.ts'
 import { canStartAtRequiredGate, rosterWorkflowIssue, requirementIssues } from './task-requirement-checks.ts'
 import { completeApprovalBindings, generatedApprovalLabels } from '../core/approval-binding-closure.ts'
 import type { PlanningStage } from '../core/diagnostic-fields.ts'
@@ -13,7 +16,7 @@ import { taskAccess } from '../core/task-access.ts'
 import { assertDraftActive, discardDraft, draftReferenceSchema, finishDraftRevision, readDraftEnding, type DraftRevision } from './task-plan-drafts.ts'
 import { decodeCursor, encodeCursor, makeCursor } from './queries/cursor.ts'
 import { textResultFileName } from './text-result.ts'
-import { saveMaterials, bindMaterials, revokeMaterial, materialGrant, type PlanMaterial } from './plan-materials.ts'
+import { saveMaterials, bindMaterials, revokeMaterial, materialGrant, saveHandoffDraftMaterials, readDraftMaterial, type PlanMaterial } from './plan-materials.ts'
 import { readPlanningProgress, bindPlanningProgress } from './chat-planning-progress.ts'
 import { runIdempotentCommand, requestHashOf } from './commands/idempotency.ts'
 import { z } from 'zod'
@@ -56,6 +59,7 @@ const stepSchema = z.strictObject({
   goal_ids: z.array(key).max(13),
   depends_on: z.array(key).max(100),
   tools: z.array(key).max(20),
+  material_refs: z.array(z.string().min(1).max(128)).max(8).optional(),
   complexity: z.enum(MODEL_COMPLEXITIES),
   model_reason: z.string().trim().min(1).max(240),
   preferred_model_ref: z.string().regex(MODEL_REF_RE).optional(),
@@ -135,6 +139,7 @@ export type TaskPlanInput = z.infer<typeof planInputSchema>
 export type TaskPlanProposal = z.infer<typeof proposalSchema>
 export type PlanConfirm = z.infer<typeof planConfirmSchema>
 type Goal = { id: string; text: string }
+type PlanningMaterialInput = { id:string; name:string; digest:string; bytes:number; source_message_id?:string; body:string }
 type PlanInput = { goal: string; requirements: Goal[]; workflow_id?: string; workflow_version?: string; materials?: PlanMaterial[]; requirements_contract?: RequirementsContract }
 type WorkflowCandidate = {
   workflowId: string; version: string; title: string
@@ -151,10 +156,10 @@ export type TaskPlanningOptions = {
   bindDevelopment?: (brief: PlanInput, proposal: TaskPlanProposal, workflowHash: string | null,
     launch: boolean, workflow?: WorkflowCandidate) => TaskPlanProposal
   /** A tool-free adapter may interpret unstructured panel input before any plan or workflow is persisted. */
-  interpret?: (input: TaskPlanInput, signal: AbortSignal, previous?: Pick<PlanInput, 'goal' | 'requirements' | 'requirements_contract' | 'workflow_id' | 'workflow_version'>) => Promise<unknown>
+  interpret?: (input: TaskPlanInput, signal: AbortSignal, previous?: Pick<PlanInput, 'goal' | 'requirements' | 'requirements_contract' | 'workflow_id' | 'workflow_version'>, budget?:PlanningTimeoutSnapshot) => Promise<unknown>
   availablePlanningTiers?: () => readonly ModelComplexity[]
   propose(input: PlanInput & { workflows: WorkflowCandidate[]; development_roles?: ReturnType<NonNullable<TaskPlanningOptions['developmentPlanningGuide']>>; model_profiles?: readonly ModelPlanningProfile[];
-    engine_v2_contract?: true; source_fragments?: readonly SourceFragment[]; source_spans?: readonly SourceFragment[]; planner_correction?: { fields: readonly string[] }; available_model_tiers?: readonly ModelComplexity[]; model_calibration?: ReadonlyArray<Pick<TaskPlanProposal['steps'][number], 'node_id' | 'description' | 'complexity' | 'model_reason'>> }, signal: AbortSignal, onProgress?: () => void): Promise<unknown>
+    planning_materials?: readonly PlanningMaterialInput[]; engine_v2_contract?: true; source_fragments?: readonly SourceFragment[]; source_spans?: readonly SourceFragment[]; planner_correction?: { fields: readonly string[] }; available_model_tiers?: readonly ModelComplexity[]; model_calibration?: ReadonlyArray<Pick<TaskPlanProposal['steps'][number], 'node_id' | 'description' | 'complexity' | 'model_reason'>> }, signal: AbortSignal, onProgress?: () => void): Promise<unknown>
   timeoutMs?: number
   /** This planner reports nonempty provider output through onProgress. */
   streamProgress?: boolean
@@ -162,7 +167,7 @@ export type TaskPlanningOptions = {
    * 自动生成任务专属流程的能力：没有可复用的合适流程时，由服务端生成 task_local 流程。
    * 不装配它就退回原来的口径：提示先发布至少一个可复用流程。
    */
-  workflowGenerator?: (input: { goal: string; requirements_contract?: RequirementsContract }, signal: AbortSignal, onProgress?: () => void) => Promise<unknown>
+  workflowGenerator?: (input: { goal: string; requirements_contract?: RequirementsContract; planning_materials?:readonly PlanningMaterialInput[] }, signal: AbortSignal, onProgress?: () => void) => Promise<unknown>
   workflowStreamProgress?: boolean
   /** 运行时允许的节点类型（发布层校验用）。 */
   runtimeNodeTypes?: ReadonlySet<string>
@@ -458,7 +463,8 @@ export function deliveryCapabilityIssues(deliverables: readonly { node_id: strin
   return issues
 }
 
-export function evaluateTaskPlanQuality(brief: PlanInput, proposal: TaskPlanProposal, workflow: WorkflowCandidate | undefined, legacyApproved = false): PlanQuality {
+export function evaluateTaskPlanQuality(brief: PlanInput, proposal: TaskPlanProposal, workflow: WorkflowCandidate | undefined, legacyApproved = false,
+  verifiedFrozenForms: readonly FormSource[] = []): PlanQuality {
   const issues: Record<PlanCheck, string[]> = {
     workflow: [], coverage: [], deliverables: [], tools: [], dependencies: [], risks: [],
   }
@@ -480,6 +486,30 @@ export function evaluateTaskPlanQuality(brief: PlanInput, proposal: TaskPlanProp
     issues.dependencies.push(...requirementIssues(brief.requirements_contract, proposal, workflow.nodes))
   }
   if(brief.requirements_contract){
+    const contract=brief.requirements_contract
+    // Check new admissions. A running task keeps its already approved delivery contract.
+    if (!legacyApproved) {
+      const current = contract.sources.find(source => source.message_id === contract.handoff?.command_message_id)
+      const adopted = contract.sources.find(source => source.message_id === contract.handoff?.adopted_message_id)
+      const form = storedExplicitFormSources(brief)
+      const sourceTexts = new Map(contract.sources.map(source => [source.message_id, source.text]))
+      const legacy = form.pinned ? contract.sources.filter(source => /^legacy-form-[0-9a-f]{64}$/u.test(source.message_id)) : []
+      const saved = contract.workspace_file_requirements ?? []
+      // Only the verified predecessor or a just-compiled migration can select a frozen form.
+      const frozen = legacy.filter(source => verifiedFrozenForms.some(proven => proven.message_id === source.message_id && proven.text === source.text))
+      if ((!current && !form.pinned && readWorkspaceFileDirective(form.current.text))
+        || legacy.some(source => !frozen.includes(source) && readWorkspaceFileDirective(source.text))) {
+        issues.deliverables.push('计划没有可核验的原始表单工作区来源。请从原请求重新准备并核对工作区范围。')
+      }
+      const selected = [...(current ? [current] : []), ...(adopted ? [adopted] : []), ...form.forms, ...frozen]
+      const fileBinding = bindWorkspaceFileRequirements(selected, sourceTexts, saved, current?.text)
+      if (fileBinding.needsClarification || (current && adoptsPreviousInstruction(current.text) && !adopted)) {
+        issues.deliverables.push('无法确认原文中采纳的文件交付范围，请从原请求重新准备并核对。')
+      }
+      for (const { path } of fileBinding.requirements) {
+        issues.deliverables.push(`原需求必须在来源工作区写入并读回「${path}」。当前计划没有可核验的来源工作区写入和读回能力；会话正文或账本成果不能完成这项要求。`)
+      }
+    }
     const delivery=chatDeliveryPreference(brief.requirements_contract.sources.map(s=>s.text))
     if(delivery.singleNamed&&proposal.deliverables.filter(d=>['artifact','chat/text_result'].includes(d.acceptance.kind)&&originalTitleKey(d.title)===delivery.singleNamed).length!==1)
       issues.deliverables.push('只交付一份指定原件时，必须精确登记唯一同名成果；必要的中间结果不冒充最终原件。')
@@ -567,6 +597,23 @@ export function evaluateTaskPlanQuality(brief: PlanInput, proposal: TaskPlanProp
 function planHash(view: Pick<TaskPlanView, 'brief' | 'proposal' | 'quality'>, workflowHash: string | null,
   version: 1 | 2 = view.brief.requirements_contract ? 2 : 1): string {
   return sha256Hex(canonicalJson({ schema: version, ...view, workflow_hash: workflowHash }))
+}
+
+function readFrozenFormSources(tx: ReadTx, planId: string, actor: string, scope: string | undefined, brief: PlanInput): FormSource[] {
+  const markers = brief.requirements_contract?.sources.filter(source => /^legacy-form-[0-9a-f]{64}$/u.test(source.message_id)) ?? []
+  if (!markers.length || !storedExplicitFormSources(brief).pinned) return []
+  const predecessors = tx.all<PlanRow>(`WITH RECURSIVE preceding(id) AS (
+    SELECT plan_id FROM task_plan_draft_end WHERE successor_id=?
+    UNION SELECT d.plan_id FROM task_plan_draft_end d JOIN preceding h ON d.successor_id=h.id
+  ) ${PLAN_SELECT} JOIN preceding h ON h.id=p.plan_id WHERE p.created_by=? AND p.contract_version=1`, [planId, actor])
+  return predecessors.flatMap(row => {
+    if (scope && localBoundSource(tx, 'plan', row.plan_id) !== scope) return []
+    const previous = toPlanView(row)
+    const { brief, proposal, quality } = previous
+    if (row.content_hash !== planHash({ brief, proposal, quality }, row.workflow_hash, row.contract_version)) return []
+    const frozen = frozenLegacyFormSource({ plan_id: row.plan_id, content_hash: row.content_hash }, previous.brief)
+    return markers.some(source => source.message_id === frozen.message_id && source.text === frozen.text) ? [frozen] : []
+  })
 }
 
 function assertApprovedPlan(row: PlanRow, workflowId: string | null, workflowVersion: string | null, tx?:Pick<ReadTx,'get'>): TaskPlanView {
@@ -847,7 +894,7 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
     return { row, view: viewOf(row, tx), as_of_seq }
   })
   /** 主脑提案：完整提案，或者显式的「没有可用候选」信号 */
-  const askPlanner = async (brief: PlanInput, workflows: WorkflowCandidate[], budget: PlanningTimeoutSnapshot, caller: AbortSignal): Promise<PlannerOutcome> => {
+  const askPlanner = async (brief: PlanInput, workflows: WorkflowCandidate[], budget: PlanningTimeoutSnapshot, caller: AbortSignal, materials?:readonly PlanningMaterialInput[]): Promise<PlannerOutcome> => {
     const planner = options?.propose
     if (!planner) throw new OrchError('VERDICT_UNSUPPORTED', 'DSH 宿主尚未装配主脑规划服务')
     const profiles = await planningProfiles?.() ?? []
@@ -856,7 +903,7 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
     const engine_v2=withReadTx(db,({tx})=>isProfileLedger(tx))
     const sourceFragments = engine_v2 && brief.requirements_contract ? planningSourceFragments(handoffPlanningSources(brief.requirements_contract)) : undefined
     if (engine_v2 && !sourceFragments?.length) throw new OrchError('PAYLOAD_SCHEMA_INVALID', '全局任务规划缺少可信原始需求')
-    const offered = structuredClone({ ...brief, workflows, ...(engine_v2&&{engine_v2_contract:true as const}), ...(sourceFragments && {source_fragments:sourceFragments,source_spans:planningSourceSpans(sourceFragments)}), ...(development_roles && { development_roles }), ...(profiles.length > 0 ? { model_profiles: profiles } : {}),
+    const offered = structuredClone({ ...brief, workflows, ...(materials?.length&&{planning_materials:materials}), ...(engine_v2&&{engine_v2_contract:true as const}), ...(sourceFragments && {source_fragments:sourceFragments,source_spans:planningSourceSpans(sourceFragments)}), ...(development_roles && { development_roles }), ...(profiles.length > 0 ? { model_profiles: profiles } : {}),
       ...(tiers && { available_model_tiers: tiers }) })
     const candidate = await callPlanningStage(
       async (signal, onProgress) => {
@@ -948,14 +995,35 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
    * 没有可复用的合适流程时：生成任务专属流程（task_local），再基于它产出一份完整计划。
    * 预留任务 + 建流程 + 发布 + 落计划在同一笔事务里：失败不留孤儿流程，也不留悬空预留任务。
    */
-  const proposeAuto = async (brief: PlanInput, actor: string, now: string, budget: PlanningTimeoutSnapshot, caller: AbortSignal, origin?: ChatTaskOrigin, revision?: DraftRevision): Promise<ReturnType<typeof get>> => {
+  const bindDraftMaterials=(tx:Tx,brief:PlanInput,proposal:TaskPlanProposal,workflow:WorkflowCandidate|undefined,actor:string,id:string,origin:ChatTaskOrigin|undefined):PlanInput=>{
+    const nodes=proposal.steps.filter(step=>workflow?.nodes.some(node=>node.id===step.node_id&&node.type==='agent')).map(step=>step.node_id)
+    const old=brief.materials??[]
+    const materialIds=new Set([...old.map(pin=>pin.source?.material_id??pin.id),...(origin?.materials??[]).map(m=>m.id)])
+    const assigned=new Map<string,string[]>()
+    for(const step of proposal.steps){
+      const refs=step.material_refs??[]
+      if(new Set(refs).size!==refs.length||refs.some(ref=>!materialIds.has(ref))||(refs.length&&!nodes.includes(step.node_id)))throw new OrchError('CONFIRMATION_MISMATCH','材料分配须引用真实材料和执行节点')
+      for(const ref of refs)assigned.set(ref,[...(assigned.get(ref)??[]),step.node_id])
+    }
+    // Every selected new material needs explicit planner-proposed recipients; no default broad grant.
+    if((origin?.materials??[]).some(m=>!assigned.get(m.id)?.length))throw new OrchError('CONFIRMATION_REQUIRED','主脑未为必要材料确定可读步骤，不能启动',{reason:'material_assignment_missing',fields:['steps.material_refs']})
+    // Old material grants never acquire new recipients merely because a plan was revised.
+    for(const pin of old){readDraftMaterial(tx,actor,pin,Date.now());const requested=assigned.get(pin.source?.material_id??pin.id)??pin.nodes;if(requested.length!==pin.nodes.length||requested.some(node=>!pin.nodes.includes(node))||pin.nodes.some(node=>!nodes.includes(node)))throw new OrchError('CONFIRMATION_MISMATCH','调整后的步骤不再匹配材料授权；请核对材料范围后重新规划',{reason:'material_scope_mismatch',fields:['steps.material_refs']})}
+    if(!origin?.materials?.length)return brief
+    if(old.length||brief.requirements_contract?.start_policy!=='plan_only')throw new OrchError('FORBIDDEN','材料交接需要原始待确认计划且不得绕过审批')
+    const pins=saveHandoffDraftMaterials(tx,actor,id,origin.materials,assigned,Date.now())
+    return {...brief,materials:pins}
+  }
+  const proposeAuto = async (brief: PlanInput, actor: string, now: string, budget: PlanningTimeoutSnapshot, caller: AbortSignal,
+    verifiedFrozenForms: readonly FormSource[], origin?: ChatTaskOrigin, revision?: DraftRevision,
+    materials?: readonly PlanningMaterialInput[]): Promise<ReturnType<typeof get>> => {
     const generator = options?.workflowGenerator
     if (!generator) {
       throw new OrchError('VERDICT_UNSUPPORTED', '主脑判定没有可用流程，但服务端没有装配流程生成能力')
     }
     const runtimeNodeTypes = options?.runtimeNodeTypes ?? DEFAULT_RUNTIME_NODE_TYPES
     const goal = [brief.goal, ...brief.requirements.map((item) => item.text)].join('；')
-    const generationInput = { goal, ...(brief.requirements_contract && { requirements_contract: brief.requirements_contract }) }
+    const generationInput = { goal, ...(brief.requirements_contract && { requirements_contract: brief.requirements_contract }), ...(materials?.length&&{planning_materials:materials}) }
     // 1) 主脑出流程草案：放在事务外，主脑耗时不能占着写锁
     const draft = await callPlanningStage(
       (signal, onProgress) => onProgress ? generator(generationInput, signal, onProgress) : generator(generationInput, signal), caller,
@@ -981,7 +1049,7 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
     const workflowHash = definitionHashOf(runtime)
     const autoCandidate = candidateFromRuntime(runtime, doc, registry)
     // 2) 再让主脑基于新生成的流程产出一份完整计划（steps / deliverables / risks）
-    const outcome = await askPlanner(brief, [autoCandidate], budget, caller)
+    const outcome = await askPlanner(brief, [autoCandidate], budget, caller,materials)
     if (outcome.kind !== 'proposal') {
       throw new OrchError('WORKFLOW_DEFINITION_INVALID', '主脑没有基于新生成的流程产出完整计划')
     }
@@ -990,9 +1058,6 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
       throw new OrchError('WORKFLOW_DEFINITION_INVALID', '主脑返回的计划没有选择本次生成的流程版本')
     }
     const compileScope=withReadTx(db,({tx})=>isProfileLedger(tx)?localAuthorityScope(tx,scopeOf(origin?.sourceScope)):undefined)
-    if(compileScope)proposal={...proposal,engine_contract:compileEngineV2Contract(brief,proposal,workflowHash,compileScope)}
-    const quality = evaluateTaskPlanQuality(brief, proposal, autoCandidate)
-    const hash = planHash({ brief, proposal, quality }, workflowHash)
     const version = brief.requirements_contract ? 2 : 1
     const id = uuidv7()
     caller?.throwIfAborted()
@@ -1001,6 +1066,11 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
       origin?.assertCurrent()
       const scope=localAuthorityScope(tx,scopeOf(origin?.sourceScope))
       if(isProfileLedger(tx)&&scope!==compileScope)throw new OrchError('FORBIDDEN','计划编译期间来源改变')
+      const persistedBrief=bindDraftMaterials(tx,brief,proposal,autoCandidate,actor,id,origin)
+      proposal={...proposal,steps:proposal.steps.map(({material_refs:_consumed,...step})=>step)}
+      if(compileScope)proposal={...proposal,engine_contract:compileEngineV2Contract(persistedBrief,proposal,workflowHash,compileScope)}
+      const quality=evaluateTaskPlanQuality(persistedBrief,proposal,autoCandidate,false,verifiedFrozenForms)
+      const hash=planHash({brief:persistedBrief,proposal,quality},workflowHash)
       const reserved = reserveTaskInTx(tx, { title: proposal.title, actor, now, operationId: uuidv7(), ...(scope && {localSourceScope:scope}) })
       createWorkflow(tx, {
         workflowId, name: doc.name, definition: doc, scope: 'task_local', ownerTaskId: reserved.task_id, actor, now, localSourceScope:scope,
@@ -1015,7 +1085,7 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
       }, ctx, { requireTest: true, tools: registry, catalog })
       tx.run('INSERT INTO task_plans (plan_id, created_by, input_json, proposal_json, quality_json, workflow_hash, content_hash, launch_operation_id, created_at, owner_task_id, auto_workflow_id, contract_version)'
         + ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        [id, actor, JSON.stringify(brief), JSON.stringify(proposal), JSON.stringify(quality), workflowHash, hash, uuidv7(), now, reserved.task_id, workflowId, version])
+        [id, actor, JSON.stringify(persistedBrief), JSON.stringify(proposal), JSON.stringify(quality), workflowHash, hash, uuidv7(), now, reserved.task_id, workflowId, version])
       if(scope)bindLocalPlanSource(tx,id,scope)
       finishDraftRevision(tx, revision, id, actor, now)
       bindChatPlan(tx, origin, id)
@@ -1044,7 +1114,9 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
       })
       input = parsedInput.data
       if(input.requirements_contract?.handoff&&!origin)throw new OrchError('FORBIDDEN','交接合同只能由认证会话命令生成')
+      let priorMaterials:PlanMaterial[]|undefined
       let previous: Pick<PlanInput, 'goal' | 'requirements' | 'requirements_contract' | 'workflow_id' | 'workflow_version'> | undefined
+      let verifiedFrozenForms: FormSource[] = []
       const revision = input.revises ? { reference: input.revises,
         requestHash: requestHashOf('task_plan.revise', input) } : undefined
       if (revision) {
@@ -1059,6 +1131,8 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
           throw new OrchError('CONFIRMATION_MISMATCH', '这份计划已调整或放弃，请读取当前计划')
         }
         const original = get(revision.reference.plan_id, actor, origin?.sourceScope).view.brief
+        priorMaterials=original.materials
+        verifiedFrozenForms = withReadTx(db, ({ tx }) => readFrozenFormSources(tx, revision.reference.plan_id, actor, observationScope, original))
         previous = { goal: original.goal, requirements: original.requirements,
           ...(original.workflow_id && { workflow_id: original.workflow_id }),
           ...(original.workflow_version && { workflow_version: original.workflow_version }),
@@ -1068,13 +1142,13 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
         }
       }
       if (!options?.propose) throw new OrchError('VERDICT_UNSUPPORTED', 'DSH 宿主尚未装配主脑规划服务')
-      const budget = readTimeouts()
-      return withPlanningBudget(budget.request, callerSignal, async (caller) => {
+      const budget = origin?.planningBudget??readTimeouts()
+      const prepareWithinBudget=async(caller:AbortSignal)=>{
         let normalized = input
         if(previous && !previous.requirements_contract && options.interpret && input.requirements_contract)
           throw new OrchError('CONFIRMATION_REQUIRED','历史草稿须从原始需求重新准备待确认计划',{reason:'handoff_contract_invalid',fields:['requirements_contract']})
         if (!input.requirements_contract && options.interpret) {
-          const interpreted = await callPlanningStage(signal => options.interpret!(structuredClone(input), signal, previous && structuredClone(previous)), caller,
+          const interpreted = await callPlanningStage(signal => options.interpret!(structuredClone(input), signal, previous && structuredClone(previous),budget), caller,
             { timeout: '需求解释超过处理时限', failure: '暂时未能解释任务需求', stage: 'requirements_preparation' }, budget.task)
           const result = planInputSchema.safeParse(interpreted)
           if (!result.success || !result.data.requirements_contract) {
@@ -1093,14 +1167,22 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
         // requests cannot bypass the legacy-source preservation rule.
         if(previous && !previous.requirements_contract && options.interpret){
           if(!normalized.requirements_contract)throw new OrchError('CONFIRMATION_REQUIRED','历史草稿需要新的结构化待确认契约')
-          assertLegacyFormSources(createExplicitFormPreparation(input,previous),normalized.requirements_contract)
+          const migration = createExplicitFormPreparation(input, previous)
+          assertLegacyFormSources(migration, normalized.requirements_contract)
+          if (migration.previous?.legacy_source) verifiedFrozenForms = [migration.previous.legacy_source]
         }
         if (withReadTx(db,({tx})=>isProfileLedger(tx)) && !normalized.requirements_contract)
           throw new OrchError('PAYLOAD_SCHEMA_INVALID','全局任务规划缺少可信原始需求',{fields:['requirements_contract']})
         if (previous?.requirements_contract) {
           const next = normalized.requirements_contract ?? previous.requirements_contract
           try {
-            normalized = { ...normalized, requirements_contract: mergeRequirementsContracts(previous.requirements_contract, next) }
+            const merged = mergeRequirementsContracts(previous.requirements_contract, next)
+            const sourceTexts = new Map(merged.sources.map(source => [source.message_id, source.text]))
+            const inherited = bindWorkspaceFileRequirements(verifiedFrozenForms, sourceTexts).requirements
+            const fileRequirements = [...new Map([...(merged.workspace_file_requirements ?? []), ...inherited]
+              .map(requirement => [JSON.stringify(requirement), requirement] as const)).values()]
+            normalized = { ...normalized, requirements_contract: fileRequirements.length
+              ? requirementsContractSchema.parse({ ...merged, workspace_file_requirements: fileRequirements }) : merged }
           } catch {
             throw new OrchError('PAYLOAD_SCHEMA_INVALID', '修订需求的来源或约束不一致，请重新核对原要求')
           }
@@ -1115,7 +1197,12 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
         const brief: PlanInput = { goal: normalized.goal, requirements: normalized.requirements.map((text, index) => ({ id: 'R' + (index + 1), text })),
           ...(normalized.workflow_id === undefined ? {} : { workflow_id: normalized.workflow_id }),
           ...(normalized.workflow_version === undefined ? {} : { workflow_version: normalized.workflow_version }),
-          ...(normalized.requirements_contract && { requirements_contract: normalized.requirements_contract }) }
+          ...(normalized.requirements_contract && { requirements_contract: normalized.requirements_contract }),...(priorMaterials?.length&&{materials:priorMaterials}) }
+        // Project from verified source pins before offering either planner a prompt.
+        const materials:PlanningMaterialInput[]|undefined=origin?.materials?.length
+          ? origin.materials.map(m=>({id:m.id,name:m.name,digest:handoffMaterialDigest(m.attachment_id),bytes:m.bytes,source_message_id:m.message_id,
+            body:mayShowPlanningMaterial(brief.requirements_contract,m.message_id,m.name)?m.body:'〔批准后由获准执行步骤读取〕'}))
+          : priorMaterials?.length?withReadTx(db,({tx})=>priorMaterials!.map(pin=>{const body=readDraftMaterial(tx,actor,pin,Date.now());return {id:pin.source?.material_id??pin.id,name:pin.name,digest:pin.digest,bytes:Buffer.byteLength(body,'utf8'),body:'〔旧计划材料仅获准执行节点读取，修订不得扩大授权〕'}})):undefined
         // 候选检索：先捞一个较大的池子，再按任务适配性排序，最后才截断
         const choices = withReadTx(db, ({ tx }) => {
           const workspace = localWorkflowWorkspace(tx, scopeOf(origin?.sourceScope))
@@ -1155,13 +1242,13 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
         // 候选池里一个都没有：走自动生成；没有生成能力就还是让调用方先去发布流程
         if (choices.length === 0) {
           if (!options.workflowGenerator) throw new OrchError('WORKFLOW_NOT_PUBLISHED', '没有适用流程且自动生成能力不可用', {reason:'automatic_workflow_unavailable'})
-          return proposeAuto(brief, actor, now, budget, caller, origin, revision)
+          return proposeAuto(brief, actor, now, budget, caller, verifiedFrozenForms, origin, revision, materials)
         }
-        const outcome = await askPlanner(brief, choices.map((item) => item.workflow), budget, caller)
+        const outcome = await askPlanner(brief, choices.map((item) => item.workflow), budget, caller,materials)
         // 主脑判定候选池里没有一个适合这次任务：走同一条自动生成路径
         if (outcome.kind === 'no_candidate') {
           if (brief.workflow_id) throw new OrchError('VERDICT_POLICY_UNMET', '所选固定流程不适用于本次目标，请调整目标或另选流程')
-          return proposeAuto(brief, actor, now, budget, caller, origin, revision)
+          return proposeAuto(brief, actor, now, budget, caller, verifiedFrozenForms, origin, revision, materials)
         }
         let proposal = outcome.proposal
         const selected = choices.find(({ workflow }) => workflow.workflowId === proposal.workflow_id && workflow.version === proposal.workflow_version)
@@ -1174,9 +1261,6 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
           proposal = options.bindDevelopment(brief, proposal, workflowHash, false, selected.workflow)
         }
         const compileScope=withReadTx(db,({tx})=>isProfileLedger(tx)?localAuthorityScope(tx,scopeOf(origin?.sourceScope)):undefined)
-        if(compileScope)proposal={...proposal,engine_contract:compileEngineV2Contract(brief,proposal,workflowHash,compileScope)}
-        const quality = evaluateTaskPlanQuality(brief, proposal, selected?.workflow)
-        const hash = planHash({ brief, proposal, quality }, workflowHash)
         const version = brief.requirements_contract ? 2 : 1
         const id = uuidv7()
         caller.throwIfAborted()
@@ -1185,9 +1269,14 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
           const scope=localAuthorityScope(tx,scopeOf(origin?.sourceScope))
           if(isProfileLedger(tx)&&scope!==compileScope)throw new OrchError('FORBIDDEN','计划编译期间来源改变')
           if(selected)assertWorkflowWorkspace(tx,proposal.workflow_id,localWorkflowWorkspace(tx,scope))
+          const persistedBrief=bindDraftMaterials(tx,brief,proposal,selected?.workflow,actor,id,origin)
+          proposal={...proposal,steps:proposal.steps.map(({material_refs:_consumed,...step})=>step)}
+          if(compileScope)proposal={...proposal,engine_contract:compileEngineV2Contract(persistedBrief,proposal,workflowHash,compileScope)}
+          const quality=evaluateTaskPlanQuality(persistedBrief,proposal,selected?.workflow,false,verifiedFrozenForms)
+          const hash=planHash({brief:persistedBrief,proposal,quality},workflowHash)
           tx.run('INSERT INTO task_plans (plan_id, created_by, input_json, proposal_json, quality_json, workflow_hash, content_hash, launch_operation_id, created_at, owner_task_id, auto_workflow_id, contract_version)'
             + ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?)',
-            [id, actor, JSON.stringify(brief), JSON.stringify(proposal), JSON.stringify(quality), workflowHash, hash, uuidv7(), now, version])
+            [id, actor, JSON.stringify(persistedBrief), JSON.stringify(proposal), JSON.stringify(quality), workflowHash, hash, uuidv7(), now, version])
           if(scope)bindLocalPlanSource(tx,id,scope)
           finishDraftRevision(tx, revision, id, actor, now)
           bindChatPlan(tx, origin, id)
@@ -1195,7 +1284,9 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
           appendEvent(tx, { type: 'task_plan.proposed', payload: { plan_id: id, content_hash: hash, quality_ready: quality.ready } })
         })
         return get(id, actor, origin?.sourceScope)
-      })
+      }
+      // Authenticated chat owns the outer deadline. Never restart its request clock.
+      return origin?.planningBudget&&callerSignal?prepareWithinBudget(callerSignal):withPlanningBudget(budget.request,callerSignal,prepareWithinBudget)
       }
       return !origin&&observationScope ? withPlanningEvidence({source_scope:observationScope,request_key:null,entry:'panel'},
         payload=>withTx(db,tx=>appendEvent(tx,{type:PLANNING_EVIDENCE_EVENT,payload})),prepare) : prepare()
@@ -1243,8 +1334,12 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
       if (check.meta !== null && check.meta.status !== 'active') {
         throw new OrchError('FORBIDDEN', 'Workflow 已停用，无法启动新任务', { workflow_id: proposal.workflow_id })
       }
-      if (!current || current.hash !== row.workflow_hash || !evaluateTaskPlanQuality(brief, proposal, current.workflow).ready) {
+      if (!current || current.hash !== row.workflow_hash) {
         throw new OrchError('CONFIRMATION_MISMATCH', '固定流程版本或工具授权已变化，请重新规划')
+      }
+      const frozenForms = withReadTx(db, ({ tx }) => readFrozenFormSources(tx, planId, actor, scope, brief))
+      if (!evaluateTaskPlanQuality(brief, proposal, current.workflow, false, frozenForms).ready) {
+        throw new OrchError('CONFIRMATION_MISMATCH', '这份计划已不符合启动要求，请从原请求重新准备并核对计划。')
       }
       if (proposal.workflow_id.startsWith(DEV_PREFIX)) {
         if (!options?.bindDevelopment) throw new OrchError('FORBIDDEN', '本机研发能力不可用')
@@ -1255,7 +1350,7 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
         chat.origin.assertCurrent()
         if (findChatPlan(db, chat.origin) !== planId) throw new OrchError('FORBIDDEN', '计划与当前会话消息的绑定不一致')
         const definition = catalog.get(proposal.workflow_id, proposal.workflow_version)
-        if (brief.requirements_contract?.start_policy === 'plan_only') {
+        if (requiresPanelLaunch(brief.requirements_contract)) {
           throw new OrchError('CONFIRMATION_REQUIRED', '这份计划只供预览，请在面板确认后启动')
         }
         const requiresContractApproval = requiresHandoffReview(brief.requirements_contract?.handoff) || brief.requirements_contract?.constraints.some(constraint => constraint.kind === 'approval_before' && constraint.scope === 'task')
@@ -1322,6 +1417,7 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
   return {
     enabled: options !== undefined,
     get requestTimeoutMs() { return readTimeouts().request },
+    capturePlanningBudget:()=>readTimeouts(),
     get,
     progress(actor: string, since = Date.now() - 24*60*60_000) {
       return withReadTx(db, ({ tx, as_of_seq }) => ({ items: readPlanningProgress(tx, actor, since,localAuthorityScope(tx,scopeOf())), as_of_seq }))

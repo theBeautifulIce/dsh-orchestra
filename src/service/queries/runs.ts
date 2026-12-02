@@ -67,6 +67,8 @@ export type RunSummary = {
   updated_at: string
   started_at?: string | null
   ended_at?: string | null
+  /** Elapsed between this ledger's run.created and run.terminal records. */
+  observed_duration_ms?: number | null
   scheduled_for?: string | null
   trigger_kind?: TaskOrigin | null
   project_context?: ProjectContextMetadata
@@ -82,7 +84,26 @@ COALESCE(tr.kind, (SELECT CASE WHEN json_valid(e.payload_redacted) THEN json_ext
 FROM runs r JOIN tasks t ON t.task_id = r.task_id
 LEFT JOIN task_trigger_occurrences o ON o.run_id = r.run_id LEFT JOIN task_triggers tr ON tr.trigger_id = o.trigger_id`
 
-function toRunSummary(ctx: ReadCtx, run: RunRow): RunSummary {
+function observedRunDurations(ctx: ReadCtx, runs: RunRow[]): Map<string, number> {
+  const ids = runs.filter(run => typeof run.ended_at === 'string').map(run => run.run_id)
+  const durations = new Map<string, number>()
+  if (!ids.length) return durations
+  // Read only the approved page in its existing snapshot. Both boundaries use the event writer's clock.
+  const pairs = ctx.tx.all<{ run_id: string; opened: string; closed: string }>(
+    `SELECT run_id, MAX(CASE WHEN type='run.created' THEN occurred_at END) AS opened,
+            MAX(CASE WHEN type='run.terminal' THEN occurred_at END) AS closed
+       FROM events INDEXED BY idx_events_run WHERE run_id IN (${ids.map(() => '?').join(',')})
+         AND type IN ('run.created','run.terminal') GROUP BY run_id
+       HAVING COUNT(*)=2 AND MIN(CASE WHEN type='run.created' THEN seq END) < MIN(CASE WHEN type='run.terminal' THEN seq END)`, ids,
+  )
+  for (const pair of pairs) {
+    const elapsed = Date.parse(pair.closed) - Date.parse(pair.opened)
+    if (Number.isFinite(elapsed) && elapsed >= 0) durations.set(pair.run_id, elapsed)
+  }
+  return durations
+}
+
+function toRunSummary(ctx: ReadCtx, run: RunRow, durations: ReadonlyMap<string, number>): RunSummary {
   const runId = String(run.run_id)
   const counts = ctx.tx.all<{ status: string; n: number }>(
     'SELECT status, COUNT(*) AS n FROM node_runs WHERE run_id = ? GROUP BY status ORDER BY status', [runId],
@@ -128,6 +149,7 @@ function toRunSummary(ctx: ReadCtx, run: RunRow): RunSummary {
     updated_at: String(run.updated_at ?? ''),
     started_at: typeof run.started_at === 'string' ? run.started_at : null,
     ended_at: typeof run.ended_at === 'string' ? run.ended_at : null,
+    observed_duration_ms: durations.get(runId) ?? null,
     scheduled_for: run.trigger_kind === 'scheduled' && typeof run.scheduled_for === 'string' ? run.scheduled_for : null,
     trigger_kind: (TASK_ORIGINS as readonly unknown[]).includes(run.trigger_kind) ? run.trigger_kind as TaskOrigin : null,
   }
@@ -154,7 +176,9 @@ export function listRuns(db: Db, opts: RunFilters = {}): { items: RunSummary[]; 
     }
     const where = clauses.length ? ' WHERE ' + clauses.join(' AND ') : ''
     const runs = ctx.tx.all<RunRow>(RUN_SELECT + where + ' ORDER BY r.created_at DESC, r.run_id DESC LIMIT ?', [...values, limit + 1])
-    const items = runs.slice(0, limit).map((run) => toRunSummary(ctx, run))
+    const page = runs.slice(0, limit)
+    const durations = observedRunDurations(ctx, page)
+    const items = page.map(run => toRunSummary(ctx, run, durations))
     const last = items.at(-1)
     const next = runs.length > limit && last
       ? encodeCursor(makeCursor('runs', scope, last.created_at, last.run_id, ctx.as_of_seq))
@@ -169,7 +193,7 @@ export function getRun(db: Db, runId: string, options?: { includeAcceptanceArtif
     if (!run) throw new OrchError('NOT_FOUND', '没找到这次运行', { run_id: runId })
     const project_context = readProjectContextMetadata(ctx.tx, runId)
     const delivery_checks = readDeliveryChecks(ctx, runId, options?.includeAcceptanceArtifactIds === true)
-    return { ...toRunSummary(ctx, run), ...(project_context ? { project_context } : {}), delivery_checks }
+    return { ...toRunSummary(ctx, run, observedRunDurations(ctx, [run])), ...(project_context ? { project_context } : {}), delivery_checks }
   })
 }
 

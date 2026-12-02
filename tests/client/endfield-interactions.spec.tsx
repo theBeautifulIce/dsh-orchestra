@@ -7,6 +7,7 @@ import { resetDisplayPreferences, updateDisplayPreferences, type PanelStyle } fr
 import { deferred, renderPanel, type PanelView } from './harness.ts'
 
 const browser = document.defaultView!
+const { jsdom } = globalThis as typeof globalThis & { jsdom: { window: Window } }
 const original = new Map(['matchMedia', 'requestAnimationFrame', 'cancelAnimationFrame', 'ResizeObserver', 'MutationObserver'].map((key) =>
   [key, Object.getOwnPropertyDescriptor(browser, key)]))
 let allowed: boolean
@@ -17,6 +18,7 @@ let frameId: number
 let resizeObservers: Array<{ callback: () => void; observe: ReturnType<typeof vi.fn>; unobserve: ReturnType<typeof vi.fn>; disconnect: ReturnType<typeof vi.fn> }>
 
 beforeEach(() => {
+  vi.stubGlobal('localStorage', jsdom.window.localStorage)
   allowed = true
   hidden = false
   mediaListeners = new Set()
@@ -42,18 +44,22 @@ beforeEach(() => {
     constructor(readonly callback: () => void) { resizeObservers.push(this) }
   } })
   vi.spyOn(document, 'hidden', 'get').mockImplementation(() => hidden)
-  browser.localStorage.clear()
+  window.localStorage.clear()
   resetDisplayPreferences()
   updateDisplayPreferences({ panelStyle: 'endfield' })
 })
 
 afterEach(() => {
-  resetDisplayPreferences()
-  browser.localStorage.clear()
-  vi.restoreAllMocks()
-  for (const [key, descriptor] of original) {
-    if (descriptor) Object.defineProperty(browser, key, descriptor)
-    else Reflect.deleteProperty(browser, key)
+  try {
+    resetDisplayPreferences()
+    window.localStorage.clear()
+  } finally {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+    for (const [key, descriptor] of original) {
+      if (descriptor) Object.defineProperty(browser, key, descriptor)
+      else Reflect.deleteProperty(browser, key)
+    }
   }
 })
 

@@ -166,3 +166,25 @@ it('keeps typed access and validation errors distinct and hides opaque provider 
   await expect(callPlanningStage(async () => { throw new Error('raw wire details') }, undefined, messages))
     .rejects.toMatchObject({ code: 'SERVICE_UNAVAILABLE', message: messages.failure })
 })
+
+it('交接和规划共享整次请求时限，关闭预算后不影响人工确认', async () => {
+  vi.useFakeTimers()
+  const { openPlanningBudget } = await import('../../src/service/planning-settings.ts')
+  const controller = new AbortController()
+  const budget = openPlanningBudget(1000, controller.signal)
+  try {
+    expect(await budget.run(async()=> 'handoff')).toBe('handoff')
+    await vi.advanceTimersByTimeAsync(800)
+    const work=budget.run(async()=>new Promise<never>(()=>{}))
+    const checked=expect(work).rejects.toMatchObject({code:'OPERATION_TIMEOUT',details:{boundary:'request'}})
+    await vi.advanceTimersByTimeAsync(200)
+    await checked
+  } finally { budget.close() }
+  const successful=openPlanningBudget(1000,controller.signal)
+  await successful.run(async()=>true)
+  successful.close()
+  await vi.advanceTimersByTimeAsync(10000)
+  expect(successful.signal.aborted).toBe(false)
+  controller.abort()
+  expect(successful.signal.aborted).toBe(true)
+})

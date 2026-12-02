@@ -1,0 +1,70 @@
+import type { ReactNode } from 'react'
+import { globalTaskKey, hasReadableTaskIndex, type GlobalTaskPage, type GlobalTaskRow, type TaskLedgerOrigin } from '../../core/local-task-center.ts'
+import type { TaskLane } from '../../core/task-workspace.ts'
+import type { TaskNextAction } from '../api/types.ts'
+import { OVERVIEW_LAYOUT_CSS } from './overview-layout.ts'
+import { AttentionSignal, OverviewTask, Shortcut } from './overview-screen.tsx'
+import type { PanelRoute } from './shell.tsx'
+import { formatTaskDate } from './task-run-steps.tsx'
+
+type Props = {
+  page: GlobalTaskPage
+  error: string
+  pending: boolean
+  hasSource: boolean
+  onRetry: () => void
+  onNavigate: (route: PanelRoute) => void
+  onOpen: (row: GlobalTaskRow, runId?: string, action?: TaskNextAction) => void
+  originLabel: (origin: TaskLedgerOrigin) => string
+  children?: ReactNode
+}
+const sections: readonly [TaskLane, string][] = [
+  ['attention', '待处理任务'], ['running', '正在推进'], ['upcoming', '等待执行'], ['finished', '最近结束的任务'],
+]
+
+export function GlobalOverview({ page, error, pending, hasSource, onRetry, onNavigate, onOpen, originLabel, children }: Props) {
+  const confirmed = hasReadableTaskIndex(page) && !error
+  return <section aria-labelledby="overview-title" className="ops-page ops-overview">
+    <style>{OVERVIEW_LAYOUT_CSS}</style>
+    <header className="ops-page-header">
+      <div><h1 id="overview-title" data-orchestra-motion="title">总览</h1>
+        <p className="ops-overview-intro">全部获授权工作区的任务、待办和交付结果。</p></div>
+      <button type="button" className="ops-button" onClick={() => onNavigate('tasks')}>打开任务工作台 <span aria-hidden="true">↗</span></button>
+    </header>
+    {children}
+    {error && <div role="alert" className="ops-overview-notice" data-orchestra-motion="notice">
+      <span>总览读取失败。{error}</span><button type="button" className="ops-button" onClick={onRetry}>重试</button>
+    </div>}
+    {!error && pending && !page.captured_at && <p role="status" data-orchestra-loading="true">正在读取总览…</p>}
+    {confirmed && <>
+      <section className="ops-overview-section" aria-labelledby="overview-summary">
+        <header className="ops-overview-section-head"><h2 id="overview-summary">需要你处理</h2>
+          <p className="ops-meta"><time dateTime={page.captured_at}>更新于 {formatTaskDate(page.captured_at)}</time></p></header>
+        <div className="ops-overview-signals">
+          <AttentionSignal count={page.pending_decisions} label="待审批" hint="查看需要确认的事项" tone="warning" onClick={() => onNavigate('decisions')} />
+          <AttentionSignal count={page.lane_counts.attention} label="待处理任务" hint="查看验收、返工和异常" tone="warning" onClick={() => onNavigate('tasks')} />
+          <AttentionSignal count={page.total} label="全部任务" hint="查看未归档任务" tone="blue" onClick={() => onNavigate('tasks')} />
+        </div>
+      </section>
+      <div className="ops-overview-columns">
+        {sections.map(([lane, title]) => {
+          const rows = page.items.filter(row => row.task.lane === lane)
+          return <section className="ops-surface" key={lane} aria-label={title} data-overview-lane={lane}>
+            <header className="ops-surface-head"><h2>{title}</h2><span className="ops-meta">{page.lane_counts[lane]} 项</span></header>
+            {rows.map(row => <OverviewTask key={globalTaskKey(row)} task={row.task} originLabel={originLabel(row.origin)}
+              onSelect={(_taskId, _trigger, runId, action) => onOpen(row, runId, action)} />)}
+            {!rows.length && <p className="ops-overview-empty">{page.unavailable_ledgers ? '已读取的账本中暂无此类任务。' : '暂无此类任务。'}</p>}
+          </section>
+        })}
+      </div>
+    </>}
+    {hasSource && <section className="ops-overview-section" aria-labelledby="overview-source-tools">
+      <header className="ops-overview-section-head"><h2 id="overview-source-tools">当前来源会话</h2></header>
+      <div className="ops-overview-shortcuts">
+        <Shortcut title="Workflow 管理" description="查看来源流程与版本" onClick={() => onNavigate('workflows')} />
+        <Shortcut title="操作核验" description="核对操作的实际结果" onClick={() => onNavigate('effects')} />
+        <Shortcut title="事件日志" description="查看来源事件和记录" onClick={() => onNavigate('activity')} />
+      </div>
+    </section>}
+  </section>
+}

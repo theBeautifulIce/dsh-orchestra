@@ -251,11 +251,15 @@ export function formatTaskDate(value: string, timeZone?: string): string {
   }).format(at)
 }
 
-export function runDuration(start: string | null | undefined, end: string | null | undefined): string | null {
-  const ms = Date.parse(end ?? '') - Date.parse(start ?? '')
+export function runDuration(run: Pick<RunSummary, 'started_at' | 'ended_at' | 'observed_duration_ms'> | null | undefined): string | null {
+  if (!run || run.observed_duration_ms === null) return null
+  const estimated = run.observed_duration_ms === undefined
+  const ms = run.observed_duration_ms ?? (Date.parse(run.ended_at ?? '') - Date.parse(run.started_at ?? ''))
   if (!Number.isFinite(ms) || ms < 0) return null
-  if (ms < 1000) return `${ms} 毫秒`
+  const prefix = estimated ? '约 ' : ''
+  if (ms < 1000) return `${prefix}${ms} 毫秒`
+  if (!estimated && ms < 10_000) return `${ms / 1000} 秒`
   const seconds = Math.floor(ms / 1000)
   const minutes = Math.floor(seconds / 60)
-  return minutes ? `${minutes} 分 ${seconds % 60} 秒` : `${seconds} 秒`
+  return prefix + (minutes ? `${minutes} 分 ${seconds % 60} 秒` : `${seconds} 秒`)
 }

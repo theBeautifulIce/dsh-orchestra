@@ -246,6 +246,11 @@ function isPlainReason(text: string): boolean {
   return /\p{Script=Han}/u.test(text) || /^[A-Z][a-z]+(?:[ ,]+[a-zA-Z][a-zA-Z'’-]*){2,}[.!?]?$/.test(text)
 }
 
+export function plainOperatorReason(value: string): string | undefined {
+  const text = value.trim()
+  return isPlainReason(text) ? text : undefined
+}
+
 export function operatorReason(value: unknown): string {
   if (typeof value !== 'string') return UNKNOWN_REASON
   const text = value.trim()

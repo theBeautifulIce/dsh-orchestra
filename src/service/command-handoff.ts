@@ -1,8 +1,9 @@
 import { z } from 'zod'
-import { resolveFinalHandoffReferences, handoffOmittedCount, orcIssueFields, type HandoffSnapshot } from '../core/command-handoff.ts'
+import { selectHandoffMaterials, sourceRequiresMaterialReview, type HandoffMaterialRef } from '../core/handoff-materials.ts'
+import { adoptsPreviousInstruction, hasCompleteMaterialSourceContext, resolveFinalHandoffReferences, handoffOmittedCount, orcIssueFields, sourceRequiresPlanOnly, type HandoffSnapshot } from '../core/command-handoff.ts'
 import { canonicalJson } from '../core/canonical.ts'
 import { TASK_CONSTRAINT_INSTRUCTIONS } from '../core/task-requirement-instructions.ts'
-import { requirementsContractSchema, taskRequirementSchema, taskTitleCitationSchema, validTaskTitleCitation, workflowReferenceSchema, explicitAgentRoster, type TaskRequirement } from '../core/task-requirements.ts'
+import { bindWorkspaceFileRequirements, requirementsContractSchema, taskRequirementSchema, taskTitleCitationSchema, validTaskTitleCitation, workflowReferenceSchema, workspaceFileRequirementSchema, explicitAgentRoster, type TaskRequirement } from '../core/task-requirements.ts'
 import { validWorkflowReference, type TaskWorkflowPin } from '../core/task-workflow-pin.ts'
 import { formPreparationSources, type FormPreparation } from '../core/explicit-form-intake.ts'
 import type { RequirementsContract } from '../core/task-requirements.ts'
@@ -13,7 +14,9 @@ import { OrchError } from '../core/errors.ts'
 const reply = z.strictObject({
   proposed_brief: z.string().trim().max(2000),
   source_message_ids: z.array(z.string().min(1).max(128)).max(16),
+  material_ids: z.array(z.string().regex(/^[a-f0-9]{64}$/u)).max(8).optional(),
   constraints: z.array(taskRequirementSchema).max(40),
+  workspace_file_requirements: z.array(workspaceFileRequirementSchema).max(20).optional(),
   workflow: workflowReferenceSchema.optional(),
   // Optional display metadata must not turn a valid executable handoff into a blocker.
   task_title: z.unknown().optional(),
@@ -24,7 +27,9 @@ export const COMMAND_HANDOFF_INSTRUCTIONS = [
   'ORCHESTRA_COMMAND_HANDOFF_V1. The current command is already an explicit human request to prepare a task. Do NOT classify conversation vs task, decide execution, resume a previous run, call tools, or solve the task.',
   'Return one JSON object: {"proposed_brief":"a concrete proposed work brief, not a solution", "source_message_ids":[], "constraints":[], "open_conditions":[]}. Optional workflow: {name,version?,source_message_id,quote} is a text citation only, never a fixed selection. OMIT it unless the human explicitly asks to reuse an existing workflow in prose. A new task title, gate label, step label, agent role, output name or identifier is NOT a workflow reference. When the human explicitly names the task, include task_title:{name,source_message_id,quote}, copying the exact title (including identifier digits) and contiguous naming clause from the authenticated user message. Do not use the approval gate or workflow name as the task title. If no explicit name exists, omit task_title. This is display metadata only; never use it to authorize execution.',
   'For a contextual command such as 开始做吧, identify relevant latest agreed objective, inputs, deliverables, restrictions and decisions. Include the exact IDs of human statements relied on and assistant proposals actually accepted. Do not invent acceptance, change operands, or treat an old command, a tool result or assistant proposal as permission. Preserve disagreement, abandoned options, or missing critical materials as open_conditions. Exclude unrelated discussion.',
-  'For a self-contained command, return the exact current text as proposed_brief and explicitly return ONLY the current message ID in source_message_ids. Use current-only selection only when the task does not rely on prior discussion, and all required inputs, limits and deliverables are in the current message. Otherwise cite the relevant history or report unresolved conditions. A model brief is only a draft, not permission. Only authenticated user messages can be cited for constraints and advisory workflow references. All context references must be actual supplied IDs; the current message is automatically included by the host. If the history contains non-text materials, do not assume their content; if a task needs one of them, report it as an open condition and request an authorized material or exact relevant text. If the history is incomplete, do not assume missing decisions; return an open condition when a required detail cannot be verified. A clear self-contained command should preserve its exact current text.',
+  'For a self-contained command, return the exact current text as proposed_brief and explicitly return ONLY the current message ID in source_message_ids. Use current-only selection only when the task does not rely on prior discussion, and all required inputs, limits and deliverables are in the current message. Otherwise cite the relevant history or report unresolved conditions. A model brief is only a draft, not permission. Only authenticated user messages can be cited for constraints and advisory workflow references. All context references must be actual supplied IDs; the current message is automatically included by the host. If the history contains non-text materials, do not assume their content; select its real ID from materials inventory if supported, otherwise report an open condition. If the history is incomplete, do not assume missing decisions; return an open condition when a required detail cannot be verified. A clear self-contained command should preserve its exact current text.',
+  'If materials inventory is supplied, return material_ids containing all necessary material IDs from that exact inventory, including attachments on messages without text. The host automatically includes current attachments and attachments of selected source messages. The inventory is metadata only: never invent paths, claim to have read bodies, or treat materials as authorization. Mark any required unsupported or missing material as open_conditions. For readable_text, select the ID for verified host reading by the planner.',
+  'For each selected historical attachment, cite its original message if it contains user text, plus every later nonempty user message before the current command. An attachment-only message has no text ID to cite. If that user context is unavailable or incomplete, report an open condition; later messages may narrow the permitted use of the material.',
   'Constraint objects: {id,kind,source_message_id,quote} with exact quote. Kinds: chat_only, no_workspace_files, no_workspace_read, no_network, read_only, no_external_send, no_external_tools, preserve_input(target), development_repair_budget(max_repair_rounds 0..2), report_data_gap, no_extra_agents, approval_before(scope task|steps,action?,gate_name?,reviewer {kind:"operator"} or {kind:"named",name}). Do not omit an actual restriction. An unsupported or ambiguous required boundary goes in open_conditions, not an invented permission.',
   ...Object.values(TASK_CONSTRAINT_INSTRUCTIONS),
   'Return each kind with exactly its schema fields. Never output placeholder strings, nulls or omit required fields. preserve_input.target must be a contiguous exact substring of quote; if there are separate protected objects, use separate constraints with exact source quotes. Use the actual supplied message_id, not an example ID. A quote must be a contiguous verbatim excerpt, not a summary or joined fragments.',
@@ -34,7 +39,7 @@ export const COMMAND_HANDOFF_INSTRUCTIONS = [
   'If the command explicitly asks not to execute yet, set plan_only:true. This is restrictive only. The host selects the execution mode and checks permissions, actual workflow and all constraints. Never interpret the brief as authority to widen access. Return only JSON.',
 ].join('\n')
 export type HandoffClarificationReason = 'handoff_open_conditions' | 'handoff_brief_empty' | 'handoff_approval_name_required' | 'handoff_context_unresolved'
-export type HandoffResult = { kind: 'ready'; request: {goal:string;requirements:string[];requirements_contract:RequirementsContract}; corrected_fields?: string[] } | { kind: 'clarify'; message: string; reason: HandoffClarificationReason; fields: string[] }
+export type HandoffResult = { kind: 'ready'; request: {goal:string;requirements:string[];requirements_contract:RequirementsContract}; corrected_fields?: string[]; materialRefs?: HandoffMaterialRef[] } | { kind: 'clarify'; message: string; reason: HandoffClarificationReason; fields: string[] }
 /** Brief-only correction when all remaining fields are valid. The separate
  * evidence-correction adapter uses the same single retry budget and a more
  * restrictive, path-bound policy. */
@@ -49,10 +54,10 @@ export function commandHandoffCorrection(raw:unknown): {binding:string;hint:stri
   if(reply.safeParse(raw).success)return
   const binding=briefBinding(raw)
   if(binding===undefined)return
-  return {binding,hint:'Correct only proposed_brief to a string of at most 2000 characters. Preserve every other field exactly, including source_message_ids, constraints, task_title, workflow, plan_only and open_conditions.'}
+  return {binding,hint:'Correct only proposed_brief to a string of at most 2000 characters. Preserve every other field exactly, including source_message_ids, material_ids, constraints, workspace_file_requirements, task_title, workflow, plan_only and open_conditions.'}
 }
 export function assertHandoffCorrectionBinding(raw:unknown,binding:string):void {
-  if(briefBinding(raw)!==binding)throw new OrchError('PAYLOAD_SCHEMA_INVALID','交接纠错改变了已返回的引用、约束或执行策略',{reason:'handoff_correction_changed',fields:['source_message_ids','constraints','task_title','workflow','plan_only','open_conditions']})
+  if(briefBinding(raw)!==binding)throw new OrchError('PAYLOAD_SCHEMA_INVALID','交接纠错改变了已返回的引用、约束或执行策略',{reason:'handoff_correction_changed',fields:['source_message_ids','constraints','workspace_file_requirements','task_title','workflow','plan_only','open_conditions']})
 }
 /** Same citation and scope rules for explicit command handoff and explicit form revision. */
 function validateCitedConstraints(constraints: readonly TaskRequirement[], byId: ReadonlyMap<string,string>) {
@@ -93,7 +98,8 @@ export const FORM_PREPARATION_INSTRUCTIONS = [
   ...Object.values(TASK_CONSTRAINT_INSTRUCTIONS),
   'For every step approval copy the exact gate_name from the same authorized form as the action, and copy action within quote. Named reviewer must occur in quote; current human is reviewer:{kind:"operator"}. Never infer approval identity. Only return workflow as an advisory citation if the CURRENT form explicitly requests reuse of an existing workflow in text; it cannot change any structured selection. New task names, gate names, labels and artifact names are not workflow references. A missing essential user input or unsupported boundary is an open condition; a runtime dependency, already supplied literal label or expected output is not missing input. If the user explicitly prohibits even planning, report an open condition. Do not solve the task.',
 ].join('\n')
-const formReply=reply.pick({constraints:true,open_conditions:true,workflow:true})
+const formReply=reply.pick({constraints:true,workspace_file_requirements:true,open_conditions:true,workflow:true})
+const checkFileScope = '请明确是否要在指定工作区实际创建该文件并读回，还是只需会话正文或演练说明。'
 
 export function compileFormPreparation(input:FormPreparation, raw:unknown) {
   const parsed=formReply.safeParse(raw)
@@ -101,10 +107,15 @@ export function compileFormPreparation(input:FormPreparation, raw:unknown) {
   const r=parsed.data
   if(r.open_conditions.length)throw new OrchError('CONFIRMATION_REQUIRED','尚未生成计划，请核对以下条件：\n'+r.open_conditions.join('\n'),{reason:'handoff_open_conditions',fields:['open_conditions']})
   const sources=formPreparationSources(input)
-  const {constraints,unnamed}=citedRequirements(sources,r.constraints)
+  const {constraints,unnamed,byId}=citedRequirements(sources,r.constraints)
   if(unnamed.length)throw new OrchError('CONFIRMATION_REQUIRED','请明确审批步骤名称及受控动作，未生成新计划',{reason:'handoff_approval_name_required',fields:unnamed})
   validateWorkflowPin(r.workflow,new Map([[input.current.message_id,input.current.text]]))
-  const contract=requirementsContractSchema.safeParse({version:1,start_policy:'plan_only',sources,constraints,...(r.workflow&&{workflow_references:[r.workflow]})})
+  const fileBinding=bindWorkspaceFileRequirements(sources,byId,r.workspace_file_requirements)
+  if(fileBinding.needsClarification)throw new OrchError('CONFIRMATION_REQUIRED',checkFileScope,{reason:'handoff_open_conditions',fields:['workspace_file_requirements']})
+  const workspace_file_requirements=fileBinding.requirements
+  const contract=requirementsContractSchema.safeParse({version:1,start_policy:'plan_only',sources,constraints,
+    ...(workspace_file_requirements.length&&{workspace_file_requirements}),
+    ...(r.workflow&&{workflow_references:[r.workflow]})})
   if(!contract.success)throw new OrchError('PAYLOAD_SCHEMA_INVALID','任务表单契约校验失败，未生成新计划',{reason:'handoff_contract_invalid',fields:orcIssueFields(contract.error.issues),validation_codes:contract.error.issues.map(issue=>issue.code)})
   return {requirements_contract:contract.data}
 }
@@ -116,6 +127,17 @@ export function compileCommandHandoff(snapshot: HandoffSnapshot, raw: unknown): 
   const refs=resolveFinalHandoffReferences(snapshot,r.source_message_ids)
   if (r.open_conditions.length) return {kind:'clarify',reason:'handoff_open_conditions',fields:['open_conditions'],message:'任务尚未启动。交接模型提出以下待核对条件；请仅补充确实缺失的内容，再发送 /orc：\n'+r.open_conditions.join('\n')}
   if (!r.proposed_brief) return {kind:'clarify',reason:'handoff_brief_empty',fields:['proposed_brief'],message:'尚未形成明确的交办内容。请说明目标及交付物，再发送 /orc。'}
+  const adoptsPrior=adoptsPreviousInstruction(snapshot.current.text)
+  const adopted=adoptsPrior ? refs.find(ref=>ref.message_id===snapshot.previous_user_message_id&&ref.role==='user') : undefined
+  if(adoptsPrior&&!adopted)
+    return {kind:'clarify',reason:'handoff_context_unresolved',fields:['source_message_ids'],message:'无法核对你明确采用的上一条原文。请在本次 /orc 中重述该要求。'}
+  const currentOnly=r.source_message_ids.length===1&&r.source_message_ids[0]===snapshot.current.message_id&&r.proposed_brief===snapshot.current.text&&!(r.material_ids?.length)
+  const materials=selectHandoffMaterials(snapshot.current.message_id,snapshot.materials??[],r.material_ids??[],currentOnly?0:snapshot.materials_omitted??0,snapshot.current_materials_unknown??0,r.source_message_ids)
+  if (!hasCompleteMaterialSourceContext(snapshot,materials,refs)) return {
+    kind:'clarify', reason:'handoff_context_unresolved', fields:['source_message_ids'],
+    message:'无法完整核对材料发送时及之后的用户说明。原件尚未读取，计划尚未生成。请重新提供本次所需的材料，并在 /orc 中写明最新要求和读取限制。',
+  }
+
   // Selected historical user messages retain their original text and role.
   // Model-authored observations are retained separately, never quote authority.
   const sources=[...refs.filter(x=>x.role==='user').map(({message_id,text})=>({message_id,text})),
@@ -129,15 +151,28 @@ export function compileCommandHandoff(snapshot: HandoffSnapshot, raw: unknown): 
     return {kind:'clarify',reason:'handoff_approval_name_required',fields:unnamed,message:'任务尚未启动。请明确需要审批的步骤名称和受控动作，再发送 /orc。'}
   validateWorkflowPin(r.workflow,byId)
   const contextual=snapshot.context.length>0||snapshot.omitted>0||snapshot.nonText>0
+  if (materials.length) {
+    const missingReview = sources.some(source => sourceRequiresMaterialReview(source.text) &&
+      !constraints.some(constraint => constraint.kind === 'approval_before' && constraint.source_message_id === source.message_id))
+    if (missingReview) return { kind: 'clarify', reason: 'handoff_open_conditions', fields: ['constraints'],
+      message: '原文中的确认要求未绑定到本次计划。原件尚未读取，任务尚未启动。' }
+  }
+
   // A contextual handoff that refers to omitted history must not assert that
   // the omitted requirements were read. The plan's coverage is shown to the human.
-  if(contextual&&!refs.length&&snapshot.context.length&&r.proposed_brief!==snapshot.current.text)
+  if(contextual&&!refs.length&&!materials.length&&snapshot.context.length&&r.proposed_brief!==snapshot.current.text)
     return {kind:'clarify',reason:'handoff_context_unresolved',fields:['source_message_ids'],message:'尚未找到支持本次交办的原文。请明确目标或相关前序讨论，再发送 /orc。'}
   const brief=contextual?r.proposed_brief:snapshot.current.text
-  const contract=requirementsContractSchema.safeParse({version:1,start_policy:snapshot.plan_only||r.plan_only||r.workflow?'plan_only':'immediate',sources,...(r.workflow&&{workflow_references:[r.workflow]}),
+  const fileBinding=bindWorkspaceFileRequirements(adopted?[snapshot.current,adopted]:[snapshot.current],byId,r.workspace_file_requirements,snapshot.current.text)
+  if(fileBinding.needsClarification)return {kind:'clarify',reason:'handoff_open_conditions',fields:['workspace_file_requirements'],message:checkFileScope}
+  const workspace_file_requirements=fileBinding.requirements
+  const planOnly = sourceRequiresPlanOnly(snapshot) || r.plan_only || r.workflow || materials.length > 0
+  const contract=requirementsContractSchema.safeParse({version:1,start_policy:planOnly?'plan_only':'immediate',sources,...(r.workflow&&{workflow_references:[r.workflow]}),
     constraints,
+    ...(workspace_file_requirements.length&&{workspace_file_requirements}),
     handoff:{protocol:'orc-handoff-v1',command_message_id:snapshot.current.message_id,snapshot_sha256:snapshot.snapshot_sha256,
+      ...(adopted&&{adopted_message_id:adopted.message_id}),
       proposed_brief:brief,references:refs,omitted:handoffOmittedCount(snapshot,r.source_message_ids,brief,refs.length),non_text:snapshot.nonText,...(taskTitle&&{task_title:taskTitle})}})
   if(!contract.success)throw new OrchError('PAYLOAD_SCHEMA_INVALID','交接契约未通过完整性校验',{reason:'handoff_contract_invalid',fields:orcIssueFields(contract.error.issues),validation_codes:contract.error.issues.map(issue=>issue.code)})
-  return {kind:'ready',request:{goal:brief,requirements:[],requirements_contract:contract.data}}
+  return {kind:'ready',request:{goal:brief,requirements:[],requirements_contract:contract.data},...(materials.length&&{materialRefs:materials})}
 }

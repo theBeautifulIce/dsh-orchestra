@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { OrchError } from '../core/errors.ts'
+import type { PlanningStage } from '../core/diagnostic-fields.ts'
 import { appendEvent } from '../infra/db/ledger.ts'
 import { withTx, type Db } from '../infra/sqlite/driver.ts'
 import { requestHashOf, runIdempotentCommand, UUID_V7_RE } from './commands/idempotency.ts'
@@ -80,25 +81,31 @@ export function createPlanningSettingsHost(db: Db, branches: PlanningBranches, l
 export type PlanningSettingsHost = ReturnType<typeof createPlanningSettingsHost>
 export type PlanningSettingsView = ReturnType<PlanningSettingsHost['get']>['item']
 
-/** Apply a captured request budget to any frontend, including a non-HTTP chat caller. */
-export async function withPlanningBudget<T>(maximumMs: number, caller: AbortSignal | undefined, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+/** Own one wall-clock budget from command handoff through plan persistence.
+ * `close` is mandatory before any human confirmation; a stale provider cannot
+ * commit because the same signal and live-source guard are passed downstream. */
+export function openPlanningBudget(maximumMs: number, caller?: AbortSignal, stage?: PlanningStage) {
   caller?.throwIfAborted()
-  const deadline = new AbortController()
-  const signal = caller ? AbortSignal.any([caller, deadline.signal]) : deadline.signal
-  const timeout = setTimeout(() => deadline.abort(new OrchError('OPERATION_TIMEOUT', '主脑未能在本次请求时限内完成规划',
-    { boundary: 'request' })), maximumMs)
+  const deadline=new AbortController()
+  const signal=caller?AbortSignal.any([caller,deadline.signal]):deadline.signal
+  const timeout=setTimeout(()=>deadline.abort(new OrchError('OPERATION_TIMEOUT','主脑未能在已配置时限内完成规划',
+    stage?{boundary:'maximum',planning_stage:stage}:{boundary:'request'})),maximumMs)
   timeout.unref()
-  let onAbort = () => {}
-  const stopped = new Promise<never>((_, reject) => {
-    onAbort = () => reject(signal.reason)
-    signal.addEventListener('abort', onAbort, { once: true })
-  })
-  try {
-    const result = await Promise.race([run(signal), stopped])
+  const close=()=>clearTimeout(timeout)
+  return {signal,close,async run<T>(run:(signal:AbortSignal)=>Promise<T>):Promise<T>{
     signal.throwIfAborted()
-    return result
-  } finally {
-    clearTimeout(timeout)
-    signal.removeEventListener('abort', onAbort)
-  }
+    let onAbort=()=>{}
+    const stopped=new Promise<never>((_,reject)=>{
+      onAbort=()=>reject(signal.reason)
+      signal.addEventListener('abort',onAbort,{once:true})
+    })
+    try{const result=await Promise.race([run(signal),stopped]);signal.throwIfAborted();return result}
+    finally{signal.removeEventListener('abort',onAbort)}
+  }}
+}
+
+/** Apply a captured request budget to any frontend, including a non-HTTP chat caller. */
+export async function withPlanningBudget<T>(maximumMs:number,caller:AbortSignal|undefined,run:(signal:AbortSignal)=>Promise<T>):Promise<T>{
+  const budget=openPlanningBudget(maximumMs,caller)
+  try{return await budget.run(run)}finally{budget.close()}
 }

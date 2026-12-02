@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
+import { act } from 'react'
 import { expect, it, vi } from 'vitest'
 import { DshTaskCenter } from '../../src/client/dsh-task-center.tsx'
+import { LegacyArchive } from '../../src/client/panel/legacy-archive.tsx'
 import type { GlobalTaskPage, TaskLedgerOrigin } from '../../src/core/local-task-center.ts'
-import { renderPanel, taskSummary } from './harness.ts'
+import { decisionView, deferred, renderPanel, taskSummary } from './harness.ts'
 const origin:TaskLedgerOrigin={ledger_id:'a'.repeat(64),workspace_id:'w',session_id:'s',source_state:'available'}
 function response(data:GlobalTaskPage){return Response.json({ok:true,schema_version:1,as_of_seq:0,data})}
 function result(p:URLSearchParams):GlobalTaskPage{
@@ -28,14 +30,228 @@ it('returns to first page once after a real cursor expiration and keeps the noti
  }finally{view.unmount();vi.unstubAllGlobals()}
 })
 
-it('reads archived plans on demand, keeps them read only, and returns to all tasks',async()=>{
+it('已核实停止的审批显示结果待核验，未核实的审批保留超时提示', async () => {
+ vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+  const outer = new URL(String(input), 'http://dsh.test')
+  const params = new URL(outer.searchParams.get('path')!, 'http://local').searchParams
+  const page = result(params)
+  const recovery = { ...page.decisions[0]!, kind: 'action_overrun', workflow_approval: false,
+   target_summary: ('这次执行已达到等待时限。' + '补'.repeat(500)).slice(0, 500), summary_truncated: true }
+  return response({ ...page, decisions: [
+   { ...recovery, decision_id: 'verified', host_stop_confirmed: true },
+   { ...recovery, decision_id: 'unverified' },
+  ] })
+ }))
+ const view = await renderPanel(<DshTaskCenter/>)
+ try {
+  await view.flush()
+  await view.click(view.findAll('nav[aria-label="主菜单"] button').find(b => b.textContent === '审批中心')!)
+  await view.flush()
+  const [verified, unverified] = view.findAll('.local-center-approval')
+  expect(verified?.textContent).toContain('执行已停止，结果待核验')
+  expect(verified?.textContent).toContain('本次执行已经停止，最终结果仍待核验。')
+  expect(verified?.textContent).not.toContain('查看完整事项')
+  expect(verified?.textContent).toContain('办理审批')
+  expect(unverified?.textContent).toContain('执行超时，等待处理')
+  expect(unverified?.textContent).toContain('查看完整事项')
+ } finally { view.unmount(); vi.unstubAllGlobals() }
+})
+
+it.each([
+ {state:'active' as const,available:undefined},
+ {state:'blocked' as const,available:true},
+])('reads archived plans on demand when the engine is $state, keeps them read only, and returns to all tasks',async({state,available})=>{
  const calls:{path:string;method:string}[]=[]
  vi.stubGlobal('fetch',vi.fn(async(input:RequestInfo|URL,init?:RequestInit)=>{
   const u=new URL(String(input),'http://dsh.test'),path=u.searchParams.get('path')!,p=new URL(path,'http://local');calls.push({path,method:init?.method??'GET'})
-  if(p.pathname!=='/v1/local-task-center/legacy-archive')return response({...result(p.searchParams),engine_state:'active',engine_message:'旧草案已保留为历史'})
+  if(p.pathname!=='/v1/local-task-center/legacy-archive')return response({...result(p.searchParams),engine_state:state,legacy_archive_available:available,engine_message:'旧草案已保留为历史'})
   const data=!u.searchParams.has('ledgerId')?{items:[{origin:{...origin,read_only:true},notices:[{code:'UNSTARTED_PLAN',count:1}]}],next_offset:null,unavailable:1}:p.searchParams.has('id')?{title:'旧计划',content:'原始需求，只读'}:{items:[{id:'p1',title:'旧计划',created_at:'2026-11-27T00:00:00Z'}],next_offset:null}
   return Response.json({ok:true,schema_version:1,as_of_seq:0,data})
  }))
  const view=await renderPanel(<DshTaskCenter/>),button=(text:string)=>view.findAll('button').find(b=>b.textContent===text)!
  try{await view.flush();expect(calls.filter(c=>c.path.includes('legacy-archive'))).toHaveLength(0);await view.click(button('查看历史迁移记录'));await view.flush();expect(view.text()).toContain('未启动计划 1');await view.click(button('查看'));await view.flush();expect(view.text()).toContain('旧计划');await view.click(button('查看原内容'));await view.flush();expect(view.text()).toContain('原始需求，只读');await view.click(button('返回记录列表'));await view.flush();expect(view.text()).not.toContain('原始需求，只读');await view.click(button('返回全部任务'));await view.flush();expect(view.text()).toContain('任务 1');expect(calls.every(c=>c.method==='GET')).toBe(true)}finally{view.unmount();vi.unstubAllGlobals()}
+})
+
+it.each([0, 1])('shows the empty migration history only when all ledgers can be verified (unavailable=%i)', async unavailable => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+    ok: true, schema_version: 1, as_of_seq: 0, data: {items: [], next_offset: null, unavailable},
+  })))
+  const view = await renderPanel(<LegacyArchive onClose={() => {}}/>)
+  try {
+    await view.flush()
+    expect(view.text().includes('没有可查看的历史迁移记录')).toBe(unavailable === 0)
+    expect(view.text().includes('无法确认访问权限')).toBe(unavailable > 0)
+  } finally {
+    view.unmount()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('opens the full approval on the read port across runtime loss and recovery', async () => {
+ let state: 'active'|'blocked' = 'active'
+ let management: boolean|undefined
+ const hidden=vi.spyOn(document,'hidden','get').mockReturnValue(false)
+ const calls: {scope:string|null; ledger:string|null; path:string; method:string}[] = []
+ const full = '原始审批全文，仅供核对的末尾标记'
+ vi.stubGlobal('fetch', vi.fn(async (input:RequestInfo|URL, init?:RequestInit) => {
+  const outer = new URL(String(input),'http://dsh.test').searchParams
+  const inner = new URL(outer.get('path')!,'http://local')
+  calls.push({scope:outer.get('scope'),ledger:outer.get('ledgerId'),path:inner.pathname,method:init?.method??'GET'})
+  if(outer.get('scope')==='task-manage')return Response.json({
+   ok:false,schema_version:1,as_of_seq:0,error:{code:'SERVICE_UNAVAILABLE',message:'执行组件已释放',retryable:true},
+  },{status:503})
+  const data = inner.pathname==='/v1/local-task-center'
+   ? {...result(inner.searchParams),engine_state:state,management_available:management,engine_message:'引擎状态',legacy_archive_available:false}
+   : inner.pathname==='/v1/tasks/get' ? taskSummary()
+   : inner.pathname==='/v1/decisions/get' ? decisionView({target_summary:full,payload:{node_type:'approval'}})
+   : {ok:true,scope:'task-center',engine_state:state,management_available:management}
+  return Response.json({ok:true,schema_version:1,as_of_seq:0,data})
+ }))
+ const view=await renderPanel(<DshTaskCenter/>)
+ const button=(label:string)=>view.findAll('button').find(item=>item.textContent===label)
+ try {
+  await view.flush()
+  expect(button('查看历史迁移记录')).toBeUndefined()
+  await view.click(view.findAll('nav[aria-label="主菜单"] button').find(item=>item.textContent?.includes('审批中心'))!)
+  await view.flush()
+  expect(button('办理审批')).toBeDefined()
+  state='blocked'
+  await view.click(button('查看事项')!)
+  await view.flush()
+  expect(view.text()).toContain(full)
+  expect(button('办理此审批')).toBeUndefined()
+  expect(calls.filter(call=>call.path==='/v1/decisions/get')).toEqual([
+   {scope:'task-center',ledger:origin.ledger_id,path:'/v1/decisions/get',method:'GET'},
+  ])
+  vi.useFakeTimers()
+  await act(async()=>{document.dispatchEvent(new Event('visibilitychange'))})
+  const beforePoll=calls.length
+  management=true
+  await act(async()=>{await vi.advanceTimersByTimeAsync(4000)})
+  expect(button('办理此审批')).toBeDefined()
+  expect(calls.slice(beforePoll).map(call=>call.path)).toEqual(['/health'])
+  management=false
+  await act(async()=>{await vi.advanceTimersByTimeAsync(4000)})
+  expect(button('办理此审批')).toBeUndefined()
+  hidden.mockReturnValue(true)
+  await act(async()=>{document.dispatchEvent(new Event('visibilitychange'))})
+  const whileHidden=calls.length
+  await act(async()=>{await vi.advanceTimersByTimeAsync(10000)})
+  expect(calls).toHaveLength(whileHidden)
+  vi.useRealTimers()
+  hidden.mockReturnValue(false)
+  await act(async()=>{document.dispatchEvent(new Event('visibilitychange'))})
+  expect(button('返回全部任务')).toBeUndefined()
+  await view.click(button('返回审批中心')!)
+  await view.flush()
+  expect(button('查看事项')).toBeDefined()
+  expect(button('办理审批')).toBeUndefined()
+  // A staging notice can mask the engine state while the existing legacy writer drains.
+  management=true
+  await view.click(button('刷新')!)
+  await view.flush()
+  expect(button('办理审批')).toBeDefined()
+  expect(calls.every(call=>call.scope==='task-center'&&call.method==='GET')).toBe(true)
+  await view.click(button('办理审批')!)
+  await view.flush()
+  expect(calls.some(call=>call.scope==='task-manage'&&call.ledger===origin.ledger_id)).toBe(true)
+  management=false
+  await view.click(button('查看只读记录')!)
+  await view.flush()
+  expect(view.text()).toContain(full)
+  expect(button('办理此审批')).toBeUndefined()
+  expect(calls.every(call=>call.method==='GET')).toBe(true)
+ } finally {view.unmount();vi.useRealTimers();hidden.mockRestore();vi.unstubAllGlobals()}
+})
+
+it('opens a global overview from a selected source without carrying source filters and returns to approvals',async()=>{
+ const calls:{scope:string|null;path:URL;method:string}[]=[]
+ const sourceFetcher=vi.fn(async(input:RequestInfo|URL)=>{
+  const url=new URL(String(input),'http://source.test'),path=url.searchParams.get('path')??url.pathname
+  const data=path==='/health'?{ok:true,phase:'S6'}:path==='/v1/task-plans/capability'?{enabled:true}:{items:[],next_cursor:null}
+  return Response.json({ok:true,schema_version:1,as_of_seq:0,data})
+ })
+ const hidden=vi.spyOn(document,'hidden','get').mockReturnValue(false)
+ vi.stubGlobal('fetch',vi.fn(async(input:RequestInfo|URL,init?:RequestInit)=>{
+  const outer=new URL(String(input),'http://dsh.test').searchParams,path=new URL(outer.get('path')!,'http://local')
+  calls.push({scope:outer.get('scope'),path,method:init?.method??'GET'})
+  const data=path.pathname==='/v1/local-task-center'?{...result(path.searchParams),items:[],decisions:[],total:7,lane_counts:{running:5,attention:1,upcoming:1,finished:0},next_cursor:null,decision_next_cursor:null}:path.pathname==='/v1/decisions/get'?decisionView({target_summary:'来源审批全文'}):path.pathname==='/v1/tasks/get'?taskSummary():{ok:true,scope:'task-center',engine_state:'active',management_available:true}
+  return Response.json({ok:true,schema_version:1,as_of_seq:0,data})
+ }))
+ const view=await renderPanel(<DshTaskCenter sourceFetcher={sourceFetcher}/>),button=(label:string)=>view.findAll('button').find(item=>item.textContent===label)
+ try{
+  await view.flush()
+  await view.click(button('任务')!)
+  await view.flush()
+  await view.click(button('总览')!)
+  await view.flush()
+  expect(view.text()).toContain('全部获授权工作区的任务、待办和交付结果。')
+  expect(document.querySelector('h1')?.textContent).toContain('总览')
+  expect(view.findAll('[aria-current="page"]').some(item=>item.textContent?.includes('总览'))).toBe(true)
+  const overview=calls.at(-1)!
+  expect(overview.scope).toBe('task-center')
+  expect(overview.method).toBe('GET')
+  expect(overview.path.searchParams.get('view')).toBe('overview')
+  for(const key of ['workspace','workspaceId','workspace_id','sessionId','session_id','query','archived','cursor','decision_cursor'])expect(overview.path.searchParams.has(key)).toBe(false)
+  await view.click(view.findAll('nav[aria-label="主菜单"] button').find(item=>item.textContent?.includes('审批中心'))!)
+  await view.flush()
+  expect(view.findAll('nav[aria-label="主菜单"] [aria-current="page"]').some(item=>item.textContent?.includes('审批中心'))).toBe(true)
+  expect(document.querySelector('h1')?.textContent).toContain('审批中心')
+  await view.click(view.findAll('nav[aria-label="主菜单"] button').find(item=>item.textContent?.includes('任务'))!)
+  await view.flush()
+  await view.click(button('新建任务 / 来源工具')!)
+  await view.flush()
+  expect(sourceFetcher).toHaveBeenCalled()
+  await view.click(view.findAll('nav[aria-label="主菜单"] button').find(item=>item.textContent?.includes('总览'))!)
+  await view.flush()
+  expect(document.querySelector('h1')?.textContent).toContain('总览')
+  expect(view.findAll('nav[aria-label="主菜单"] [aria-current="page"]').some(item=>item.textContent?.includes('总览'))).toBe(true)
+  expect(calls.at(-1)?.path.searchParams.get('view')).toBe('overview')
+  expect(calls.every(call=>call.scope==='task-center'&&call.method==='GET')).toBe(true)
+ }finally{view.unmount();hidden.mockRestore();vi.unstubAllGlobals()}
+})
+
+it.each([[0,0,true],[0,2,false],[1,2,true]] as const)(
+ 'distinguishes empty, unreadable and partial overview counts (read=%i unavailable=%i)',
+ async (readable, unavailable, showCounts) => {
+  vi.stubGlobal('fetch',vi.fn(async()=>response({...result(new URLSearchParams()),items:[],decisions:[],total:0,
+    lane_counts:{attention:0,running:0,upcoming:0,finished:0},pending_decisions:0,ledger_count:readable,unavailable_ledgers:unavailable})))
+  const view=await renderPanel(<DshTaskCenter/>)
+  try {
+    await view.click(view.findAll('nav button').find(item=>item.textContent==='总览')!); await view.flush()
+    expect(Boolean(view.container.querySelector('.ops-overview-signal'))).toBe(showCounts)
+    expect(Boolean(view.container.querySelector('time'))).toBe(showCounts)
+    expect(view.text().includes('数量暂无法确认')).toBe(!showCounts)
+    if (unavailable) expect(view.text()).toContain('账本无法读取或确认归属')
+  } finally {view.unmount();vi.unstubAllGlobals()}
+})
+
+it('keeps the selected preview bound to its ledger when an earlier notice finishes after the click',async()=>{
+  const other = {...origin,ledger_id:'b'.repeat(64),workspace_id:'other',session_id:'other-session'}
+  const makeRow=(owner:TaskLedgerOrigin,title:string)=>({origin:owner,task_id:'same',task:taskSummary({task_id:'same',title,current_run_id:null,run_count:0,lane:'finished'})})
+  const a=makeRow(origin,'甲的记录'), b=makeRow(other,'乙的记录')
+  const late=deferred<Response>(), detailLedgers:string[]=[]
+  const envelope=(data:unknown)=>Response.json({ok:true,schema_version:1,as_of_seq:0,data})
+  let lookups=0
+  vi.stubGlobal('fetch',vi.fn(async(input:RequestInfo|URL)=>{
+    const outer=new URL(String(input),'http://dsh.test').searchParams, target=new URL(outer.get('path')!,'http://local')
+    if (target.pathname==='/v1/local-task-center/origin') {lookups++;return late.promise}
+    if (target.pathname==='/v1/tasks/get') {const id=outer.get('ledgerId')!;detailLedgers.push(id);return envelope(id===other.ledger_id?b.task:a.task)}
+    if (target.pathname==='/health') return envelope({ok:true,scope:'task-center',management_available:false})
+    if (target.pathname==='/v1/local-task-center') return response({...result(target.searchParams),items:[a,b],decisions:[],
+      total:2,lane_counts:{running:0,attention:0,upcoming:0,finished:2},next_cursor:null,decision_next_cursor:null})
+    return envelope({items:[],next_cursor:null})
+  }))
+  const view=await renderPanel(<DshTaskCenter/>)
+  try {
+    await view.click(view.findAll('nav button').find(item=>item.textContent==='总览')!);await view.flush()
+    await view.rerender(<DshTaskCenter initialLocation={{kind:'task',workspaceId:origin.workspace_id,sessionId:origin.session_id,taskId:'same',runId:'run-A'}}/>)
+    await view.flush();expect(lookups).toBe(1)
+    await view.click(view.findAll('button').find(item=>item.textContent==='乙的记录')!);await view.flush()
+    await act(async()=>late.resolve(envelope(origin)));await view.flush()
+    expect(view.container.querySelector('h2')?.textContent).toBe('乙的记录')
+    expect(detailLedgers).toEqual([other.ledger_id])
+    await view.click(view.findAll('button').find(item=>item.textContent==='返回总览')!);await view.flush()
+    expect(view.container.querySelector('h1')?.textContent).toBe('总览')
+  } finally {view.unmount();vi.unstubAllGlobals()}
 })

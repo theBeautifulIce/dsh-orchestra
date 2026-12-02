@@ -1,18 +1,19 @@
 import type { ReactElement, ReactNode } from 'react'
 import { ORCHESTRA_MESSAGE_SOURCE } from '../core/dsh-message-source.ts'
-import { artifactVersionKey, chatArtifactLink, chatAttentionLink, chatResultExcerpts, type ChatArtifactLink,
-  type ChatAttentionLink, type ChatResultExcerpt, type PanelReceiptLocation } from '../core/receipt-location.ts'
+import { artifactVersionKey, chatArtifactLink, chatAttentionLink, chatAttentionOrder, chatResultExcerpts, taskReceiptLocation,
+  type ChatArtifactLink, type ChatAttentionLink, type ChatAttentionOrder, type ChatResultExcerpt, type PanelReceiptLocation } from '../core/receipt-location.ts'
 import { ArtifactLinks, downloadChatArtifact, openChatArtifact, type ArtifactBrowser, type OpenChatArtifact } from './dsh-artifact-links.tsx'
 import type { DshLocalPanelSources } from './dsh-local-panel.tsx'
 import { ReceiptAction } from './receipt-action.tsx'
+import { orchestraNoticeKind as noticeKind, receiptRunKey, supersedesNotice, type AttentionHistory, type ProjectedReceiptNode } from './receipt-attention-history.ts'
 import type { OpenPanelReceipt } from './dsh-panel-navigation.ts'
 import { THEMED_COLOR as COLOR, FONT_PX } from './panel/tokens.ts'
 
-const noticeKind = 'orchestra-notice'
 const slotName = 'conversation.chat.turnTail'
 
 type Notice = { id: string; seq: number; title: string; text: string; artifacts?: ChatArtifactLink[]; attentionLinks?: ChatAttentionLink[];
-  final?: true; mailboxReceipt?: true; stepExcerpts?: ChatResultExcerpt[] }
+  final?: true; mailboxReceipt?: true; directReceipt?: true; blockedPlanId?: string; stepExcerpts?: ChatResultExcerpt[];
+  taskLocation?:Extract<PanelReceiptLocation,{kind:'task'}>; attentionOrder?: ChatAttentionOrder }
 type Event = { type: string; seq: number; surfaceOp?: unknown; data?: unknown }
 type Match = { event: Event; location: unknown }
 type NoticeContext = { key: string; id: string; start?: Match; state?: Notice }
@@ -24,6 +25,7 @@ type TailProps = {
   downloadArtifact?: OpenChatArtifact
   sources?: DshLocalPanelSources
   openLocation?: OpenPanelReceipt
+  attentionHistory?: AttentionHistory
 }
 
 function readNotice(event: Event): Notice | undefined {
@@ -31,7 +33,7 @@ function readNotice(event: Event): Notice | undefined {
   const data = event.data as { id?: unknown; source?: unknown; content?: unknown }
   if (!data.source || typeof data.source !== 'object' || !Array.isArray(data.content) || typeof data.id !== 'string') return
   const source = data.source as { kind?: unknown; form?: unknown; summary?: unknown; artifacts?: unknown; attentionLinks?: unknown;
-    final?: unknown; mailboxReceipt?: unknown; stepExcerpts?: unknown }
+    final?: unknown; mailboxReceipt?: unknown; directReceipt?: unknown; blockedPlanId?: unknown; stepExcerpts?: unknown; taskLocation?:unknown; attentionOrder?: unknown }
   if (source.kind !== ORCHESTRA_MESSAGE_SOURCE || source.form !== 'notice') return
   const text = data.content.flatMap((block: unknown) => block && typeof block === 'object'
     && (block as { type?: unknown }).type === 'text' && typeof (block as { text?: unknown }).text === 'string'
@@ -40,10 +42,27 @@ function readNotice(event: Event): Notice | undefined {
   const artifacts = chatArtifactLink.array().max(50).safeParse(source.artifacts)
   const attention = chatAttentionLink.array().max(13).safeParse(source.attentionLinks)
   const excerpts = chatResultExcerpts.safeParse(source.stepExcerpts)
+  const task=taskReceiptLocation.safeParse(source.taskLocation)
+  const order = chatAttentionOrder.safeParse(source.attentionOrder)
   return { id: data.id, seq: event.seq, title: typeof source.summary === 'string' ? source.summary : 'Orchestra 任务结果', text,
+    ...(typeof source.blockedPlanId === 'string' && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/iu.test(source.blockedPlanId) && { blockedPlanId:source.blockedPlanId }),
     ...(artifacts.success && { artifacts: artifacts.data }), ...(attention.success && { attentionLinks: attention.data }),
-    ...(source.mailboxReceipt === true && { mailboxReceipt: true }), ...(excerpts.success && { stepExcerpts: excerpts.data }),
+    ...(source.mailboxReceipt === true && { mailboxReceipt: true }), ...(source.directReceipt===true&&{directReceipt:true}), ...(excerpts.success && { stepExcerpts: excerpts.data }),
+    ...(task.success && { taskLocation: task.data }),
+    ...(task.success && order.success && order.data.sourceEventSeq < event.seq &&
+      (source.attentionLinks === undefined || attention.success) && { attentionOrder: order.data }),
     ...(source.final === true && { final: true }) }
+}
+
+/** New notices carry their stable run identity even when the last action clears.
+ * Old records may be grouped only when all their validated links agree. */
+function noticeRunKey(notice:Notice):string {
+  if (notice.blockedPlanId) return 'plan:' + notice.blockedPlanId
+  return receiptRunKey(notice) ?? 'notice:'+notice.id
+}
+
+function keepsReceipt(notice: Notice): boolean {
+  return Boolean(notice.mailboxReceipt || notice.directReceipt || notice.blockedPlanId)
 }
 
 /** DSH rc.5 Conversation projection. The original notice remains the durable source. */
@@ -60,7 +79,7 @@ export const orchestraNoticeDefinition = {
     if (!context.state || !context.start) return null
     return { key: context.key, kind: noticeKind, id: context.id, target: 'chat',
       anchorSeq: context.start.event.seq, location: context.start.location,
-      visibility: context.state.final || context.state.mailboxReceipt || context.state.attentionLinks?.length ? 'visible' : 'hidden', data: context.state }
+      visibility: context.state.final || keepsReceipt(context.state) || context.state.attentionLinks?.length ? 'visible' : 'hidden', data: context.state }
   },
 }
 
@@ -86,51 +105,48 @@ function NoticeBody({ notice, children }: { notice: Notice; children?: ReactNode
 }
 
 /** The host only mounts turnTail after turn/end. Attention owns a visible node during the active turn. */
-export function OrchestraAttentionNotice({ node, turnProcess, sources, openLocation, openArtifact, downloadArtifact }: {
+export function OrchestraAttentionNotice({ node, turnProcess, sources, openLocation, openArtifact, downloadArtifact, attentionHistory }: {
   node: { data: Notice; location?: unknown }; turnProcess?: { foldable?: boolean } | null
   sources?: DshLocalPanelSources; openLocation?: OpenPanelReceipt
   openArtifact?: OpenChatArtifact; downloadArtifact?: OpenChatArtifact
+  attentionHistory?: AttentionHistory
 }) {
   const notice = node.data
   const location = node.location as { turn?: { end?: unknown } } | undefined
   const tailOwnsLinks = Boolean(location?.turn?.end || turnProcess?.foldable)
-  if (notice.mailboxReceipt && location?.turn?.end || !notice.final && !notice.mailboxReceipt && !notice.attentionLinks?.length) return null
+  if (keepsReceipt(notice) && location?.turn?.end || !notice.final && !keepsReceipt(notice) && !notice.attentionLinks?.length) return null
   return <NoticeBody notice={notice}>
-    {sources && notice.attentionLinks?.map(link => <div key={JSON.stringify(link.location)} style={{ marginTop: 12 }}>
-      <span style={{ color: COLOR.inkMuted }}>{link.title}</span>
-      <ReceiptAction location={link.location} sources={sources} openLocation={openLocation} />
-    </div>)}
-    {notice.final && (notice.mailboxReceipt || !tailOwnsLinks) && <ArtifactLinks artifacts={notice.artifacts ?? []} openArtifact={openArtifact} downloadArtifact={downloadArtifact} />}
+    {sources && notice.attentionLinks?.map(link => <ReceiptAction key={JSON.stringify(link.location)} location={link.location}
+      sources={sources} openLocation={openLocation} attention={{ title: link.title, seq: notice.seq, history: attentionHistory }} />)}
+    {notice.final && (notice.mailboxReceipt || notice.directReceipt || !tailOwnsLinks) && <ArtifactLinks artifacts={notice.artifacts ?? []} openArtifact={openArtifact} downloadArtifact={downloadArtifact} />}
   </NoticeBody>
 }
 
 /** A closed turn must show its recorded result even when the model never produced a final answer. */
-export function OrchestraNoticeTail({ turn, useNotices, openArtifact, downloadArtifact, sources, openLocation }: TailProps): ReactElement | null {
+export function OrchestraNoticeTail({ turn, useNotices, openArtifact, downloadArtifact, sources, openLocation, attentionHistory }: TailProps): ReactElement | null {
   const notices = useNotices(String(turn.turn)) ?? []
   const tail = turn.data.get('turn-tail') as { closing?: { finalNode?: { seq?: number } } | null } | undefined
   const answeredThrough = turn.end?.data?.reason?.kind === 'completed' ? tail?.closing?.finalNode?.seq ?? -1 : -1
+  const latest=new Map<string,Notice>()
+  for(const notice of notices){const key=noticeRunKey(notice);if(supersedesNotice(notice,latest.get(key)))latest.set(key,notice)}
   // Attention already owns a visible node; never duplicate it at the completed-turn tail.
-  const pending = notices.filter((notice) => !notice.final && !notice.mailboxReceipt && !notice.attentionLinks?.length && turn.end && notice.seq > answeredThrough)
-  // The latest receipt for each run survives a folded process and a later assistant reply.
-  const mailbox = new Map<string, Notice>()
-  if (turn.end) for (const notice of notices) {
-    if (!notice.mailboxReceipt) continue
-    const runId = notice.attentionLinks?.find(link => link.location.kind === 'task')?.location.runId ?? notice.id
-    if ((mailbox.get(runId)?.seq ?? -1) < notice.seq) mailbox.set(runId, notice)
-  }
+  const pending = [...latest.values()].filter((notice) => !notice.final && !keepsReceipt(notice) && !notice.attentionLinks?.length && turn.end && notice.seq > answeredThrough)
+  // The latest run or blocked plan receipt survives a later assistant reply.
+  const retained = turn.end ? [...latest.values()].filter(keepsReceipt) : []
   // The final answer may replace a fallback summary. It must never hide the actual deliverables.
   const artifacts = turn.end ? [...new Map(notices.flatMap(notice => notice.artifacts ?? [])
     .map(artifact => [artifactVersionKey(artifact.location), artifact])).values()] : []
   // After turn/end the Desktop hides process nodes in a collapsed group. The
   // tail is still visible, and opening an old receipt rechecks its ownership.
-  const links = turn.end && sources ? [...new Map(notices.flatMap(notice => notice.attentionLinks ?? [])
-    .map(link => [JSON.stringify(link.location), link])).values()] : []
-  if (!pending.length && !mailbox.size && !artifacts.length && !links.length) return null
+  const links = new Map<string, { link: ChatAttentionLink; seq: number }>()
+  if (turn.end && sources) for (const notice of latest.values()) {
+    for (const link of notice.attentionLinks ?? []) links.set(JSON.stringify(link.location), { link, seq: notice.seq })
+  }
+  if (!pending.length && !retained.length && !artifacts.length && !links.size) return null
   return <div data-orchestra-notice-fallback>
-    {[...pending, ...mailbox.values()].map(notice => <NoticeBody key={notice.id} notice={notice} />)}
-    {sources && links.map(link => <div key={JSON.stringify(link.location)}>
-      <span>{link.title}</span><ReceiptAction location={link.location} sources={sources} openLocation={openLocation} />
-    </div>)}
+    {[...pending, ...retained].map(notice => <NoticeBody key={notice.id} notice={notice} />)}
+    {sources && [...links.values()].map(({ link, seq }) => <ReceiptAction key={JSON.stringify(link.location)} location={link.location}
+      sources={sources} openLocation={openLocation} attention={{ title: link.title, seq, history: attentionHistory }} />)}
     <ArtifactLinks artifacts={artifacts} openArtifact={openArtifact} downloadArtifact={downloadArtifact} />
   </div>
 }
@@ -140,9 +156,9 @@ type Ready = {
   sessions: { binding(sessionId: string): unknown }
   uiConversation: {
     events: { register(definition: typeof orchestraNoticeDefinition): () => void }
-    binding(binding: unknown): { target(target: string): { getSnapshot(): {
-      nodes: { turnDataSource(turn: number, kind: string): Observable<readonly Notice[]> }
-    } | undefined } }
+    binding(binding: unknown): { target(target: string): Observable<{
+      nodes: { values(): readonly ProjectedReceiptNode[]; turnDataSource(turn: number, kind: string): Observable<readonly Notice[]> }
+    } | undefined> }
   }
   slots: {
     inject(slot: typeof slotName | 'conversation.chat.node', register: () => unknown): unknown
@@ -158,11 +174,20 @@ export type NativeOrchestraNoticeContext = { inject(names: string[], callback: (
 export function registerNativeOrchestraNotices(ctx: NativeOrchestraNoticeContext,
   sources?: () => DshLocalPanelSources | undefined, openLocation?: OpenPanelReceipt) {
   let browser: ArtifactBrowser | undefined
+  let sessionHost: Ready | undefined
+  const attentionHistory: AttentionHistory = sessionId => {
+    const binding = sessionHost?.sessions.binding(sessionId)
+    return binding ? sessionHost?.uiConversation.binding(binding).target('chat') : undefined
+  }
   const openArtifact: OpenChatArtifact = (artifact, signal) => openChatArtifact(artifact, sources?.(), browser, signal)
   const downloadArtifact: OpenChatArtifact = (artifact, signal) => downloadChatArtifact(artifact, sources?.(), signal)
   ctx.inject(['slots', 'sessions', 'uiConversation'], (ready) => {
+    ready.effect(() => {
+      sessionHost = ready
+      return () => { if (sessionHost === ready) sessionHost = undefined }
+    }, 'orchestra: session receipt projection')
     ready.effect(() => ready.uiConversation.events.register(orchestraNoticeDefinition), 'orchestra: durable chat notices')
-    const attentionProps = (sessionId: string) => ({ sources: sources?.(),
+    const attentionProps = (sessionId: string) => ({ sources: sources?.(), attentionHistory,
       openArtifact: async (artifact: ChatArtifactLink, signal?: AbortSignal) => {
         if (artifact.location.sessionId !== sessionId) throw new Error('此成果不属于当前会话。')
         return openArtifact(artifact, signal)
@@ -196,5 +221,5 @@ export function registerNativeOrchestraNotices(ctx: NativeOrchestraNoticeContext
       return () => { if (browser === ready) browser = undefined }
     }, 'orchestra: native artifact browser')
   })
-  return { openArtifact, downloadArtifact }
+  return { openArtifact, downloadArtifact, attentionHistory }
 }

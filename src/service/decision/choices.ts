@@ -1,10 +1,24 @@
 import type { Resolution } from '../commands/decisions.ts'
-import { ordinaryAbandonTargets, ordinaryEffectEvidence, ordinaryRecoveryBound, ordinaryRecoveryTarget,
-  ordinaryUnsentAttempt, type OrdinaryEffectEvidence } from './ordinary-recovery.ts'
+import { ordinaryAbandonTargets, ordinaryEffectEvidence, ordinaryHostStop, ordinaryRecoveryBound, ordinaryRecoveryTarget,
+  ordinaryUnsentAttempt, type OrdinaryEffectEvidence, type OrdinaryRecoveryCard, type OrdinaryRecoveryNode } from './ordinary-recovery.ts'
 import { ordinaryLiveChoices, type OrdinaryLiveRecovery } from './ordinary-live-recovery.ts'
 import { ordinaryRetryDisposition } from './ordinary-retry.ts'
 
 export type RecoveryOutcomes = Partial<Record<'confirm_not_started' | 'confirm_not_applied', 'retry' | 'failed'>>
+type StopEvidence = { ledgerSecret: string; now: number }
+
+export function isOrdinaryHostStopDecision(kind: unknown): boolean {
+  return kind === 'action_overrun' || kind === 'startup_unknown'
+}
+
+export function ordinaryDecisionHostStopConfirmed(tx: Parameters<typeof ordinaryRecoveryTarget>[0],
+  card: OrdinaryRecoveryCard & { memory_recovery: unknown }, evidence: StopEvidence,
+  target?: OrdinaryRecoveryNode): boolean {
+  if (card.memory_recovery === 1 || !isOrdinaryHostStopDecision(card.kind)) return false
+  const node = target ?? ordinaryRecoveryTarget(tx, card)
+  const stoppedAt = node && ordinaryHostStop(tx, evidence.ledgerSecret, node)
+  return stoppedAt !== undefined && Date.parse(stoppedAt) <= evidence.now
+}
 
 export type DecisionChoiceContext = {
   kind: unknown
@@ -22,10 +36,12 @@ export type DecisionChoiceContext = {
   ordinary_unsent_attempt?: boolean
   ordinary_live_choices?: Resolution[]
   ordinary_recovery_outcomes?: RecoveryOutcomes
+  host_stop_confirmed?: true
 }
 
 export function withOrdinaryRecovery<T extends DecisionChoiceContext & Parameters<typeof ordinaryRecoveryTarget>[1] & { status: string }>(
   tx: Parameters<typeof ordinaryRecoveryTarget>[0], card: T, liveRecovery?: OrdinaryLiveRecovery,
+  stopEvidence?: StopEvidence,
 ): T {
   if (card.memory_recovery !== 1) {
     card.ordinary_recovery_bound = ordinaryRecoveryBound(card)
@@ -34,6 +50,7 @@ export function withOrdinaryRecovery<T extends DecisionChoiceContext & Parameter
     card.ordinary_recovery_available = card.kind === 'abandon_ack'
       ? ordinaryAbandonTargets(tx, card).length > 0 : !!node
     if (node) card.ordinary_effect_evidence = ordinaryEffectEvidence(tx, node)
+    if (stopEvidence && node && ordinaryDecisionHostStopConfirmed(tx, card, stopEvidence, node)) card.host_stop_confirmed = true
     if (node && card.kind === 'startup_unknown') card.ordinary_unsent_attempt = ordinaryUnsentAttempt(tx, node) !== undefined
     if (node && (card.ordinary_unsent_attempt || card.ordinary_effect_evidence?.not_applied)) {
       const disposition = ordinaryRetryDisposition(tx, node)
@@ -94,8 +111,9 @@ export function panelDecisionRestriction(decision: DecisionChoiceContext, now: n
 }
 
 // Both the read model and the write policy use the same batch/decision association.
+export const MEMORY_RECOVERY_COLUMN = 'EXISTS (SELECT 1 FROM memory_write_recoveries m WHERE m.decision_id = d.decision_id OR m.abandon_ack_id = d.decision_id) AS memory_recovery'
 export const DECISION_CHOICE_COLUMNS = '(SELECT b.status FROM memory_batches b WHERE b.decision_id = d.decision_id) AS memory_approval_status, '
-  + 'EXISTS (SELECT 1 FROM memory_write_recoveries m WHERE m.decision_id = d.decision_id OR m.abandon_ack_id = d.decision_id) AS memory_recovery'
+  + MEMORY_RECOVERY_COLUMN
   + ", CASE WHEN d.kind = 'report_contradicted' AND json_valid(d.payload_json) THEN EXISTS ("
   + "SELECT 1 FROM report_registry p WHERE p.report_id = json_extract(d.payload_json, '$.report_id')"
   + " AND p.node_run_id = d.node_run_id AND p.attempt = json_extract(d.payload_json, '$.report_attempt') AND p.state = 'rejected'"

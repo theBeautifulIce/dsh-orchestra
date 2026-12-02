@@ -196,7 +196,7 @@ function WorkflowRuns({ api, workflowId, reloadVersion, onSnapshot, onOpenRun }:
         <td><span className="ops-status">{taskStatusView(run.status, run.display_status).label ?? COPY.oldPanel}</span></td>
         <td>{run.workflow_version === null ? '—' : `v${run.workflow_version}`}</td>
         <td>{taskOriginLabel(run)}</td><td><time dateTime={run.started_at ?? run.created_at}>{formatTaskDate(run.started_at ?? run.created_at)}</time></td>
-        <td>{runDuration(run.started_at, run.ended_at) ?? '—'}</td>
+        <td>{runDuration(run) ?? '—'}</td>
       </tr>)}</tbody>
     </table></div>}
     {next && !failed && <div className="ops-inset"><button type="button" disabled={loading} className="ops-button" onClick={() => setCursor(next)}>加载更早的运行</button></div>}

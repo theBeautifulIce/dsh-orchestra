@@ -8,6 +8,28 @@ import { canStartAtRequiredGate, requirementIssues } from '../../src/service/tas
 
 for (const item of taskAccessCases) it(item.name, item.run)
 
+it('keeps unbound or malformed material away from the planner and preserves ordinary receipt acknowledgements',()=>{
+  const material={id:'file',name:'inputs.csv',digest:'a'.repeat(64),bytes:4,source_message_id:'receipt',body:'data'}
+  const inputFor=(text:string)=>({requirements_contract:{version:1,start_policy:'plan_only',sources:[{message_id:'receipt',text}],constraints:[]},planning_materials:[material]})
+  const positive=inputFor('按原始材料核对并交付')
+  expect(dshPlanningInput(positive).payload).toEqual(positive)
+  for (const title of ['统计附件里的审批记录。','根据附件统计报销单在审批前后的金额。','Summarize the approval register in the attachment.']) {
+    const request=inputFor(title)
+    expect(dshPlanningInput(request).payload).toEqual(request)
+  }
+  for (const text of ['Wait until I approve before reading the file.','未经批准不得读附件。','只允许获准执行节点读取附件。',
+    '只在计算中使用这份附件。','按原始材料核对并交付，只在计算中使用这份附件。','只在聊天中交付结果。',
+    '等我点头再打开附件和开始计算。','按原始材料核对并交付。等财务在单上盖章后再拆封。',
+    '现在只确认收到材料，等我明确发送 /orc。']) {
+    const payload=dshPlanningInput(inputFor(text)).payload as typeof positive
+    expect(payload.planning_materials[0]?.body).toContain('批准后')
+    expect(payload.planning_materials[0]?.digest).toBe(material.digest)
+  }
+  for (const invalid of [{planning_materials:[material]},{requirements_contract:{version:0},planning_materials:[material]},
+    {...positive,planning_materials:{body:'data'}}])
+    expect(()=>dshPlanningInput(invalid)).toThrow()
+})
+
 const input: SemanticInput = { current: { message_id: 'owner-message', text: '请创建并执行任务。批准前计算必须等待。不联网，不读写工作区文件。结果返回本会话。' }, explicit: true }
 const c = (id: string, quote: string) => ({ id, quote, source_message_id: input.current.message_id })
 const constraints: TaskRequirement[] = [

@@ -32,6 +32,7 @@ import { TaskListScreen, type TaskListScreenProps } from './tasks-screen.tsx'
 import { TaskTriggerManager } from './task-trigger-manager.tsx'
 import { THEMED_COLOR as COLOR, FONT_PX } from './tokens.ts'
 import type { PanelReceiptLocation } from '../../core/receipt-location.ts'
+import { isGlobalTaskView, type GlobalTaskView } from '../../core/local-task-center.ts'
 
 export type PanelAppProps = {
   client: ApiClient
@@ -56,6 +57,7 @@ export type PanelAppProps = {
   taskTriggersEnabled?: boolean
   reworkPlannerEnabled?: boolean
   initialRoute?: PanelRoute
+  onGlobalNavigate?: (route: GlobalTaskView) => void
   initialLocation?: PanelReceiptLocation
   initialTaskId?: string
   initialTaskAction?: TaskDetailScreenProps['initialAction']
@@ -227,9 +229,15 @@ export function PanelApp(props: PanelAppProps) {
     { id: 'memory-capability-title', label: '任务记忆' },
   ]
 
+  function navigate(next: PanelRoute) {
+    if (props.onGlobalNavigate && isGlobalTaskView(next)) { props.onGlobalNavigate(next); return }
+    setDecisionId(undefined); setRoute(next)
+    if (next !== 'tasks') setTaskId(null)
+    if (next !== 'workflows') setWorkflowId(null)
+  }
   let screen: ReactNode
   if (route === 'overview') {
-    screen = <OverviewScreen api={api} reloadVersion={reloadVersion} onSnapshot={onSnapshot} onNavigate={setRoute} onSelectTask={openTask} />
+    screen = <OverviewScreen api={api} reloadVersion={reloadVersion} onSnapshot={onSnapshot} onNavigate={navigate} onSelectTask={openTask} />
   } else if (route === 'tasks') {
     screen = <div className="task-workspace">
       <TaskListScreen reworkEnabled={props.reworkEnabled} collaborationEnabled={props.collaborationEnabled}
@@ -251,7 +259,7 @@ export function PanelApp(props: PanelAppProps) {
   } else if (route === 'memory') {
     screen = props.additionalScreens?.memory
       ?? <MemoryPanel api={api} recovery={memoryRecovery} memoryEnabled={props.memoryEnabled} proposalOnly={props.memoryProposalOnly}
-        reloadVersion={reloadVersion} onSnapshot={onSnapshot} onOpenDecisions={() => { setRoute('decisions') }} onOpenTasks={() => setRoute('tasks')} />
+        reloadVersion={reloadVersion} onSnapshot={onSnapshot} onOpenDecisions={() => navigate('decisions')} onOpenTasks={() => navigate('tasks')} />
   } else if (route === 'settings') {
     screen = <section className="ops-page ops-settings-page"><header className="ops-page-header"><div>
       <h1 data-orchestra-motion="title">设置</h1><p className="ops-meta">管理会话、模型与执行方式，查看当前服务和记忆能力。</p>
@@ -290,7 +298,7 @@ export function PanelApp(props: PanelAppProps) {
   return <PanelShell
     activeRoute={route}
     navigationHidden={props.focusOnly}
-    onNavigate={(next) => { setDecisionId(undefined); setRoute(next); if (next !== 'tasks') setTaskId(null); if (next !== 'workflows') setWorkflowId(null) }}
+    onNavigate={navigate}
     serviceConnected={props.serviceConnected}
     protocolMismatch={props.protocolMismatch}
     snapshotStale={snapshotStale}

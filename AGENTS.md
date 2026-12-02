@@ -1,5 +1,9 @@
 ## Agent skills
 
+### Code investigations
+
+Use the installed `codebase-memory` skill together with CodeGraph. Check that both indexes cover the candidate being investigated. Follow symbols and callers in CodeGraph, look up registrations and related paths in codebase-memory, and read the matching source when either index has incomplete coverage.
+
 ### Git branch
 
 Keep the working checkout on `main` and sync verified commits to `origin/main`. Use the same main branch for implementation and acceptance.

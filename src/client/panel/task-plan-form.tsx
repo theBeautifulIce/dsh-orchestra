@@ -1,6 +1,7 @@
 import { isSourceBoundPlanning } from '../../core/source-bound-planning.ts'
 import { safeOrcFields, safeOrcIssueCodes, safePlanningTimeout, planningTimeoutText } from '../../core/diagnostic-fields.ts'
 import { buildPlanApprovalReview, reviewText } from '../../core/plan-approval-review.ts'
+import { operatorPlanQualityIssue } from '../../core/plan-quality-language.ts'
 import { PlanMaterialPanel, PlanMaterialList } from './plan-material-panel.tsx'
 import { PlanningProgressPanel } from './planning-progress.tsx'
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
@@ -338,7 +339,7 @@ function TaskPlanFormBody({api,commands,onStarted,onOpenRun,workflowRequest,onCl
           {plan.proposal.engine_contract && plan.quality.checks.some(check => check.check === 'risks' && !check.passed) && <p style={descriptionStyle}>主脑报告的待核对条件不等于已证实的材料缺失。请仅核对实际缺口；固定审批、等待和检查结果在运行中处理。安全检查未通过时仍不能启动。</p>}
           {plan.quality.checks.filter(check => !check.passed).map(check => <div key={check.check}>
             {checkLabels[check.check]}需要调整
-            <ul style={listStyle}>{check.issues.map(issue => <li key={issue}>{issue}</li>)}</ul>
+            <ul style={listStyle}>{check.issues.map((issue, index) => <li key={index}>{operatorPlanQualityIssue(issue)}</li>)}</ul>
           </div>)}
         </div>
         <details>

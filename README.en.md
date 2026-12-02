@@ -25,7 +25,16 @@ Orchestra is a task management and workflow orchestration plugin for DeepSeek Ha
 
 **Conversations are where work happens. Tasks are what you manage.** This distinction matters whether an assignment needs one agent or several.
 
-[Download beta.2](https://github.com/theBeautifulIce/dsh-orchestra/releases/tag/v0.1.0-beta.2) · [Quick start](#quick-start) · [Task coordination](#how-a-task-organizes-collaboration) · [Recorded evidence](#real-desktop-runs-and-evidence) · [Usage](#work-from-your-conversation) · [Issues](https://github.com/theBeautifulIce/dsh-orchestra/issues/new)
+[Download v0.1.0](https://github.com/theBeautifulIce/dsh-orchestra/releases/tag/v0.1.0) · [Quick start](#quick-start) · [Task coordination](#how-a-task-organizes-collaboration) · [Recorded evidence](#real-desktop-runs-and-evidence) · [Usage](#work-from-your-conversation) · [Issues](https://github.com/theBeautifulIce/dsh-orchestra/issues/new)
+
+### See v0.1.0 on DSH Desktop
+
+![Recording from an isolated DSH Desktop showing a task and its registered result](https://raw.githubusercontent.com/theBeautifulIce/dsh-orchestra/v0.1.0/docs/media/orchestra-desktop-demo.gif)
+
+- **Open the task center from the sidebar.** View tasks across the workspaces your account can access. You can switch conversations and still open the same task, inspect its steps, review an approval, and read the original deliverable.
+- **Hand off work with `/orc`.** Ask for a plan first and review who will do each step. You can reserve a CSV for one calculation step. The planner sees the attachment reference and the authorized worker receives the contents after you confirm the plan.
+- **Follow the outcome in the source conversation.** Confirming a plan and approving a workflow step are separate decisions. The completion receipt links to the registered original. If Desktop confirms that a timed-out worker stopped, Orchestra asks you to verify the outcome against the evidence.
+- **Choose your workbench style.** Switch between Classic and Endfield at the top right. Endfield also respects the system setting for reduced motion.
 
 ## Why Orchestra
 
@@ -103,13 +112,13 @@ The 1120-B Markdown files can be opened directly. S6 links point to committed ac
 
 ### Choose a build and install it
 
-**The published prerelease remains `v0.1.0-beta.2`.** This README describes task management and in-development S6 capabilities on `main`, not a guarantee that all these capabilities are included in that package. Consult the tagged README and release notes for the released package. The updater is `1.1.0`.
+**For a new installation, use the stable `v0.1.0` release.** Download the plugin and `SHA256SUMS.txt` from the same release and verify the archive before installation. The companion updater is version `1.1.1`.
 
 | Build | How to get it |
 | --- | --- |
-| Current prerelease `v0.1.0-beta.2` | Download [`dsh-orchestra-0.1.0-beta.2.tgz`](https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.1.0-beta.2/dsh-orchestra-0.1.0-beta.2.tgz). The [prerelease page](https://github.com/theBeautifulIce/dsh-orchestra/releases/tag/v0.1.0-beta.2) provides the updater and `SHA256SUMS.txt`; see [this version's README](https://github.com/theBeautifulIce/dsh-orchestra/blob/v0.1.0-beta.2/README.en.md) for usage. |
+| Stable `v0.1.0` | Download the [plugin archive](https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.1.0/dsh-orchestra-0.1.0.tgz) and [SHA256SUMS.txt](https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.1.0/SHA256SUMS.txt). The updater is on the [same release page](https://github.com/theBeautifulIce/dsh-orchestra/releases/tag/v0.1.0). |
 | Current `main` | Build from source using the [commands below](#development-and-validation), or install a package supplied with its matching commit and SHA-256. |
-| Historical `v0.1.0-beta.1` | The [historical release](https://github.com/theBeautifulIce/dsh-orchestra/releases/tag/v0.1.0-beta.1) and [its README](https://github.com/theBeautifulIce/dsh-orchestra/blob/v0.1.0-beta.1/README.en.md) remain available for reference. Use `beta.2` for a new installation. |
+| Earlier prereleases | Find your installed tag in the [release history](https://github.com/theBeautifulIce/dsh-orchestra/releases). Quit Desktop before updating and keep the previous archive and a plugin data backup for recovery. |
 
 ### Install into DSH Desktop
 
@@ -127,12 +136,12 @@ Set `$DshDesktopCommand` to the command inside your actual Desktop installation.
 If you already have a verified `.tgz`, you can install it manually. The following command uses the Desktop CLI selected above. Replace the package path with its actual absolute path and set `$env:DSH_HOME` if your Desktop uses a custom data directory:
 
 ```powershell
-$OrchestraPackage = 'D:\packages\dsh-orchestra-0.1.0-beta.2.tgz'
+$OrchestraPackage = 'D:\packages\dsh-orchestra-0.1.0.tgz'
 & $DshDesktopCommand plugin --profile desktop add $OrchestraPackage
 if ($LASTEXITCODE -ne 0) { throw 'Orchestra installation failed. Check the command output.' }
 ```
 
-The `desktop` profile belongs to that Desktop installation; an npm-global `dsh` cannot replace its bundled CLI. Keep the local package for later dependency installation or recovery. The updater above checks the package contract used by `beta.2` and current `main`. Install historical `beta.1` packages through the official CLI above, and use that tag's README for their features and usage.
+Use the CLI bundled with this Desktop installation to manage its `desktop` profile. Keep the verified archive for recovery. The [tagged beta.1 guide](https://github.com/theBeautifulIce/dsh-orchestra/blob/v0.1.0-beta.1/README.en.md) covers that historical version.
 
 After the command succeeds, **reopen Desktop** and select **Orchestra** in the sidebar. If you use the updater, it also checks the installed files. Installation on disk and loading the new code are separate steps. Open a workspace and a normal conversation within it. In **Orchestra → Settings**, check the connection, planner model, worker models, and the fixed `/orc` task command. The planner follows the conversation model unless you choose another configured model. Only a human `/orc` command creates a chat-originated task. Send a command with clear inputs and a deliverable, then use its task card to follow execution and handle any required action.
 

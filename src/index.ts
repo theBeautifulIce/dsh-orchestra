@@ -1,3 +1,4 @@
+import { pinnedPlanningRoute, pinPlanningRoute } from './core/planning-evidence.ts'
 import { bindDevelopmentProposal, developmentPlanningGuide, createDevelopmentHost, type DevelopmentPort } from './service/development-host.ts'
 import { expireMaterials } from './service/plan-materials.ts'
 import { rememberManualDispatchSpecs, resolveManualReworkSpecs } from './service/rework-dispatch-specs.ts'
@@ -151,7 +152,7 @@ export async function serveDshOrchestra(options: Omit<Parameters<typeof serveOrc
   let runNotes: RunNotes | undefined
   let coordination: RunCoordination | undefined
   let installed: { db: Db; feedback: ReworkHost } | undefined
-  type NativeApproval = { requestId: string; nodeRunId: string; executorSessionId: string; tool: string; mode: 'brain' | 'user' }
+  type NativeApproval = { requestId: string; nodeRunId: string; executorSessionId: string; tool: string; mode: 'brain' | 'user'; requiresHuman?: boolean }
   const nativeApprovals = new Map<string, NativeApproval>()
   const privateNotes = serviceOptions.phase === 'S6' && dshPlanner ? createDshPrivateNotes(dsh.context.llm) : undefined
   let reviewModel: Parameters<typeof createDshPlanningCallback>[0]['model'] | undefined
@@ -185,7 +186,7 @@ export async function serveDshOrchestra(options: Omit<Parameters<typeof serveOrc
       const release = dsh.onNativeApprovalPending?.(input)
       const requestId = input.executorSessionId + ':' + input.callId
       const pending: NativeApproval = { requestId, nodeRunId: input.nodeRunId,
-        executorSessionId: input.executorSessionId, tool: input.tool, mode: input.mode }
+        executorSessionId: input.executorSessionId, tool: input.tool, mode: input.mode, requiresHuman: input.requiresHuman }
       nativeApprovals.set(requestId, pending)
       return () => {
         if (nativeApprovals.get(requestId) === pending) nativeApprovals.delete(requestId)
@@ -244,6 +245,13 @@ export async function serveDshOrchestra(options: Omit<Parameters<typeof serveOrc
     type DshPlanner = NonNullable<typeof planner>
     const buildTaskPlanning = (selected: DshPlanner, registry: typeof tools.registry,
       projectContext: ProjectContextSource | undefined, sourceScope?: string, assertSource?:()=>void): TaskPlanningOptions => {
+      const model=selected.model
+      selected={...selected,model:async(parent,signal)=>{
+        const existing=pinnedPlanningRoute()
+        if(existing)return existing
+        const resolved=typeof model==='function'?await model(parent,signal):model
+        return resolved?pinPlanningRoute(resolved):resolved
+      }}
       const generateWorkflow = createDshPlanningCallback(selected,'workflow')
       const workflowGenerator: NonNullable<TaskPlanningOptions['workflowGenerator']> = (input,signal,onProgress) =>
         generateWorkflow({ ...input, tools: registry.list().filter(tool=>tool.capability==='read_only').map(tool=>tool.name) },signal,onProgress)
@@ -1114,8 +1122,8 @@ export async function serveOrchestra(opts: OrchestraOptions & {
         getArtifactContent: (runId, artifactId, mode, now) => getArtifactContent(orchestra.db, runId, artifactId, mode, now),
         listRunArtifacts: (runId, now, options) => listRunArtifacts(orchestra.db, runId, now, options),
         getAttestation: (attestationId) => getAttestationSnapshot(orchestra.db, attestationId),
-        listDecisions: (params) => listDecisions(orchestra.db, { ...params, memoryEnabled: memoryDecisionAccess(), liveRecovery: orchestra.ordinaryLiveRecovery }),
-        getDecision: (decisionId, now) => getDecisionSnapshot(orchestra.db, decisionId, now, memoryDecisionAccess(), orchestra.ordinaryLiveRecovery),
+        listDecisions: (params) => listDecisions(orchestra.db, { ...params, memoryEnabled: memoryDecisionAccess(), liveRecovery: orchestra.ordinaryLiveRecovery, ledgerSecret: orchestra.runtime.secret }),
+        getDecision: (decisionId, now) => getDecisionSnapshot(orchestra.db, decisionId, now, memoryDecisionAccess(), orchestra.ordinaryLiveRecovery, orchestra.runtime.secret),
         getEvidence: (evidenceId) => getEvidenceSnapshot(orchestra.db, opts.secret, evidenceId),
         verifyLedger: () => verifyLedgerSnapshot(orchestra.db, opts.secret),
         listWorkflows: (params) => listWorkflowQuery(orchestra.db, params),

@@ -1,0 +1,397 @@
+import { createHash } from 'node:crypto'
+import { mkdtempSync, readFileSync, readdirSync, renameSync, rmSync } from 'node:fs'
+import { tmpdir, userInfo } from 'node:os'
+import { join } from 'node:path'
+import { Context, Service } from '@deepseek-ai/cordis'
+import { expect, it, vi } from 'vitest'
+import type { serveDshOrchestra } from '../../src/index.ts'
+import { applySteps, defaultMigrationsDir, loadSteps } from '../../src/infra/db/migrate.ts'
+import { bumpEpoch } from '../../src/infra/db/open.ts'
+import { openDb, withTx } from '../../src/infra/sqlite/driver.ts'
+import { prepareProfileCutover } from '../../src/service/engine-v2-cutover.ts'
+import { installLocalDshHost, localDshHostConfig } from '../../src/service/local-dsh-host.ts'
+import { claimLocalProfileLedgerStartup, localProfileAuthority, localProfileLedgerName } from '../../src/service/local-profile-authority.ts'
+import { profileSourceKey } from '../../src/service/local-profile-reads.ts'
+import { registerLocalExecutionSource } from '../../src/service/local-task-authority.ts'
+import { deriveLedgerSecret, ledgerIdentity, ledgerOwnerRecord, OWNER_KEY } from '../../src/service/local-task-ownership.ts'
+import { openOrdinaryRecoveryDecision, recordOrdinaryHostStop } from '../../src/service/decision/ordinary-recovery.ts'
+import { createRun } from '../../src/service/runs.ts'
+import { createWorkflow, publishDraft } from '../../src/service/commands/workflows.ts'
+import { WorkflowCatalog } from '../../src/service/workflows.ts'
+import { freshLedger } from '../fixtures/ledger.ts'
+
+type Handler = (request: Request) => Promise<Response>
+type Workspace = { id: string; path: string; sessionIds: string[] }
+const master = 'a'.repeat(64)
+const human = `local-dsh:${userInfo().username}`
+const now = '2026-12-01T00:00:00.000Z'
+
+// Like the official Connection service, registrations belong to the caller
+// fiber. A plain callback mock would miss route removal on dependency loss.
+class Connection extends Service {
+  private readonly routes = new Map<string, { fetch: Handler }>()
+  registrations = 0
+  removals = 0
+  constructor(ctx: Context) { super(ctx, 'connection') }
+  get handler() { return this.routes.get('/api/orchestra.request')?.fetch }
+  get fetch() {
+    const owner = this.ctx
+    return { register: (route: { path: string; fetch: Handler }) => owner.effect(() => {
+      expect(this.routes.has(route.path)).toBe(false)
+      this.routes.set(route.path, { fetch: route.fetch })
+      this.registrations++
+      // Cordis wraps function properties on Service reads. The real Connection
+      // stores route records in a Map and removes by path, never by comparing a
+      // freshly wrapped function property with the original callback.
+      return () => { this.routes.delete(route.path); this.removals++ }
+    }) }
+  }
+}
+
+function catalog(db: ReturnType<typeof openDb>) {
+  const value = new WorkflowCatalog('S2', db)
+  value.load({ workflow_id: 'cold-history', workflow_version: '1', pass_conditions: [{ path: 'evidence.exitCode', op: 'eq', value: 0 }],
+    nodes: [{ node_id: 'read', type: 'agent' }] })
+  return value
+}
+function seedLegacy(directory: string, workspace: Workspace, sessionId: string, owner = human) {
+  const identity = ledgerIdentity(workspace, sessionId, owner)
+  const { db, file } = freshLedger(directory)
+  try {
+    const run = createRun(db, catalog(db), { taskTitle: `${workspace.id}/${sessionId}`, workflowId: 'cold-history', workflowVersion: '1', now })
+    db.raw.prepare('INSERT INTO service_meta(key,value,updated_at) VALUES(?,?,?)').run(OWNER_KEY,
+      ledgerOwnerRecord({ identity, workspaceId: workspace.id, workspacePath: workspace.path, sessionId }, deriveLedgerSecret(master, identity)), now)
+    return { identity, ...run, file: join(directory, identity + '.sqlite') }
+  } finally { db.raw.close(); renameSync(file, join(directory, identity + '.sqlite')) }
+}
+function seedAdditionalTasks(file: string, count: number) {
+  const db = openDb(file)
+  try {
+    const definitions = catalog(db)
+    for (let index = 2; index <= count; index++) {
+      createRun(db, definitions, { taskTitle: `running ${index}`, workflowId: 'cold-history', workflowVersion: '1', now })
+    }
+  } finally { db.raw.close() }
+}
+const bytes = (file: string) => createHash('sha256').update(readFileSync(file)).digest('hex')
+
+function openRecovery(db: ReturnType<typeof openDb>, nodeRunId: string, decisionId: string, secret: string, at: string) {
+  withTx(db, tx => {
+    tx.run("UPDATE node_runs SET status='stopping',action_generation=2,executor_agent_id='worker' WHERE node_run_id=?", [nodeRunId])
+    expect(openOrdinaryRecoveryDecision(tx, secret, nodeRunId, 'action_overrun', at, decisionId)).toBe(true)
+  })
+}
+
+function recordStop(db: ReturnType<typeof openDb>, nodeRunId: string, secret: string) {
+  withTx(db, tx => recordOrdinaryHostStop(tx, secret, { nodeRunId, attempt: 1, generation: 2, agentId: 'worker', stoppedAt: now }))
+}
+
+async function hostFixture(directory: string, workspaces: Workspace[], nativeChat = true) {
+  const ctx = new Context(), connection = new Connection(ctx)
+  const profileDir = join(directory, 'desktop-profile')
+  const archivedSessionIds: string[] = []
+  const registry = { list: () => workspaces, get: (id: string) => workspaces.find(w => w.id === id), archivedSessionIds }
+  let credential: { kind: 'grant'; payload: string } | undefined = { kind: 'grant', payload: master }
+  const updateCredential = vi.fn(async (_key: string, update: (current: typeof credential) => Promise<typeof credential>) => {
+    const proposed = await update(credential)
+    expect(proposed).toBeUndefined()
+    return credential
+  })
+  ctx.provide('credentials', { modifyRecord: updateCredential })
+  ctx.provide('workspaceRegistry', registry)
+  ctx.provide('profileContext', { name: 'desktop', dir: profileDir })
+  const serve = vi.fn<typeof serveDshOrchestra>(async (_options) => {
+    throw new Error('Global reads must not start an execution service')
+  })
+  const plugin = ctx.plugin(host => installLocalDshHost(host, localDshHostConfig.parse({ local: { enabled: true, dataDirectory: directory } }).local, serve, nativeChat))
+  await plugin.await()
+  await expect.poll(() => typeof connection.handler).toBe('function')
+  const request = (path = '/v1/local-task-center', options: { scope?: string; ledgerId?: string; method?: 'POST'; body?: unknown; headers?: Record<string, string>; source?: Record<string, string> } = {}) => {
+    const query = new URLSearchParams({ scope: options.scope ?? 'task-center', path, ...options.source, ...(options.ledgerId ? { ledgerId: options.ledgerId } : {}) })
+    return connection.handler!(new Request('http://dsh.internal/api/orchestra.request?' + query, {
+      method: options.method ?? 'GET', headers: { host: '127.0.0.1:3210', 'x-orchestra-request': '1',
+        ...(options.method ? { 'content-type': 'application/json' } : {}), ...options.headers },
+      ...(options.method ? { body: JSON.stringify(options.body ?? {}) } : {}),
+    }))
+  }
+  return { ctx, connection, plugin, serve, request, registry, profileDir, updateCredential, setCredential: (next: typeof credential) => { credential = next } }
+}
+
+it('cold global route reads all workspaces without execution dependencies and isolates inaccessible sources', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'orch-cold-center-'))
+  const workspaces = [{ id: 'alpha', path: join(directory, 'alpha'), sessionIds: ['A', 'unused'] },
+    { id: 'beta', path: join(directory, 'beta'), sessionIds: ['B'] }]
+  const a = seedLegacy(directory, workspaces[0]!, 'A'), b = seedLegacy(directory, workspaces[1]!, 'B')
+  const foreign = seedLegacy(directory, workspaces[0]!, 'A', 'local-dsh:another-user')
+  const before = [a, b, foreign].map(item => bytes(item.file))
+  const test = await hostFixture(directory, workspaces)
+  try {
+    expect(await (await test.request('/health')).json()).toMatchObject({ ok: true, data: { ok: true, scope: 'task-center', read_only: true, engine_state: 'blocked' } })
+    const all = await (await test.request()).json()
+    expect(all.data.items.map((row: { task_id: string }) => row.task_id).sort()).toEqual([a.task_id, b.task_id].sort())
+    expect(all.data.unavailable_ledgers).toBe(1)
+    expect(all.data.engine_message).toContain('执行组件尚未就绪')
+    // A UI selection, including a source that never submitted work, is not an
+    // implicit filter or authority for this all-workspace endpoint.
+    const selected = await (await test.request('/v1/local-task-center', { source: { workspaceId: 'alpha', sessionId: 'unused' } })).json()
+    expect(selected.data.total).toBe(2)
+    const detail = await (await test.request('/v1/tasks/get?task_id=' + b.task_id, { ledgerId: b.identity })).json()
+    expect(detail.data.task_id).toBe(b.task_id)
+    expect((await test.request('/v1/tasks/get?task_id=' + foreign.task_id, { ledgerId: foreign.identity })).status).toBe(403)
+    expect((await test.request('/v1/tasks/get?task_id=' + b.task_id, { ledgerId: a.identity })).status).toBe(404)
+    workspaces.splice(1, 1)
+    const revoked = await (await test.request()).json()
+    expect(revoked.data.items.map((row: { task_id: string }) => row.task_id)).toEqual([a.task_id])
+    expect(revoked.data.unavailable_ledgers).toBe(2)
+    expect((await test.request('/v1/tasks/get?task_id=' + b.task_id, { ledgerId: b.identity })).status).toBe(403)
+    for (const path of ['/v1/decisions/resolve', '/v1/task-plans/materials', '/v1/runs/start', '/v1/runs/stop']) {
+      expect((await test.request(path, { method: 'POST' })).status).toBe(403)
+    }
+    expect((await test.request('/v1/runs/stop', { scope: 'task-manage', ledgerId: a.identity, method: 'POST' })).status).toBe(503)
+    const rejectedHeaders: Record<string, string>[] = [{ host: 'remote.invalid' }, { 'sec-fetch-site': 'cross-site' }, { 'x-orchestra-request': '' }]
+    for (const headers of rejectedHeaders) {
+      expect((await test.request('/v1/local-task-center', { headers })).status).toBe(403)
+    }
+    expect(test.serve).not.toHaveBeenCalled()
+    expect([a, b, foreign].map(item => bytes(item.file))).toEqual(before)
+    expect(test.connection.registrations).toBe(1)
+  } finally { await test.plugin.dispose(); rmSync(directory, { recursive: true, force: true }) }
+  expect(test.connection.handler).toBeUndefined()
+})
+
+it('overview reads a bounded preview but counts the complete authorized index', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'orch-overview-index-'))
+  const workspace = { id: 'alpha', path: directory, sessionIds: ['A'] }
+  const saved = seedLegacy(directory, workspace, 'A')
+  seedAdditionalTasks(saved.file, 25)
+  const other = { id: 'beta', path: join(directory, 'beta'), sessionIds:['B'] }
+  const finished = seedLegacy(directory, other, 'B')
+  const db = openDb(finished.file)
+  let attentionId: string
+  try {
+    const attention = createRun(db, catalog(db), {taskTitle:'等待复核',workflowId:'cold-history',workflowVersion:'1',now})
+    attentionId = attention.task_id
+    db.raw.prepare("UPDATE runs SET status='succeeded',ended_at=? WHERE run_id=?").run(now,finished.run_id)
+    db.raw.prepare("UPDATE tasks SET status='succeeded' WHERE task_id=?").run(finished.task_id)
+    db.raw.prepare("UPDATE tasks SET status='paused' WHERE task_id=?").run(attentionId)
+  } finally { db.raw.close() }
+  const test = await hostFixture(directory, [workspace, other])
+  try {
+    const firstPage = await (await test.request('/v1/local-task-center?view=tasks')).json()
+    expect(firstPage.data.items).toHaveLength(20)
+    expect(firstPage.data.items.every((row:{task:{lane:string}})=>row.task.lane==='running')).toBe(true)
+    const response = await test.request('/v1/local-task-center?view=overview&limit=20')
+    expect(response.status).toBe(200)
+    const data = (await response.json()).data
+    expect(data.items.filter((row: { task: { lane: string } }) => row.task.lane === 'running')).toHaveLength(4)
+    expect(data.total).toBe(27)
+    expect(data.lane_counts).toEqual({running:25, attention:1, finished:1, upcoming:0})
+    expect(data.items).toContainEqual(expect.objectContaining({task_id:finished.task_id,origin:expect.objectContaining({ledger_id:finished.identity})}))
+    expect(data.items).toContainEqual(expect.objectContaining({task_id:attentionId,origin:expect.objectContaining({ledger_id:finished.identity})}))
+    expect(data.items).toHaveLength(6)
+    expect(data.next_cursor).toBeNull()
+    expect(data.decision_next_cursor).toBeNull()
+    expect(data.decisions).toEqual([])
+    expect(data.unavailable_ledgers).toBe(0)
+    expect((await test.request('/v1/tasks/get?task_id=' + saved.task_id, { ledgerId: saved.identity })).status).toBe(200)
+    const untrustedOrigin = await test.request('/v1/local-task-center?view=overview', { headers: { host: 'remote.invalid' } })
+    expect(untrustedOrigin.status).toBe(403)
+    expect((await test.request('/v1/local-task-center?view=overview&workspace=alpha')).status).toBe(422)
+    expect(test.serve).not.toHaveBeenCalled()
+  } finally { await test.plugin.dispose(); rmSync(directory, { recursive: true, force: true }) }
+})
+
+it('fresh profile without a credential is an authenticated empty state and never creates a ledger', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'orch-empty-center-'))
+  const test = await hostFixture(directory, [])
+  test.setCredential(undefined)
+  const before = readdirSync(directory)
+  try {
+    const response = await test.request()
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({ ok: true, data: { total: 0, items: [], unavailable_ledgers: 0, ledger_count: 0 } })
+    expect(readdirSync(directory)).toEqual(before)
+    expect(test.serve).not.toHaveBeenCalled()
+    expect(test.updateCredential).toHaveBeenCalledTimes(1)
+  } finally { await test.plugin.dispose(); rmSync(directory, { recursive: true, force: true }) }
+})
+
+it('missing ledger credentials reports unavailable protected history instead of a confirmed empty profile', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'orch-unproven-center-'))
+  const workspaces = [{ id: 'alpha', path: directory, sessionIds: ['A'] }]
+  const saved = seedLegacy(directory, workspaces[0]!, 'A'), before = bytes(saved.file)
+  const test = await hostFixture(directory, workspaces)
+  test.setCredential(undefined)
+  try {
+    expect(await (await test.request()).json()).toMatchObject({ ok: true, data: { total: 0, unavailable_ledgers: 1 } })
+    expect(await (await test.request('/v1/local-task-center?view=overview')).json()).toMatchObject({ ok: true, data: { total: 0, unavailable_ledgers: 1, items: [] } })
+    const detail = await test.request('/v1/tasks/get?task_id=' + saved.task_id, { ledgerId: saved.identity })
+    expect(detail.status).toBe(403)
+    expect(await detail.text()).toContain('账本凭据不可用')
+    expect(bytes(saved.file)).toBe(before)
+    expect(test.serve).not.toHaveBeenCalled()
+  } finally { await test.plugin.dispose(); rmSync(directory, { recursive: true, force: true }) }
+})
+
+it('全局审批分页使用各旧账本的密钥核实停止，缺证或签名错误保留原摘要', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'orch-center-stop-pages-'))
+  const workspaces = ['alpha', 'beta', 'gamma'].map(id => ({ id, path: join(directory, id), sessionIds: [id] }))
+  const [first, missing, wrong] = workspaces.map(w => seedLegacy(directory, w, w.id))
+  const indexUrl = '/v1/local-task-center?view=decisions', decisionId = 'shared-recovery-id'
+  const test = await hostFixture(directory, workspaces)
+  try {
+    const firstSecret = deriveLedgerSecret(master, first!.identity)
+    for (const [index, ledger, key] of [[0, first!, firstSecret], [1, missing!, deriveLedgerSecret(master, missing!.identity)], [2, wrong!, firstSecret]] as const) {
+      const db = openDb(ledger.file)
+      try {
+        const nodeId = ledger.nodes[0]!.node_run_id
+        openRecovery(db, nodeId, decisionId, key, `2026-12-01T00:00:0${index}.000Z`)
+        if (index === 2) recordStop(db, nodeId, key)
+      } finally { db.raw.close() }
+    }
+    const prior = await (await test.request(indexUrl + '&limit=1')).json()
+    expect(prior.data.decisions).toHaveLength(1)
+    expect(prior.data.decisions[0]).toMatchObject({ run_id: first!.run_id, status: 'pending' })
+    expect(prior.data.decisions[0].host_stop_confirmed).toBeUndefined()
+    expect(prior.data.decision_next_cursor).toBeTruthy()
+    const db = openDb(first!.file)
+    try { recordStop(db, first!.nodes[0]!.node_run_id, firstSecret) } finally { db.raw.close() }
+    const before = [first!, missing!, wrong!].map(item => bytes(item.file))
+    const second = await (await test.request(indexUrl + '&limit=1&decision_cursor=' + prior.data.decision_next_cursor)).json()
+    expect(second.data.decisions).toMatchObject([{ run_id: missing!.run_id }])
+    expect(second.data.decisions[0].host_stop_confirmed).toBeUndefined()
+    const third = await (await test.request(indexUrl + '&limit=1&decision_cursor=' + second.data.decision_next_cursor)).json()
+    expect(third.data.decisions).toMatchObject([{ run_id: wrong!.run_id }])
+    expect(third.data.decisions[0].host_stop_confirmed).toBeUndefined()
+    const current = await (await test.request(indexUrl + '&limit=1')).json()
+    expect(current.data.decisions).toEqual([{ ...prior.data.decisions[0], host_stop_confirmed: true }])
+    const detail = await (await test.request('/v1/decisions/get?decision_id=' + decisionId, { ledgerId: first!.identity })).json()
+    expect(detail.data).toMatchObject({ decision_id: decisionId, run_id: first!.run_id, status: 'pending', host_stop_confirmed: true })
+    expect([first!, missing!, wrong!].map(item => bytes(item.file))).toEqual(before)
+    expect(test.serve).not.toHaveBeenCalled()
+  } finally { await test.plugin.dispose(); rmSync(directory, { recursive: true, force: true }) }
+})
+
+it('cold V2 reads verify published profile authority without attaching any source or writer', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'orch-v2-cold-center-'))
+  const workspaces = [{ id: 'alpha', path: join(directory, 'alpha'), sessionIds: ['A'] }, { id: 'beta', path: join(directory, 'beta'), sessionIds: ['B'] }]
+  const test = await hostFixture(directory, workspaces)
+  const authority = localProfileAuthority(test.profileDir, human), secret = deriveLedgerSecret(master, authority.identity)
+  const file = join(directory, localProfileLedgerName(authority))
+  const cutover = await prepareProfileCutover({ directory, authority, master, registry: test.registry, lock: async () => async () => {} })
+  try {
+    bumpEpoch(file, tx => claimLocalProfileLedgerStartup(tx, authority, secret))
+    const db = openDb(file)
+    const refs: { identity: string; task_id: string; run_id: string; decisionId: string }[] = []
+    try {
+      applySteps(db, loadSteps(defaultMigrationsDir()))
+      const staging = await (await test.request()).json()
+      expect(staging.data.unavailable_ledgers).toBe(1)
+      expect(staging.data.legacy_archive_available).toBe(false)
+      expect(staging.data.engine_message).toContain('尚未完成签名切换')
+      await cutover.initialize(db, () => {})
+      let unboundPublication: unknown
+      try { catalog(db) } catch (error) { unboundPublication = error }
+      expect(unboundPublication).toMatchObject({ code: 'SERVICE_UNAVAILABLE', details: { cause: 'profile workflow version requires bound workflow' } })
+      expect(db.raw.prepare('SELECT COUNT(*) AS n FROM workflow_versions').get()?.n).toBe(0)
+      const definitions = new WorkflowCatalog('S6', db)
+      for (const workspace of workspaces) {
+        const sessionId = workspace.sessionIds[0]!, identity = ledgerIdentity(workspace, sessionId, human)
+        const workflowId = 'cold-history-' + workspace.id
+        const published = withTx(db, tx => {
+          registerLocalExecutionSource(tx, { identity, workspaceId: workspace.id, workspacePath: workspace.path, sessionId })
+          createWorkflow(tx, { workflowId, name: workspace.id, localSourceScope: identity, actor: human, now,
+            definition: { name: workspace.id, nodes: [
+              { node_id: 'start', type: 'trigger', title: '开始', position: { x: 0, y: 0 } },
+              { node_id: 'read', type: 'agent', title: '读取', position: { x: 100, y: 0 }, config: { side_effect_policy: 'pure' } },
+            ], edges: [{ from: 'start', to: 'read' }] } })
+          return publishDraft(tx, { workflowId, revision: 1, baseVersion: 0, note: '冻结读取夹具', localSourceScope: identity, actor: human, now },
+            { registeredNodeTypes: new Set(['agent']), publishedVersions: () => false })
+        })
+        definitions.adopt(published.definition, published.definition_hash)
+        const run = createRun(db, definitions, { taskTitle: workspace.id, workflowId, workflowVersion: published.version, localSourceScope: identity, now })
+        const decisionId = 'profile-recovery-' + workspace.id, nodeId = run.nodes.find(node => node.node_type === 'agent')!.node_run_id
+        const signingKey = workspace.id === 'alpha' ? secret : deriveLedgerSecret(master, identity)
+        openRecovery(db, nodeId, decisionId, signingKey, now)
+        recordStop(db, nodeId, signingKey)
+        refs.push({ identity, task_id: run.task_id, run_id: run.run_id, decisionId })
+      }
+    } finally { db.raw.close() }
+    const before = bytes(file)
+    const all = await (await test.request()).json()
+    expect(all.data.total).toBe(2)
+    expect(all.data).toMatchObject({ engine_state: 'blocked', management_available: false, legacy_archive_available: true })
+    expect(all.data.unavailable_ledgers).toBe(0)
+    expect(all.data.items.map((row: { origin: { ledger_id: string } }) => row.origin.ledger_id).sort()).toEqual(refs.map(ref => profileSourceKey(authority, ref.identity)).sort())
+    const approvals = await (await test.request('/v1/local-task-center?view=decisions')).json()
+    expect(approvals.data.decisions).toHaveLength(2)
+    const verified = approvals.data.decisions.find((row: { decision_id: string }) => row.decision_id === refs[0]!.decisionId)
+    const deniedStop = approvals.data.decisions.find((row: { decision_id: string }) => row.decision_id === refs[1]!.decisionId)
+    expect(verified).toMatchObject({ run_id: refs[0]!.run_id, host_stop_confirmed: true })
+    expect(deniedStop.run_id).toBe(refs[1]!.run_id)
+    expect(deniedStop.host_stop_confirmed).toBeUndefined()
+    expect((await test.request('/v1/decisions/get?decision_id=' + refs[1]!.decisionId, { ledgerId: verified.origin.ledger_id })).status).toBe(403)
+    expect((await test.request('/v1/tasks/get?task_id=' + refs[1]!.task_id, { ledgerId: profileSourceKey(authority, refs[0]!.identity) })).status).toBe(403)
+    expect((await test.request('/v1/local-task-center/legacy-archive')).status).toBe(200)
+    expect(bytes(file)).toBe(before)
+    test.setCredential({ kind: 'grant', payload: 'b'.repeat(64) })
+    const denied = await test.request()
+    expect(denied.status).toBe(403)
+    expect(await denied.text()).toContain('签名不一致')
+    expect(test.serve).not.toHaveBeenCalled()
+  } finally { await cutover.release(); await test.plugin.dispose(); rmSync(directory, { recursive: true, force: true }) }
+})
+
+it('execution dependencies may arrive and leave while one global route stays available', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'orch-center-lifecycle-'))
+  const workspaces = [{ id: 'alpha', path: directory, sessionIds: ['A'] }]
+  const test = await hostFixture(directory, workspaces, false)
+  const agent = { session: { id: 'A', header: { cwd: directory } }, model: { current: () => ({ provider: 'fixture', model: 'model' }) } }
+  const resolveAgent = vi.fn(async () => ({ agent })), close = vi.fn(async () => {})
+  test.serve.mockImplementation(async () => ({ endpoint: 'http://127.0.0.1:55555', close }) as unknown as Awaited<ReturnType<typeof serveDshOrchestra>>)
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: true, schema_version: 1, as_of_seq: 0, data: { ok: true } })))
+  const route = test.connection.handler
+  const activate = () => test.ctx.plugin(host => {
+    host.provide('agents', { get: () => agent })
+    host.provide('llm', {})
+    host.provide('tools', {})
+    host.provide('sessionController', { resolveAgent, modelCatalog: async () => ({ groups: [] }) })
+  })
+  let execution = activate()
+  try {
+    await execution.await()
+    await expect.poll(async () => (await test.request('/health', { scope: 'source', source: { workspaceId: 'alpha', sessionId: 'A' } })).status).toBe(200)
+    expect(test.serve).toHaveBeenCalledTimes(1)
+    await execution.dispose()
+    expect(close).toHaveBeenCalledTimes(1)
+    expect(test.connection.handler).toBe(route)
+    expect((await test.request()).status).toBe(200)
+    expect(await (await test.request('/health')).json()).toMatchObject({ data: { engine_state: 'blocked', management_available: false } })
+    expect((await test.request('/v1/runs/stop', { scope: 'source', source: { workspaceId: 'alpha', sessionId: 'A' }, method: 'POST' })).status).toBe(503)
+    expect(resolveAgent).toHaveBeenCalledTimes(1)
+    execution = activate()
+    await execution.await()
+    await expect.poll(async () => (await test.request('/health', { scope: 'source', source: { workspaceId: 'alpha', sessionId: 'A' } })).status).toBe(200)
+    expect(test.serve).toHaveBeenCalledTimes(2)
+    expect(test.connection.registrations).toBe(1)
+    expect(test.connection.removals).toBe(0)
+  } finally { await execution.dispose(); await test.plugin.dispose(); vi.unstubAllGlobals(); rmSync(directory, { recursive: true, force: true }) }
+  expect(test.connection.removals).toBe(1)
+})
+
+it('an in-flight read cannot publish a snapshot after its authenticated read scope is disposed', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'orch-center-read-revoked-'))
+  const test = await hostFixture(directory, [])
+  let release!: (credential: { kind: 'grant'; payload: string }) => void
+  test.updateCredential.mockImplementationOnce(() => new Promise(resolve => { release = resolve }))
+  try {
+    const pending = test.request()
+    await test.plugin.dispose()
+    release({ kind: 'grant', payload: master })
+    const response = await pending
+    expect(response.status).toBe(503)
+    expect(await response.json()).toMatchObject({ ok: false, error: { code: 'SERVICE_UNAVAILABLE', message: '任务中心读取已取消' } })
+    expect(test.connection.handler).toBeUndefined()
+    expect(test.serve).not.toHaveBeenCalled()
+  } finally { await test.plugin.dispose(); rmSync(directory, { recursive: true, force: true }) }
+})

@@ -135,11 +135,18 @@ export function transitionNode(tx: Tx, secret: string, params: TransitionParams)
     values,
     { rows: 1, what: 'transitionNode' },
   )
+  // The optional actionGeneration is a caller-supplied update. Bind timing to
+  // the persisted generation even when that argument was omitted.
+  const saved = tx.get<{ action_generation: number }>(
+    'SELECT action_generation FROM node_runs WHERE node_run_id = ?', [params.nodeRunId],
+  )
+  if (!saved) throw new OrchError('STALE_GENERATION', '节点状态更新后无法确认执行代次', { nodeRunId: params.nodeRunId })
   appendNodeRunEvent(tx, secret, params.nodeRunId, 'status_changed', {
     from: params.from,
     to: params.to,
     attempt: params.attempt,
     action_generation: params.actionGeneration,
+    observed_action_generation: saved.action_generation,
     rearm_generation: params.rearmGeneration,
     reason: params.reason,
     decision_id: params.decisionId,

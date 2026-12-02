@@ -19,6 +19,37 @@ const a = taskSummary({ task_id:'a',title:'研发甲',current_run_id:'ra',lane:'
   step('ra','start','需求分析','done'),step('ra','x','单元测试','started',['start']),step('ra','y','联调检查','started',['start']),
 ]) })
 const b = taskSummary({ task_id:'b',title:'研发乙',current_run_id:'rb',lane:'attention',flow:flow('rb',[step('rb','z','构建失败','failed')]) })
+
+it('shows only bound step durations and uses the snapshot time for active work', async () => {
+  const service = createFakeService(() => { throw new Error('unexpected detail fetch') })
+  const api = createResourcesApi(createApiClient('http://localhost', service.fetcher))
+  const stepFlow = {
+    ...flow('timing', [
+      { ...step('timing', 'done', '已计时步骤', 'done'),
+        observed_timing: { started_at: now, ended_at: '2026-11-26T03:00:01.500Z' } },
+      { ...step('timing', 'active', '活动步骤', 'started'), observed_timing: { started_at: now } },
+      { ...step('timing', 'legacy', '历史步骤', 'done'), ended_at: '2026-11-26T03:00:09.000Z' },
+      { ...step('timing', 'future', '快照倒退', 'started'),
+        observed_timing: { started_at: '2026-11-26T03:00:03.000Z' } },
+    ]),
+    captured_at: '2026-11-26T03:00:02.000Z',
+  }
+  const task = taskSummary({ current_run_id: 'timing', lane: 'running', flow: stepFlow })
+  const view = await renderPanel(<TaskFlowOverview api={api} onOpenTask={vi.fn()} reloadVersion={0}
+    tasks={[task]} refreshing={false} failed={false} hasMore={false} />)
+  try {
+    const node = (id: string) => view.container.querySelector(`[data-flow-node="timing-${id}"]`)
+    expect(node('done')?.textContent).toContain('1.5s')
+    expect(node('active')?.textContent).toContain('2.0s')
+    expect(node('legacy')?.textContent).toContain('用时未记录')
+    expect(node('legacy')?.getAttribute('title')).not.toContain('03:00:09')
+    expect(node('future')?.textContent).toContain('用时未记录')
+    expect(service.calls).toHaveLength(0)
+  } finally {
+    view.unmount()
+  }
+})
+
 it('all active runs and parallel steps are present without detail queries; stale and changed-run snapshots are explicit', async () => {
   const service = createFakeService(() => { throw new Error('unexpected detail fetch') })
   const api = createResourcesApi(createApiClient('http://localhost',service.fetcher))

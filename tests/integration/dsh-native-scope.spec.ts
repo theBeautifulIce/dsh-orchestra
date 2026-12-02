@@ -100,6 +100,34 @@ it.each(['full', 'inherit', 'brain', 'user'] as const)('真实DSH registry/skill
     expect(nativeReviews).toHaveBeenCalledTimes(mode === 'brain' ? 1 : 0)
     if (mode === 'brain') expect(nativeReviews).toHaveBeenCalledWith(expect.objectContaining({tool:'bili_hot',actor:'brain',decision:'allow',model:{...route,reasoning_effort:null,completed:true}}))
     expect(approval).toHaveBeenCalledTimes(mode === 'user' ? 1 : 0)
+    if(mode==='full'){
+      const second=await host.bridge.spawn({nodeRunId:'node-two',attempt:1,actionGeneration:1,input:{},outputSchema:{},toolPolicy:{allow:[]},inheritHistory:false,modelRef:'fixture/fixture'})
+      const other=live.get(second.agentId)!
+      let changes=0
+      const off=runtime.on('tools/change',()=>{changes++})
+      const lateBody=vi.fn(async()=> 'late read')
+      const definition={name:'read',description:'晚加载的读取能力',parameters:{type:'object' as const,properties:{}},
+        output:{schema:{type:'string' as const},render:()=>[]},execute:lateBody}
+      const remove=runtime.tools.register(definition)
+      for(const target of [child,other])expect(runtime.tools.schemas(target).map(tool=>tool.name)).toContain('read')
+      expect(changes).toBeLessThan(12)
+      expect((await execute('read')).isError).toBe(false)
+      expect(lateBody).toHaveBeenCalledOnce()
+      const conditional=runtime.tools.register({...definition,name:'bili_search'},{when:()=>false})
+      const admitted=await runtime.tools.resolve({agent:child,modelSelection:route,signal:new AbortController().signal})
+      try{expect(runtime.tools.schemas(child,admitted).map(tool=>tool.name)).not.toContain('bili_search')}finally{admitted.dispose()}
+      const override=child.ctx.tools.register({...definition,execute:vi.fn(async()=> 'wrong definition')})
+      expect((await execute('read')).isError).toBe(true)
+      expect(lateBody).toHaveBeenCalledOnce()
+      override()
+      const denySource=parent.ctx.tools.restrict({deny:['read']})
+      for(const target of [child,other])expect(runtime.tools.schemas(target).map(tool=>tool.name)).not.toContain('read')
+      denySource()
+      for(const target of [child,other])expect(runtime.tools.schemas(target).map(tool=>tool.name)).toContain('read')
+      remove();conditional();off()
+      for(const target of [child,other])expect(runtime.tools.schemas(target).map(tool=>tool.name)).not.toContain('read')
+      expect(changes).toBeLessThan(60)
+    }
     expect((await execute(PUBLIC_READ_TOOL, { action: 'aihot_latest' })).isError).toBe(false)
     expect(fetch).toHaveBeenCalledOnce()
     expect(fetch.mock.calls[0]?.[0]).toBe('https://aihot.news/api/v1/agent/latest')

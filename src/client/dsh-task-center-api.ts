@@ -1,4 +1,5 @@
 import { createApiClient, type FetchLike } from './api/client.ts'
+import { taskDetailRead } from './api/task-detail-read.ts'
 import type { TaskLedgerOrigin } from '../core/local-task-center.ts'
 import type { PanelReceiptLocation } from '../core/receipt-location.ts'
 export const localPanelBase='http://orchestra.invalid/'
@@ -15,5 +16,6 @@ export function createCenterFetcher(scope:'task-center'|'task-manage'='task-cent
 export const centerClient=(ledgerId?:string)=>createApiClient(localPanelBase,createCenterFetcher('task-center',ledgerId))
 export async function resolveCenterOrigin(location:PanelReceiptLocation,signal?:AbortSignal){
  const client=createApiClient(localPanelBase,createCenterFetcher('task-center',undefined,{workspaceId:location.workspaceId,sessionId:location.sessionId}))
- return (await client.get<TaskLedgerOrigin>('/v1/local-task-center/origin',{task_id:location.taskId,run_id:location.runId,decision_id:location.kind==='decision'?location.decisionId:undefined},signal)).data
+ return (await taskDetailRead('通知来源', active => client.get<TaskLedgerOrigin>('/v1/local-task-center/origin',
+   {task_id:location.taskId,run_id:location.runId,decision_id:location.kind==='decision'?location.decisionId:undefined},active),signal)).data
 }

@@ -1,9 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { freshLedger, seed, TEST_SECRET } from '../fixtures/ledger.ts'
 import { withTx, type Db } from '../../src/infra/sqlite/driver.ts'
 import { closeRun } from '../../src/service/commands/run-close.ts'
 import { refreshRunSettling } from '../../src/service/commands/parallel.ts'
-import { getRun } from '../../src/service/queries/runs.ts'
+import { getRun, listRuns } from '../../src/service/queries/runs.ts'
+import { appendEvent } from '../../src/infra/db/ledger.ts'
 import { rmSync } from 'node:fs'
 
 const SECRET = TEST_SECRET
@@ -24,6 +25,36 @@ function setNode(db: Db, patch: Record<string, string | number | null>): void {
 const runStatus = (db: any) => (db.raw.prepare("SELECT status FROM runs WHERE run_id='r1'").get() as { status: string }).status
 
 describe('运行终态收口', () => {
+  it.each([
+    ['同一运行的一对事件', 1811], ['开始属于其他运行', null], ['重复结束', null], ['时钟倒退', null], ['事件顺序倒置', null],
+  ] as const)('运行详情与列表共用入账时长（%s）', (scenario, duration) => {
+    const { db, dir } = freshLedger()
+    try {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(new Date('2026-12-02T15:51:11.871Z'))
+      seed(db)
+      if (scenario === '开始属于其他运行') {
+        withTx(db, tx => {
+          tx.run("INSERT INTO runs (run_id, task_id, status, created_at, updated_at) VALUES ('r2','t1','running',?,?)", [NOW, NOW])
+          appendEvent(tx, { type: 'run.created', runId: 'r2', payload: {} })
+        })
+      } else if (scenario !== '事件顺序倒置') {
+        withTx(db, tx => appendEvent(tx, { type: 'run.created', runId: 'r1', payload: {} }))
+      }
+      setNode(db, { status: 'done', side_effect_policy: 'pure' })
+      vi.setSystemTime(new Date(scenario === '时钟倒退' ? '2026-12-02T15:51:11.000Z' : '2026-12-02T15:51:13.682Z'))
+      expect(withTx(db, tx => closeRun(tx, SECRET, 'r1', NOW))).toBe('succeeded')
+      if (scenario === '重复结束') withTx(db, tx => appendEvent(tx, { type: 'run.terminal', runId: 'r1', payload: {} }))
+      if (scenario === '事件顺序倒置') withTx(db, tx => appendEvent(tx, { type: 'run.created', runId: 'r1', payload: {} }))
+      expect(getRun(db, 'r1')).toMatchObject({ ended_at: NOW, observed_duration_ms: duration })
+      expect(listRuns(db, { task_id: 't1' }).items.find(run => run.run_id === 'r1')?.observed_duration_ms).toBe(duration)
+    } finally {
+      vi.useRealTimers()
+      db.raw.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('全部子节点 done → succeeded，并写 run.terminal', () => {
     const db = setup()
     setNode(db, { status: 'done', side_effect_policy: 'pure' })

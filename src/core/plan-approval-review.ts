@@ -1,9 +1,12 @@
 import { exactTextExpression } from './exact-text-result.ts'
+import { requiresPanelLaunch } from './source-instructions.ts'
 import { isSourceBoundPlanning, type SourceBoundProtocol } from './source-bound-planning.ts'
 import type { TaskWorkflowPin } from './task-workflow-pin.ts'
 import type { CommandHandoff } from './command-handoff.ts'
 import { safeDevelopmentPath, type DevelopmentRule } from './development-contract.ts'
 import { PLAN_RUNTIME_GUARD_LABELS, type PlanRuntimeGuard } from './plan-risk.ts'
+import { operatorProposedStartupCondition } from './plan-quality-language.ts'
+import type { EngineV2Contract } from './engine-v2-contract.ts'
 
 // Presentation only: never use this projection as an authorization or an acceptance rule.
 // Keep it independent of the service/React runtime so both approval surfaces use the same facts.
@@ -12,9 +15,10 @@ export type ReviewSection = { title: string; fields: ReviewField[]; technical?: 
 export type ReviewPlan = {
   plan_id: string; content_hash: string
   brief: { goal: string; requirements: readonly {text:string}[]; requirements_contract?: {
-    start_policy:string; handoff?:CommandHandoff; workflow_references?:readonly TaskWorkflowPin[]; constraints:readonly {kind:string;quote:string}[]; sources?:readonly {message_id:string;text:string}[]
+    start_policy:string; handoff?:CommandHandoff; workflow_references?:readonly TaskWorkflowPin[];
+    constraints:readonly {kind:string;quote:string;id?:string;source_message_id?:string}[]; sources?:readonly {message_id:string;text:string}[]
   }; materials?: readonly {name:string;nodes:readonly string[];expires_ms:number;digest:string}[] }
-  proposal: { title:string;workflow_id:string;workflow_version:string; planning_protocol?:SourceBoundProtocol;
+  proposal: { title:string;workflow_id:string;workflow_version:string; planning_protocol?:SourceBoundProtocol; engine_contract?: EngineV2Contract;
     steps: readonly {node_id:string;description:string;source_fragment_ids?:readonly string[];depends_on:readonly string[];tools:readonly string[]}[];
     deliverables: readonly {title:string;node_id:string;goal_ids:readonly string[]; acceptance:
       | {kind:'artifact';file_name:string;minimum_bytes:number;development?:DevelopmentRule}
@@ -28,6 +32,28 @@ const field=(label:string,value:string):ReviewField=>({label,value})
 const severity = { high:'高', medium:'中', low:'低' } as const
 const exactJson = (value: string | string[]) => JSON.stringify(value).replace(/[\p{Cc}\p{Cf}]/gu,c=>c.split('').map(x=>'\\u'+x.charCodeAt(0).toString(16).padStart(4,'0')).join(''))
 const kindLabel = {artifact:'文件',tool_evidence:'工具证据','chat/text_result':'会话正文'} as const
+
+function isProposedStartupCondition(proposal: ReviewPlan['proposal'], risk: ReviewPlan['proposal']['risks'][number]): boolean {
+  return risk.precondition_unmet === true &&
+    (Boolean(proposal.engine_contract) || isSourceBoundPlanning(proposal.planning_protocol))
+}
+
+function proposedConditionFields(plan: ReviewPlan, risk: ReviewPlan['proposal']['risks'][number]): ReviewField[] {
+  const fields = [field(severity[risk.severity] + '风险 · 启动前待核对条件',
+    operatorProposedStartupCondition(risk.description, risk.mitigation))]
+  const step = plan.proposal.steps.find(item => item.node_id === risk.node_id)
+  if (step) fields.push(field('关联步骤', step.node_id))
+  const constraints = plan.brief.requirements_contract?.constraints ?? []
+  const guard = risk.guard_constraint_id
+    ? constraints.find(item => item.id === risk.guard_constraint_id)
+    : undefined
+  if (guard?.id) fields.push(field('保护约束编号', guard.id))
+  const partial = risk.partial_result
+  const gap = partial && constraints.find(item => item.kind === 'report_data_gap' &&
+    item.source_message_id === partial.source_message_id && item.quote === partial.quote)
+  if (gap) fields.push(field('局部交付依据', gap.id ? `已登记的用户要求 ${gap.id}` : '见已登记的用户要求。'))
+  return fields
+}
 
 /** Lossless with respect to approval scope. Technical identities are shown once
  * per distinct value, rather than repeated inside every deliverable. Exact argv
@@ -57,7 +83,7 @@ export function buildPlanApprovalReview(plan:ReviewPlan): ReviewSection[] {
   for(const c of constraints) scope.push(field('用户限制',c.quote))
   for(const ref of brief.requirements_contract?.workflow_references??[]) scope.push(field('文字流程引用（非选择）',`${ref.name}${ref.version?' · v'+ref.version:''}；原文：${ref.quote}`))
   if(brief.requirements_contract?.workflow_references?.length) scope.push(field('请核对实际流程',`${proposal.workflow_id} · v${proposal.workflow_version}；文字引用不是已解析的固定版本。如需不同固定版本，请重新选择，不能将本次审批视为对其他版本的批准。`))
-  if(brief.requirements_contract?.start_policy==='plan_only')scope.push(field('启动方式','原请求仅规划；执行须另行确认。'))
+  if(requiresPanelLaunch(brief.requirements_contract))scope.push(field('启动方式','原请求仅规划；执行须另行确认。'))
   for(const m of brief.materials??[])scope.push(field('计划绑定材料',`${m.name} → ${m.nodes.join('、')}（授权有效至 ${Number.isFinite(new Date(m.expires_ms).valueOf())?new Date(m.expires_ms).toISOString():'未记录'}）`))
   sections.push({title:'执行范围与限制',fields:scope})
   const legacy=(brief.requirements_contract?.sources??[]).filter(s=>s.message_id.startsWith('legacy-form-'))
@@ -70,7 +96,9 @@ export function buildPlanApprovalReview(plan:ReviewPlan): ReviewSection[] {
   for(const d of ordinary){const a=d.acceptance;delivery.push(field(d.title,a.kind==='artifact'?`文件 ${a.file_name} · 至少 ${a.minimum_bytes} 字节（${d.node_id}）`:a.kind==='tool_evidence'?`工具 ${a.tool}，要求退出码 ${a.exit_code}（${d.node_id}）`:`会话正文（${d.node_id}）${exactTextExpression(proposal,d.node_id)?"；精确表达式及整数结果校验":"；正文登记核验，内容仍需核对"}`))}
   if(managed.length&&!ordinary.length)delivery.push(field('额外业务交付','本计划未列出额外业务交付项。'))
   sections.push({title:'交付与验收',fields:delivery})
-  sections.push({title:'风险与处理方式',fields:proposal.risks.length?proposal.risks.flatMap(r=>[
+  sections.push({title:'风险与处理方式',fields:proposal.risks.length?proposal.risks.flatMap(r=>isProposedStartupCondition(proposal,r)
+    ? proposedConditionFields(plan,r)
+    : [
     field(`${severity[r.severity]}风险${r.precondition_unmet?(isSourceBoundPlanning(proposal.planning_protocol)?' · 启动前待核对条件':' · 启动前缺失条件'):r.runtime_guard?' · '+PLAN_RUNTIME_GUARD_LABELS[r.runtime_guard]:''}${r.node_id?' · '+r.node_id:''}`,r.description),field('应对',r.mitigation),...(r.guard_constraint_id?[field('保护约束编号',r.guard_constraint_id)]:[]),...(r.partial_result?[field('局部交付依据（原文）',r.partial_result.quote)]:[])
   ]):[field('风险记录','计划未列出风险，不代表没有风险。')]})
   if(isSourceBoundPlanning(proposal.planning_protocol))sections.push({title:'原始交办与实际步骤',fields:[
@@ -118,7 +146,11 @@ export function buildDevelopmentApprovalSummary(plan:ReviewPlan):ReviewField[]|u
   const limits=plan.brief.requirements_contract?.constraints??[]
   if(limits.length)fields.push(field('用户限制',previewList(limits.map(c=>c.quote),120)))
   const critical=risks.find(r=>r.severity==='high')
-  const riskPreview=critical?reviewText(critical.description):''
+  const riskPreview=critical
+    ? isProposedStartupCondition(plan.proposal,critical)
+      ? operatorProposedStartupCondition(critical.description,critical.mitigation)
+      : reviewText(critical.description)
+    : ''
   fields.push(field('风险与交付',`${risks.length} 项风险（高 ${high} 项）${riskPreview?'：'+(riskPreview.length>64?riskPreview.slice(0,64)+'…':riskPreview):''}；完整风险、交付及技术依据见下方。`))
   return fields
 }

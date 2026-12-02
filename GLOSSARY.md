@@ -37,6 +37,8 @@
 | 词 | 含义 |
 | --- | --- |
 | 控制面 | 面板写操作走的命令信封；读操作只经读模型 |
+| 全局任务中心 | 当前用户可读取的全部工作区、全部会话的统一任务视图；当前选择不是服务连接或任务发现的前置。工作区/会话仅为可选筛选，任务操作按原归属和授权执行 |
+| 来源工具 | 绑定明确来源工作区/会话的新建、规划和材料操作入口；来源变化使旧请求失效，不改变全局任务中心的读取范围 |
 | 读模型 | 账本投影出的七种视图：TaskSummary / RunSummary / WorkflowView / NodeRunView / DecisionView / EventView / UnverifiedEffectView |
 | 未观测副作用 | 效果不确定且不可逆的动作；记 indeterminate_side_effect，运行转 paused |
 | 记忆通道 | 记忆提议→评估→审批→写入→回执的固定链，唯一写入口是 memory.apply_governed |

@@ -7,12 +7,54 @@ import { createTaskCommands } from '../../src/client/api/task-commands.ts'
 import { PanelShell } from '../../src/client/panel/shell.tsx'
 import { TaskPlanForm } from '../../src/client/panel/task-plan-form.tsx'
 import { createFakeService, page, renderPanel } from './harness.ts'
+import { engineV2ConditionIssues } from '../../src/core/engine-v2-contract.ts'
 
 function draft(id: string, title: string) {
   return { plan_id: id, content_hash: id + '-hash', brief: { goal: title, requirements: [], workflow_id: 'wf1', workflow_version: '2' },
     proposal: { title, workflow_id: 'wf1', workflow_version: '2', steps: [], deliverables: [], risks: [] },
     quality: { ready: true, checks: [] }, launch: null, created_at: '2026-11-24T01:00:00.000Z' }
 }
+
+it('shows a recovered draft’s unverified condition without exposing internal details in quality or risk sections', async () => {
+  const base = draft('blocked', '待核对的计划')
+  const risks = [{ severity: 'high' as const, precondition_unmet: true as const,
+    description: '核对文件工具 {"token":"fixture-private"}', mitigation: '核对 --policy fixture-internal' },
+  { severity: 'low' as const, precondition_unmet: true as const,
+    description: '核对报表是否包含上月补录金额', mitigation: '请财务确认补录日期' }]
+  const capability = '当前宿主不能写出「proof.txt」。'
+  const copy = '主脑提出了一项待核对的启动条件，尚未证实有缺失。'
+  const saved = {
+    ...base,
+    proposal: { ...base.proposal, planning_protocol: 'source-bound-v2', risks },
+    quality: { ready: false, checks: [
+      { check: 'deliverables', passed: false, issues: [capability] },
+      { check: 'risks', passed: false, issues: [...engineV2ConditionIssues(risks), '未知问题 token=other-private'] },
+    ] },
+  }
+  const service = createFakeService(({ path }) => {
+    if (path === '/v1/task-plans/capability') return { ok: true, data: { enabled: true } }
+    if (path === '/v1/task-plans/drafts') return { ok: true, data: page([saved]) }
+    throw new Error(path)
+  })
+  const client = createApiClient('http://panel.test', service.fetcher)
+  const view = await renderPanel(<PanelShell activeRoute="tasks" serviceConnected onNavigate={() => {}}>
+    <TaskPlanForm api={createResourcesApi(client)} commands={createTaskCommands(client)} />
+  </PanelShell>)
+  try {
+    await view.click(view.container.querySelector('summary')!)
+    await view.flush()
+    await view.click(view.findAll('button').find(button => button.textContent === saved.proposal.title)!)
+    expect(view.text()).toContain(capability)
+    expect(view.findAll('li').filter(item => item.textContent?.includes(copy))).toHaveLength(2)
+    const review = view.container.querySelector('[aria-label="风险与处理方式"]')?.textContent
+    expect(review).toContain(copy)
+    expect(review).toContain('核对报表是否包含上月补录金额')
+    expect(review).toContain('请财务确认补录日期')
+    expect(view.text()).toContain('现有记录未能说明具体原因。')
+    expect(view.text()).not.toMatch(/fixture-private|fixture-internal|other-private/)
+    expect(view.findAll('button').some(button => button.textContent === '确认后启动任务')).toBe(false)
+  } finally { view.unmount() }
+})
 
 it('loads older drafts, revises the selected version and persists discard through the command API', async () => {
   const current = draft('recent', '最近的计划')

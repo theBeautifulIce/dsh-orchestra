@@ -85,6 +85,18 @@ function taskTreeScope(stmt: PerfStatement, boundedTaskPage: boolean) {
       && /^SEARCH tasks USING (?:COVERING )?INDEX \S+ \(task_id=\?\)/.test(row.detail)))) return 'roots'
 }
 
+function isServiceMetaLookup(route: string, stmt: PerfStatement): boolean {
+  const [step] = stmt.plan
+  if (stmt.method !== 'get' || stmt.calls !== 1 || stmt.plan.length !== 1
+    || step?.parent !== 0 || step.detail !== 'SCAN sqlite_master') return false
+  if (stmt.sql === "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'service_meta'") {
+    return stmt.bindings.length === 0
+  }
+  return (route === 'list_tasks' || route === 'list_tasks_filtered' || route === 'list_events')
+    && stmt.sql === "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?"
+    && stmt.bindings.length === 1 && stmt.bindings[0] === 'service_meta'
+}
+
 function validatePlans(route: string, statements: PerfStatement[], tables: string[], diagnostics: string[]): string[] {
   const errors: string[] = []
   for (const stmt of statements) {
@@ -110,7 +122,7 @@ function validatePlans(route: string, statements: PerfStatement[], tables: strin
         } else if (actionRows && scan === 'targets' && stmt.plan.some(step => step.detail === 'CO-ROUTINE targets')
           && /SELECT \* FROM targets ORDER BY updated_at DESC,task_id,node_run_id/.test(stmt.sql)) {
           diagnostics.push(`${route}: ${row.detail} contains review actions for the displayed tasks`)
-        } else if (scan === 'sqlite_master' && stmt.sql === "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'service_meta'") {
+        } else if (scan === 'sqlite_master' && isServiceMetaLookup(route, stmt)) {
           diagnostics.push(`${route}: ${row.detail} inspects schema metadata for the read connection`)
         } else errors.push(`${route}: unclassified scan ${row.detail}`)
       }
