@@ -142,7 +142,7 @@ export function OverviewScreen({ api, reloadVersion, onSnapshot, onNavigate, onS
   </section>
 }
 
-function AttentionSignal({ count, label, hint, tone, onClick }: {
+export function AttentionSignal({ count, label, hint, tone, onClick }: {
   count: number; label: string; hint: string; tone: 'warning' | 'blue'; onClick: () => void
 }) {
   return <button type="button" className="ops-overview-signal" data-orchestra-motion="block" data-tone={count > 0 ? tone : 'neutral'} onClick={onClick}>
@@ -151,14 +151,14 @@ function AttentionSignal({ count, label, hint, tone, onClick }: {
   </button>
 }
 
-function Shortcut({ title, description, onClick }: { title: string; description: string; onClick: () => void }) {
+export function Shortcut({ title, description, onClick }: { title: string; description: string; onClick: () => void }) {
   return <button type="button" className="ops-overview-shortcut" data-orchestra-motion="block" onClick={onClick}>
     <span><strong>{title}</strong><span className="ops-meta">{description}</span></span><span aria-hidden="true">→</span>
   </button>
 }
 
-function OverviewTask({ task, onSelect }: {
-  task: TaskSummary; onSelect: NonNullable<OverviewProps['onSelectTask']>
+export function OverviewTask({ task, originLabel, onSelect }: {
+  task: TaskSummary; originLabel?: string; onSelect: NonNullable<OverviewProps['onSelectTask']>
 }) {
   const status = taskCardStatus(task)
   const action = task.next_action
@@ -172,7 +172,7 @@ function OverviewTask({ task, onSelect }: {
         <span className="ops-status" style={{ color: status.tone ?? COLOR.inkMuted }}>{status.label ?? COPY.oldPanel}</span>
       </div>
       {task.attention_reason && <p className="ops-overview-task-reason">{operatorReason(task.attention_reason)}</p>}
-      <div className="ops-overview-task-meta"><span>{taskOriginLabel(task)}</span>
+      <div className="ops-overview-task-meta"><span>{originLabel ?? taskOriginLabel(task)}</span>
         <time dateTime={task.updated_at}>{new Date(task.updated_at).toLocaleString()}</time>
         {progress && <span>{progress.done} / {progress.total} 步骤</span>}
       </div>

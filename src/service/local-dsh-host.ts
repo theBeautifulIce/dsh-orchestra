@@ -1,3 +1,5 @@
+import { pinPlanningRoute, pinnedPlanningRoute } from '../core/planning-evidence.ts'
+import { readHandoffMaterials } from '../core/handoff-materials.ts'
 import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
@@ -29,10 +31,8 @@ import { createExecutionPermissionSettings, executionPermissionUpdate } from './
 import type { ExecutionPermissionMode } from '../core/execution-permissions.ts'
 import { PROJECT_CONTEXT_FILE, type ProjectContextSource } from './project-shared-context.ts'
 import { requestControlPipe } from './windows-control-pipe.ts'
-import { createLocalTaskIndex } from './local-task-index.ts'
-import { deriveLedgerSecret, getAuthorizedLedger, ledgerIdentity, publicOrigin, type LedgerOrigin } from './local-task-ownership.ts'
-import { LOCAL_TASK_READS, localTaskRead } from './local-task-reads.ts'
-import { getDecisionSnapshot } from './queries/decisions.ts'
+import { createLocalTaskCenterRead } from './local-task-center-read.ts'
+import { deriveLedgerSecret, getAuthorizedLedger, ledgerIdentity, type LedgerOrigin } from './local-task-ownership.ts'
 import { createExecutionSchedulerPool, type ConfigurableExecutionScheduler } from './execution-scheduler.ts'
 import { loadConfig } from '../core/config.ts'
 import { liveSourceWorkspace, liveSourceBinding, resolveLiveLocalSource } from './local-live-authority.ts'
@@ -43,11 +43,10 @@ import { readPlanningSettings } from './planning-settings.ts'
 import { readExecutionCapacitySettings } from './execution-capacity-settings.ts'
 import { validatePersistedWorkflowConcurrency } from './workflow-concurrency-settings.ts'
 import { prepareProfileCutover, readProfileActivation } from './engine-v2-cutover.ts'
-import { readLegacyArchive } from './local-legacy-archive.ts'
 import { scanLegacyCutover, legacyFiles } from './engine-v2-legacy-inventory.ts'
 import { acquireDbLock } from '../infra/lock.ts'
 import { makeTx, openDb, withTx, type Db } from '../infra/sqlite/driver.ts'
-import { profileSourceKey, profilePublicOrigin, profileLedgerPresent, getAuthorizedProfileSource } from './local-profile-reads.ts'
+import { profileLedgerPresent } from './local-profile-reads.ts'
 import { authorizeLocalProfileHttp } from './local-profile-http.ts'
 import type { ChatOutcome } from './chat-display.ts'
 
@@ -486,7 +485,58 @@ async function openLocalProfileService(host:LocalHost,options:LocalOptions,autho
   }
 }
 
+type LocalCenterRead = ReturnType<typeof createLocalTaskCenterRead>
+type LocalRequestHandler = (request: Request) => Promise<Response>
+type LocalEngineStatus = { engine_state: 'starting' | 'draining' | 'active' | 'blocked'; engine_message: string }
+
+/** Read discovery belongs to the authenticated Desktop profile. Execution
+ * services may arrive later or be unloaded without removing global history. */
 export function installLocalDshHost(ctx: Context, options: LocalOptions, serve: Serve, nativeChat = true): void {
+  ctx.inject(['connection', 'credentials', 'workspaceRegistry'], ready => {
+    const host = ready as LocalHost
+    const stop = new AbortController()
+    const profileDir = (host.get('profileContext') as Profile | undefined)?.dir
+    const human = `local-dsh:${userInfo().username}`
+    const profile = nativeChat && profileDir && isAbsolute(profileDir) ? localProfileAuthority(profileDir, human) : undefined
+    const reader = createLocalTaskCenterRead({ directory: localDataDirectory(options), human, registry: host.workspaceRegistry,
+      profile, master: () => ledgerMaster(host), signal: stop.signal, isAuthorized: () => localListener(host) })
+    let execution: { fetch: LocalRequestHandler; status(): LocalEngineStatus | undefined } | undefined
+    host.effect(() => async () => { stop.abort(); await reader.close() }, 'Orchestra global read services')
+    host.connection.fetch.register({ path: routePath, methods: ['GET', 'POST'], requestBody: 'buffered', async fetch(request) {
+      if (stop.signal.aborted || request.signal.aborted) return failure(503, 'SERVICE_UNAVAILABLE', '编排请求已取消')
+      if (!localAuthority(request) || !localListener(host)) return failure(403, 'FORBIDDEN', '此面板仅供本机 DSH 操作人使用')
+      if (request.method === 'POST' && (request.headers.get('x-orchestra-request') !== '1'
+        || request.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() !== 'application/json')) {
+        return failure(403, 'FORBIDDEN', '此操作需要已认证的编排面板请求')
+      }
+      const query = new URL(request.url).searchParams
+      const target = validTarget(query.get('path'), request.method)
+      if (!target) return failure(404, 'NOT_FOUND', '该接口不属于个人面板')
+      if (query.get('scope') === 'task-center') {
+        const state = execution?.status()
+        // During cutover, existing legacy tasks can still be settled on their own ledger.
+        const canManage = !!execution && (!state || state.engine_state === 'active' || state.engine_state === 'draining')
+        const status = execution ? state : { engine_state: 'blocked' as const,
+          engine_message: '执行组件尚未就绪；全部获授权工作区的任务、审批记录与成果仍可读取。' }
+        return reader.fetch(request, target, { ...status, management_available: canManage })
+      }
+      if (!execution) return failure(503, 'SERVICE_UNAVAILABLE', '执行组件尚未就绪；可先在全局工作台查看任务，操作仍需原任务来源授权。')
+      return execution.fetch(request)
+    } })
+    installLocalDshRuntime(host, options, serve, nativeChat, reader, (runtime, fetch, status) => {
+      // The handler belongs to this execution generation, not the longer-lived
+      // read route. Removing any execution dependency revokes it immediately.
+      runtime.effect(() => {
+        const entry = { fetch, status }
+        execution = entry
+        return () => { if (execution === entry) execution = undefined }
+      }, 'Orchestra execution request handler')
+    })
+  })
+}
+
+function installLocalDshRuntime(ctx: Context, options: LocalOptions, serve: Serve, nativeChat: boolean,
+  reader: LocalCenterRead, register: (owner: Context, fetch: LocalRequestHandler, status: () => LocalEngineStatus | undefined) => void): void {
   const dependencies = ['agents', 'llm', 'tools', 'connection', 'credentials', 'workspaceRegistry', 'sessionController']
   if (options.allowWorkspaceListing || options.sampleFile) dependencies.push('workspaceFiles')
   ctx.inject(dependencies, (ready) => {
@@ -523,7 +573,6 @@ export function installLocalDshHost(ctx: Context, options: LocalOptions, serve: 
     const identityFor = (workspace: Workspace, sessionId: string) => ledgerIdentity(workspace,sessionId,human)
     const directory=localDataDirectory(options)
     const authority=nativeChat&&profileDir&&isAbsolute(profileDir)?localProfileAuthority(profileDir,human):undefined
-    const taskIndex=createLocalTaskIndex(directory,host.workspaceRegistry,human,authority)
     let profileEngine:Awaited<ReturnType<typeof openLocalProfileService>>|undefined
     let profileFlight:Promise<void>|undefined
     let profileMode:'starting'|'draining'|'active'|'blocked'=authority?'starting':'draining'
@@ -667,36 +716,9 @@ export function installLocalDshHost(ctx: Context, options: LocalOptions, serve: 
     // Startup is independent of the selected chat or task center. Ordinary
     // reads never open another writer; blocked old work can still be settled.
     if(authority)void ensureProfile()
-    const withCenterOrigin=<T>(identity:string,master:string,fn:(db:Db,origin:LedgerOrigin,state:ReturnType<typeof publicOrigin>['source_state'],secret:string,shared:boolean)=>T):T=>{
-      if(legacyFiles(directory).includes(identity))return getAuthorizedLedger(directory,identity,master,host.workspaceRegistry,human,(db,origin,state,secret)=>fn(db,origin,state,secret,false))
-      if(!authority)throw new OrchError('NOT_FOUND','任务账本不存在')
-      return getAuthorizedProfileSource(directory,authority,master,host.workspaceRegistry,identity,(db,origin,state,secret)=>fn(db,origin,state,secret,true))
-    }
-    const originForRun=(workspace:Workspace,sessionId:string,master:string,runId:string)=>{
-      const source=identityFor(workspace,sessionId)
-      if(authority&&profileLedgerPresent(directory,authority)){
-        const key=profileSourceKey(authority,source)
-        // New and old origins may both be registered. Select by immutable run
-        // membership, never simply by whichever service happens to be open.
-        if(committed(master)){
-          try{const exists=getAuthorizedProfileSource(directory,authority,master,host.workspaceRegistry,key,(db,origin)=>Boolean(db.raw.prepare('SELECT 1 FROM runs r JOIN local_task_sources ts USING(task_id) WHERE r.run_id=? AND ts.source_scope=?').get(runId,origin.identity)));if(exists)return key}catch(error){if(!(error instanceof OrchError&&error.code==='FORBIDDEN'))throw error}
-        }
-      }
-      return source
-    }
-    const readCenterArtifact = async (location: ArtifactReceiptLocation, identity: string) => {
-      const master=await requireMaster()
-      return withCenterOrigin(identity,master,(db,origin,_state,_secret,shared)=>{
-        if(shared)authorizeLocalProfileHttp({db,assertCurrent:()=>{}},origin.identity,'GET',new URL('http://localhost/v1/artifacts/content?'+new URLSearchParams({run_id:location.runId,artifact_id:location.artifactId})))
-        if(origin.workspaceId!==location.workspaceId||origin.sessionId!==location.sessionId)throw new OrchError('FORBIDDEN','成果来源不匹配')
-        const run=getRun(db,location.runId,{includeAcceptanceArtifactIds:true})
-        if(run.task_id!==location.taskId)throw new OrchError('FORBIDDEN','成果不属于此任务')
-        const item=getArtifactContent(db,location.runId,location.artifactId,'download',Date.now()).item
-        if(item.kind!=='download'||item.sha256!==location.sha256)throw new OrchError('CONFIRMATION_MISMATCH','成果版本已改变')
-        const title=acceptedArtifactTitle(run.delivery_checks?.items??[],location.artifactId,item.sha256)
-        return {fileName:item.file_name,title,bytes:Buffer.from(item.base64,'base64'),sha256:item.sha256}
-      })
-    }
+    const withCenterOrigin = reader.withOrigin
+    const originForRun = reader.originForRun
+    const readCenterArtifact = reader.readArtifact
     const readChatArtifact = async (location: ArtifactReceiptLocation, identity: string) => {
       const authorized = () => {
         const workspace = selectedWorkspace(host, location.workspaceId, location.sessionId)
@@ -730,7 +752,6 @@ export function installLocalDshHost(ctx: Context, options: LocalOptions, serve: 
       }
     }
     const artifactBrowser = createArtifactBrowserReader({ read: readChatArtifact })
-    const centerArtifactBrowser=createArtifactBrowserReader({read:readCenterArtifact})
     const releaseSession = (agent: Agent) => {
       const sessionId=agent.session.id
       profileEngine?.disposeSession(agent)
@@ -750,7 +771,6 @@ export function installLocalDshHost(ctx: Context, options: LocalOptions, serve: 
     host.effect(() => async () => {
       stop.abort()
       await artifactBrowser.close()
-      await centerArtifactBrowser.close()
       await Promise.allSettled([...services.entries()].map(async ([identity, lease]) => {
         lease.closed = true
         services.delete(identity)
@@ -773,11 +793,27 @@ export function installLocalDshHost(ctx: Context, options: LocalOptions, serve: 
           mkdirOrcDiagnostic(directory,{recursive:true})
           appendOrcDiagnostic(join(directory,'orc-command-failures.jsonl'),JSON.stringify({version:1,at:new Date().toISOString(),...diagnostic})+'\n',{encoding:'utf8',mode:0o600,flush:true})
         },
-        async handoff(snapshot, agent, signal, assertCurrent) {
+        async handoff(snapshot, agent, signal, assertCurrent, budget) {
           if(!complete)throw new OrchError('SERVICE_UNAVAILABLE','当前模型服务没有可用的任务交接接口',{reason:'semantic_unavailable'})
           const fallback=host.get('agentDefaultModel') as { currentSelection(): Model | undefined } | undefined
-          const selection=agent.model.current()??fallback?.currentSelection()
-          return complete(selection,snapshot,signal,assertCurrent)
+          let selection=pinnedPlanningRoute()??agent.model.current()??fallback?.currentSelection()
+          if(profileEngine){
+            const configured=readModelRoutingSettings(makeTx(profileEngine.service.orchestra.db.raw)).planner_model
+            if(configured&&!pinnedPlanningRoute()){
+              const catalog=await host.sessionController.modelCatalog()
+              assertCurrent();signal.throwIfAborted()
+              const matches=catalog.groups.flatMap(group=>group.models.filter(model=>localModelRef(group.id,model.id)===configured.ref).map(model=>({provider:group.id,model:model.id,reasoningEffort:configured.effort})))
+              if(matches.length!==1)throw new OrchError('FORBIDDEN','所选主脑模型已不可用，请核对主脑模型设置')
+              selection=matches[0]
+            }
+          }
+          if(selection)selection=pinPlanningRoute(selection)
+          return complete(selection,snapshot,signal,assertCurrent,budget)
+        },
+        async readMaterials(refs,agent,signal,assertCurrent){
+          assertCurrent()
+          const store=agent.ctx.get('attachments') as {readFileStream(ref:{attachmentId:string;name:string;bytes:number},signal:AbortSignal):AsyncIterable<Uint8Array>}|undefined
+          return readHandoffMaterials(refs,typeof store?.readFileStream==='function'?store.readFileStream.bind(store):undefined,signal,assertCurrent)
         },
         async assertCommandAvailable(_binding, agent, name, signal) {
           const check = await checkCommand(agent, name, AbortSignal.any([signal, AbortSignal.timeout(5_000)]))
@@ -834,7 +870,7 @@ export function installLocalDshHost(ctx: Context, options: LocalOptions, serve: 
         return () => { if (chatRouting === settings) chatRouting = undefined }
       }, 'Orchestra native chat preferences')
     })
-    host.connection.fetch.register({ path: routePath, methods: ['GET', 'POST'], requestBody: 'buffered', async fetch(request) {
+    register(host, async request => {
       if (stop.signal.aborted || request.signal.aborted) return failure(503, 'SERVICE_UNAVAILABLE', '编排请求已取消')
       if (!localAuthority(request) || !localListener(host)) {
         return failure(403, 'FORBIDDEN', '此面板仅供本机 DSH 操作人使用')
@@ -850,60 +886,11 @@ export function installLocalDshHost(ctx: Context, options: LocalOptions, serve: 
       let sessionId = query.get('sessionId') ?? ''
       const scope=query.get('scope')
       let managedIdentity:string|undefined
-      if(scope==='task-center'||scope==='task-manage'){
+      if(scope==='task-manage'){
         if(request.headers.get('x-orchestra-request')!=='1')return failure(403,'FORBIDDEN','统一任务中心需要本机面板请求')
         try{
-          if(scope==='task-center'&&request.method==='GET'&&target.pathname==='/v1/local-task-center'){
-            // A new, empty profile may not have a credential yet. Never create one during reads.
-            const master=await ledgerMaster(host)
-            const limit=Number(target.searchParams.get('limit')??20)
-            if(!Number.isSafeInteger(limit)||limit<1||limit>20)throw new OrchError('PAYLOAD_SCHEMA_INVALID','分页大小无效')
-            const view=target.searchParams.get('view')??undefined
-            if(view!==undefined&&view!=='tasks'&&view!=='decisions')throw new OrchError('PAYLOAD_SCHEMA_INVALID','任务索引视图无效')
-            const page=await taskIndex.page(master??'',{query:target.searchParams.get('query')??undefined,workspace:target.searchParams.get('workspace')??undefined,archived:target.searchParams.get('archived')==='1',cursor:target.searchParams.get('cursor')??undefined,decisionCursor:target.searchParams.get('decision_cursor')??undefined,limit,view},AbortSignal.any([stop.signal,request.signal]))
-            return Response.json(okEnvelope(0,{...page,...(authority&&{engine_state:profileMode,engine_message:profileReason})}),{headers:{'cache-control':'no-store'}})
-          }
           const master=await requireMaster()
-          // Origin links carry provenance, not authority. Resolve through trusted registry.
-          let identity=query.get('ledgerId')??''
-          if(target.pathname==='/v1/local-task-center/origin'){
-            if(scope!=='task-center'||request.method!=='GET')throw new OrchError('FORBIDDEN','来源查询只读')
-            const w=host.workspaceRegistry.get(workspaceId)
-            if(!w)throw new OrchError('FORBIDDEN','原工作区授权不可用')
-            identity=originForRun(w,sessionId,master,target.searchParams.get('run_id')??'')
-            const result=withCenterOrigin(identity,master,(db,origin,state,_secret,shared)=>{
-              if(shared)authorizeLocalProfileHttp({db,assertCurrent:()=>{}},origin.identity,'GET',new URL('http://localhost/v1/runs/get?'+new URLSearchParams({run_id:target.searchParams.get('run_id')??''})))
-              const run=getRun(db,target.searchParams.get('run_id')??'')
-              if(run.task_id!==target.searchParams.get('task_id'))throw new OrchError('FORBIDDEN','通知任务归属不匹配')
-              const decisionId=target.searchParams.get('decision_id')
-              if(decisionId&&getDecisionSnapshot(db,decisionId).item.run_id!==run.run_id)throw new OrchError('FORBIDDEN','通知审批归属不匹配')
-              return shared&&authority?profilePublicOrigin(authority,origin,state):{...publicOrigin(origin,state),...(authority&&committed(master)&&{read_only:true})}
-            })
-            return Response.json(okEnvelope(0,result),{headers:{'cache-control':'no-store'}})
-          }
-          if(scope==='task-center'){
-            if(request.method==='GET'&&target.pathname==='/v1/local-task-center/legacy-archive'){
-              if(!authority||profileMode!=='active')throw new OrchError('SERVICE_UNAVAILABLE','统一任务引擎尚未完成切换')
-              const p=target.searchParams
-              const result=readLegacyArchive(directory,authority,master,host.workspaceRegistry,{ledgerId:identity||undefined,kind:p.get('kind')??undefined,id:p.get('id')??undefined,version:p.get('version')??undefined,offset:Number(p.get('offset')??0)})
-              return Response.json(okEnvelope(0,result),{headers:{'cache-control':'no-store','x-content-type-options':'nosniff'}})
-            }
-            if(request.method==='GET'&&LOCAL_TASK_READS.has(target.pathname)){
-              const result=withCenterOrigin(identity,master,(db,origin,_state,secret,shared)=>localTaskRead(db,target,human,secret,shared?origin.identity:undefined))
-              return Response.json(result,{headers:{'cache-control':'no-store','x-content-type-options':'nosniff'}})
-            }
-            if(request.method==='POST'&&(target.pathname===artifactBrowserPath||target.pathname===artifactDownloadPath)){
-              const location=artifactReceiptLocation.parse(await request.json())
-              const w=host.workspaceRegistry.get(location.workspaceId)
-              if(!w)throw new OrchError('FORBIDDEN','成果来源不可用')
-              const id=originForRun(w,location.sessionId,master,location.runId)
-              const content=target.pathname===artifactDownloadPath?await readCenterArtifact(location,id):undefined
-              const result=content?{kind:'download',file_name:content.fileName,sha256:content.sha256,size_bytes:content.bytes.byteLength,base64:Buffer.from(content.bytes).toString('base64')}:await centerArtifactBrowser.open(location,id)
-              request.signal.throwIfAborted();stop.signal.throwIfAborted()
-              return Response.json(okEnvelope(0,result),{headers:{'cache-control':'no-store'}})
-            }
-            throw new OrchError('FORBIDDEN','全局查询为只读，请从任务办理入口操作')
-          }
+          const identity=query.get('ledgerId')??''
           if(request.method==='POST'&&(/\/settings\//u.test(target.pathname)||target.pathname.startsWith('/v1/workflows')||target.pathname.startsWith('/v1/task-plans')||target.pathname==='/v1/runs/start'))throw new OrchError('FORBIDDEN','任务办理入口不负责新建流程、计划或修改全局设置')
           const origin=withCenterOrigin(identity,master,(_db,origin,state,_secret,shared)=>{
             if(!shared&&authority&&committed(master))throw new OrchError('FORBIDDEN','已切换的旧账本只读，不能再开启旧执行服务')
@@ -1108,6 +1095,6 @@ export function installLocalDshHost(ctx: Context, options: LocalOptions, serve: 
           void maybeRelease(identity, lease)
         }
       }
-    } })
+    }, () => authority ? { engine_state: profileMode, engine_message: profileReason } : undefined)
   })
 }

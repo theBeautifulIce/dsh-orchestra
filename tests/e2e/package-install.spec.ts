@@ -29,13 +29,14 @@ it('包声明保留私有发布、默认阶段和显式宿主注入', () => {
   expect(readFileSync('cordis.patch.yml', 'utf8')).toMatch(/id: dsh-orchestra, name: dsh-orchestra/)
 })
 
-it('安装指南指向同一份带版本的预发行工件，也给出摘要文件名', () => {
+it('两个安装指南的发行版本均与安装包一致，同时提供摘要文件', () => {
   const docs = ['README.md', 'README.en.md'].map(name => readFileSync(name, 'utf8'))
   const target = /https:\/\/github\.com\/theBeautifulIce\/dsh-orchestra\/releases\/download\/v([^/\s]+)\/dsh-orchestra-([^)]*)\.tgz/u
   const assets = docs.map(doc => {
     const match = doc.match(target)
     expect(match).toBeTruthy()
     expect(match![1]).toBe(match![2])
+    expect(match![1]).toBe(JSON.parse(readFileSync('package.json', 'utf8')).version)
     expect(doc).toContain('SHA256SUMS.txt')
     return match![0]
   })

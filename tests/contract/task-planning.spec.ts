@@ -1188,6 +1188,29 @@ it.each(['plan_only', 'approval'] as const)('会话 %s 的限制进入哈希并�
     .toMatchObject({ ...launch, replayed: true })
 })
 
+it('旧交接遗漏仅规划标记时仍可读和修订，只有正式面板可以确认启动', async () => {
+  const host = await boot(async () => valid())
+  const goal = '只制定计划，不启动。核对报告。'
+  const contract: RequirementsContract = {
+    version: 1, start_policy: 'immediate', sources: [{ message_id: 'human', text: goal }], constraints: [],
+    handoff: { protocol: 'orc-handoff-v1', command_message_id:'human', snapshot_sha256:'a'.repeat(64),
+      proposed_brief:goal, references:[], omitted:0, non_text:0 },
+  }
+  const origin = { sourceScope:'workspace-session', messageKey:uuidv7(), requestKey:uuidv7(),
+    inputHash:'b'.repeat(64), signal:new AbortController().signal, assertCurrent() {} }
+  const {view} = await host.planning!.proposeFromChat({goal, requirements:['核验'], requirements_contract:contract}, 'owner', now, origin)
+  expect(view.quality.checks.filter(check => !check.passed)).toEqual([])
+  expect(view.brief.requirements_contract?.start_policy).toBe('immediate')
+  const revision = mergeRequirementsContracts(contract, requirementsContract())
+  expect(revision.start_policy).toBe('plan_only')
+  for (const approved of [false, true]) {
+    expect(() => host.planning!.launchFromChat(view.plan_id, view.content_hash, 'owner', now, origin, approved))
+      .toThrow(expect.objectContaining({code:'CONFIRMATION_REQUIRED'}))
+  }
+  expect(host.db.raw.prepare('SELECT count(*) n FROM runs').get()?.n).toBe(0)
+  expect(host.planning!.confirm({plan_id:view.plan_id, content_hash:view.content_hash, confirmed:true}, 'owner', now).run_id).toBeTruthy()
+})
+
 it('步骤审批绑定检查全部受控执行节点，AND 前置可通过，错绑和条件跳过受阻', () => {
   const contract = requirementsContract([{ ...constraintBase('gate', '发布前经我审批'), kind: 'approval_before', scope: 'steps', action: '发布', reviewer: { kind: 'operator' } }])
   const nodes: RequirementNode[] = [
@@ -1456,4 +1479,26 @@ it('R12r explicit missing workflow or version never falls back to generation eve
     await expect(host.planCommands.proposeTaskPlan('核对项目交付',[],undefined,pin)).rejects.toMatchObject({code:'WORKFLOW_NOT_PUBLISHED',details:{reason:'explicit_workflow_unavailable'}})
   expect(propose).not.toHaveBeenCalled();expect(workflowGenerator).not.toHaveBeenCalled()
   expect(host.db.raw.prepare('SELECT COUNT(*) AS n FROM runs').get()).toMatchObject({n:0})
+})
+
+it('来源文本材料实际进入主脑，固定摘要和节点授权后才可开始执行', async()=>{
+  const { nativeHandoffMaterials, readHandoffMaterials }=await import('../../src/core/handoff-materials.ts')
+  const { sha256Hex }=await import('../../src/core/canonical.ts')
+  const body='真实来源材料\nA,3\nB,4\n', bytes=Buffer.from(body)
+  const ref=nativeHandoffMaterials({role:'user',id:'source',source:{kind:'user',rpcId:'request'},content:[{type:'file',attachment:{attachmentId:'sha256:'+sha256Hex(bytes),name:'source.csv',bytes:bytes.length}}]}).refs[0]!
+  const signal=new AbortController().signal
+  const materials=await readHandoffMaterials([ref],async function*(){yield bytes},signal,()=>{})
+  const {planning,db}=await boot(async input=>{
+    expect(input.planning_materials).toMatchObject([{id:ref.id,body,digest:sha256Hex(body)}])
+    const proposal=valid()
+    return {...proposal,steps:proposal.steps.map(step=>step.node_id==='collect'?{...step,material_refs:[ref.id]}:step)}
+  })
+  const stamp=new Date().toISOString()
+  const goal='核对交付'
+  const origin={sourceScope:'workspace-session',messageKey:'native-material-message',requestKey:'native-material-request',inputHash:'c'.repeat(64),signal,assertCurrent(){},materials}
+  const draft=(await planning.proposeFromChat({goal,requirements:['工具验证'],requirements_contract:{version:1,start_policy:'plan_only',sources:[{message_id:'source',text:goal}],constraints:[]}},'owner',stamp,origin)).view
+  expect(draft.brief.materials).toMatchObject([{digest:sha256Hex(body),nodes:['collect'],source:{message_id:'source',attachment_id:ref.attachment_id,material_id:ref.id}}])
+  expect(JSON.stringify(draft.brief)).not.toContain(body)
+  expect(db.raw.prepare('SELECT count(*) n FROM runs').get()?.n).toBe(0)
+  expect(db.raw.prepare('SELECT body FROM plan_materials').get()).toMatchObject({body})
 })

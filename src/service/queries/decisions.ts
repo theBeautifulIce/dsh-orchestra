@@ -45,6 +45,7 @@ export type DecisionView = {
   step_title?: string | null
   attempt?: number | null
   execution_observation?: DecisionDisplaySource['execution_observation']
+  host_stop_confirmed?: true
   approver?: string | null
   expiry_effect?: string | null
   projection_missing: string[]
@@ -70,6 +71,7 @@ export type ListDecisionParams = {
   now?: number
   memoryEnabled?: MemoryDecisionAccess
   liveRecovery?: OrdinaryLiveRecovery
+  ledgerSecret?: string
 }
 
 function parsePayload(raw: unknown): { payload: unknown; missing: boolean } {
@@ -128,7 +130,7 @@ function displayContext(tx: Parameters<typeof withOrdinaryRecovery>[0], row: Dec
 }
 
 function toDecisionView(tx: Parameters<typeof withOrdinaryRecovery>[0], row: DecisionRow, now: number,
-  memoryEnabled: MemoryDecisionAccess, liveRecovery?: OrdinaryLiveRecovery): DecisionView {
+  memoryEnabled: MemoryDecisionAccess, liveRecovery?: OrdinaryLiveRecovery, ledgerSecret = liveRecovery?.secret): DecisionView {
   const parsed = parsePayload(row.payload_json)
   const payload = parsed.payload !== null && typeof parsed.payload === 'object' ? parsed.payload as Record<string, unknown> : {}
   const asText = (value: unknown) => typeof value === 'string' && value.trim() ? value.slice(0, 500) : null
@@ -138,7 +140,8 @@ function toDecisionView(tx: Parameters<typeof withOrdinaryRecovery>[0], row: Dec
   const target = prompt ?? asText(payload.target_summary) ?? asText(payload.title) ?? asText(payload.summary)
   const boundApproval = row.kind === 'pre_execution' && row.approver === 'human' && row.bound_workflow_approval === 1 && payload.node_type === 'approval'
   const required = decisionRequiredEvidence(payload, boundApproval)
-  const { choices, unavailableReason } = panelDecisionOptions(withOrdinaryRecovery(tx, row, liveRecovery), now, memoryEnabled)
+  const recovered = withOrdinaryRecovery(tx, row, liveRecovery, ledgerSecret ? { ledgerSecret, now } : undefined)
+  const { choices, unavailableReason } = panelDecisionOptions(recovered, now, memoryEnabled)
   return {
     decision_id: row.decision_id,
     run_id: row.run_id,
@@ -157,6 +160,7 @@ function toDecisionView(tx: Parameters<typeof withOrdinaryRecovery>[0], row: Dec
     priority, priority_reason: priorityReason, allowed_resolutions: choices, resolution_unavailable_reason: unavailableReason,
     required_evidence: required, workflow_approval: boundApproval, target_summary: target,
     ...displayContext(tx, row, payload),
+    ...(recovered.host_stop_confirmed && { host_stop_confirmed: true }),
     ...(row.ordinary_effect_evidence && { available_effect_evidence: row.ordinary_effect_evidence }),
     ...(row.ordinary_recovery_outcomes && { available_recovery_outcomes: row.ordinary_recovery_outcomes }),
     approver: asText(row.approver),
@@ -170,14 +174,14 @@ function toDecisionView(tx: Parameters<typeof withOrdinaryRecovery>[0], row: Dec
 }
 
 export function getDecisionSnapshot(db: Db, decisionId: string, now = Date.now(), memoryEnabled: MemoryDecisionAccess = false,
-  liveRecovery?: OrdinaryLiveRecovery): { item: DecisionView; as_of_seq: number } {
+  liveRecovery?: OrdinaryLiveRecovery, ledgerSecret = liveRecovery?.secret): { item: DecisionView; as_of_seq: number } {
   return withReadTx(db, (ctx) => {
     const row = ctx.tx.get<DecisionRow>(
       DECISION_SELECT + ' WHERE decision_id = ?',
       [decisionId],
     )
     if (!row) throw new OrchError('NOT_FOUND', '没找到这条决定', { decision_id: decisionId })
-    return { item: toDecisionView(ctx.tx, row, now, memoryEnabled, liveRecovery), as_of_seq: ctx.as_of_seq }
+    return { item: toDecisionView(ctx.tx, row, now, memoryEnabled, liveRecovery, ledgerSecret), as_of_seq: ctx.as_of_seq }
   })
 }
 
@@ -238,6 +242,6 @@ export function listDecisions(db: Db, params: ListDecisionParams = {}): {
       ? encodeCursor(makeCursor('decisions', filter,
         byPriority ? `${PRIORITY_CURSOR}${priorityRank(last.priority)}:${last.created_at}` : last.created_at, last.decision_id, ctx.as_of_seq, now))
       : null
-    return { items: page.map((row) => toDecisionView(ctx.tx, row, now, params.memoryEnabled ?? false, params.liveRecovery)), next_cursor, as_of_seq: ctx.as_of_seq }
+    return { items: page.map((row) => toDecisionView(ctx.tx, row, now, params.memoryEnabled ?? false, params.liveRecovery, params.ledgerSecret)), next_cursor, as_of_seq: ctx.as_of_seq }
   })
 }

@@ -47,7 +47,7 @@ export function PlanMaterialList({ plan, api }: { plan: TaskPlanView; api: Resou
   }
   if (!plan.brief.materials?.length) return null
   return <section aria-label="本次已授权材料">
-    <strong>本次已授权材料</strong>
+    <strong>{plan.launch ? '本次已授权材料' : '本次计划材料（启动需确认）'}</strong>
     <ul>{plan.brief.materials.map(item => {
       const stored = plan.material_states?.find(state => state.id === item.id)
       const expiry = stored?.expires_ms ?? item.expires_ms
@@ -55,8 +55,8 @@ export function PlanMaterialList({ plan, api }: { plan: TaskPlanView; api: Resou
         : stored?.state === 'expired' || expiry <= now ? 'expired' : 'active'
       const recipients = item.nodes.map(id => plan.proposal.steps.find(step => step.node_id === id)?.description ?? '未找到已绑定步骤')
       return <li key={item.id}>
-        <strong>{item.name}</strong> · {state === 'revoked' ? '已撤回' : state === 'expired' ? '已到期' : '授权有效'}
-        <p>可读步骤：{recipients.join('、')}。到期时间：{new Date(expiry).toLocaleString('zh-CN', {
+        <strong>{item.name}</strong> · {state === 'revoked' ? '已撤回' : state === 'expired' ? '已到期' : item.source && !plan.launch ? '待计划确认' : '授权有效'}
+        <p>{item.source && <>来源会话材料 · {item.source.bytes} 字节 · SHA256 {item.digest.slice(0,12)}…<br /></>}可读步骤：{recipients.join('、')}。到期时间：{new Date(expiry).toLocaleString('zh-CN', {
           month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit',
         })}。</p>
         {state === 'active' && <PanelCommandButton disabled={pending.includes(item.id)} onClick={() => { void revoke(item.id) }}>

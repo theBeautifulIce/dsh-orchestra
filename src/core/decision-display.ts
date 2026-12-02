@@ -12,6 +12,7 @@ export type DecisionDisplaySource = {
   expires_at?: string | null
   expiry_effect?: string | null
   available_recovery_outcomes?: Partial<Record<'confirm_not_started' | 'confirm_not_applied', 'retry' | 'failed'>>
+  host_stop_confirmed?: true
   execution_observation?: {
     reason: 'action_timeout' | 'lease_lost' | null
     observed_running: boolean
@@ -141,14 +142,16 @@ export function describeDecision(decision: DecisionDisplaySource): DecisionExpla
   const leaseLost = observation?.reason === 'lease_lost'
   const observed = observation?.observed_running === true || observation?.has_tool_call === true
   const recovery = decision.kind === 'startup_unknown' || decision.kind === 'action_overrun'
+  const stopped = recovery && decision.host_stop_confirmed === true
   const timeoutSummary = timedOut && recovery
     ? `这一步已达到${observation.timeout_ms ? ` ${Math.ceil(observation.timeout_ms / 1000)} 秒` : ''}执行时限，最终结果仍待确认。`
     : null
-  const summary = timeoutSummary ?? (recovery && leaseLost ? '本次执行的工具授权已失效，最终结果仍待确认。'
+  const summary = timeoutSummary ?? (stopped ? '本次执行已经停止，最终结果仍待核验。' : recovery && leaseLost ? '本次执行的工具授权已失效，最终结果仍待确认。'
     : decisionReviewSubject(decision) ?? explanation.summary)
-  const title = recovery && timedOut ? '执行超时，等待处理' : recovery && leaseLost ? '执行授权失效，等待处理' : explanation.title
-  const reason = recovery && timedOut
-    ? `${observed ? '记录显示本次执行已开始。' : ''}系统已停止新的工具调用，继续等待原执行回报。请选择后续处理方式。`
+  const title = stopped ? '执行已停止，结果待核验' : recovery && timedOut ? '执行超时，等待处理' : recovery && leaseLost ? '执行授权失效，等待处理' : explanation.title
+  const reason = stopped ? '宿主已确认本次执行停止。请核对已经发生的操作和交付结果，再选择处理方式。'
+    : recovery && timedOut
+    ? `${observed ? '记录显示本次执行已开始。' : ''}系统已停止新的工具调用，最终执行状态仍待核验。请选择后续处理方式。`
     : recovery && leaseLost ? `${observed ? '记录显示本次执行已开始。' : ''}系统已停止新的工具调用，需要核对原执行是否结束。`
       : explanation.reason
   const expiry = decision.kind === 'report_contradicted' ? '仅由人工处理，系统不会自动结束本项。'

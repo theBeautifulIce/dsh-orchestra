@@ -10,17 +10,33 @@ export type FormPreparation = { protocol: 'orc-form-preparation-v1'; mode: 'new'
   previous?: { goal: string; requirements: PreviousForm['requirements']; start_policy?: RequirementsContract['start_policy'];
     constraints?: RequirementsContract['constraints']; workflow_id?: string; workflow_version?: string; legacy_source?: FormSource } }
 
+function explicitFormSource(text: string): FormSource {
+  return { message_id: 'task-form-' + sha256Hex(text), text }
+}
+
+export function frozenLegacyFormSource(reference: NonNullable<FormInput['revises']>, form: PreviousForm): FormSource {
+  const text = [form.goal, ...form.requirements.map(item => item.text)].join('\n')
+  return { message_id: 'legacy-form-' + sha256Hex(canonicalJson([reference, text])), text }
+}
+
+export function storedExplicitFormSources(form: PreviousForm) {
+  const current = explicitFormSource([form.goal, ...form.requirements.map(item => item.text)].join('\n'))
+  const sources = form.requirements_contract?.sources ?? []
+  const pinned = sources.some(source => source.message_id === current.message_id && source.text === current.text)
+  // A typed form revision retains only its own earlier, content-bound forms.
+  // Chat messages never become previous forms by appearing in this array.
+  return { current, pinned, forms: pinned ? sources.filter(source => source.message_id === explicitFormSource(source.text).message_id) : [] }
+}
+
 /** The server has already verified the old plan's identity, actor, hash and active state.
  * The caller never supplies its previous context. No text or model reply selects the mode. */
 export function createExplicitFormPreparation(input: FormInput, previous?: PreviousForm): FormPreparation {
   if (Boolean(input.revises) !== Boolean(previous))
     throw new OrchError('CONFIRMATION_MISMATCH','修订缺少已核验的原计划，原计划未变更',{fields:['revises']})
-  const text = [input.goal, ...input.requirements].join('\n')
-  const current = { message_id: 'task-form-' + sha256Hex(text), text }
+  const current = explicitFormSource([input.goal, ...input.requirements].join('\n'))
   if (!previous) return { protocol:'orc-form-preparation-v1', mode:'new', current }
   const prior = previous.requirements_contract
-  const legacyText = [previous.goal, ...previous.requirements.map(item => item.text)].join('\n')
-  const legacy_source = prior ? undefined : { message_id:'legacy-form-' + sha256Hex(canonicalJson([input.revises,legacyText])), text:legacyText }
+  const legacy_source = prior ? undefined : frozenLegacyFormSource(input.revises!, previous)
   return { protocol:'orc-form-preparation-v1', mode:prior?'revise':'migrate_legacy', current, previous:{
     goal:previous.goal, requirements:previous.requirements,
     ...(prior?{start_policy:prior.start_policy,constraints:prior.constraints}:{}),

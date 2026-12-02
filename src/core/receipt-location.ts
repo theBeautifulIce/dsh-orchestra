@@ -28,8 +28,9 @@ export function artifactVersionKey(location: ArtifactReceiptLocation): string {
  * 回执里唯一可信的导航目标（T16）：由服务端从受信绑定与已核验结果生成，
  * 客户端只按它重读对象，不接受模型或元数据自报的标识。
  */
+export const taskReceiptLocation = z.strictObject({ ...scope, kind: z.literal('task') })
 export const panelReceiptLocation = z.discriminatedUnion('kind', [
-  z.strictObject({ ...scope, kind: z.literal('task') }),
+  taskReceiptLocation,
   z.strictObject({ ...scope, kind: z.literal('decision'), decisionId: id }),
 ])
 export type PanelReceiptLocation = z.infer<typeof panelReceiptLocation>
@@ -45,3 +46,17 @@ export const chatAttentionLink = z.strictObject({
   title: z.string().min(1).max(500), location: panelReceiptLocation,
 })
 export type ChatAttentionLink = z.infer<typeof chatAttentionLink>
+
+/** Order in which the source observed state, before its result entered the host event stream. */
+export const chatAttentionOrder = z.strictObject({
+  sourceEventSeq: z.number().int().nonnegative(),
+  observation: z.number().int().positive(),
+})
+export type ChatAttentionOrder = z.infer<typeof chatAttentionOrder>
+
+/** The service issues this only for a successful, source-bound status read. */
+export const chatStatusAttention = z.strictObject({
+  taskLocation: taskReceiptLocation,
+  order: chatAttentionOrder,
+  final: z.boolean(),
+})

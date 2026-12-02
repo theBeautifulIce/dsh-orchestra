@@ -1,4 +1,6 @@
 import { OrchError } from '../core/errors.ts'
+import type { PlanningTimeoutSnapshot } from './planning-settings.ts'
+import type { HandoffMaterial } from '../core/handoff-materials.ts'
 import { withTx, type Db, type Tx } from '../infra/sqlite/driver.ts'
 
 export type ChatTaskOrigin = {
@@ -7,6 +9,8 @@ export type ChatTaskOrigin = {
   requestKey: string
   inputHash: string
   signal: AbortSignal
+  planningBudget?: PlanningTimeoutSnapshot
+  materials?: readonly HandoffMaterial[]
   assertCurrent(): void
 }
 

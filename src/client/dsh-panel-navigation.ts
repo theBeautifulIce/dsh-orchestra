@@ -2,6 +2,7 @@ import { panelReceiptLocation, type PanelReceiptLocation } from '../core/receipt
 import type { DshLocalPanelSources } from './dsh-local-panel.tsx'
 import { resolveCenterOrigin } from './dsh-task-center-api.ts'
 export type OpenPanelReceipt = (location: PanelReceiptLocation, signal?: AbortSignal) => Promise<void>
+export type ReceiptNavigationControl = { dismiss():void; consume(location:PanelReceiptLocation):void }
 export type PanelNavigationHost = {
   layout: { beginNavigation(): AbortSignal; selectPanel(panelId: string | null): void }
 }

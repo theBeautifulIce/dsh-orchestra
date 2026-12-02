@@ -28,6 +28,7 @@ export const TASK_CENTER_CSS = `
 .local-center-approval { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; padding: 20px; border: 1px solid ${COLOR.line}; border-radius: 12px; background: ${COLOR.surface}; }
 .local-center-approval[data-priority=high], .local-center-approval[data-priority=urgent], .local-center-approval[data-priority=critical] { border-inline-start: 3px solid #c39449; }
 .local-center-approval > div { min-width: 0; flex: 1; }
+.local-center-approval > .local-center-approval-actions { display: flex; flex: 0 1 auto; flex-wrap: wrap; gap: 8px; }
 .local-center-approval strong, .local-center-approval small { display: block; overflow-wrap: anywhere; }
 .local-center-approval strong { color: ${COLOR.ink}; font-size: ${FONT_PX.body}px; font-weight: 650; }
 .local-center-approval p { margin: 10px 0; line-height: 1.7; overflow-wrap: anywhere; }

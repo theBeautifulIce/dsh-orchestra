@@ -1,5 +1,5 @@
 import type { Resolution } from '../commands/decisions.ts'
-import { ordinaryAbandonTargets, ordinaryEffectEvidence, ordinaryRecoveryBound, ordinaryRecoveryTarget,
+import { ordinaryAbandonTargets, ordinaryEffectEvidence, ordinaryHostStop, ordinaryRecoveryBound, ordinaryRecoveryTarget,
   ordinaryUnsentAttempt, type OrdinaryEffectEvidence } from './ordinary-recovery.ts'
 import { ordinaryLiveChoices, type OrdinaryLiveRecovery } from './ordinary-live-recovery.ts'
 import { ordinaryRetryDisposition } from './ordinary-retry.ts'
@@ -22,10 +22,12 @@ export type DecisionChoiceContext = {
   ordinary_unsent_attempt?: boolean
   ordinary_live_choices?: Resolution[]
   ordinary_recovery_outcomes?: RecoveryOutcomes
+  host_stop_confirmed?: true
 }
 
 export function withOrdinaryRecovery<T extends DecisionChoiceContext & Parameters<typeof ordinaryRecoveryTarget>[1] & { status: string }>(
   tx: Parameters<typeof ordinaryRecoveryTarget>[0], card: T, liveRecovery?: OrdinaryLiveRecovery,
+  stopEvidence?: { ledgerSecret: string; now: number },
 ): T {
   if (card.memory_recovery !== 1) {
     card.ordinary_recovery_bound = ordinaryRecoveryBound(card)
@@ -34,6 +36,10 @@ export function withOrdinaryRecovery<T extends DecisionChoiceContext & Parameter
     card.ordinary_recovery_available = card.kind === 'abandon_ack'
       ? ordinaryAbandonTargets(tx, card).length > 0 : !!node
     if (node) card.ordinary_effect_evidence = ordinaryEffectEvidence(tx, node)
+    if (stopEvidence && node && (card.kind === 'action_overrun' || card.kind === 'startup_unknown')) {
+      const stoppedAt = ordinaryHostStop(tx, stopEvidence.ledgerSecret, node)
+      if (stoppedAt && Date.parse(stoppedAt) <= stopEvidence.now) card.host_stop_confirmed = true
+    }
     if (node && card.kind === 'startup_unknown') card.ordinary_unsent_attempt = ordinaryUnsentAttempt(tx, node) !== undefined
     if (node && (card.ordinary_unsent_attempt || card.ordinary_effect_evidence?.not_applied)) {
       const disposition = ordinaryRetryDisposition(tx, node)

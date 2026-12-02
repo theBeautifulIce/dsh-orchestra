@@ -2,22 +2,39 @@ import { maskPlanningOperands } from '../core/source-bound-planning.ts'
 import { contractAgentRoster, requirementsContractSchema } from '../core/task-requirements.ts'
 import { taskAccess } from '../core/task-access.ts'
 import { chatDeliveryPreference } from '../core/chat-delivery-preference.ts'
+import { mayShowPlanningMaterial } from '../core/handoff-materials.ts'
+import { OrchError } from '../core/errors.ts'
 
 /** Keep the execution data on the approved plan. The planning model only needs
  * the operation and constraints when the operator has put that operation on hold. */
 export function dshPlanningInput(input: unknown): { payload: unknown; offline?: boolean; noWorkspaceRead?: boolean; linkedResults?: boolean; rosterGuide?: string } {
-  if (!input || typeof input !== 'object' || !('requirements_contract' in input)) return { payload: input }
-  const parsed = requirementsContractSchema.safeParse(input.requirements_contract)
-  if (!parsed.success) return { payload: input }
+  if (!input || typeof input !== 'object') return { payload: input }
+  const materialInput=input as Record<string,unknown>
+  const planningMaterials=materialInput.planning_materials
+  const parsed = requirementsContractSchema.safeParse(materialInput.requirements_contract)
+  if (!parsed.success) {
+    if (planningMaterials !== undefined) throw new OrchError('PAYLOAD_SCHEMA_INVALID','规划材料缺少有效的来源契约',{fields:['requirements_contract']})
+    return { payload: input }
+  }
   const contract = parsed.data
   const { noNetwork: offline, noWorkspaceRead } = taskAccess(contract)
   const roster = contractAgentRoster(contract.sources)
   const group = roster?.count ? { rosterGuide: `用户明确安排${roster.closed ? '总共' : '至少'} ${roster.count} 个不同的代理角色。`
     + (roster.parallelCount > 1 ? `其中 ${roster.parallelCount} 个角色须能同时执行，各自建立独立 agent 步骤。` : '')
     + '每个角色的工作和结果按原文分配。' } : {}
+  if (planningMaterials !== undefined && !Array.isArray(planningMaterials))
+    throw new OrchError('PAYLOAD_SCHEMA_INVALID','规划材料清单无效',{fields:['materials']})
+  const projectedMaterials=planningMaterials?.map((item:unknown)=>{
+    if(!item||typeof item!=='object'||Array.isArray(item))
+      throw new OrchError('PAYLOAD_SCHEMA_INVALID','规划材料引用无效',{fields:['materials']})
+    const {id,name,digest,bytes,source_message_id,body}=item as Record<string,unknown>
+    return {id,name,digest,bytes,source_message_id,body:mayShowPlanningMaterial(contract,source_message_id,name)
+      ? body : '〔任务材料已保留，批准后由获准执行步骤读取〕'}
+  })
+  const projectedInput=projectedMaterials?{...materialInput,planning_materials:projectedMaterials}:input
   if (!contract.constraints.some(c => c.kind === 'approval_before' && c.scope === 'steps')) {
     const preference = chatDeliveryPreference(contract.sources.map(source => source.text))
-    return { payload: input, offline, noWorkspaceRead, ...group, ...(preference.linksOnly && { linkedResults: true }) }
+    return { payload: projectedInput, offline, noWorkspaceRead, ...group, ...(preference.linksOnly && { linkedResults: true }) }
   }
 
   const material = new Set<string>()
@@ -56,7 +73,7 @@ export function dshPlanningInput(input: unknown): { payload: unknown; offline?: 
     // pieces of its value through this additional projection.
     return {id:entry.id,text:material.size ? placeholder : defer(entry.text)}
   }) : undefined
-  const payload = { ...brief, ...(sourceFragments && {source_fragments:sourceFragments}), ...(sourceSpans && {source_spans:sourceSpans}), ...(typeof brief.goal === 'string' && { goal: defer(brief.goal) }),
+  const payload = { ...projectedInput, ...(sourceFragments && {source_fragments:sourceFragments}), ...(sourceSpans && {source_spans:sourceSpans}), ...(typeof brief.goal === 'string' && { goal: defer(brief.goal) }),
     ...(Array.isArray(brief.requirements) && { requirements: brief.requirements.map((item: unknown) =>
       item && typeof item === 'object' && 'text' in item && typeof item.text === 'string' ? { ...item, text: defer(item.text) } : item) }),
     requirements_contract: { version: contract.version, start_policy: contract.start_policy, constraints },

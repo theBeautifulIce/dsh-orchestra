@@ -56,6 +56,19 @@ it('avoids a duplicate fallback after a completed final answer and waits while t
   } finally { view.unmount() }
 })
 
+it('keeps the saved blocked plan visible once alongside a later assistant answer', async () => {
+  const planId = '01a235f2-7a61-7217-95fd-905144de4992'
+  const saved = { ...event, data:{...event.data, source:{...event.data.source, blockedPlanId:planId},
+    content:[{type:'text', text:'计划草稿已保存，编号 ' + planId}]} }
+  const record = orchestraNoticeDefinition.start({key:'p', id:'p'}, {event:saved, location:{}})
+  const turn = {turn:4, end:{data:{reason:{kind:'completed'}}}, data:new Map([['turn-tail',{closing:{finalNode:{seq:100}}}]])}
+  const view = await renderPanel(<OrchestraNoticeTail turn={turn} useNotices={() => [record, {...record, id:'later', seq:76}]} />)
+  try {
+    expect(view.text().split(planId)).toHaveLength(2)
+    expect(view.findAll('button')).toHaveLength(0)
+  } finally { view.unmount() }
+})
+
 it('keeps named original artifacts beside a completed final answer and deduplicates by exact recorded version', async () => {
   const turn = { turn: 4, end: { data: { reason: { kind: 'completed' } } },
     data: new Map([['turn-tail', { closing: { finalNode: { seq: 100 } } }]]) }
@@ -273,4 +286,118 @@ it('keeps a durable notice visible when optional receipt metadata is malformed',
   expect(state.attentionLinks).toBeUndefined()
   expect(state.stepExcerpts).toBeUndefined()
   expect(orchestraNoticeDefinition.buildViewNode({ key: 'notice', id: notice.id, start: match, state })?.visibility).toBe('visible')
+})
+
+it('同一任务审批清空和终态覆盖旧待办，另一任务及历史原件仍可见',async()=>{
+  const taskLocation={kind:'task' as const,workspaceId:'workspace',sessionId:'source-session',taskId:'task',runId:'run'}
+  const first={...notice,directReceipt:true as const,taskLocation,attentionLinks:[attention],artifacts:[artifact]}
+  const other={...first,id:'other',seq:76,title:'另一任务等待审批',text:'另一任务等待审批',taskLocation:{...taskLocation,runId:'other-run',taskId:'other-task'},attentionLinks:[{...attention,title:'另一项审批',location:{...attention.location,runId:'other-run',taskId:'other-task',decisionId:'other-decision'}}],artifacts:[]}
+  const cleared={...notice,id:'cleared',seq:77,directReceipt:true as const,taskLocation,title:'继续执行',text:'待办已处理，继续执行',attentionLinks:[]}
+  const terminal={...cleared,id:'terminal',seq:78,final:true as const,title:'任务完成',text:'任务完成'}
+  const turn={turn:4,end:{data:{reason:{kind:'completed'}}},data:new Map()}
+  const sessionSnapshot={byId:{'source-session':{id:'source-session',retainedBy:{mainView:1}}}}
+  const workspaceSnapshot={items:[{workspaceId:'workspace',sessionIds:['source-session']}],archivedSessionIds:[]}
+  const sources={sessions:{list:{getSnapshot:()=>sessionSnapshot,subscribe:()=>()=>{}}},workspaces:{list:{getSnapshot:()=>workspaceSnapshot,subscribe:()=>()=>{}}}}
+  const view=await renderPanel(<OrchestraNoticeTail turn={turn} sources={sources} useNotices={()=>[first,other,cleared]} />)
+  try{
+    expect(view.text()).not.toContain(notice.title)
+    expect(view.text()).not.toContain('执行超时，等待处理')
+    expect(view.text()).toContain('待办已处理，继续执行')
+    expect(view.text()).toContain('另一任务等待审批')
+    expect(view.findAll('a').map(a=>a.textContent)).toContain(artifact.title)
+    await view.rerender(<OrchestraNoticeTail turn={turn} sources={sources} useNotices={()=>[first,other,cleared,terminal]} />)
+    expect(view.text()).toContain('任务完成')
+    expect(view.text()).not.toContain('待办已处理，继续执行')
+    expect(view.byRole('status')).toHaveLength(2)
+  }finally{view.unmount()}
+})
+
+it('重开旧轮时按来源会话的完整 chat 投影隐藏已清空待办，同时保留原件', async () => {
+  const taskLocation = { kind: 'task' as const, workspaceId: 'workspace', sessionId: 'source-session', taskId: 'task', runId: 'run' }
+  const oldAttentionLink = { title: '查看任务状态', location: taskLocation }
+  const oldEvent = { ...event, seq: 200, data: { ...event.data,
+    id: 'old-attention', source: { ...event.data.source, summary: '旧轮待办', taskLocation,
+      attentionLinks: [oldAttentionLink], artifacts: [artifact] },
+    content: [{ type: 'text', text: '旧轮仍需处理的待办' }] } }
+  const oldMatch = { event: oldEvent, location: { kind: 'step', turn: { turn: 1 }, step: { step: 1 } } }
+  const oldState = orchestraNoticeDefinition.start({ key: 'old-attention', id: 'old-attention' }, oldMatch)
+  const oldNode = orchestraNoticeDefinition.buildViewNode({ key: 'old-attention', id: 'old-attention', start: oldMatch, state: oldState })!
+  const cleared = { ...oldState, id: 'cleared-second-turn', seq: 320, title: '旧轮待办已处理', text: '旧轮待办已处理',
+    taskLocation, directReceipt: true as const, attentionLinks: [], artifacts: [artifact] }
+  const terminal = { ...cleared, id: 'terminal-second-turn', seq: 321, title: '旧任务已完成', text: '旧任务已完成', final: true as const }
+  const sameTaskStillWaiting = { ...oldState, id: 'later-attention', seq: 300 }
+  const foreignTerminal = { ...oldState, id: 'foreign-terminal', seq: 999, final: true as const,
+    taskLocation: { ...taskLocation, workspaceId: 'other-workspace', sessionId: 'other-session' } }
+  let projectedNodes = [
+    { kind: orchestraNoticeDefinition.kind, data: oldState },
+    { kind: orchestraNoticeDefinition.kind, data: foreignTerminal },
+  ]
+  let projectedSnapshot = { nodes: { values: () => projectedNodes } }
+  const listeners = new Set<() => void>()
+  const projection = {
+    getSnapshot: () => projectedSnapshot,
+    subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener) },
+  }
+  const target = vi.fn((_name: string) => projection)
+  const binding = { id: 'source-binding' }
+  const ready = {
+    effect: (register: () => unknown) => register(),
+    sessions: { binding: vi.fn((sessionId: string) => sessionId === 'source-session' ? binding : undefined) },
+    uiConversation: { events: { register: vi.fn(() => () => {}) }, binding: vi.fn(() => ({ target })) },
+    slots: { inject: vi.fn((_slot: string, register: () => unknown) => register()), register: vi.fn(() => () => {}) },
+  }
+  const nativeContext = { inject: vi.fn((names: string[], register: (context: unknown) => unknown) => {
+    if (names.includes('sessions')) return register(ready)
+  }) }
+  const sessionSnapshot = { byId: { 'source-session': { id: 'source-session', retainedBy: { mainView: 1 } } } }
+  const workspaceSnapshot = { items: [{ workspaceId: 'workspace', sessionIds: ['source-session'] }], archivedSessionIds: [] }
+  const sessionSources = {
+    sessions: { list: { getSnapshot: () => sessionSnapshot, subscribe: () => () => {} } },
+    workspaces: { list: { getSnapshot: () => workspaceSnapshot, subscribe: () => () => {} } },
+  }
+  const openLocation = vi.fn(async () => {})
+  const { attentionHistory } = registerNativeOrchestraNotices(nativeContext as unknown as NativeOrchestraNoticeContext,
+    () => sessionSources, openLocation)
+  const currentHistory = attentionHistory('source-session')
+  expect(currentHistory).toBe(projection)
+  expect(ready.sessions.binding).toHaveBeenCalledWith('source-session')
+  expect(target).toHaveBeenCalledWith('chat')
+
+  const first = await renderPanel(<OrchestraAttentionNotice node={oldNode} sources={sessionSources} openLocation={openLocation}
+    attentionHistory={attentionHistory} />)
+  try {
+    expect(first.findAll('button').map(button => button.textContent)).toContain('查看任务状态')
+    projectedNodes = [
+      { kind: orchestraNoticeDefinition.kind, data: oldState },
+      { kind: orchestraNoticeDefinition.kind, data: sameTaskStillWaiting },
+      { kind: orchestraNoticeDefinition.kind, data: foreignTerminal },
+    ]
+    projectedSnapshot = { nodes: { values: () => projectedNodes } }
+    for (const listener of listeners) listener()
+    await first.flush()
+    // A foreign session's terminal cannot hide the source action; a newer
+    // same-run attention supersedes this older receipt action.
+    expect(first.findAll('button').map(button => button.textContent)).not.toContain('查看任务状态')
+  } finally { first.unmount() }
+
+  projectedNodes = [
+    { kind: orchestraNoticeDefinition.kind, data: terminal },
+    { kind: orchestraNoticeDefinition.kind, data: cleared },
+    { kind: orchestraNoticeDefinition.kind, data: { ...oldState, id: 'late-old-attention', seq: 201 } },
+    { kind: orchestraNoticeDefinition.kind, data: foreignTerminal },
+  ]
+  projectedSnapshot = { nodes: { values: () => projectedNodes } }
+  const second = await renderPanel(<OrchestraNoticeTail turn={{ turn: 2, end: { data: { reason: { kind: 'completed' } } }, data: new Map() }}
+    sources={sessionSources} attentionHistory={attentionHistory} openLocation={openLocation} useNotices={() => [cleared, terminal]} />)
+  try {
+    expect(second.text()).toContain('旧任务已完成')
+    expect(second.findAll('a').map(link => link.textContent)).toContain(artifact.title)
+  } finally { second.unmount() }
+
+  const reopened = await renderPanel(<OrchestraNoticeTail turn={{ turn: 1, end: { data: { reason: { kind: 'completed' } } }, data: new Map() }}
+    sources={sessionSources} attentionHistory={attentionHistory} openLocation={openLocation} useNotices={() => [oldState]} />)
+  try {
+    expect(reopened.findAll('button').map(button => button.textContent)).not.toContain('查看任务状态')
+    expect(reopened.findAll('a').map(link => link.textContent)).toContain(artifact.title)
+  } finally { reopened.unmount() }
 })

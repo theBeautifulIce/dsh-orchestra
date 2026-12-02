@@ -296,3 +296,26 @@ it.each([malformedJson, badContract])('never retries permission transport or inv
   expect(needsCorrection).not.toHaveBeenCalled()
   expect(model.systems[0]).not.toContain('Return exactly one complete JSON object')
 })
+
+it.each(['inactivity','maximum'] as const)('配置预算保留%s边界与交接阶段',async boundary=>{
+  vi.useFakeTimers()
+  const done=Promise.withResolvers<void>()
+  try{
+    const complete=createDshJsonCompletion({async prepareCall(config:unknown){return {config,async *stream(){await done.promise;yield {type:'finish',reason:{kind:'stop'}}}}}} as unknown as Runtime,'admission')!
+    const limits={maximumMs:boundary==='maximum'?100:1000,idleMs:boundary==='inactivity'?100:1000,stage:'handoff' as const}
+    const pending=expect(complete(route,'handoff',{},new AbortController().signal,current,undefined,undefined,limits)).rejects.toMatchObject({code:'OPERATION_TIMEOUT',details:{boundary,planning_stage:'handoff'}})
+    await vi.advanceTimersByTimeAsync(100)
+    await pending
+  }finally{done.resolve();vi.useRealTimers()}
+})
+
+it('整次请求的已知超时不会被JSON传输改成模型不可用',async()=>{
+  const {OrchError}=await import('../../src/core/errors.ts')
+  const reason=new OrchError('OPERATION_TIMEOUT','request elapsed',{boundary:'request'})
+  const controller=new AbortController()
+  controller.abort(reason)
+  const prepareCall=vi.fn()
+  const complete=createDshJsonCompletion({prepareCall} as unknown as Runtime,'admission')!
+  await expect(complete(route,'handoff',{},controller.signal,current)).rejects.toBe(reason)
+  expect(prepareCall).not.toHaveBeenCalled()
+})

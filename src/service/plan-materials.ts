@@ -2,6 +2,7 @@ import type { Tx } from '../infra/sqlite/driver.ts'
 import { sha256Hex } from '../core/canonical.ts'
 import { uuidv7 } from '../core/ids.ts'
 import { OrchError } from '../core/errors.ts'
+import { handoffMaterialDigest, MAX_HANDOFF_MATERIAL_BYTES, MAX_HANDOFF_MATERIALS, type HandoffMaterial } from '../core/handoff-materials.ts'
 export type Grant = { actor: string; scope: string; draft: string }
 export type Pin = { id: string; digest: string }
 export type Material = { name: string; body: string }
@@ -71,7 +72,26 @@ export function revokeMaterial(tx: Tx, g: Grant, id: string) {
     WHERE actor=? AND scope=? AND draft=? AND id=? AND revoked=0`,[g.actor,g.scope,g.draft,id]).changes
 }
 
-export type PlanMaterial = Pin & { name: string; nodes: string[]; expires_ms: number; draft: string }
+export type PlanMaterial = Pin & { name: string; nodes: string[]; expires_ms: number; draft: string;
+  source?: { message_id:string; attachment_id:string; bytes:number; material_id:string } }
+
+/** This is a proposed grant, not execution permission. Only the confirmed
+ * plan's atomic run binding can expose the bytes to a node. */
+export function saveHandoffDraftMaterials(tx:Tx,actor:string,draft:string,items:readonly HandoffMaterial[],assignments:ReadonlyMap<string,readonly string[]>,now:number):PlanMaterial[]{
+  if(!items.length)return []
+  if(items.some(m=>!assignments.get(m.id)?.length||new Set(assignments.get(m.id)).size!==assignments.get(m.id)?.length)||items.length>MAX_HANDOFF_MATERIALS||items.reduce((n,m)=>n+m.bytes,0)>MAX_HANDOFF_MATERIAL_BYTES
+    ||new Set(items.map(m=>m.name)).size!==items.length||items.some(m=>m.status!=='readable_text'||m.kind!=='file'||Buffer.byteLength(m.body,'utf8')!==m.bytes||sha256Hex(m.body)!==handoffMaterialDigest(m.attachment_id)))
+    throw new OrchError('CONFIRMATION_MISMATCH','材料与计划范围或原始内容指纹不一致')
+  const pins=saveMaterials(tx,materialGrant(actor,draft),items.map(({name,body})=>({name,body})),now)
+  return pins.map((pin,i)=>{const m=items[i]!;return {...pin,name:m.name,nodes:[...assignments.get(m.id)!],expires_ms:now+30*60_000,draft,source:{message_id:m.message_id,attachment_id:m.attachment_id,bytes:m.bytes,material_id:m.id}}})
+}
+
+export function readDraftMaterial(tx:Pick<Tx,'get'>,actor:string,pin:PlanMaterial,now:number):string{
+  const row=tx.get<{body:string}>(`SELECT body FROM plan_materials WHERE id=? AND digest=? AND actor=? AND scope=? AND draft=? AND revoked=0 AND expires_ms>? AND run_id IS NULL`,[pin.id,pin.digest,actor,materialGrant(actor,pin.draft).scope,pin.draft,now])
+  if(!row||sha256Hex(row.body)!==pin.digest)throw new OrchError('CONFIRMATION_MISMATCH','旧计划材料已失效或已使用，请重新核对材料授权')
+  return row.body
+}
+
 export const materialGrant = (actor: string, draft: string): Grant => ({ actor, scope: 'plan:' + draft, draft })
 
 export function expireMaterials(tx: Tx, now: number): number {

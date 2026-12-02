@@ -4,14 +4,14 @@ import { performance } from 'node:perf_hooks'
 import { priorityRank } from '../core/decision-priority.ts'
 import { canonicalJson, sha256Hex } from '../core/canonical.ts'
 import { OrchError } from '../core/errors.ts'
-import type { GlobalDecisionRow, TaskLedgerOrigin } from '../core/local-task-center.ts'
+import type { GlobalDecisionRow, GlobalTaskView, TaskLedgerOrigin } from '../core/local-task-center.ts'
 import type { TaskLane } from '../core/task-workspace.ts'
 import { authorizeLedger, legacyOrigins, listLedgerIds, publicOrigin, sourceState, withLocalLedger,
   type LedgerOrigin, type LocalRegistry } from './local-task-ownership.ts'
 import { withReadTxOnReader, type ReadCtx } from './queries/read-tx.ts'
 import { CURSOR_TTL_MS } from './queries/cursor.ts'
 
-export type LocalIndexParams = { query?: string; workspace?: string; archived?: boolean; cursor?: string; decisionCursor?: string; limit?: number; view?: 'tasks' | 'decisions' }
+export type LocalIndexParams = { query?: string; workspace?: string; archived?: boolean; cursor?: string; decisionCursor?: string; limit?: number; view?: GlobalTaskView }
 export type IndexedTask = { task_id: string; title: string; lane: TaskLane; archived: number; sort_at: string; sort_weight: number; current_run_id: string | null }
 export type IndexedTaskRow = IndexedTask & { origin: TaskLedgerOrigin }
 type IndexedDecision = Omit<GlobalDecisionRow, 'origin' | 'workflow_approval' | 'confirm_required' | 'summary_truncated'> & { workflow_approval: number; confirm_required: number; summary_truncated: number }
@@ -34,6 +34,8 @@ const cmp = (a: string, b: string) => a === b ? 0 : a < b ? -1 : 1
 const folded = (s: string) => s.trim().toLocaleLowerCase()
 const digest = (value: unknown) => sha256Hex(canonicalJson(value))
 export function normalizeIndexParams(params: LocalIndexParams) {
+  if (params.view === 'overview' && (params.query || params.workspace || params.archived || params.cursor || params.decisionCursor))
+    throw new OrchError('PAYLOAD_SCHEMA_INVALID', '全局总览不接受列表筛选或分页游标')
   const limit = params.limit ?? 20
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 20 || (params.query?.length ?? 0) > 1024 || (params.workspace?.length ?? 0) > 256)
     throw new OrchError('PAYLOAD_SCHEMA_INVALID', '任务索引筛选或分页大小无效')
@@ -79,6 +81,7 @@ export async function scanLocalTaskProjection(directory: string, registry: Local
   const ids = listLedgerIds(directory), legacy = legacyOrigins(registry, human, ids)
   const observed: { origin: LedgerOrigin; state: TaskLedgerOrigin['source_state'] }[] = []
   const profileKeys=new Set<string>()
+  let profileRead = false
   const activeProfile=profile?profileActivationPresent(directory,profile,master):false
   const unavailable = new Set<string>(), tasks: IndexedTaskRow[] = [], decisions: GlobalDecisionRow[] = []
   let i = 0
@@ -126,6 +129,7 @@ export async function scanLocalTaskProjection(directory: string, registry: Local
         for(const {source_scope,...row} of foundTasks){const entry=byScope.get(source_scope);if(entry&&(!filter.workspace||entry.origin.workspaceId===filter.workspace)&&matches(row))tasks.push({...row,origin:profilePublicOrigin(profile,entry.origin,entry.state)})}
         for(const {source_scope,...row} of foundDecisions){const entry=byScope.get(source_scope);if(entry&&(!filter.workspace||entry.origin.workspaceId===filter.workspace)&&matches(row))decisions.push({...row,workflow_approval:row.workflow_approval===1,confirm_required:row.confirm_required===1,summary_truncated:row.summary_truncated===1,origin:profilePublicOrigin(profile,entry.origin,entry.state)})}
       })
+      profileRead = true
     }catch(error){if(error instanceof OrchError&&['RANGE_TOO_LARGE','FORBIDDEN'].includes(error.code))throw error;unavailable.add(profile.identity)}
   }
   if(tasks.length>ROW_CAP||decisions.length>ROW_CAP)throw new OrchError('RANGE_TOO_LARGE','任务索引超过上限，请按工作区筛选')
@@ -137,6 +141,20 @@ export async function scanLocalTaskProjection(directory: string, registry: Local
   }
   assertCurrent()
   tasks.sort((a,b)=>LANE_RANK[a.lane]-LANE_RANK[b.lane]||b.sort_weight-a.sort_weight||cmp(b.sort_at,a.sort_at)||cmp(a.origin.ledger_id,b.origin.ledger_id)||cmp(a.task_id,b.task_id))
+  const lane_counts: Record<TaskLane, number> = { upcoming: 0, running: 0, attention: 0, finished: 0 }
+  const previews: IndexedTaskRow[] = []
+  for (const task of tasks) {
+    lane_counts[task.lane]++
+    if (params.view === 'overview' && lane_counts[task.lane] <= 4) previews.push(task)
+  }
+  const summary = { now, legacy, profileKeys, activeProfile, assertCurrent, checkBudget: check, lane_counts,
+    total: tasks.length, pending_decisions: decisions.length,
+    workspaces: registry.list().map(w=>({id:w.id,label:w.path.split(/[\\/]/).filter(Boolean).at(-1)??w.id})),
+    ledger_count: observed.length-profileKeys.size+Number(profileRead), unavailable_ledgers: unavailable.size }
+  if (params.view === 'overview') {
+    assertCurrent()
+    return { ...summary, page: previews, decisions: [], next_cursor: null, decision_next_cursor: null }
+  }
   decisions.sort((a,b)=>priorityRank(b.priority)-priorityRank(a.priority)||cmp(a.created_at,b.created_at)||cmp(a.origin.ledger_id,b.origin.ledger_id)||cmp(a.decision_id,b.decision_id))
   const baseFilter = { query: filter.query, workspace: filter.workspace, limit: filter.limit }
   const taskFilter = digest({ ...baseFilter, archived: filter.archived }), decisionFilter = digest(baseFilter)
@@ -147,16 +165,12 @@ export async function scanLocalTaskProjection(directory: string, registry: Local
   const taskRevision = digest([unavailableIds, tasks]), decisionRevision = digest([unavailableIds, decisions])
   const offset = cursorOffset(params.cursor, 'task', taskFilter, taskRevision, tasks.length, now)
   const dOffset = cursorOffset(params.decisionCursor, 'decision', decisionFilter, decisionRevision, decisions.length, now)
-  const lane_counts: Record<TaskLane, number> = { upcoming: 0, running: 0, attention: 0, finished: 0 }
-  for (const t of tasks) lane_counts[t.lane]++
   const page = tasks.slice(offset, offset+filter.limit)
   assertCurrent()
-  return { now, page, legacy, profileKeys, activeProfile, assertCurrent, checkBudget: check, lane_counts, total: tasks.length, pending_decisions: decisions.length,
+  return { ...summary, page,
     decisions: decisions.slice(dOffset,dOffset+filter.limit),
     next_cursor: offset+filter.limit < tasks.length ? cursorFor('task',taskFilter,taskRevision,offset+filter.limit,now) : null,
     decision_next_cursor: dOffset+filter.limit < decisions.length ? cursorFor('decision',decisionFilter,decisionRevision,dOffset+filter.limit,now) : null,
-    workspaces: registry.list().map(w=>({id:w.id,label:w.path.split(/[\\/]/).filter(Boolean).at(-1)??w.id})),
-    ledger_count: observed.length-profileKeys.size+(profileKeys.size?1:0), unavailable_ledgers: unavailable.size,
   }
 }
 

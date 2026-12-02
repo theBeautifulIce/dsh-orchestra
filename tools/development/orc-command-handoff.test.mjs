@@ -2,14 +2,304 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {parseOrcCommand,captureOrcHandoff,resolveHandoffReferences,handoffPlanningSources,handoffContextPages,selectHandoffPage,narrowHandoffSnapshot,requiresHandoffReview,resolveFinalHandoffReferences,handoffOmittedCount,safeOrcFields,orcIssueFields,orcRunState} from '../../src/core/command-handoff.ts'
 import {generatedGraphPositions} from '../../src/core/generated-graph.ts'
+import {compileCommandHandoff,compileFormPreparation} from '../../src/service/command-handoff.ts'
+import { mayShowPlanningMaterial } from '../../src/core/handoff-materials.ts'
+import {mergeRequirementsContracts,storedRequirementsContractSchema} from '../../src/core/task-requirements.ts'
+import {createExplicitFormPreparation,storedExplicitFormSources} from '../../src/core/explicit-form-intake.ts'
 const user=(id,text,source={kind:'user',rpcId:'rpc-'+id},content=[{type:'text',text}])=>({type:'user/message',data:{id,role:'user',source,content}})
 const assistant=(id,text)=>({type:'assistant/message',data:{message:{id,role:'assistant',source:{kind:'model'},content:[{type:'text',text},{type:'reasoning',text:'hidden'}]}}})
+test('attachment selection preserves the authenticated message and its review boundary',()=>{
+ const text='请先让我确认计划，批准前不得读取材料正文。'
+ const file={type:'file',attachment:{name:'inputs.csv',bytes:24,attachmentId:'sha256:'+'a'.repeat(64)}}
+ const materials=user('original',text,undefined,[{type:'text',text},file])
+ const current='/orc 使用这份材料'
+ const snapshot=captureOrcHandoff([materials],'current',parseOrcCommand(current))
+ const id=snapshot.materials[0].id
+ const reply={proposed_brief:'使用这份材料',source_message_ids:['current'],material_ids:[id],constraints:[],open_conditions:[]}
+ const unbound=compileCommandHandoff(snapshot,reply)
+ assert.equal(unbound.kind,'clarify')
+ assert.deepEqual(unbound.fields,['source_message_ids'])
+ const narrowed=narrowHandoffSnapshot(snapshot,[])
+ assert.deepEqual(compileCommandHandoff(narrowed,reply).fields,['source_message_ids'])
+ const tooLong='x'.repeat(8100)+text
+ const clipped=captureOrcHandoff([user('original',tooLong,undefined,[{type:'text',text:tooLong},file])],'current',parseOrcCommand(current))
+ const clippedReply={...reply,material_ids:[clipped.materials[0].id]}
+ assert.deepEqual(compileCommandHandoff(clipped,clippedReply).fields,['source_message_ids'])
+ const fileOnly=captureOrcHandoff([user('original','',undefined,[file])],'current',parseOrcCommand(current))
+ const fileOnlyResult=compileCommandHandoff(fileOnly,{...reply,material_ids:[fileOnly.materials[0].id]})
+ assert.equal(fileOnlyResult.kind,'ready')
+ assert.equal(mayShowPlanningMaterial(fileOnlyResult.request.requirements_contract,'original','inputs.csv'),false)
+ const selected={...reply,source_message_ids:['original','current']}
+ const missingGate=compileCommandHandoff(snapshot,selected)
+ assert.equal(missingGate.kind,'clarify')
+ assert.deepEqual(missingGate.fields,['constraints'])
+ const approval={id:'gate',kind:'approval_before',source_message_id:'original',quote:'让我确认计划',scope:'task',reviewer:{kind:'operator'}}
+ const bound=compileCommandHandoff(snapshot,{...selected,constraints:[approval]})
+ assert.equal(bound.kind,'ready')
+ assert.equal(bound.request.requirements_contract.start_policy,'plan_only')
+ assert.deepEqual(bound.materialRefs.map(ref=>ref.id),[id])
+})
+
+test('selection across history pages must include a later restriction before handing off the original attachment',()=>{
+ const original='使用这份附件计算金额。'
+ const limit='批准前不得读取材料正文。'
+ const file={type:'file',attachment:{name:'inputs.csv',bytes:24,attachmentId:'sha256:'+'a'.repeat(64)}}
+ const filler=Array.from({length:10},(_,i)=>assistant('filler-'+i,'无关'.repeat(1100)))
+ const snapshot=captureOrcHandoff([
+   user('original',original,undefined,[{type:'text',text:original},file]),
+   ...filler.slice(0,5),user('restriction',limit),...filler.slice(5),user('latest','交付一行金额合计。'),
+ ],'current',parseOrcCommand('/orc 开始做吧'))
+ const pages=handoffContextPages(snapshot)
+ assert.ok(pages.length>1)
+ const narrow=ids=>narrowHandoffSnapshot(snapshot,pages.flatMap(page=>selectHandoffPage(snapshot,page,{
+   source_message_ids:page.filter(message=>ids.includes(message.message_id)).map(message=>message.message_id),
+ })))
+ const approval={id:'gate',kind:'approval_before',source_message_id:'restriction',quote:'批准前不得读取材料正文',scope:'task',reviewer:{kind:'operator'}}
+ const reply={proposed_brief:'按附件计算金额',source_message_ids:['latest','original','current'],constraints:[],open_conditions:[]}
+ for(const selected of [snapshot,narrow(['original','latest']),narrow(['original','restriction','latest'])]){
+   const result=compileCommandHandoff(selected,{...reply,constraints:[approval]})
+   assert.equal(result.kind,'clarify')
+   assert.equal(result.reason,'handoff_context_unresolved')
+   assert.match(result.message,/原件尚未读取，计划尚未生成/)
+ }
+ const complete=narrow(['original','restriction','latest'])
+ const fullReply={...reply,source_message_ids:['latest','restriction','original','current']}
+ assert.deepEqual(compileCommandHandoff(complete,fullReply).fields,['constraints'])
+ const ready=compileCommandHandoff(complete,{...fullReply,constraints:[approval]})
+ assert.equal(ready.kind,'ready')
+ assert.deepEqual(ready.request.requirements_contract.sources.map(source=>source.message_id),['original','restriction','latest','current'])
+ assert.equal(ready.request.requirements_contract.constraints[0].source_message_id,'restriction')
+ assert.equal(ready.request.requirements_contract.start_policy,'plan_only')
+ assert.equal(mayShowPlanningMaterial(ready.request.requirements_contract,'original','inputs.csv'),false)
+})
+
+test('attachment-only suffix binds user IDs and exact originals, ignoring replay and non-user events',()=>{
+ const text='不外发材料。'
+ const file={type:'file',attachment:{name:'inputs.csv',bytes:24,attachmentId:'sha256:'+'a'.repeat(64)}}
+ const restriction=user('restriction',text)
+ const snapshot=captureOrcHandoff([
+   user('earlier',text),user('original','',undefined,[file]),restriction,restriction,
+   assistant('assistant','助手提议外发。'),
+   user('current','插件不能截断真实用户历史',{kind:'plugin:dsh-orchestra'}),
+   user('notice','不是本人输入',{kind:'user',rpcId:'notice',principal:'other'}),
+   user('empty',' \n '),user('latest','核对附件。'),
+   user('current','/orc 开始做吧'),user('future','未来输入'),
+ ],'current',parseOrcCommand('/orc 开始做吧'))
+ assert.deepEqual(snapshot.context.map(message=>message.message_id),['earlier','restriction','assistant','latest'])
+ assert.equal(snapshot.material_source_texts[0].text_sha256,null)
+ assert.equal(snapshot.material_source_texts[0].following_user_text.count,2)
+ assert.match(snapshot.material_source_texts[0].following_user_text.sha256,/^[a-f0-9]{64}$/)
+ const reply={proposed_brief:'使用已附材料',material_ids:[snapshot.materials[0].id],source_message_ids:['current','assistant','latest','restriction'],constraints:[],open_conditions:[]}
+ assert.equal(compileCommandHandoff(snapshot,reply).kind,'ready')
+ assert.equal(compileCommandHandoff(snapshot,{...reply,source_message_ids:['earlier','latest','current']}).reason,'handoff_context_unresolved')
+ const legacyProofs=snapshot.material_source_texts.map(({following_user_text: _suffix,...proof})=>proof)
+ const changedText=snapshot.context.map(source=>source.message_id==='restriction'?{...source,text:source.text+' '}:source)
+ for(const incomplete of [
+   {...snapshot,material_source_texts:undefined},
+   {...snapshot,material_source_texts:legacyProofs},
+   {...snapshot,context:changedText},
+ ]){
+   const result=compileCommandHandoff(incomplete,reply)
+   assert.equal(result.kind,'clarify')
+   assert.equal(result.reason,'handoff_context_unresolved')
+ }
+})
+
+test('an unavailable intervening user message remains in the historical material proof',()=>{
+ const file={type:'file',attachment:{name:'inputs.csv',bytes:24,attachmentId:'sha256:'+'a'.repeat(64)}}
+ const original=user('original','',undefined,[file])
+ const command=parseOrcCommand('/orc 开始做吧')
+ for(const hidden of [
+   [user('oversize','批准前不得读原件。'+ 'x'.repeat(8100))],
+   Array.from({length:129},(_,i)=>user('long-'+i,'后续说明 '+i)),
+ ]){
+   const snapshot=captureOrcHandoff([original,...hidden,user('latest','核对附件。')],'current',command)
+   assert.ok(snapshot.omitted>0)
+   assert.equal(snapshot.material_source_texts[0].following_user_text.count,hidden.length+1)
+   const result=compileCommandHandoff(snapshot,{
+     proposed_brief:'使用附件',source_message_ids:['latest','current'],material_ids:[snapshot.materials[0].id],constraints:[],open_conditions:[],
+   })
+   assert.equal(result.kind,'clarify')
+   assert.equal(result.reason,'handoff_context_unresolved')
+ }
+})
+
+test('a complete staged use of one attachment becomes effective in the original authenticated handoff',()=>{
+ const text='附件 inputs.csv 是后续任务唯一输入材料。后续任务目标：只根据该附件计算 A、B 两项金额合计，在聊天中交付一行结果；不读工作区其他文件、不创建工作区文件、不调用外部工具。现在只确认收到材料，不计算、不执行、不交办，等我明确发送 /orc。'
+ const file={type:'file',attachment:{name:'inputs.csv',bytes:24,attachmentId:'sha256:'+'a'.repeat(64)}}
+ const allowed=(source,command)=>{
+   const snap=captureOrcHandoff([user('original',source,undefined,[{type:'text',text:source},file])],'current',parseOrcCommand('/orc '+command))
+   const result=compileCommandHandoff(snap,{proposed_brief:'按附件计算',source_message_ids:['original','current'],constraints:[],open_conditions:[]})
+   return result.kind==='ready' && mayShowPlanningMaterial(result.request.requirements_contract,'original','inputs.csv')
+ }
+ assert.equal(allowed(text,'开始做吧'),true)
+ assert.equal(allowed(text+'必须等财务在单上盖章。','开始做吧'),false)
+ assert.equal(allowed(text,'先等一下'),false)
+})
+
 test('final handoff accepts current message exactly once without widening history selection',()=>{
  const snapshot=captureOrcHandoff([user('old','original')],'current',parseOrcCommand('/orc do it'))
  assert.deepEqual(resolveFinalHandoffReferences(snapshot,['current']),[])
  assert.deepEqual(resolveFinalHandoffReferences(snapshot,['current','old']),resolveHandoffReferences(snapshot,['old']))
  for(const ids of [['current','current'],['old','old'],['foreign']])assert.throws(()=>resolveFinalHandoffReferences(snapshot,ids),e=>e.code==='PAYLOAD_SCHEMA_INVALID'&&e.details.reason==='handoff_reference_invalid')
  assert.throws(()=>selectHandoffPage(snapshot,snapshot.context,{source_message_ids:['current']}))
+})
+test('bind required workspace write and readback only to complete authenticated citations and preserve it on revision',()=>{
+ const path='proof.txt',quote='请在来源工作区创建 proof.txt，并读回核对。'
+ const snapshot=captureOrcHandoff([],'current',parseOrcCommand('/orc '+quote))
+ const reply={proposed_brief:quote,source_message_ids:['current'],constraints:[],open_conditions:[]}
+ const requirement={source_message_id:'current',quote,path}
+ const result=compileCommandHandoff(snapshot,{...reply,workspace_file_requirements:[requirement]})
+ assert.equal(result.kind,'ready')
+ const contract=result.request.requirements_contract
+ assert.deepEqual(contract.workspace_file_requirements,[requirement])
+ assert.deepEqual(compileCommandHandoff(snapshot,reply).request.requirements_contract.workspace_file_requirements,[requirement])
+ const old={version:1,start_policy:'plan_only',sources:[{message_id:'revision',text:'补充说明，不改原始范围。'}],constraints:[]}
+ assert.deepEqual(storedRequirementsContractSchema.parse(old),old)
+ assert.deepEqual(mergeRequirementsContracts(contract,old).workspace_file_requirements,[requirement])
+ for(const invalid of [{...requirement,source_message_id:'untrusted'},{...requirement,path:'other.txt'}]){
+  assert.throws(()=>compileCommandHandoff(snapshot,{...reply,workspace_file_requirements:[invalid]}),e=>e.details.reason==='handoff_contract_invalid')
+ }
+ for(const text of ['不要在来源工作区创建 proof.txt，并读回核对。','示例：「在来源工作区创建 proof.txt，并读回核对。」只复述示例。']){
+  const next=captureOrcHandoff([],'current',parseOrcCommand('/orc '+text))
+  const plain={...reply,proposed_brief:text}
+  assert.equal(compileCommandHandoff(next,plain).request.requirements_contract.workspace_file_requirements,undefined)
+  assert.equal(compileCommandHandoff(next,{...plain,workspace_file_requirements:[{...requirement,quote:text}]}).request.requirements_contract.workspace_file_requirements,undefined)
+  assert.throws(()=>compileCommandHandoff(next,{...plain,workspace_file_requirements:[{
+   ...requirement,quote:'在来源工作区创建 proof.txt，并读回核对。',
+  }]}),e=>e.details.reason==='handoff_contract_invalid')
+ }
+ const code='请解释这段命令。\n```text\n'+quote+'\n```'
+ const quoted=captureOrcHandoff([],'current',parseOrcCommand('/orc '+code))
+ assert.equal(compileCommandHandoff(quoted,{...reply,proposed_brief:code,workspace_file_requirements:[requirement]}).request.requirements_contract.workspace_file_requirements,undefined)
+ const current='请在会话中以 proof.txt 为标题回复说明。'
+ const next=captureOrcHandoff([user('old','/orc '+quote)],'current',parseOrcCommand('/orc '+current))
+ assert.equal(compileCommandHandoff(next,{...reply,proposed_brief:current}).request.requirements_contract.workspace_file_requirements,undefined)
+ const oldCitation = {...reply,proposed_brief:current,source_message_ids:['current','old'],
+   workspace_file_requirements:[{...requirement,source_message_id:'old',quote:'/orc '+quote}]}
+ assert.equal(compileCommandHandoff(next,oldCitation).kind,'clarify')
+ const abandoned = '忽略上一条要求。'+current
+ const revised = captureOrcHandoff([user('old','/orc '+quote)],'current',parseOrcCommand('/orc '+abandoned))
+ const {request} = compileCommandHandoff(revised,{...oldCitation,proposed_brief:abandoned})
+ assert.equal(request.requirements_contract.workspace_file_requirements,undefined)
+})
+test('adoption binds the nearest authentic user turn before filtering, retrieval and replay', () => {
+  const instruction = '请在来源工作区创建 proof.txt，并读回核对。'
+  const command = parseOrcCommand('/orc 按上一条要求办。')
+  const older = user('older',instruction)
+  const foreign = user('not-owner','旧意见',{kind:'user',rpcId:'other',principal:'foreign'})
+  const model = assistant('model','模型说明')
+  const compile = (snapshot, ids) => compileCommandHandoff(snapshot,{
+    proposed_brief:'处理上一条要求',source_message_ids:['current',...ids],constraints:[],open_conditions:[],
+  })
+  const nearest = user('nearest','请只在会话回复。')
+  const snapshot = captureOrcHandoff([older,nearest,model,foreign,older],'current',command)
+  assert.equal(snapshot.previous_user_message_id,'nearest')
+  assert.equal(compile(narrowHandoffSnapshot(snapshot,['older']),['older']).kind,'clarify')
+  const {request} = compile(snapshot,['older','nearest','model'])
+  const contract = request.requirements_contract
+  assert.equal(contract.handoff.adopted_message_id,'nearest')
+  assert.equal(requiresHandoffReview(contract.handoff),true)
+  assert.equal(storedRequirementsContractSchema.safeParse({
+    ...contract,handoff:{...contract.handoff,adopted_message_id:'older'},
+  }).success,false)
+  for (const last of [
+    user('attachment','',undefined,[{type:'image'}]),
+    user('empty',''),
+    user('oversized','字'.repeat(9000)),
+  ]) {
+    const bounded = captureOrcHandoff([older,last,model,foreign],'current',command)
+    assert.equal(bounded.previous_user_message_id,last.data.id)
+    assert.equal(compile(bounded,['older','model']).kind,'clarify')
+  }
+  assert.equal(captureOrcHandoff([older,nearest],'current',parseOrcCommand('/orc 请回复新问题。')).previous_user_message_id,undefined)
+})
+test('grounds named workspace file effects in explicit Chinese and English commands when the handoff omits them', () => {
+  const examples = [
+    ['核对/报告.txt', '请在当前工作区创建 核对/报告.txt，然后读回核对。'],
+    ['reports/résumé.txt', 'In the current workspace, create reports/résumé.txt, then read it back to verify its contents.'],
+    ['验收记录 1.txt', '请在来源工作区创建 "验收记录 1.txt"，并读回核对。'],
+    ['proof.txt', 'Create "proof.txt" in the source workspace, then read it back to verify its contents.'],
+    ['proof.txt', '请在来源工作区创建 proof.txt 并写入内容“合成记录”，然后读回核对。'],
+    ['proof.txt', 'Create "proof.txt" in the source workspace and write the text "synthetic", then read it back.'],
+    ['notes/test #1', 'In this workspace, create the file `notes/test #1` and read it back.'],
+    ['证明⽂件', '请在来源工作区创建一个名为「证明⽂件」的文件。完成后读取该文件并核对。'],
+  ]
+  for (const [path, text] of examples) {
+    const handoff = current => compileCommandHandoff(
+      captureOrcHandoff([], 'current', parseOrcCommand('/orc ' + current)),
+      {proposed_brief: current, source_message_ids: ['current'], constraints: [], open_conditions: []},
+    )
+    assert.deepEqual(handoff(text).request.requirements_contract.workspace_file_requirements, [
+      {source_message_id: 'current', quote: text, path},
+    ])
+    assert.equal(handoff('Explain this example: ' + text).request.requirements_contract.workspace_file_requirements, undefined)
+  }
+})
+test('source-bound planning instructions retain file delivery even when both model fields are absent', () => {
+  const file = '请在来源工作区创建 proof.txt 并写入内容“合成记录”，然后读回核对。'
+  const englishFile = 'Create "proof.txt" in the source workspace, then read it back.'
+  const command = text => parseOrcCommand('/orc ' + text)
+  const compile = (snapshot, ids = ['current']) => compileCommandHandoff(snapshot, {
+    proposed_brief: snapshot.current.text, source_message_ids: ids, constraints: [], open_conditions: [],
+  }).request.requirements_contract
+  for (const text of ['只制定计划，不启动。' + file, file + '只制定计划，不启动。', '先给计划，不要执行。' + file, '先别执行。' + file, '请等我确认后再执行。' + file,
+    '除非我批准，否则别启动任务。' + file,
+    '除非我批准「方案审核」步骤，否则别启动整项任务。' + file,
+    '只有我批准该节点，才能启动整个任务。' + file,
+    '必须先由我批准「方案审核」步骤，再启动整项任务。' + file,
+    file.slice(0, -1) + '，只制定计划，不启动任务。','Plan only.\n' + englishFile]) {
+    const snapshot = captureOrcHandoff([], 'current', command(text))
+    const contract = compile(snapshot)
+    assert.equal(contract.start_policy, 'plan_only')
+    assert.equal(contract.handoff.snapshot_sha256, snapshot.snapshot_sha256)
+    assert.deepEqual(contract.workspace_file_requirements, [{source_message_id:'current', quote:text, path:'proof.txt'}])
+  }
+  for (const text of [file, '不要启动服务器。给我列清单。', '请解释“只制定计划，不启动。”', '举例，只制定计划，不启动任务。',
+    '如果找不到附件，不启动任务。', '如果缺少附件，就只制定计划，不启动。', '先给计划，然后执行。', '不联网直接执行任务。',
+    '除非我批准「方案审核」步骤，否则不计算预算。', '只有我批准该步骤，才能执行该步骤。',
+    '如果我没有批准，也可以启动整项任务。',
+    'If I approve the review step, execute that step.', '下面是示例：\n只制定计划，不启动。', 'Print the text:\n```\nPlan only.\n```']) {
+    assert.equal(compile(captureOrcHandoff([], 'current', command(text))).start_policy, 'immediate')
+  }
+  const previous = user('previous', '只制定计划，不启动。' + file)
+  for (const hold of ['先别做这件事。','暂时不要处理这项任务。','等我说可以了再做。','先给我看看方案，没我点头别做。',
+    '整项任务必须等我批准该步骤后方可启动。', 'Start the whole task only after I approve the review step.',
+    'If I approve the review step, start the entire task.']) {
+    assert.equal(compile(captureOrcHandoff([], 'current', command('为本次会议整理清单，' + hold))).start_policy, 'plan_only')
+  }
+  const adopted = captureOrcHandoff([previous], 'current', command('按上一条要求办。'))
+  assert.equal(compile(adopted, ['current', 'previous']).start_policy, 'plan_only')
+  const unrelated = captureOrcHandoff([previous], 'current', command('为本次会议整理清单。'))
+  assert.equal(compile(unrelated).start_policy, 'immediate')
+})
+test('an unbound readback needs scope when both models omit it, but quoted payload alone never does', () => {
+  const compile = (text, reported = []) => compileCommandHandoff(captureOrcHandoff([], 'current', parseOrcCommand('/orc '+text)), {
+    proposed_brief: text, source_message_ids: ['current'], constraints: [], open_conditions: [], workspace_file_requirements: reported,
+  })
+  assert.equal(compile('请在来源工作区创建 proof.txt，按已有的校验规范处理后读回核对。').kind,'clarify')
+  const differentFiles = 'Create "a.txt" in the source workspace, then read "b.txt" back.'
+  assert.equal(compile(differentFiles).kind,'clarify')
+  assert.equal(compile(differentFiles,[{path:'a.txt',quote:differentFiles,source_message_id:'current'}]).kind,'clarify')
+  const onlyContent = compile('请在来源工作区创建 proof.txt 并写入内容“读回核对”。')
+  assert.equal(onlyContent.request.requirements_contract.workspace_file_requirements,undefined)
+})
+test('explicit form migration binds the authenticated frozen requirement and ignores arbitrary prior text', () => {
+  const path = '旧 文件.txt'
+  const quote = `Create "${path}" in the current workspace, then read it back.`
+  const previous = {goal:quote,requirements:[]}
+  const revised = {goal:'补充验收说明',requirements:[],revises:{plan_id:'prior',content_hash:'a'.repeat(64)}}
+  const prepared = createExplicitFormPreparation(revised,previous)
+  const {requirements_contract} = compileFormPreparation(prepared,{constraints:[],open_conditions:[]})
+  assert.deepEqual(requirements_contract.workspace_file_requirements,[{source_message_id:prepared.previous.legacy_source.message_id,quote,path}])
+  const priorTyped = createExplicitFormPreparation({goal:quote,requirements:[]}).current
+  const current = prepared.current
+  const arbitrary = {message_id:'older-chat',text:quote}
+  const restored = storedExplicitFormSources({goal:revised.goal, requirements:[], requirements_contract:{
+    ...requirements_contract, sources:[priorTyped,arbitrary,current],
+  }})
+  assert.deepEqual(restored.forms,[priorTyped,current])
+  assert.equal(storedExplicitFormSources({goal:'different form',requirements:[],requirements_contract}).pinned,false)
 })
 test('diagnostics keep field paths, not arbitrary model keys or values, and never assert a failed launch did not run',()=>{
  assert.deepEqual(orcIssueFields([{path:['constraints',0,'gate_name']},{path:['secret-provider-token']},{path:[]}]),['constraints.0.gate_name','field','root'])

@@ -1,0 +1,157 @@
+// @vitest-environment jsdom
+import { Context, type Plugin } from '@deepseek-ai/cordis'
+import { act, createElement, type ReactElement } from 'react'
+import { expect, it, vi } from 'vitest'
+import { apply, inject, type DshPanelContext } from '../../src/client/dsh-sidebar.tsx'
+import type { DshLocalPanelSources } from '../../src/client/dsh-local-panel.tsx'
+import type { GlobalTaskPage, GlobalTaskRow } from '../../src/core/local-task-center.ts'
+import { deferred, page, renderPanel, taskSummary } from './harness.ts'
+
+function store<T>(initial: T) {
+  let snapshot = initial
+  const listeners = new Set<() => void>()
+  return { getSnapshot: () => snapshot, subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
+    set: (value: T) => { snapshot = value; for (const listener of listeners) listener() } }
+}
+const row = (id: string, workspace: string): GlobalTaskRow => ({
+  origin: { ledger_id: (workspace === 'alpha' ? 'a' : 'b').repeat(64), workspace_id: workspace, session_id: id, source_state: 'available' },
+  task_id: id, task: taskSummary({ task_id: id, title: `${workspace} 任务 ${id}`, current_run_id: null, run_count: 0, lane: 'upcoming' }),
+})
+function result(params: URLSearchParams): GlobalTaskPage {
+  return { items: params.has('cursor') ? [row('B2', 'beta')] : [row('A', 'alpha'), row('B', 'beta')], decisions: [],
+    next_cursor: params.has('cursor') ? null : 'page-2', decision_next_cursor: null, lane_counts: { running: 0, attention: 0, upcoming: 3, finished: 0 },
+    total: 3, pending_decisions: 0, workspaces: [{ id: 'alpha', label: '甲工作区' }, { id: 'beta', label: '乙工作区' }],
+    ledger_count: 2, unavailable_ledgers: 0, captured_at: '2026-12-01T00:00:00.000Z' }
+}
+const response = (data: unknown) => Response.json({ ok: true, schema_version: 1, as_of_seq: 0, data })
+
+async function fixture() {
+  const host = new Context(), entries = new Map<string, () => ReactElement>()
+  const slots: DshPanelContext['slots'] = {
+    inject(_name, mount) { return mount() },
+    register(slot, component) { expect(entries.has(slot.name)).toBe(false); entries.set(slot.name, component); return () => { entries.delete(slot.name) } },
+  }
+  host.provide('slots', slots)
+  const plugin = host.plugin({ apply, inject } as unknown as Plugin)
+  await plugin.await()
+  await expect.poll(() => entries.has('main')).toBe(true)
+  const main = entries.get('main')!
+  const view = await renderPanel(createElement(main))
+  const sessions = { list: store<ReturnType<DshLocalPanelSources['sessions']['list']['getSnapshot']>>({ byId: {} }) }
+  const workspaces = { list: store<ReturnType<DshLocalPanelSources['workspaces']['list']['getSnapshot']>>({
+    items: [{ workspaceId: 'alpha', sessionIds: ['A', 'never-used'] }, { workspaceId: 'beta', sessionIds: ['B'] }], archivedSessionIds: [],
+  }) }
+  const addSources = () => host.plugin(ctx => { ctx.provide('sessions', sessions); ctx.provide('workspaces', workspaces) })
+  return { plugin, entries, main, view, sessions, workspaces, addSources }
+}
+
+it('global center opens before source stores and preserves filters, page and task detail as stores arrive and leave', async () => {
+  const calls: URLSearchParams[] = []
+  const first = deferred<Response>()
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = new URL(String(input), 'http://localhost')
+    expect(url.searchParams.get('scope')).toBe('task-center')
+    expect(url.searchParams.has('sessionId')).toBe(false)
+    expect(url.searchParams.has('workspaceId')).toBe(false)
+    const target = new URL(url.searchParams.get('path')!, 'http://orchestra.invalid')
+    if (target.pathname !== '/v1/local-task-center') return response(page([]))
+    calls.push(target.searchParams)
+    return calls.length === 1 ? first.promise : response(result(target.searchParams))
+  }))
+  const test = await fixture(), { view } = test
+  let sources: ReturnType<typeof test.addSources> | undefined
+  try {
+    expect(view.text()).toContain('正在读取任务索引')
+    expect(view.text()).not.toContain('轮询更新')
+    await act(async () => first.resolve(response(result(new URLSearchParams()))))
+    await view.flush()
+    expect(view.text()).toContain('alpha 任务 A')
+    expect(view.text()).toContain('beta 任务 B')
+    expect(view.text()).toContain('轮询更新')
+    const search = view.container.querySelector<HTMLInputElement>('input[aria-label="搜索全部任务"]')!
+    const workspace = view.container.querySelector<HTMLSelectElement>('select[aria-label="工作区筛选"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, '保留筛选')
+      search.dispatchEvent(new Event('input', { bubbles: true }))
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(workspace, 'beta')
+      workspace.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await view.click(view.findAll('button').find(button => button.textContent === '搜索')!)
+    await view.flush()
+    await view.click(view.findAll('button').find(button => button.textContent === '下一页')!)
+    await view.flush()
+    expect(calls.at(-1)?.get('workspace')).toBe('beta')
+    expect(calls.at(-1)?.get('query')).toBe('保留筛选')
+    expect(calls.at(-1)?.get('cursor')).toBe('page-2')
+    await view.click(view.container.querySelector('button[aria-label="查看完整流程"]')!)
+    await view.flush()
+    await view.click(view.findAll('button').find(button => button.textContent === '技术信息')!)
+    const detail = view.container.querySelector('[aria-label="单任务流程详情"]')!
+    const count = calls.length
+    const unchanged = () => {
+      expect(test.entries.get('main')).toBe(test.main)
+      expect(view.container.querySelector('input[aria-label="搜索全部任务"]')).toBe(search)
+      expect(search.value).toBe('保留筛选')
+      expect(workspace.value).toBe('beta')
+      expect(view.container.querySelector('[aria-label="单任务流程详情"]')).toBe(detail)
+      expect(detail.querySelector('button[aria-pressed="true"]')?.textContent).toBe('技术信息')
+      expect(view.text()).toContain('beta 任务 B2')
+      expect(calls).toHaveLength(count)
+    }
+    await act(async () => { sources = test.addSources(); await sources.await() })
+    await view.flush(); unchanged()
+    for (const sessionId of ['never-used', 'B', undefined]) {
+      await act(async () => test.sessions.list.set({ byId: sessionId ? { [sessionId]: { id: sessionId, retainedBy: { mainView: 1 } } } : {} }))
+      await view.flush(); unchanged()
+    }
+    await act(async () => { await sources!.dispose(); sources = undefined })
+    await view.flush(); unchanged()
+    expect(view.findAll('button').some(button => button.textContent === '新建任务 / 来源工具')).toBe(false)
+    await act(async () => { sources = test.addSources(); await sources.await() })
+    await view.flush(); unchanged()
+  } finally { view.unmount(); await sources?.dispose(); await test.plugin.dispose(); vi.unstubAllGlobals() }
+})
+
+it('removing source stores exits and cancels only the source surface while global history remains available', async () => {
+  const sourceCalls: string[] = [], streams: AbortSignal[] = []
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input), 'http://localhost'), target = new URL(url.searchParams.get('path')!, 'http://orchestra.invalid')
+    if (url.searchParams.get('scope') === 'task-center') return response(result(target.searchParams))
+    sourceCalls.push(target.pathname)
+    expect(url.searchParams.get('sessionId')).toBe('never-used')
+    expect(url.searchParams.get('workspaceId')).toBe('alpha')
+    if (target.pathname === '/v1/events/stream') {
+      streams.push(init!.signal!)
+      return new Response(new ReadableStream({ start(controller) { init?.signal?.addEventListener('abort', () => controller.close(), { once: true }) } }),
+        { headers: { 'content-type': 'text/event-stream' } })
+    }
+    return response(target.pathname === '/health' ? { ok: true, phase: 'S6' } : page([]))
+  }))
+  const test = await fixture(), { view } = test
+  let sources: ReturnType<typeof test.addSources> | undefined
+  try {
+    await view.flush()
+    await view.click(view.findAll('nav[aria-label="主菜单"] button').find(button => button.textContent === '设置')!)
+    expect(view.text()).toContain('此来源工具需要活动会话')
+    expect(sourceCalls).toEqual([])
+    await act(async () => {
+      test.sessions.list.set({ byId: { 'never-used': { id: 'never-used', retainedBy: { mainView: 1 } } } })
+      sources = test.addSources(); await sources.await()
+    })
+    await view.flush()
+    await view.click(view.findAll('button').find(button => button.textContent === '新建任务 / 来源工具')!)
+    await view.flush()
+    expect(streams).toHaveLength(1)
+    expect(streams[0]!.aborted).toBe(false)
+    await act(async () => { await sources!.dispose(); sources = undefined })
+    await view.flush()
+    expect(streams[0]!.aborted).toBe(true)
+    expect(view.text()).toContain('alpha 任务 A')
+    expect(view.text()).toContain('beta 任务 B')
+    expect(test.entries.get('main')).toBe(test.main)
+    const before = sourceCalls.length
+    await view.click(view.findAll('nav[aria-label="主菜单"] button').find(button => button.textContent === '设置')!)
+    expect(view.text()).toContain('此来源工具需要活动会话')
+    expect(sourceCalls).toHaveLength(before)
+  } finally { view.unmount(); await sources?.dispose(); await test.plugin.dispose(); vi.unstubAllGlobals() }
+})

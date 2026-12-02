@@ -2,6 +2,7 @@ import { expect, it, vi } from 'vitest'
 import { createExecutionScheduler } from '../../src/service/execution-scheduler.ts'
 import { visitChatReports } from '../../src/service/chat-report-isolation.ts'
 import { createDshJsonCompletion, SEMANTIC_ADMISSION_TIMEOUT_MS } from '../../src/executor/dsh-json.ts'
+import { NATIVE_REVIEW_TIMEOUT_MS } from '../../src/core/execution-permissions.ts'
 import { ORCHESTRA_COMMUNICATION_GUIDE, ORCHESTRA_STRUCTURED_COMMUNICATION_GUIDE } from '../../src/core/communication.ts'
 
 it('isolates a queued workflow-limit lookup failure from both the previous and following task', async () => {
@@ -58,7 +59,7 @@ it.each(['admission', 'permission'] as const)('uses a purpose-specific bounded d
     const second = call().catch(error => error)
     await vi.advanceTimersByTimeAsync(0)
     expect(entered).toBe(2)
-    const budget = purpose === 'admission' ? SEMANTIC_ADMISSION_TIMEOUT_MS : 8000
+    const budget = purpose === 'admission' ? SEMANTIC_ADMISSION_TIMEOUT_MS : NATIVE_REVIEW_TIMEOUT_MS
     let settled = false
     void first.then(() => { settled = true })
     await vi.advanceTimersByTimeAsync(budget - 1)

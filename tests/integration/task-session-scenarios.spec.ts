@@ -780,7 +780,7 @@ it('T05 records the missing price without turning the known subtotal into the fu
       { node_id: 'value', status: 'blocked_post' }, { node_id: 'quantity', status: 'started' },
     ]))
     await expect.poll(session.noticeText, { timeout: 6_000 }).toMatch(missingPrice)
-    await expect.poll(deliveredKey, { timeout: 6_000 }).toMatch(/^delivered:actions:v2:/u)
+    await expect.poll(deliveredKey, { timeout: 6_000 }).toMatch(/^delivered:actions:v3:/u)
     const firstKey = reportKey()
     const first = await session.readNotices()
     expect(first.some(notice => notice.text.includes('执行受阻'))).toBe(true)
@@ -811,9 +811,12 @@ it('T05 records the missing price without turning the known subtotal into the fu
     expect(bodyReadIds).toEqual([quantityArtifact])
     expect(session.db.prepare('SELECT status FROM runs WHERE run_id=?').get(run)?.status).toBe('running')
     expect(acceptance(session, run)).toEqual([])
-    await expect.poll(deliveredKey, { timeout: 6_000 }).not.toBe(firstKey)
+    await expect.poll(async () => {
+      const key = await deliveredKey()
+      return key !== firstKey && /^delivered:actions:v3:/u.test(key)
+    }, { timeout: 6_000 }).toBe(true)
     const secondKey = reportKey()
-    expect(secondKey).toMatch(/^delivered:actions:v2:/u)
+    expect(secondKey).toMatch(/^delivered:actions:v3:/u)
     // The native reporter runs every two seconds. Let it inspect the unchanged facts twice.
     await delay(4_100)
     expect(await session.readNotices()).toEqual(second)

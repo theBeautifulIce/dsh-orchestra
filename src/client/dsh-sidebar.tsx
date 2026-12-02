@@ -43,18 +43,45 @@ export function apply(ctx: DshClientContext): void {
   let refreshLocal: (() => void) | undefined
   let navigationHost: PanelNavigationHost | undefined
   let localLocation: PanelReceiptLocation | undefined
-  const openLocation: OpenPanelReceipt = (location, signal) => openPanelReceipt(location, reviewSources, navigationHost, target => {
-    if (!refreshLocal || explicit) throw new Error('当前面板连接已变化。请从当前会话重新打开 Orchestra。')
-    localLocation = target
-    refreshLocal()
-  }, signal)
-  const { openArtifact, downloadArtifact } = registerNativeOrchestraNotices(ctx as unknown as NativeOrchestraNoticeContext, () => reviewSources, openLocation)
-  registerNativeOrchestraToolView(ctx, () => reviewSources, openArtifact, downloadArtifact, openLocation)
+  let openingReceipt: AbortController | undefined
+  const receiptNavigation = {
+    dismiss() {
+      openingReceipt?.abort()
+      if (localLocation) { localLocation = undefined; refreshLocal?.() }
+    },
+    consume(location: PanelReceiptLocation) {
+      if (localLocation === location) { localLocation = undefined; refreshLocal?.() }
+    },
+  }
+  const openLocation: OpenPanelReceipt = async (location, signal) => {
+    openingReceipt?.abort()
+    const request = new AbortController()
+    openingReceipt = request
+    try {
+      await openPanelReceipt(location, reviewSources, navigationHost, target => {
+        if (!refreshLocal || explicit) throw new Error('当前面板连接已变化。请从当前会话重新打开 Orchestra。')
+        localLocation = target
+        refreshLocal()
+      }, signal ? AbortSignal.any([signal,request.signal]) : request.signal)
+    } finally { if (openingReceipt === request) openingReceipt = undefined }
+  }
+  const { openArtifact, downloadArtifact, attentionHistory } = registerNativeOrchestraNotices(ctx as unknown as NativeOrchestraNoticeContext, () => reviewSources, openLocation)
+  registerNativeOrchestraToolView(ctx, () => reviewSources, openArtifact, downloadArtifact, openLocation, attentionHistory)
   let explicit: Panel | undefined
   let local: Panel | undefined
   let unmount: (() => unknown) | undefined
   let unmounting: Promise<unknown> | undefined
   const listeners = new Set<() => void>()
+  let localSnapshot: { sources?: DshLocalPanelSources; commands?: ClientCommandReservations; location?: PanelReceiptLocation } = {}
+
+  function LocalPanel() {
+    const snapshot = useSyncExternalStore(listener => {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    }, () => localSnapshot)
+    return <DshLocalPanel sessions={snapshot.sources?.sessions} workspaces={snapshot.sources?.workspaces}
+      clientCommands={snapshot.commands} initialLocation={snapshot.location} receiptNavigation={receiptNavigation} />
+  }
 
   function ActivePanel() {
     const Panel = useSyncExternalStore(listener => {
@@ -101,6 +128,15 @@ export function apply(ctx: DshClientContext): void {
   ctx.effect(function* () {
     yield formatNativeOrchestraApprovalCards(window.document)
   }, 'orchestra: native approval fields')
+  ctx.effect(function* () {
+    local = LocalPanel
+    refreshLocal = () => {
+      localSnapshot = { sources: reviewSources, commands: clientCommands, location: localLocation }
+      refresh()
+    }
+    refreshLocal()
+    yield () => { openingReceipt?.abort(); localLocation = undefined; refreshLocal = undefined; local = undefined; return refresh() }
+  }, 'orchestra: local DSH global task center')
   ctx.inject(['sessions', 'workspaces', 'inputTriggers', 'commandUi'], ready => {
     ready.effect(function* () {
       const reservations = createClientCommandReservations(ready.commandUi)
@@ -110,17 +146,14 @@ export function apply(ctx: DshClientContext): void {
       yield registerNativeOrchestraSlash(ready, (input, init) => window.fetch(input, init), reservations)
     }, 'orchestra: native slash suggestion')
   })
-  ctx.inject(['slots', 'sessions', 'workspaces'], function bindLocalShell(ready) {
+  ctx.inject(['sessions', 'workspaces'], function bindLocalSources(ready) {
     ready.effect(function* () {
       const { sessions, workspaces } = ready
-      reviewSources = { sessions, workspaces }
-      refreshLocal = () => {
-        local = () => <DshLocalPanel sessions={sessions} workspaces={workspaces} clientCommands={clientCommands} initialLocation={localLocation} />
-        refresh()
-      }
-      refreshLocal()
-      yield () => { refreshLocal = undefined; local = undefined; reviewSources = undefined; return refresh() }
-    }, 'orchestra: local DSH workspace transport')
+      const sources = { sessions, workspaces }
+      reviewSources = sources
+      refreshLocal?.()
+      yield () => { if (reviewSources === sources) { reviewSources = undefined; refreshLocal?.() } }
+    }, 'orchestra: optional DSH task source transport')
   })
 }
 

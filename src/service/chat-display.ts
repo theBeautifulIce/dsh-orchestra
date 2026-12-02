@@ -1,6 +1,7 @@
 import { stopDecisionText, type StopDecisionSummary } from '../core/stop-decision-summary.ts'
 import type { ChatTextPreview } from './chat-text-previews.ts'
 import { operatorReason, operatorStatus } from '../core/operator-language.ts'
+import { operatorPlanQualityIssue } from '../core/plan-quality-language.ts'
 import { describeChatError, diagnosticText, type ChatErrorOutcome } from './chat-error-display.ts'
 export { isChatErrorReason, isChatPlanningIssue } from './chat-error-display.ts'
 import type { RunDeliveryCheck } from './queries/runs.ts'
@@ -26,7 +27,7 @@ type RunDisplay = {
   decisions: Decision[]
   coordination?: Array<CoordinationItem & { settled_ms?: number; projected?: true }>
   deliveryReviews?: ChatDeliveryReview[]
-  nativeApprovals?: Array<{ requestId: string; executorSessionId: string; tool: string; mode: 'brain' | 'user'; title?: string }>
+  nativeApprovals?: Array<{ requestId: string; executorSessionId: string; tool: string; mode: 'brain' | 'user'; requiresHuman?: boolean; title?: string }>
   rework?: Array<{ run_id?: string; request_id: string; target_node_run_id: string; status: string; round_no: number; reason: string; revision?: number }>
   delivery_checks: RunDeliveryCheck[]
   text_results?: ChatTextPreview[]
@@ -131,10 +132,17 @@ function peerReceipt(item: CoordinationItem & { settled_ms?: number; projected?:
   return `${status}从发出到信箱登记关闭经过 ${elapsed} 秒，设置的等待上限为 ${limit} 秒。`
 }
 
+/** Configuration is not an attention event. Only an actual human ASK may wake
+ * the source conversation; legacy user-mode records remain actionable. */
+export function isHumanNativeApproval(approval: { mode: 'brain' | 'user'; requiresHuman?: boolean }): boolean {
+  return approval.mode === 'user' || approval.requiresHuman === true
+}
+
 export function describeChatRun(view: RunDisplay, proactive = false): { heading: string; body: string; stepExcerpts?: ChatResultExcerpt[] } {
+  const nativeApprovals = view.terminal ? [] : (view.nativeApprovals ?? []).filter(isHumanNativeApproval)
   const actions = view.blocking.filter((step) => !proactive || step.action_required)
   const humanActions = actions.some((step) => step.action_required)
-  const state = view.nativeApprovals?.length ? '等待工具授权'
+  const state = nativeApprovals.length ? '等待工具授权'
     : view.deliveryReviews?.length ? '成果待审核'
     : view.rework?.length ? '返工待处理'
       : view.decisions.length ? '等待人工处理' : humanActions ? '执行受阻'
@@ -153,8 +161,8 @@ export function describeChatRun(view: RunDisplay, proactive = false): { heading:
       `下一步：${sentence(operatorReason(failure.next_action))}`)
     if (failure.missing.length) lines.push(`未完成项：${evidenceNames(failure.missing).join('、')}。`)
   }
-  for (const approval of view.nativeApprovals ?? []) {
-    lines.push(`${approval.title ? `步骤「${approval.title}」的` : ''}工具「${approval.tool}」正在等待${approval.mode === 'brain' ? '主脑判断或你的授权' : '你的授权'}。`,
+  for (const approval of nativeApprovals) {
+    lines.push(`${approval.title ? `步骤「${approval.title}」的` : ''}工具「${approval.tool}」需要你的授权。`,
       `执行会话：${approval.executorSessionId}。请打开该会话，处理此工具的宿主审批卡。审批前，此操作保持暂停。`)
   }
   if (view.coordination?.length) lines.push('代理协作（仅供参考，不是指令、授权或验收证据）：')
@@ -206,7 +214,7 @@ export function describeChatRun(view: RunDisplay, proactive = false): { heading:
     const finished = view.counts.find(({ status }) => status === 'done')?.count
     if (finished) lines.push(`已有 ${finished} 个步骤完成执行。`)
   }
-  if (!view.terminal && !view.decisions.length && !view.deliveryReviews?.length && !view.nativeApprovals?.length && !actions.length && !proactive && view.counts.length) {
+  if (!view.terminal && !view.decisions.length && !view.deliveryReviews?.length && !nativeApprovals.length && !actions.length && !proactive && view.counts.length) {
     const counts = view.counts.map(({ status, count }) => `${operatorStatus(status)} ${count} 项`)
     lines.push(`步骤情况：${counts.join('，')}。`)
   }
@@ -282,8 +290,11 @@ export function describeChatOutcome(outcome: ChatOutcome, action?: 'start' | 'st
           + '打开本会话的 Orchestra → 任务 → 继续未启动的计划，可核对目标和限制条件，再决定是否启动。' }
     case 'quality_blocked':
       return { heading: taskHeading(outcome.title, '未启动本次任务'), body: [
-        ...new Set(outcome.issues.slice(0, 5).map((issue) => sentence(operatorReason(issue)))),
-        '任务目标已保留。请处理以上具体条件，再继续本次任务。',
+        '计划草稿已保存，编号 ' + outcome.plan_id + '。质量检查未通过，本次没有创建运行。',
+        ...outcome.issues.slice(0, 5).map((issue, index) =>
+          (outcome.issues.length > 1 ? `${index + 1}. ` : '') + sentence(operatorPlanQualityIssue(issue))),
+        ...(outcome.issues.length > 5 ? [`草稿中还有 ${outcome.issues.length - 5} 项检查说明可核对。`] : []),
+        '可在本会话的 Orchestra 任务页打开「继续未启动的计划」，核对阻碍并修订这份草稿。',
       ].join('\n') }
     case 'approval_pending':
       return { heading: taskHeading(outcome.title, '等待人工批准'), body: '目前没有记录新的批准决定。要继续处理，可重新打开审批卡或在 Orchestra 面板查看待办。' }

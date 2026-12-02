@@ -2,11 +2,40 @@ import { expect, it } from 'vitest'
 import { appendNodeRunEvent } from '../../src/infra/db/ledger.ts'
 import { withTx } from '../../src/infra/sqlite/driver.ts'
 import { openDecision } from '../../src/service/commands/decisions.ts'
+import { openOrdinaryRecoveryDecision, recordOrdinaryHostStop } from '../../src/service/decision/ordinary-recovery.ts'
 import { getDecisionSnapshot, listDecisions } from '../../src/service/queries/decisions.ts'
 import { describeDecision } from '../../src/core/decision-display.ts'
 import { freshLedger, seed, TEST_SECRET } from '../fixtures/ledger.ts'
 
 const NOW = '2026-11-25T00:00:00.000Z'
+
+it('详情与审批列表仅用本次执行的有效宿主停止记录解释结果，保留原审批及选项', () => {
+  const { db } = freshLedger()
+  try {
+    seed(db)
+    const id = 'decision-host-stopped'
+    const now = Date.parse(NOW)
+    withTx(db, tx => {
+      tx.run("UPDATE node_runs SET status='stopping', attempt=1, action_generation=2, executor_agent_id='sample-worker' WHERE node_run_id='nr1'")
+      expect(openOrdinaryRecoveryDecision(tx, TEST_SECRET, 'nr1', 'action_overrun', NOW, id)).toBe(true)
+    })
+    const snapshot = (at = now, key = TEST_SECRET) => getDecisionSnapshot(db, id, at, false, undefined, key).item
+    const before = snapshot()
+    expect(before.host_stop_confirmed).toBeUndefined()
+    withTx(db, tx => recordOrdinaryHostStop(tx, TEST_SECRET, {
+      nodeRunId: 'nr1', attempt: 1, generation: 2, agentId: 'sample-worker', stoppedAt: NOW,
+    }))
+    expect(snapshot(now - 1).host_stop_confirmed).toBeUndefined()
+    expect(snapshot(now, 'other-test-ledger').host_stop_confirmed).toBeUndefined()
+    const card = snapshot()
+    expect(card).toMatchObject({ host_stop_confirmed: true, current_revision: before.current_revision,
+      status: before.status, allowed_resolutions: ['abandon'] })
+    expect(describeDecision(card).title).toBe('执行已停止，结果待核验')
+    expect(listDecisions(db, { now, ledgerSecret: TEST_SECRET }).items).toEqual([card])
+    withTx(db, tx => tx.run("UPDATE node_runs SET action_generation=3 WHERE node_run_id='nr1'"))
+    expect(snapshot().host_stop_confirmed).toBeUndefined()
+  } finally { db.raw.close() }
+})
 
 it('审批说明使用绑定的任务、步骤和本次观察事实，不借用新尝试的超时记录', () => {
   const { db } = freshLedger()

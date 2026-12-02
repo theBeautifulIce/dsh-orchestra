@@ -15,7 +15,8 @@ import { formatChatApproval } from '../core/chat-approval-text.ts'
 import { ORCHESTRA_MESSAGE_SOURCE } from '../core/dsh-message-source.ts'
 import { requestedTaskTitle } from '../core/task-requirements.ts'
 import { OrchError } from '../core/errors.ts'
-import { chatArtifactLink, chatAttentionLink, chatResultExcerpts, receiptLocation, type ChatArtifactLink, type ChatAttentionLink } from '../core/receipt-location.ts'
+import { chatArtifactLink, chatAttentionLink, chatResultExcerpts, chatStatusAttention, receiptLocation,
+  type PanelReceiptLocation, type ChatArtifactLink, type ChatAttentionLink, type ChatAttentionOrder } from '../core/receipt-location.ts'
 import { describeDecision, decisionReviewSubject, decisionActionLabel } from '../core/decision-display.ts'
 import { executionCompletionSchema } from '../core/execution-completion.ts'
 import { uuidv7 } from '../core/ids.ts'
@@ -24,10 +25,12 @@ import { chatRun, chatRunByTitle, findChatPlan, findChatReceipt, latestDelivered
 import { completedChatTextRefs, previewPublications, readChatArtifactContent, readChatTextPreviews } from './chat-text-previews.ts'
 import { acceptedChatResults, chatResultPresentation, isHostResourceRead, previousResultRequest, selectChatResults } from './chat-result-selection.ts'
 import { explicitNotesRequest } from './chat-task-intent.ts'
-import { parseOrcCommand,captureOrcHandoff,requiresHandoffReview,safeOrcFields,safeOrcIssueCodes,orcRunState,type OrcCommand,type HandoffSnapshot,type OrcFailure,type OrcFailurePhase } from '../core/command-handoff.ts'
+import { parseOrcCommand,captureOrcHandoff,requiresHandoffReview,safeOrcFields,safeOrcIssueCodes,orcRunState,sourceRequiresPlanOnly,type OrcCommand,type HandoffSnapshot,type OrcFailure,type OrcFailurePhase } from '../core/command-handoff.ts'
 import type { HandoffResult } from './command-handoff.ts'
+import { nativeHandoffMaterials, assertHandoffMaterialRead, handoffMaterialDigest, mayShowPlanningMaterial, type HandoffMaterialRef, type HandoffMaterial } from '../core/handoff-materials.ts'
+import { openPlanningBudget, type PlanningTimeoutSnapshot } from './planning-settings.ts'
 import { DEFAULT_TASK_COMMAND } from '../core/task-command.ts'
-import { chatDecisionTitle, chatText, describeChatOutcome, describeChatRun, isChatErrorReason, isChatPlanningIssue, type ChatOutcome } from './chat-display.ts'
+import { chatDecisionTitle, chatText, describeChatOutcome, describeChatRun, isHumanNativeApproval, isChatErrorReason, isChatPlanningIssue, type ChatOutcome } from './chat-display.ts'
 import { readOutstandingFiles } from './chat-expected-files.ts'
 import { attachChatDeliveryPreviews, listChatDeliveryReviews } from './chat-delivery-review.ts'
 import { pendingReworkTree } from './rework-inbox-tree.ts'
@@ -78,7 +81,7 @@ const prompt = [
   'Use action=status with the exact task_title for a named or earlier task. Use the latest task only for an unambiguous reference. Otherwise ask which task. In a notice, omit task_title and run_id to use its verified source run.',
   'For artifact access use status.artifacts and action=artifact with the exact artifact_id. Never invent an identifier. Use file_name only for one matching version. The host renders clickable original links below your answer. Write the short summary as plain text. Never turn artifact IDs, file names or local paths into Markdown URLs.',
   'Use the recorded acceptance, available facts and named links for a concise delivery summary. A preview is not the full result. Read the exact artifact when its contents are needed to answer or verify a claim, and read every required result when the operator asks for complete contents in chat. Do not fetch all artifact bodies merely to restate the receipt; do not claim to have reviewed unread content. Preserve every requested delivery item and its original link. Use the supplied exact read arguments; never ask for identifiers already supplied.',
-  'Every terminal or blocking notice needs a final answer. State the result, reason and next step. Report failure, cancellation, missing access and pending verification explicitly. Do not attempt task work to repair the result. After a denied tool call, use the notice or action=status and finish the explanation.',
+  'A fresh terminal or blocking notice steered into this turn needs a final answer. State the result, reason and next step. A directReceipt is already shown to the human and is historical evidence; do not reopen it, repeat it, or start another turn for it. Report failure, cancellation, missing access and pending verification explicitly. Do not attempt task work to repair the result. After a denied tool call, use the notice or action=status and finish the explanation.',
   'For a pending decision, report what needs the operator and show the supplied attention link. Read status once when needed. Use action=review with its exact decision_title only when the operator asks to handle that item. If the response is panel_review, explain the reason and finish. Do not retry review with invented resolutions or poll while waiting for the operator. A refusal leaves the decision open unless the human authorizes that exact rejected resolution.',
   'For 待审成果 and 审核标准, use action=review_delivery for the verified run. Use the supplied task, step, artifact and criteria. Do not open an authorization popup or submit a review for the operator. For a direct review request, locate the task with status first.',
   'For a blocker, name affected steps, the reason, missing materials and next step. Separate registered files from passed acceptance. For multiple notices, explain each task separately. Open evidence or approval only after a direct follow-up selects one task.',
@@ -169,12 +172,15 @@ function errorReceipt(error: unknown): Extract<ChatOutcome, { state: 'error' }> 
     ...(isChatErrorReason(reason) && { reason }) }
 }
 
-function noticeMessage(id: Message['id'], display: ReturnType<typeof describeChatRun>, artifacts: ChatArtifactLink[] = [],
-  attentionLinks: ChatAttentionLink[] = [], final = false, mailboxReceipt = false): Message {
+function noticeMessage(id: Message['id'], display: ReturnType<typeof describeChatRun>, {
+  artifacts = [], attentionLinks = [], final, mailboxReceipt, directReceipt, taskLocation, attentionOrder, blockedPlanId,
+}: { artifacts?: ChatArtifactLink[]; attentionLinks?: ChatAttentionLink[]; final?: boolean; mailboxReceipt?: boolean;
+  directReceipt?: boolean; taskLocation?: Extract<PanelReceiptLocation,{kind:'task'}>; attentionOrder?: ChatAttentionOrder; blockedPlanId?: string } = {}): Message {
   // The peer types predate producer-defined message sources.
   return {
     id, role: 'user', source: { kind: ORCHESTRA_MESSAGE_SOURCE, form: 'notice', summary: display.heading.slice(0, 120),
-      ...(mailboxReceipt && { mailboxReceipt: true }), ...(display.stepExcerpts && { stepExcerpts: display.stepExcerpts }),
+      ...(mailboxReceipt && { mailboxReceipt: true }), ...(directReceipt && { directReceipt: true }), ...(taskLocation&&{taskLocation}),
+      ...(attentionOrder && { attentionOrder }), ...(blockedPlanId && { blockedPlanId }), ...(display.stepExcerpts && { stepExcerpts: display.stepExcerpts }),
       ...(artifacts.length && { artifacts }), ...(attentionLinks.length && { attentionLinks }), ...(final && { final: true }) },
     content: [{ type: 'text', text: chatText(display) }],
   } as unknown as Message
@@ -201,17 +207,24 @@ function admissionNotice(outcome: ChatOutcome, receiptNote?: string): Message {
   // Show a failed admission immediately, even if the source model never finishes.
   const display = describeChatOutcome(outcome, 'start')
   if (receiptNote) display.body += '\n' + receiptNote
-  return noticeMessage(uuidv7() as Message['id'], display, [], [], isAdmissionFailure(outcome)
-    || (outcome.state === 'plan_ready' && outcome.approval_channel === 'panel'))
+  return noticeMessage(uuidv7() as Message['id'], display, {
+    final: isAdmissionFailure(outcome) || (outcome.state === 'plan_ready' && outcome.approval_channel === 'panel'),
+    blockedPlanId: outcome.state === 'quality_blocked' ? outcome.plan_id : undefined,
+  })
 }
 
 /** A plan-ready receipt is authoritative for this request. The source model
  * may summarize it, but must not invent missing inputs or issue a new task. */
 function admissionMessages(outcome: ChatOutcome, receiptNote?: string): Message[] {
   const messages = [admissionNotice(outcome, receiptNote)]
-  if (outcome.state === 'plan_ready') messages.push({ id: uuidv7(), role: 'user',
+  const instruction = outcome.state === 'plan_ready'
+    ? '本轮已有已保存且通过质量校验的待确认计划回执，尚未启动。仅准确转述本回执和下一步确认方式；不要重新规划、发起工具操作、执行任务或要求回执中没有的补充材料。原始任务中已给出的字面项目就是输入。若回执要求核对纠错约束，必须保留核对要求。'
+    : outcome.state === 'quality_blocked'
+      ? '本轮的正式回执已给出保存的计划编号和质量检查阻碍，没有创建运行。请准确转述这三个事实。用户可查看并修订原草稿。不要把建议当成已授权限，不要索要额外权限、推断缺失路径或要求重新发送原题。'
+      : undefined
+  if (instruction) messages.push({ id: uuidv7(), role: 'user',
     source: { kind: ORCHESTRA_MESSAGE_SOURCE, form: 'report_instruction' },
-    content: [{ type: 'text', text: '本轮已有已保存且通过质量校验的待确认计划回执，尚未启动。仅准确转述本回执和下一步确认方式；不要重新规划、发起工具操作、执行任务或要求回执中没有的补充材料。原始任务中已给出的字面项目就是输入。若回执要求核对纠错约束，必须保留核对要求。' }],
+    content: [{ type: 'text', text: instruction }],
   } as unknown as Message)
   return messages
 }
@@ -315,11 +328,11 @@ function describeRun(service: Service, runId: string, operator: string, scope: C
   const run = getRun(db, runId, { includeAcceptanceArtifactIds: true })
   const terminal = isRunTerminal(run.status)
   const delivery_checks = run.delivery_checks?.items ?? []
-  const decisions = terminal ? [] : listDecisions(db, { ...scope, run_id: runId, humanInbox: true, limit: 12 }).items.map((decision) => ({
+  const decisions = terminal ? [] : listDecisions(db, { ...scope, run_id: runId, humanInbox: true, limit: 12, ledgerSecret: service.orchestra.runtime.secret }).items.map((decision) => ({
     decision_id: decision.decision_id, revision: decision.current_revision, kind: decision.kind,
     title: decision.target_summary, expires_at: decision.expires_at, choices: decision.allowed_resolutions,
     reason: decision.resolution_unavailable_reason, required_evidence: decision.required_evidence,
-    explanation: describeDecision(decision),
+    explanation: describeDecision(decision), ...(decision.host_stop_confirmed && { host_stop_confirmed: true }),
   }))
   const blocked = terminal ? [] : describeBlocking(db, runId)
   const expected = blocked.length ? new Map(readOutstandingFiles(db, runId).map((row) => [row.node_run_id, row.file_names])) : new Map<string, string[]>()
@@ -335,7 +348,7 @@ function describeRun(service: Service, runId: string, operator: string, scope: C
   const presentation = partial || (terminal && delivery_checks.some(check => check.outcome === 'passed' && check.artifact_id))
     ? chatResultPresentation(db, runId) : { names: [], linksOnly: false, singleNamed: undefined }
   const completedRefs = partial && !presentation.linksOnly ? completedChatTextRefs(db, runId) : []
-  const nativeApprovals = terminal ? [] : withReadTx(db, ({ tx }) => (service.pendingNativeApprovals?.(runId) ?? []).map(approval => {
+  const nativeApprovals = terminal ? [] : withReadTx(db, ({ tx }) => (service.pendingNativeApprovals?.(runId) ?? []).filter(isHumanNativeApproval).map(approval => {
     const node = tx.get<{ run_id: string; node_id: string }>('SELECT run_id,node_id FROM node_runs WHERE node_run_id=?', [approval.nodeRunId])
     const title = node ? readRunNodeDisplay(tx, node.run_id).nodes.get(node.node_id)?.title : undefined
     return { ...approval, ...(title ? { title } : {}) }
@@ -432,8 +445,9 @@ function artifactFromName(db: Service['orchestra']['db'], runId: string, name: s
   return matches[0]!
 }
 
-function decisionFromTitle(db: Service['orchestra']['db'], runId: string, title: string, scope: ChatRunScope): string {
-  const { items, next_cursor } = listDecisions(db, { ...scope, run_id: runId, humanInbox: true, limit: 100 })
+function decisionFromTitle(orchestra: Service['orchestra'], runId: string, title: string, scope: ChatRunScope): string {
+  const { items, next_cursor } = listDecisions(orchestra.db, { ...scope, run_id: runId, humanInbox: true, limit: 100,
+    ledgerSecret: orchestra.runtime.secret })
   const matches = items.filter((item) => chatDecisionTitle(item.target_summary, item.kind) === title
     || describeDecision(item).title === title || item.kind === 'startup_unknown' && title === '启动状态待确认')
   if (next_cursor || matches.length > 1) throw new OrchError('RESOLUTION_NOT_AVAILABLE', '请在面板打开具体的待办')
@@ -486,7 +500,9 @@ function nextReport(view: ReturnType<typeof describeRun>, previous: string | nul
     const key = 'terminal:' + view.status
     return { key, notify: key !== previous }
   }
-  const decisions = view.decisions.map((decision) => [decision.decision_id, decision.revision])
+  // Keep existing notice IDs until the host records a new fact about this attempt.
+  const decisions = view.decisions.map((decision) => decision.host_stop_confirmed
+    ? [decision.decision_id, decision.revision, 'host_stopped'] : [decision.decision_id, decision.revision])
   const reviews = view.deliveryReviews.map(({ artifact, runId, nodeRunId, revised, requestedAt }) =>
     ['delivery_review', artifact?.artifact_id ?? nodeRunId, runId, revised?.revision ?? requestedAt ?? null])
   const rework = (view.rework ?? []).map((item) => ['rework', item.request_id, item.status, item.round_no])
@@ -496,18 +512,16 @@ function nextReport(view: ReturnType<typeof describeRun>, previous: string | nul
     .map(({ node_run_id, title, status, attempt, reason }) => ({ node_run_id, title, status, attempt, reason }))
   const coordination = view.coordination.filter(item => !item.projected).map(item => ['coordination',item.id,item.state])
   const actions = [...decisions, ...reviews, ...rework, ...blocking, ...nativeApprovals, ...coordination]
-  if (!actions.length) return
+  const prefix = 'actions:v3:'
+  if (!actions.length&&!previous?.startsWith('actions:')&&!previous?.startsWith('decision:')&&!previous?.startsWith('blocked:')) return
   const publications = view.completedRefs.map(item => ['completed_text', item.artifact_id, item.sha256])
   const active = [...actions, ...publications].map(action => sha256Hex(JSON.stringify(action))).sort()
-  const prefix = 'actions:v2:'
-  const key = prefix + active.join(',')
-  if (previous?.startsWith(prefix)) {
-    const seen = new Set(previous.slice(prefix.length).split(','))
-    return { key, notify: active.some((action) => !seen.has(action)) }
-  }
-  // Older action notices had no usable navigation. Upgrade an active item once;
-  // completed runs keep their existing terminal key and are not replayed.
-  return { key, notify: true }
+  const snapshot = sha256Hex(JSON.stringify(active))
+  const last = /^actions:v3:([1-9]\d{0,39}):([a-f0-9]{64})$/u.exec(previous??'')
+  const generation = last ? BigInt(last[1]!) + (last[2] === snapshot ? 0n : 1n) : 1n
+  // Returning to an earlier set is a new snapshot. A pending snapshot retains
+  // its identity across failed flush, lost queue entries and source reload.
+  return { key: `${prefix}${generation}:${snapshot}`, notify: true }
 }
 
 export function installNativeChat(host: Context, options: {
@@ -520,7 +534,8 @@ export function installNativeChat(host: Context, options: {
   assertNewIntakeAllowed?():Promise<void>
   replayLegacy?(binding:Binding,origin:ChatTaskOrigin,command:string|undefined):Promise<ChatOutcome|undefined>
   assertCommandAvailable?(binding: Binding, agent: Agent, name: string, signal: AbortSignal): Promise<void>
-  handoff?(snapshot:HandoffSnapshot,agent:Agent,signal:AbortSignal,assertCurrent:()=>void):Promise<HandoffResult>
+  handoff?(snapshot:HandoffSnapshot,agent:Agent,signal:AbortSignal,assertCurrent:()=>void,budget?:PlanningTimeoutSnapshot):Promise<HandoffResult>
+  readMaterials?(refs:readonly HandoffMaterialRef[],agent:Agent,signal:AbortSignal,assertCurrent:()=>void):Promise<HandoffMaterial[]>
   recordCommandFailure?(diagnostic:OrcFailure):void
 }) {
   // Retain the local service across planner, approval and session-flush awaits.
@@ -537,6 +552,12 @@ export function installNativeChat(host: Context, options: {
   const checkedModelRecovery = new WeakMap<Agent, ChatModelRecoveryChecks>()
   const operations = new Map<string, Promise<unknown>>()
   const commandInputs = new Map<string,string>()
+  let attentionObservation = 0
+  // Source event position survives reopen; the in-process order breaks ties
+  // between two synchronous reads before another host event is committed.
+  const observeAttention = (events: ReturnType<Agent['session']['snapshotEvents']>): ChatAttentionOrder => ({
+    sourceEventSeq: events.at(-1)?.seq ?? 0, observation: ++attentionObservation,
+  })
   function commandFailure(error:unknown,phase:OrcFailurePhase,request_key:string,ledger_persistence?:OrcFailure['ledger_persistence']):Extract<ChatOutcome,{state:'error'}> {
     const outcome=errorReceipt(error)
     const diagnostic:OrcFailure={request_key,phase,code:outcome.code,validation_fields:outcome.validation_fields??[],
@@ -801,11 +822,12 @@ export function installNativeChat(host: Context, options: {
     try {
       state.commandPhase='input'
       validatedTaskText(command.body)
-      if (state.human.content.some(block => block.type !== 'text')) {
-        throw new OrchError('PAYLOAD_SCHEMA_INVALID', '附件没有纳入本次任务', { reason: 'attachments_unsupported' })
+      if(state.human.content.some(block=>block.type!=='text')){
+        const m=nativeHandoffMaterials(state.human)
+        if(m.unknown||!m.refs.length||m.refs.some(ref=>ref.status!=='readable_text'))throw new OrchError('PAYLOAD_SCHEMA_INVALID','附件没有纳入本次任务',{reason:'attachments_unsupported'})
       }
       state.commandPhase='snapshot'
-      const snapshot=captureOrcHandoff(agent.session.snapshotEvents(),state.human.id,command,laterHumans.map(m=>m.id))
+      const snapshot=captureOrcHandoff(agent.session.snapshotEvents(),state.human.id,command,laterHumans.map(m=>m.id),state.human)
       const outcome=await startTask(agent,binding,state,state.human,origin,command,snapshot)
       managed.outcome=outcome
       if(outcome.state==='started')managed.runId=outcome.run_id
@@ -904,8 +926,9 @@ export function installNativeChat(host: Context, options: {
     command:OrcCommand,snapshot:HandoffSnapshot) => {
     const actualCommand = parseOrcCommand(human.content.flatMap(b=>b.type==='text'?[b.text]:[]).join('\n'))
     if (!nativeOwnerRequest(human)||!actualCommand||actualCommand.legacyOptions||command.legacyOptions||JSON.stringify(actualCommand)!==JSON.stringify(command)||snapshot.current.message_id!==human.id||snapshot.current.text!==command.body) throw new OrchError('FORBIDDEN', '只有当前真人 /orc 命令及其交接合同可以发起会话任务')
-    if (human.content.some(block => block.type !== 'text')) {
-      throw new OrchError('PAYLOAD_SCHEMA_INVALID', '单次编排命令需要文字任务内容', { reason: 'attachments_unsupported' })
+    if(human.content.some(block=>block.type!=='text')){
+      const m=nativeHandoffMaterials(human)
+      if(m.unknown||!m.refs.length||m.refs.some(ref=>ref.status!=='readable_text'))throw new OrchError('PAYLOAD_SCHEMA_INVALID','附件没有纳入本次任务',{reason:'attachments_unsupported'})
     }
     const initialGoal = validatedTaskText(command.body)
     const { signal, assertCurrent } = origin
@@ -940,10 +963,16 @@ export function installNativeChat(host: Context, options: {
         const workflowPinPresent=false
         let workflowReferencePresent=false
         let ownedPlanId: string | undefined
+        let closePlanningBudget:(()=>void)|undefined
         try {
+          const planning=service.planningForSource?.(binding.identity)??service.planning
+          const planningBudget=planning.capturePlanningBudget()
+          const deadline=openPlanningBudget(planningBudget.request,signal)
+          closePlanningBudget=deadline.close
+          const assertPlanningCurrent=()=>{deadline.signal.throwIfAborted();assertCurrent()}
           if(!options.handoff)throw new OrchError('SERVICE_UNAVAILABLE','当前宿主未装配命令交接服务')
-          const handoff=await options.handoff(snapshot,agent,signal,assertCurrent)
-          assertCurrent()
+          const handoff=await deadline.run(s=>options.handoff!(snapshot,agent,s,assertPlanningCurrent,planningBudget))
+          assertPlanningCurrent()
           if(handoff.kind==='clarify'){
             const fields=safeOrcFields(handoff.fields)
             let persistence:OrcFailure['ledger_persistence']='not_recorded'
@@ -959,22 +988,55 @@ export function installNativeChat(host: Context, options: {
             return {state:'clarification_required' as const,message:handoff.message,diagnostic:outcome.diagnostic}
           }
           const request=handoff.request
+          const contract = request.requirements_contract
+          if (contract.handoff?.snapshot_sha256 !== snapshot.snapshot_sha256 || contract.handoff.command_message_id !== human.id
+            || (sourceRequiresPlanOnly(snapshot) && contract.start_policy !== 'plan_only')) {
+            throw new OrchError('CONFIRMATION_MISMATCH','交接合同与当前命令快照不一致',{reason:'handoff_contract_invalid',fields:['handoff','plan_only']})
+          }
+          // Re-resolve the selected pins from the frozen snapshot, not the model or a path.
+          const refs=handoff.materialRefs??[]
+          const original=new Map((snapshot.materials??[]).map(ref=>[ref.id,ref]))
+          if(new Set(refs.map(ref=>ref.id)).size!==refs.length||refs.some(ref=>JSON.stringify(ref)!==JSON.stringify(original.get(ref.id)))
+            ||(snapshot.materials??[]).some(ref=>ref.message_id===human.id&&!refs.some(selected=>selected.id===ref.id))||snapshot.current_materials_unknown)
+            throw new OrchError('CONFIRMATION_MISMATCH','材料交接与冻结来源不一致',{reason:'material_reference_invalid',fields:['materials']})
+          let materials: HandoffMaterial[]|undefined
+          if(refs.length){
+            if(!options.readMaterials)throw new OrchError('CONFIRMATION_REQUIRED','当前宿主没有已核验的来源读取能力',{reason:'material_reader_unavailable',fields:['materials']})
+            if(request.requirements_contract.start_policy!=='plan_only')throw new OrchError('CONFIRMATION_REQUIRED','材料交接必须先确认计划',{reason:'material_reference_invalid',fields:['materials']})
+            // Read into the host's verified vault. The planning projection withholds
+            // bodies for approval-constrained work; nodes receive them only after binding.
+            const materialBudget=openPlanningBudget(planningBudget.stage,deadline.signal,'materials')
+            try { materials=await materialBudget.run(s=>options.readMaterials!(refs,agent,s,assertPlanningCurrent)) }
+            finally { materialBudget.close() }
+            assertPlanningCurrent()
+            assertHandoffMaterialRead(refs,materials)
+            const materialEvidence = refs.map(ref => ({
+              id:ref.id,source_message_id:ref.message_id,sha256:handoffMaterialDigest(ref.attachment_id),bytes:ref.bytes,
+              planner_visibility:mayShowPlanningMaterial(request.requirements_contract,ref.message_id,ref.name)?'reference_data':'metadata_only',
+            }))
+            const visibility = new Set(materialEvidence.map(item=>item.planner_visibility))
+            withTx(service.orchestra.db,tx=>appendEvent(tx,{type:'chat.handoff_materials_verified',payload:{
+              request_key:progress.request,snapshot_sha256:snapshot.snapshot_sha256,
+              planner_visibility:visibility.size===1?materialEvidence[0]!.planner_visibility:'mixed',
+              materials:materialEvidence,
+            }}))
+          }
           const correctedFields=safeOrcFields(handoff.corrected_fields)
           if(correctedFields.length) {
             if(request.requirements_contract.start_policy!=='plan_only')throw new OrchError('CONFIRMATION_MISMATCH','交接纠错需要重新确认计划',{reason:'handoff_correction_changed',fields:correctedFields})
             withTx(service.orchestra.db,tx=>appendEvent(tx,{type:'chat.handoff_corrected',payload:{request_key:progress.request,phase:'handoff',validation_fields:correctedFields,start_policy:'plan_only'}}))
           }
           workflowReferencePresent=Boolean(request.requirements_contract.workflow_references?.length)
-          if(request.requirements_contract.handoff?.snapshot_sha256!==snapshot.snapshot_sha256||request.requirements_contract.handoff.command_message_id!==human.id||(command.planOnly&&request.requirements_contract.start_policy!=='plan_only'))throw new OrchError('CONFIRMATION_MISMATCH','交接合同与当前命令快照不一致',{reason:'handoff_contract_invalid',fields:['handoff','plan_only']})
           const goal=validatedTaskText(request.goal)
           phase='workflow'
           turn.commandPhase=phase
           phase = 'proposal'
           turn.commandPhase=phase
-          const { view } = await (service.planningForSource?.(binding.identity)??service.planning).proposeFromChat(
+          const { view } = await deadline.run(s=>planning.proposeFromChat(
             { goal, requirements: request.requirements, requirements_contract: request.requirements_contract },
-            options.operator, new Date().toISOString(), origin)
+            options.operator, new Date().toISOString(), {...origin,signal:s,assertCurrent:assertPlanningCurrent,planningBudget,...(materials&&{materials})}))
           ownedPlanId = view.plan_id
+          deadline.close() // approval and later execution do not consume the model planning budget
           if (!view.quality.ready) {
             withTx(service.orchestra.db,tx => {
               const changed=advancePlanning(tx,progress,'blocked',null,Date.now())
@@ -1081,7 +1143,7 @@ export function installNativeChat(host: Context, options: {
             })
           } catch { turn.commandLedgerPersistence='write_failed' }
           throw error
-        }
+        } finally { closePlanningBudget?.() }
         })
       } finally { lease.release() }
       } finally { commandInputs.delete(origin.requestKey) }
@@ -1150,8 +1212,14 @@ export function installNativeChat(host: Context, options: {
       }
       if (input.action === 'status') {
         const run = describeRun(service, runId, options.operator, scope)
+        const attentionSnapshot = {
+          taskLocation: { kind: 'task' as const, workspaceId: binding.workspaceId, sessionId: binding.sessionId,
+            taskId: run.task_id, runId },
+          order: observeAttention(agent.session.snapshotEvents()),
+          final: run.terminal && !run.coordination.some(item => item.projected),
+        }
         const artifact_links = describeChatArtifacts(db, run, binding)
-        const result = { ...run, nodes: describeNodes(db, runId), artifact_links,
+        const result = { ...run, nodes: describeNodes(db, runId), artifact_links, attentionSnapshot,
           ...(run.presentation.linksOnly && { original_titles: artifact_links.map(link => link.title) }),
           attention_links: describeChatAttention(run, binding),
           artifacts: describeArtifacts(db, runId, acceptedArtifactIds(run.delivery_checks)) }
@@ -1219,8 +1287,8 @@ export function installNativeChat(host: Context, options: {
         turn.brainReviewStarted = true
         return { brain_review: await service.reviewBrainNotes(agent, runId, options.operator, binding.identity, signal, assertCurrent) }
       }
-      const decisionId = input.decision_id ?? decisionFromTitle(db, runId, input.decision_title!, scope)
-      const { item: decision } = getDecisionSnapshot(db, decisionId)
+      const decisionId = input.decision_id ?? decisionFromTitle(service.orchestra, runId, input.decision_title!, scope)
+      const { item: decision } = getDecisionSnapshot(db, decisionId, Date.now(), false, undefined, service.orchestra.runtime.secret)
       if (decision.run_id !== runId || (turn.noticeRun && input.resolution !== 'approved')) {
         throw new OrchError('FORBIDDEN', '该裁决不属于当前会话的待确认运行，或需要原有核验证据')
       }
@@ -1329,23 +1397,26 @@ export function installNativeChat(host: Context, options: {
       schema: { type: 'object', properties: {
         text: { type: 'string' }, summary: { type: 'string' }, preview: { type: 'string' }, references: { type: 'string' },
         deliveryReview: { type: 'object' }, location: { type: 'object' }, artifactLinks: { type: 'array' }, attentionLinks: { type: 'array' },
-        stepExcerpts: { type: 'array' },
+        stepExcerpts: { type: 'array' }, attentionSnapshot: { type: 'object' },
       }, required: ['text', 'summary', 'preview'], additionalProperties: false },
       render: (_args, value) => {
         const { summary, preview, references } = value as { summary: string; preview: string; references?: string }
         return [summary, preview, references].filter((text): text is string => Boolean(text)).map((text) => ({ type: 'text', text }))
       },
-      presentationMeta: (_args, value) => {
+      presentationMeta: (args, value) => {
         if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
         const { summary, deliveryReview } = value
         // 只透传通过 schema 校验的定位对象：元数据只用于导航，打开时仍会重读权限（T16）。
         const target = receiptLocation.safeParse((value as { location?: unknown }).location)
         const artifacts = chatArtifactLink.array().max(50).safeParse((value as { artifactLinks?: unknown }).artifactLinks)
         const attention = chatAttentionLink.array().max(13).safeParse((value as { attentionLinks?: unknown }).attentionLinks)
+        const status = argsSchema.safeParse(args)
+        const snapshot = chatStatusAttention.safeParse((value as { attentionSnapshot?: unknown }).attentionSnapshot)
         const excerpts = chatResultExcerpts.safeParse((value as { stepExcerpts?: unknown }).stepExcerpts)
         return { summary: typeof summary === 'string' ? summary : '', ...(deliveryReview && { deliveryReview }),
           ...(target.success && { location: target.data }), ...(artifacts.success && { artifactLinks: artifacts.data }),
-          ...(attention.success && { attentionLinks: attention.data }), ...(excerpts.success && { stepExcerpts: excerpts.data }) }
+          ...(attention.success && { attentionLinks: attention.data }), ...(excerpts.success && { stepExcerpts: excerpts.data }),
+          ...(status.success && status.data.action === 'status' && attention.success && snapshot.success && { attentionSnapshot: snapshot.data }) }
       },
     },
     async execute(input, execution) {
@@ -1372,11 +1443,11 @@ export function installNativeChat(host: Context, options: {
             : '当前任务没有可处理的成果审核。'), deliveryReview: result.deliveryReview }
         }
         if ('blocking' in result) {
-          const { deliveryReviews: _, completedRefs: _refs, ...status } = result
+          const { deliveryReviews: _, completedRefs: _refs, attentionSnapshot, ...status } = result
           const display = describeChatRun(result)
           return { ...respond(status, chatText(display)), references: artifactReadReferences(result),
             ...(display.stepExcerpts && { stepExcerpts: display.stepExcerpts }),
-            artifactLinks: result.artifact_links, attentionLinks: result.attention_links }
+            artifactLinks: result.artifact_links, attentionLinks: result.attention_links, attentionSnapshot }
         }
         if ('kind' in result && result.kind === 'panel_review') return {
           ...respond(result, `${result.title}\n${result.summary}\n${result.reason}\n请点击「前往审批中心」核对材料并选择操作。此项仍待你处理。`),
@@ -1418,7 +1489,7 @@ export function installNativeChat(host: Context, options: {
         const facts = describeRun(service, receipt.run_id, options.operator, scope, false)
         const view = retrying?.length ? { ...facts,
           blocking: facts.blocking.filter(({ node_run_id }) => !retrying.includes(node_run_id)) } : facts
-        const priorKey = receipt.reported_key?.startsWith('delivered:') ? receipt.reported_key.slice('delivered:'.length) : null
+        const priorKey = receipt.reported_key?.match(/^(?:delivered|pending):(.+)$/u)?.[1] ?? null
         const report = nextReport(view, priorKey)
         if (!report || receipt.reported_key === 'delivered:' + report.key
           || options.signal.aborted || !sameBinding(agent, binding)) return
@@ -1427,8 +1498,14 @@ export function installNativeChat(host: Context, options: {
           reportChatRun(service.orchestra.db, options.operator, binding.identity, receipt.run_id, 'delivered:' + key)
           return
         }
-        const id = reportMessageId(binding.identity, receipt.run_id, key)
         const events = agent.session.snapshotEvents()
+        const attentionOrder = observeAttention(events)
+        if(key.startsWith('actions:v3:')&&receipt.reported_key!=='pending:'+key){
+          // Reserve before publishing: failed flushes A -> A+B -> A must not
+          // reuse the oldest A message and leave B visible as a current action.
+          reportChatRun(service.orchestra.db,options.operator,binding.identity,receipt.run_id,'pending:'+key)
+        }
+        const id = reportMessageId(binding.identity, receipt.run_id, key)
         const alreadyDelivered = events.some((event) => event.type === 'user/message' && event.data.id === id)
         const queuedMessage = [...agent.inbox.nextTurn, ...(agent.inbox.nextStep ?? [])].find(message => message.id === id)
         const claimedTurn = claimedNotices.get(agent)?.get(id)
@@ -1456,19 +1533,18 @@ export function installNativeChat(host: Context, options: {
               artifacts: describeArtifacts(service.orchestra.db, receipt.run_id, acceptedArtifactIds(view.delivery_checks)),
             }, true)
             const mailboxReceipt = view.coordination.some(item => !item.projected && isSettledPeerExchange(item))
-            const notice = noticeMessage(id, display, links, describeChatAttention(view, binding), view.terminal, mailboxReceipt)
-            // A settled exchange with no outstanding operator action is already a complete notice.
-            // Commit it to an idle chat without paying for another model turn. The usual flush and
-            // acknowledgement below also cover recovery if the append was committed before a restart.
-            if (mailboxReceipt && view.coordination.every(isSettledPeerExchange)
-              && (!view.terminal || view.status === 'succeeded' && view.acceptance === 'passed')
-              && !view.decisions.length && !view.nativeApprovals.length && !view.rework.length && !view.deliveryReviews.length
-              && !view.blocking.some(node => node.action_required)
-              && agent.status === 'idle' && !agent.inbox.nextTurn.length && !agent.inbox.nextStep?.length) {
-              agent.session.append('user/message', notice, { surfaceOp: 'append' })
-            } else {
-              agent.steer(notice)
-            }
+            const attention=describeChatAttention(view,binding)
+            // Only deterministic notices in an idle source use the already
+            // supported append/flush path. Unsettled peer collaboration still
+            // wakes the source agent; active turns preserve their steer semantics.
+            const direct=agent.status==='idle'&&!agent.inbox.nextTurn.length&&!agent.inbox.nextStep?.length
+              &&view.coordination.every(item=>item.projected||isSettledPeerExchange(item))
+              &&(view.terminal||attention.length>0||mailboxReceipt||key.startsWith('actions:v3:'))
+            const notice=noticeMessage(id,display,{ artifacts:links, attentionLinks:attention, final:view.terminal,
+              mailboxReceipt, directReceipt:direct, attentionOrder,
+              taskLocation:{kind:'task',workspaceId:binding.workspaceId,sessionId:binding.sessionId,taskId:view.task_id,runId:receipt.run_id} })
+            if(direct)agent.session.append('user/message',notice,{surfaceOp:'append'})
+            else agent.steer(notice)
           } finally { pending.delete(id) }
         }
         const consumedAtCheckpoint = agent.session.snapshotEvents().find(event => event.type === 'user/message' && event.data.id === id)
