@@ -282,7 +282,7 @@ describe('任务工作台与排期详情', () => {
 
   it('流程使用运行固定版本，选中步骤展示上游和模型使用证据', async () => {
     const { api, service } = apiFrom(({ path }) => {
-      if (path === '/v1/runs/get') return { ok: true, data: recent }
+      if (path === '/v1/runs/get') return { ok: true, data: { ...recent, observed_duration_ms: 1811 } }
       if (path === '/v1/node-runs') return { ok: true, data: { items: [
         nodeRunView({ run_id: 'r2', node_id: 'read', title: '读取候选', status: 'done', status_label: '已完成' }),
         nodeRunView({ node_run_id: 'n2old', run_id: 'r2', node_id: 'review', title: '核对记忆', status: 'failed', status_label: '过期尝试已失败' }),
@@ -302,6 +302,7 @@ describe('任务工作台与排期详情', () => {
       onOpenTask={(_, __, runId) => { if (runId) visible.push(runId) }} />)
     await view.flush()
     expect(service.calls.find((call) => call.path === '/v1/workflows/versions/get')?.params.get('version')).toBe('2')
+    expect(view.text()).toContain('1.811 秒')
     expect(view.findAll('.task-flow-step')).toHaveLength(2)
     expect(view.text()).not.toContain('过期尝试已失败')
     const stepPanel = () => view.container.querySelector('.task-step-inspector')?.textContent ?? ''
@@ -339,6 +340,7 @@ describe('任务工作台与排期详情', () => {
     expect(view.text()).toContain('每天 09:00')
     expect(view.text()).toContain('2026/11/19 09:00')
     expect(view.text()).toContain('42 秒')
+    expect(view.text()).toContain('约 42 秒')
     await view.click(button('运行'))
     await view.click(button('加载更早的运行'))
     await view.flush()

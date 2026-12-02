@@ -6,7 +6,7 @@ import { withReadTx, type ReadCtx, type ReadTx } from './read-tx.ts'
 import type { EffectVerdict } from '../../executor/tools.ts'
 import { dependencyReadiness, pinnedRunTopology, readRunBinding, runPredecessors } from '../run-readiness.ts'
 import { reworkBlocksNode } from '../rework-runtime.ts'
-import { flowDevelopmentFact, flowShowsBlockReason, type FlowStep } from '../../core/task-flow-summary.ts'
+import { flowDevelopmentFact, flowFocus, flowShowsBlockReason, type FlowStep } from '../../core/task-flow-summary.ts'
 
 export const NODE_TERMINAL = [
   'done', 'failed', 'timeout', 'abandoned_unverified', 'failed_with_unverified', 'orphaned', 'superseded',
@@ -259,19 +259,42 @@ export function readFlowStepProjector(tx: ReadTx, runId: string, isWaiting?: (no
     .map((row,index) => [row.node_id, `返工新增步骤 ${index+1}${nodes.get(row.before_node_id)?.title ? ` · ${nodes.get(row.before_node_id)!.title} 前` : ''}`]))
   const facts = new Map<string, ReturnType<typeof flowDevelopmentFact>>()
   const reasons = new Map<string,string>()
-  const ended = new Map<string,string>()
-  const events=tx.all<{node_run_id:string;type:string;payload:string;created_at:string;terminal:number}>(`WITH observed AS (SELECT e.node_run_id,e.type,e.payload,e.seq,e.created_at,
-    CASE WHEN e.type='status_changed' AND json_valid(e.payload) THEN CASE WHEN n.status IN ('done','failed','timeout','orphaned','superseded','failed_with_unverified','abandoned_unverified') AND json_extract(e.payload,'$.to')=n.status THEN 1 ELSE 0 END ELSE 0 END AS terminal FROM node_runs n JOIN node_run_events e USING(node_run_id)
+  type TimingEvent = { seq: number; created_at: string; timing_bound: number }
+  const started = new Map<string, TimingEvent>()
+  const ended = new Map<string, TimingEvent>()
+  const events = tx.all<TimingEvent & {node_run_id:string;type:string;payload:string;started:number;terminal:number}>(`WITH candidates AS (
+    SELECT e.node_run_id,e.type,e.seq,e.created_at,n.attempt,n.action_generation,n.status,
+      CASE WHEN json_valid(e.payload) THEN e.payload END AS payload
+    FROM node_runs n JOIN node_run_events e USING(node_run_id)
     WHERE n.run_id=? AND n.replacement_node_run_id IS NULL
       AND e.type IN ('development.receipt','development.repair_required','development.blocked','status_changed')
-      AND CASE WHEN json_valid(e.payload) THEN
-        CASE WHEN e.type='development.receipt' THEN json_extract(e.payload,'$.receipt.attempt')=n.attempt AND json_extract(e.payload,'$.receipt.action_generation')=n.action_generation
-        WHEN e.type='status_changed' THEN json_extract(e.payload,'$.attempt')=n.attempt AND (json_extract(e.payload,'$.action_generation') IS NULL OR json_extract(e.payload,'$.action_generation')=n.action_generation) AND (json_extract(e.payload,'$.verify_human.reason') IS NOT NULL OR (n.status IN ('done','failed','timeout','orphaned','superseded','failed_with_unverified','abandoned_unverified') AND json_extract(e.payload,'$.to')=n.status))
-        ELSE json_extract(e.payload,'$.attempt')=n.attempt AND json_extract(e.payload,'$.action_generation')=n.action_generation END END
-    ), latest AS (SELECT *,ROW_NUMBER() OVER(PARTITION BY node_run_id,type,terminal ORDER BY seq DESC) AS rn FROM observed) SELECT node_run_id,type,payload,created_at,terminal FROM latest WHERE rn=1 ORDER BY node_run_id,seq DESC`,[runId])
+    ), observed AS (
+      SELECT *,
+        CASE WHEN type='status_changed' AND json_extract(payload,'$.to')='started' THEN 1 ELSE 0 END AS started,
+        CASE WHEN type='status_changed' AND status IN ('done','failed','timeout','orphaned','superseded','failed_with_unverified','abandoned_unverified')
+          AND json_extract(payload,'$.to')=status THEN 1 ELSE 0 END AS terminal,
+        CASE WHEN type='status_changed' AND json_type(payload,'$.attempt')='integer'
+          AND json_extract(payload,'$.attempt')=attempt AND CASE
+            WHEN json_type(payload,'$.observed_action_generation') IS NOT NULL THEN
+              json_type(payload,'$.observed_action_generation')='integer'
+              AND json_extract(payload,'$.observed_action_generation')=action_generation
+            ELSE json_type(payload,'$.action_generation')='integer'
+              AND json_extract(payload,'$.action_generation')=action_generation
+          END THEN 1 ELSE 0 END AS timing_bound
+      FROM candidates WHERE payload IS NOT NULL
+    ), latest AS (
+      SELECT *,ROW_NUMBER() OVER(PARTITION BY node_run_id,type,started,terminal ORDER BY seq DESC) AS rn
+      FROM observed WHERE CASE WHEN type='development.receipt' THEN
+        json_extract(payload,'$.receipt.attempt')=attempt AND json_extract(payload,'$.receipt.action_generation')=action_generation
+      WHEN type='status_changed' THEN json_extract(payload,'$.attempt')=attempt
+        AND (json_extract(payload,'$.action_generation') IS NULL OR json_extract(payload,'$.action_generation')=action_generation)
+        AND (json_extract(payload,'$.verify_human.reason') IS NOT NULL OR terminal=1 OR (started=1 AND timing_bound=1))
+      ELSE json_extract(payload,'$.attempt')=attempt AND json_extract(payload,'$.action_generation')=action_generation END
+    ) SELECT node_run_id,type,payload,seq,created_at,started,terminal,timing_bound FROM latest WHERE rn=1 ORDER BY node_run_id,seq DESC`,[runId])
   for(const e of events){
     if(e.type==='status_changed'){
-      if(e.terminal===1&&typeof e.created_at==='string'&&Number.isFinite(Date.parse(e.created_at)))ended.set(e.node_run_id,e.created_at)
+      if (e.terminal === 1) ended.set(e.node_run_id, e)
+      if (e.started === 1 && e.timing_bound === 1) started.set(e.node_run_id, e)
       if(!reasons.has(e.node_run_id)){try{const reason=JSON.parse(e.payload).verify_human?.reason;if(typeof reason==='string')reasons.set(e.node_run_id,reason.slice(0,160))}catch{/* ignore invalid display data */}}
     }else if(!facts.has(e.node_run_id))facts.set(e.node_run_id,flowDevelopmentFact(e.type,e.payload))
   }
@@ -281,6 +304,18 @@ export function readFlowStepProjector(tx: ReadTx, runId: string, isWaiting?: (no
     const label = row.branch_skipped === 1 ? '分支未选中' : wasCancelled(row) ? '已取消' : NODE_LABEL[row.status] ?? row.status
     const execution_state=row.branch_skipped === 1 ? 'skipped' : projection.execution_state ?? row.status
     const showReason=flowShowsBlockReason({status:row.status,execution_state,node_type:String(row.node_type)})
+    const start = started.get(row.node_run_id)
+    const end = ended.get(row.node_run_id)
+    const startMs = Date.parse(start?.created_at ?? '')
+    const endMs = Date.parse(end?.created_at ?? '')
+    let observed_timing: FlowStep['observed_timing']
+    if (start && Number.isFinite(startMs) && execution_state !== 'skipped') {
+      if (end?.timing_bound === 1 && end.seq > start.seq && endMs >= startMs) {
+        observed_timing = { started_at: start.created_at, ended_at: end.created_at }
+      } else if (!end && flowFocus({ status: row.status, execution_state }) === 'active') {
+        observed_timing = { started_at: start.created_at }
+      }
+    }
     return {
       node_run_id: row.node_run_id, run_id: row.run_id, node_id: id,
       title: nodes.get(id)?.title || additions.get(id) || `步骤 ${Number(row.seq ?? 0) || '?'}`,
@@ -289,7 +324,8 @@ export function readFlowStepProjector(tx: ReadTx, runId: string, isWaiting?: (no
       ...(projection.depends_on !== undefined ? { depends_on: projection.depends_on } : {}),
       ...(projection.waiting_on !== undefined ? { waiting_on: projection.waiting_on } : {}),
       started_at: typeof row.started_at === 'string' ? row.started_at : null,
-      ...(ended.get(row.node_run_id)?{ended_at:ended.get(row.node_run_id)!}:{}),
+      ...(end && Number.isFinite(endMs) ? { ended_at: end.created_at } : {}),
+      ...(observed_timing ? { observed_timing } : {}),
       heartbeat_at: typeof row.heartbeat_at === 'string' ? row.heartbeat_at : null,
       updated_at: String(row.updated_at), parent_node_run_id: row.parent_node_run_id,
       ...(facts.get(row.node_run_id)?{development:facts.get(row.node_run_id)}:{}),

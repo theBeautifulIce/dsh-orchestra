@@ -16,6 +16,8 @@ export type FlowStep = {
   started_at: string | null
   /** Recorded matching terminal transition; absent if no trustworthy timestamp. */
   ended_at?: string
+  /** Ledger times for this attempt and action generation. Active steps have only a start. */
+  observed_timing?: { started_at: string; ended_at?: string }
   heartbeat_at: string | null
   updated_at: string
   parent_node_run_id: string | null

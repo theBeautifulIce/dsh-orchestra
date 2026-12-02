@@ -417,7 +417,7 @@ function RunRows({ runs, selectedRunId, onOpenRun }: { runs: readonly RunSummary
     onClick={() => onOpenRun(run)}>
     <span>{formatTaskDate(run.started_at ?? run.created_at)}<small>{taskOriginLabel(run)}</small></span>
     <span><RunStatusLabel status={run.status} displayStatus={run.display_status} /></span>
-    <span>{runDuration(run.started_at, run.ended_at) ?? '—'}</span>
+    <span>{runDuration(run) ?? '—'}</span>
   </button>)}</div>
 }
 
@@ -462,7 +462,7 @@ const stepCounts = (run: RunSummary) => run.step_counts ?? run.counts
 const doneCount = (run: RunSummary) => stepCounts(run)?.find((count) => count.status === 'done')?.count ?? 0
 const stepTotal = (run: RunSummary) => (run.step_counts ?? run.counts ?? []).reduce((sum, count) => sum + count.count, 0) || run.total
 const durationSuffix = (run: RunSummary) => {
-  const duration = runDuration(run.started_at, run.ended_at)
+  const duration = runDuration(run)
   return duration ? ` · 用时 ${duration}` : ''
 }
 
@@ -567,7 +567,7 @@ function RunDetails({ api, run, task, tab, reloadVersion, onSnapshot, onOpenDeci
         {run.scheduled_for && <div><dt>计划时间</dt><dd>{formatTaskDate(run.scheduled_for)}</dd></div>}
         {run.started_at && <div><dt>开始时间</dt><dd>{formatTaskDate(run.started_at)}</dd></div>}
         {run.ended_at && <div><dt>结束时间</dt><dd>{formatTaskDate(run.ended_at)}</dd></div>}
-        <div><dt>运行用时</dt><dd>{runDuration(run.started_at, run.ended_at) ?? '未记录'}</dd></div>
+        <div><dt>运行用时</dt><dd>{runDuration(run) ?? '未记录'}</dd></div>
         {run.workflow_version != null && <div><dt>流程版本</dt><dd>v{run.workflow_version}</dd></div>}
       </dl>
       <details><summary>查看运行登记明细</summary>

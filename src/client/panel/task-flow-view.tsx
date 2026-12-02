@@ -77,7 +77,7 @@ function TaskRunFlow({ api, task, reloadVersion, onOpenTask, reworkEnabled }: {
   const topology = useRunTopology(api, task.current_run_id ?? undefined, Boolean(reworkEnabled), reloadVersion + retry)
   const runtimeDoc = runtimeCanvasDoc(workflow?.definition, topology.data)
   const outcome = run ? taskStatusView(run.status, run.display_status).label ?? COPY.oldPanel : null
-  const duration = runDuration(run?.started_at, run?.ended_at)
+  const duration = runDuration(run)
   const hasRun = Boolean(task.current_run_id)
   return <section className="task-flow-main" aria-label="任务运行流程">
     <header className="task-flow-run-head">
