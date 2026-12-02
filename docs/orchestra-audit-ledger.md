@@ -4,6 +4,15 @@
 
 ## 一、逐轮记录
 
+### Orchestra 0.1.0 正式版
+
+| 日期 | 候选提交 | 独立审计与实机结果 |
+| --- | --- | --- |
+| 2026-12-02 | `c6c60282` | 第一轮发现 3 项 P2。全局审批摘要漏掉已停止信息，旧通知标题找不到同一待办，双语 README 引用的动图尚未进入候选。见[第一轮审计](audits/S6-orchestra-0.1.0-release-independent-audit-round1.md)。 |
+| 2026-12-02 | `93dc5c1c`、`aab5ee00` | 审批中心和详情经隔离 Desktop 复核，附件原件、具名审批和新任务交付有真实回执。补充提交收录了动图。原 H3 会话在重新打开并受控重启后仍缺一条纠正通知，单独续修。见[第二轮审计](audits/S6-orchestra-0.1.0-release-independent-audit-round2.md)和[桌面验证记录](reviews/orchestra-0.1.0-release.md)。 |
+| 2026-12-03 | `f75030fb` | 复现了宿主先恢复会话、后打开共享账本时漏发回执的问题。修复了来源发现，保留原消息编号及人工核验。17 个工程阶段通过，此次产物留作中间记录。见[第三轮审计](audits/S6-orchestra-0.1.0-release-independent-audit-round3.md)。 |
+| 2026-12-03 | `f433ec81` | 正式候选 17 个工程阶段通过，完整回归 2,768 项通过、10 项按条件跳过。隔离 Desktop 验证 H3 补发一次、新旧运行与步骤用时、来源会话原件，以及 3,571 个文件的发布前恢复点和正常复开。见[第四轮独立审计](audits/S6-orchestra-0.1.0-release-independent-audit-round4.md)和[完整验证与恢复范围](reviews/orchestra-0.1.0-release.md)。 |
+
 ### S6 终末地动效专项审计
 
 | 日期 | 轮次 | 候选提交 | 结论 | P0 | P1 | P2 | P3 | 范围与遗留 |
