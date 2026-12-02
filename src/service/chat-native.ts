@@ -588,6 +588,15 @@ export function installNativeChat(host: Context, options: {
     const binding = options.bindingFor(agent)
     if (binding && options.hasService(binding)) { sessions.set(agent,binding); reportPump?.schedule(agent) }
   }
+  const discoverReportSources = () => {
+    if (options.signal.aborted) return
+    // The host can restore an Agent before its workspace or shared ledger is ready.
+    // Only retry live Agents. A cold or unrelated session must never be opened here.
+    for (const agent of host.agents.list()) {
+      if (sessions.has(agent)) continue
+      try { track(agent) } catch { /* An unavailable source can be checked on a later poll. */ }
+    }
+  }
   const isCurrent = (agent: Agent, binding: Binding, turn: Turn) => !options.signal.aborted
     && !turn.signal.aborted && turns.get(agent) === turn && agent.status === 'running' && sameBinding(agent, binding)
 
@@ -852,7 +861,6 @@ export function installNativeChat(host: Context, options: {
   })
   host.on('agent/disposed', ({ agent }) => { turns.delete(agent); sessions.delete(agent); reportPump?.forget(agent) })
   host.on('agent/created', ({ agent }) => { track(agent); return undefined })
-  for (const agent of host.agents.list()) track(agent)
   host.systemPrompt.section({
     name: 'dsh-orchestra.chat',
     order: 100,
@@ -1574,7 +1582,11 @@ export function installNativeChat(host: Context, options: {
     } finally { lease.release() }
   }
   reportPump = createChatReportPump(sessions,publish,options.signal)
-  const interval = setInterval(() => reportPump?.poll(), 2_000)
+  discoverReportSources()
+  const interval = setInterval(() => {
+    discoverReportSources()
+    reportPump?.poll()
+  }, 2_000)
   interval.unref()
   host.effect(() => async () => {
     clearInterval(interval)

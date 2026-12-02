@@ -2254,11 +2254,11 @@ it.each(['new', 'actions', 'decision', 'blocked'] as const)
   } finally { await test.close(); vi.useRealTimers() }
 })
 
-it('同一审批获宿主停止回执后给来源会话一次更新，保留人工核验', async () => {
+it.each(['正在使用', '会话先于账本恢复'] as const)('同一审批获宿主停止回执后给来源会话一次更新，保留人工核验（%s）', async mode => {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
   const test = await fixture({ routing: { enabled: false } })
   try {
-    const human = test.session('work', 'parent')
+    let human = test.session('work', 'parent')
     await human.admit(user('/orc 整理办公材料并交付审核报告'))
     const { run_id: runId } = await human.call()
     const { db, runtime } = test.serviceForSession('parent')!.orchestra
@@ -2274,6 +2274,21 @@ it('同一审批获宿主停止回执后给来源会话一次更新，保留人�
     expect(test.notices).toHaveLength(1)
     expect(test.notices[0]!.message.content).toContainEqual(expect.objectContaining({ text: expect.stringContaining('执行超时，等待处理') }))
     await human.admit(test.notices[0]!.message, false)
+    if (mode === '会话先于账本恢复') {
+      const history = structuredClone(human.events)
+      human.dispatch.emit('agent/disposed', {})
+      human = test.session('work', 'parent')
+      human.events.push(...history)
+      Object.assign(human.agent, { status: 'idle' })
+      const service = test.services.get('parent')!
+      test.services.delete('parent')
+      try { await human.dispatch.serial('agent/created', { source: 'resume' }) }
+      finally { test.services.set('parent', service) }
+      const other = test.session('other-workspace', 'other-source')
+      await other.dispatch.serial('agent/created', { source: 'startup' })
+    }
+    const approvalCount = test.approval.mock.calls.length
+    const planCount = test.planner.mock.calls.length
     withTx(db, tx => recordOrdinaryHostStop(tx, runtime.secret, {
       nodeRunId: nodeId, attempt: 1, generation: 1, agentId: 'sample-worker', stoppedAt: now,
     }))
@@ -2282,6 +2297,21 @@ it('同一审批获宿主停止回执后给来源会话一次更新，保留人�
     const notice = test.notices[1]!
     expect(notice.sessionId).toBe('parent')
     expect(notice.message.content).toContainEqual(expect.objectContaining({ text: expect.stringContaining('执行已停止，结果待核验') }))
+    if (mode === '会话先于账本恢复') {
+      expect(notice.target).toBe('direct')
+      await vi.advanceTimersByTimeAsync(6000)
+      expect(test.notices).toHaveLength(2)
+      expect(human.nextStep).toHaveLength(0)
+      expect(human.nextTurn).toHaveLength(0)
+      expect(test.services.has('other-source')).toBe(false)
+      expect(test.planner).toHaveBeenCalledTimes(planCount)
+      expect(test.approval).toHaveBeenCalledTimes(approvalCount)
+      expect(test.spawn).not.toHaveBeenCalled()
+      expect(db.raw.prepare('SELECT status,resolved_by FROM decisions WHERE decision_id=?').get(decision))
+        .toMatchObject({ status: 'pending', resolved_by: null })
+      expect(db.raw.prepare('SELECT reported_key FROM chat_task_receipts').get()?.reported_key).toMatch(/^delivered:actions:v3:/u)
+      return
+    }
     await human.admit(notice.message, false)
     const review = await human.call({ action: 'review', decision_title: '执行已停止，结果待核验' })
     expect(review).toMatchObject({ kind: 'panel_review', location: { decisionId: decision, runId } })
