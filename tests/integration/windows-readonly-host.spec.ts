@@ -6,6 +6,7 @@ import { expect, it, vi } from 'vitest'
 import type { serveDshOrchestra } from '../../src/index.ts'
 import { createWindowsReadOnlyHost } from '../../src/executor/windows-readonly-host.ts'
 import { installLocalDshHost, localDshHostConfig, type TrustedLocalReadOnlyCommands } from '../../src/service/local-dsh-host.ts'
+import type { LiveSourceRegistry } from '../../src/service/local-live-authority.ts'
 
 const enabled = process.platform === 'win32' && process.env.ORCHESTRA_TEST_WINDOWS_APP_CONTAINER === '1'
 const windowsPowerShell = () => join(process.env.SystemRoot!, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
@@ -40,9 +41,12 @@ it.runIf(enabled)('enforces actual AppContainer BFS reads in a trusted DSH works
     endpoint: 'http://127.0.0.1:55555', close: async () => {},
   }) as Awaited<ReturnType<typeof serveDshOrchestra>>)
   ctx.provide('connection', { fetch: { register(input: { fetch: typeof fetchRoute }) { fetchRoute = input.fetch } } })
-  ctx.provide('workspaceRegistry', { archivedSessionIds: [], get(id: string) {
-    if (id === workspaceId) return { id, path: workspaceRoot, sessionIds: [sessionId] }
-  } })
+  const workspace = { id: workspaceId, path: workspaceRoot, sessionIds: [sessionId] }
+  ctx.provide('workspaceRegistry', {
+    archivedSessionIds: [],
+    list: () => [workspace],
+    get: (id) => id === workspace.id ? workspace : undefined,
+  } satisfies LiveSourceRegistry)
   ctx.provide('sessionController', { resolveAgent: async () => ({ agent }) })
   ctx.provide('credentials', { modifyRecord: async (_key: string, update: (record: undefined) => unknown) => update(undefined) })
   ctx.provide('agents', { get: () => agent })

@@ -6,6 +6,7 @@ import { expect, it, vi } from 'vitest'
 import { createSseSubscribe } from '../../src/client/api/sse-fetch.ts'
 import { serveDshOrchestra } from '../../src/index.ts'
 import { installLocalDshHost, localDshHostConfig } from '../../src/service/local-dsh-host.ts'
+import type { LiveSourceRegistry } from '../../src/service/local-live-authority.ts'
 import { requestControlPipe } from '../../src/service/windows-control-pipe.ts'
 
 const desktopToken = process.platform === 'win32' && process.env.ORCHESTRA_TEST_WINDOWS_PIPE === '1'
@@ -21,7 +22,11 @@ it.runIf(desktopToken)('prefers the SID-restricted Windows pipe for DSH controls
   let route!: (request: Request) => Promise<Response>
   let credential: unknown
   ctx.provide('connection', { fetch: { register(input: { fetch: typeof route }) { route = input.fetch } } })
-  ctx.provide('workspaceRegistry', { archivedSessionIds: [], get: (id: string) => id === workspace.id ? workspace : undefined })
+  ctx.provide('workspaceRegistry', {
+    archivedSessionIds: [],
+    list: () => [workspace],
+    get: (id) => id === workspace.id ? workspace : undefined,
+  } satisfies LiveSourceRegistry)
   ctx.provide('sessionController', { resolveAgent: async () => ({ agent }), modelCatalog: async () => ({ groups: [] }) })
   ctx.provide('credentials', { async modifyRecord(_key: string, update: (record: unknown) => Promise<unknown>) {
     credential = await update(credential) ?? credential

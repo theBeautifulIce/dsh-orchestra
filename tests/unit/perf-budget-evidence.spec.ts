@@ -84,6 +84,40 @@ it('严格判定拒绝跳过和缺少一路', () => {
   expect(assessPerfReport({ ...report, cases: partialCases }).pass).toBe(false)
 })
 
+it('recognizes only one exact service_meta lookup in the SQLite schema', () => {
+  const report = evidence()
+  const probe: PerfStatement = {
+    sql: "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+    method: 'get', calls: 1, bindings: ['service_meta'],
+    plan: [{ id: 2, parent: 0, detail: 'SCAN sqlite_master' }],
+  }
+  const statements = report.cases.list_tasks.statements
+  statements.push(probe)
+  expect(assessPerfReport(report).errors).toEqual([])
+  const literal: PerfStatement = {
+    ...probe, sql: "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'service_meta'", bindings: [],
+  }
+  statements[statements.length - 1] = literal
+  expect(assessPerfReport(report).errors).toEqual([])
+  report.cases.get_run.statements.push(probe)
+  expect(assessPerfReport(report).errors).toContain('get_run: unclassified scan SCAN sqlite_master')
+  report.cases.get_run.statements.pop()
+  const rejected: PerfStatement[] = [
+    { ...probe, bindings: ['tasks'] },
+    { ...probe, bindings: [] },
+    { ...probe, bindings: ['service_meta', 'tasks'] },
+    { ...probe, method: 'all' },
+    { ...probe, calls: 2 },
+    { ...probe, sql: 'SELECT name FROM sqlite_master' },
+    { ...probe, plan: [...probe.plan, { id: 3, parent: 0, detail: 'SCAN tasks' }] },
+    { ...literal, calls: 2 },
+  ]
+  for (const statement of rejected) {
+    statements[statements.length - 1] = statement
+    expect(assessPerfReport(report).errors).toContain('list_tasks: unclassified scan SCAN sqlite_master')
+  }
+})
+
 it('只接受已用 run_id 索引限定范围的回执排序和返工边排序', () => {
   const report = evidence()
   const orderBy = { id: 2, parent: 0, detail: 'USE TEMP B-TREE FOR ORDER BY' }
