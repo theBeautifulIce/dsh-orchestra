@@ -14,6 +14,7 @@ import { claimLocalProfileLedgerStartup, localProfileAuthority, localProfileLedg
 import { profileSourceKey } from '../../src/service/local-profile-reads.ts'
 import { registerLocalExecutionSource } from '../../src/service/local-task-authority.ts'
 import { deriveLedgerSecret, ledgerIdentity, ledgerOwnerRecord, OWNER_KEY } from '../../src/service/local-task-ownership.ts'
+import { openOrdinaryRecoveryDecision, recordOrdinaryHostStop } from '../../src/service/decision/ordinary-recovery.ts'
 import { createRun } from '../../src/service/runs.ts'
 import { createWorkflow, publishDraft } from '../../src/service/commands/workflows.ts'
 import { WorkflowCatalog } from '../../src/service/workflows.ts'
@@ -73,6 +74,17 @@ function seedAdditionalTasks(file: string, count: number) {
   } finally { db.raw.close() }
 }
 const bytes = (file: string) => createHash('sha256').update(readFileSync(file)).digest('hex')
+
+function openRecovery(db: ReturnType<typeof openDb>, nodeRunId: string, decisionId: string, secret: string, at: string) {
+  withTx(db, tx => {
+    tx.run("UPDATE node_runs SET status='stopping',action_generation=2,executor_agent_id='worker' WHERE node_run_id=?", [nodeRunId])
+    expect(openOrdinaryRecoveryDecision(tx, secret, nodeRunId, 'action_overrun', at, decisionId)).toBe(true)
+  })
+}
+
+function recordStop(db: ReturnType<typeof openDb>, nodeRunId: string, secret: string) {
+  withTx(db, tx => recordOrdinaryHostStop(tx, secret, { nodeRunId, attempt: 1, generation: 2, agentId: 'worker', stoppedAt: now }))
+}
 
 async function hostFixture(directory: string, workspaces: Workspace[], nativeChat = true) {
   const ctx = new Context(), connection = new Connection(ctx)
@@ -221,6 +233,45 @@ it('missing ledger credentials reports unavailable protected history instead of 
   } finally { await test.plugin.dispose(); rmSync(directory, { recursive: true, force: true }) }
 })
 
+it('全局审批分页使用各旧账本的密钥核实停止，缺证或签名错误保留原摘要', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'orch-center-stop-pages-'))
+  const workspaces = ['alpha', 'beta', 'gamma'].map(id => ({ id, path: join(directory, id), sessionIds: [id] }))
+  const [first, missing, wrong] = workspaces.map(w => seedLegacy(directory, w, w.id))
+  const indexUrl = '/v1/local-task-center?view=decisions', decisionId = 'shared-recovery-id'
+  const test = await hostFixture(directory, workspaces)
+  try {
+    const firstSecret = deriveLedgerSecret(master, first!.identity)
+    for (const [index, ledger, key] of [[0, first!, firstSecret], [1, missing!, deriveLedgerSecret(master, missing!.identity)], [2, wrong!, firstSecret]] as const) {
+      const db = openDb(ledger.file)
+      try {
+        const nodeId = ledger.nodes[0]!.node_run_id
+        openRecovery(db, nodeId, decisionId, key, `2026-12-01T00:00:0${index}.000Z`)
+        if (index === 2) recordStop(db, nodeId, key)
+      } finally { db.raw.close() }
+    }
+    const prior = await (await test.request(indexUrl + '&limit=1')).json()
+    expect(prior.data.decisions).toHaveLength(1)
+    expect(prior.data.decisions[0]).toMatchObject({ run_id: first!.run_id, status: 'pending' })
+    expect(prior.data.decisions[0].host_stop_confirmed).toBeUndefined()
+    expect(prior.data.decision_next_cursor).toBeTruthy()
+    const db = openDb(first!.file)
+    try { recordStop(db, first!.nodes[0]!.node_run_id, firstSecret) } finally { db.raw.close() }
+    const before = [first!, missing!, wrong!].map(item => bytes(item.file))
+    const second = await (await test.request(indexUrl + '&limit=1&decision_cursor=' + prior.data.decision_next_cursor)).json()
+    expect(second.data.decisions).toMatchObject([{ run_id: missing!.run_id }])
+    expect(second.data.decisions[0].host_stop_confirmed).toBeUndefined()
+    const third = await (await test.request(indexUrl + '&limit=1&decision_cursor=' + second.data.decision_next_cursor)).json()
+    expect(third.data.decisions).toMatchObject([{ run_id: wrong!.run_id }])
+    expect(third.data.decisions[0].host_stop_confirmed).toBeUndefined()
+    const current = await (await test.request(indexUrl + '&limit=1')).json()
+    expect(current.data.decisions).toEqual([{ ...prior.data.decisions[0], host_stop_confirmed: true }])
+    const detail = await (await test.request('/v1/decisions/get?decision_id=' + decisionId, { ledgerId: first!.identity })).json()
+    expect(detail.data).toMatchObject({ decision_id: decisionId, run_id: first!.run_id, status: 'pending', host_stop_confirmed: true })
+    expect([first!, missing!, wrong!].map(item => bytes(item.file))).toEqual(before)
+    expect(test.serve).not.toHaveBeenCalled()
+  } finally { await test.plugin.dispose(); rmSync(directory, { recursive: true, force: true }) }
+})
+
 it('cold V2 reads verify published profile authority without attaching any source or writer', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'orch-v2-cold-center-'))
   const workspaces = [{ id: 'alpha', path: join(directory, 'alpha'), sessionIds: ['A'] }, { id: 'beta', path: join(directory, 'beta'), sessionIds: ['B'] }]
@@ -231,7 +282,7 @@ it('cold V2 reads verify published profile authority without attaching any sourc
   try {
     bumpEpoch(file, tx => claimLocalProfileLedgerStartup(tx, authority, secret))
     const db = openDb(file)
-    const refs: { identity: string; task_id: string }[] = []
+    const refs: { identity: string; task_id: string; run_id: string; decisionId: string }[] = []
     try {
       applySteps(db, loadSteps(defaultMigrationsDir()))
       const staging = await (await test.request()).json()
@@ -259,7 +310,11 @@ it('cold V2 reads verify published profile authority without attaching any sourc
         })
         definitions.adopt(published.definition, published.definition_hash)
         const run = createRun(db, definitions, { taskTitle: workspace.id, workflowId, workflowVersion: published.version, localSourceScope: identity, now })
-        refs.push({ identity, task_id: run.task_id })
+        const decisionId = 'profile-recovery-' + workspace.id, nodeId = run.nodes.find(node => node.node_type === 'agent')!.node_run_id
+        const signingKey = workspace.id === 'alpha' ? secret : deriveLedgerSecret(master, identity)
+        openRecovery(db, nodeId, decisionId, signingKey, now)
+        recordStop(db, nodeId, signingKey)
+        refs.push({ identity, task_id: run.task_id, run_id: run.run_id, decisionId })
       }
     } finally { db.raw.close() }
     const before = bytes(file)
@@ -268,6 +323,14 @@ it('cold V2 reads verify published profile authority without attaching any sourc
     expect(all.data).toMatchObject({ engine_state: 'blocked', management_available: false, legacy_archive_available: true })
     expect(all.data.unavailable_ledgers).toBe(0)
     expect(all.data.items.map((row: { origin: { ledger_id: string } }) => row.origin.ledger_id).sort()).toEqual(refs.map(ref => profileSourceKey(authority, ref.identity)).sort())
+    const approvals = await (await test.request('/v1/local-task-center?view=decisions')).json()
+    expect(approvals.data.decisions).toHaveLength(2)
+    const verified = approvals.data.decisions.find((row: { decision_id: string }) => row.decision_id === refs[0]!.decisionId)
+    const deniedStop = approvals.data.decisions.find((row: { decision_id: string }) => row.decision_id === refs[1]!.decisionId)
+    expect(verified).toMatchObject({ run_id: refs[0]!.run_id, host_stop_confirmed: true })
+    expect(deniedStop.run_id).toBe(refs[1]!.run_id)
+    expect(deniedStop.host_stop_confirmed).toBeUndefined()
+    expect((await test.request('/v1/decisions/get?decision_id=' + refs[1]!.decisionId, { ledgerId: verified.origin.ledger_id })).status).toBe(403)
     expect((await test.request('/v1/tasks/get?task_id=' + refs[1]!.task_id, { ledgerId: profileSourceKey(authority, refs[0]!.identity) })).status).toBe(403)
     expect((await test.request('/v1/local-task-center/legacy-archive')).status).toBe(200)
     expect(bytes(file)).toBe(before)

@@ -448,8 +448,13 @@ function artifactFromName(db: Service['orchestra']['db'], runId: string, name: s
 function decisionFromTitle(orchestra: Service['orchestra'], runId: string, title: string, scope: ChatRunScope): string {
   const { items, next_cursor } = listDecisions(orchestra.db, { ...scope, run_id: runId, humanInbox: true, limit: 100,
     ledgerSecret: orchestra.runtime.secret })
-  const matches = items.filter((item) => chatDecisionTitle(item.target_summary, item.kind) === title
-    || describeDecision(item).title === title || item.kind === 'startup_unknown' && title === '启动状态待确认')
+  const matches = items.filter((item) => {
+    if (chatDecisionTitle(item.target_summary, item.kind) === title || describeDecision(item).title === title
+      || (item.kind === 'startup_unknown' && title === '启动状态待确认')) return true
+    // An already delivered title remains usable to locate the same recovery card.
+    // Its current permissions and revision are read again after selecting the ID.
+    return item.host_stop_confirmed && describeDecision({ ...item, host_stop_confirmed: undefined }).title === title
+  })
   if (next_cursor || matches.length > 1) throw new OrchError('RESOLUTION_NOT_AVAILABLE', '请在面板打开具体的待办')
   const decision = matches[0]
   if (!decision) {

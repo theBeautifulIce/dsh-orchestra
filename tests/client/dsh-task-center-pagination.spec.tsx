@@ -30,6 +30,33 @@ it('returns to first page once after a real cursor expiration and keeps the noti
  }finally{view.unmount();vi.unstubAllGlobals()}
 })
 
+it('已核实停止的审批显示结果待核验，未核实的审批保留超时提示', async () => {
+ vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+  const outer = new URL(String(input), 'http://dsh.test')
+  const params = new URL(outer.searchParams.get('path')!, 'http://local').searchParams
+  const page = result(params)
+  const recovery = { ...page.decisions[0]!, kind: 'action_overrun', workflow_approval: false,
+   target_summary: ('这次执行已达到等待时限。' + '补'.repeat(500)).slice(0, 500), summary_truncated: true }
+  return response({ ...page, decisions: [
+   { ...recovery, decision_id: 'verified', host_stop_confirmed: true },
+   { ...recovery, decision_id: 'unverified' },
+  ] })
+ }))
+ const view = await renderPanel(<DshTaskCenter/>)
+ try {
+  await view.flush()
+  await view.click(view.findAll('nav[aria-label="主菜单"] button').find(b => b.textContent === '审批中心')!)
+  await view.flush()
+  const [verified, unverified] = view.findAll('.local-center-approval')
+  expect(verified?.textContent).toContain('执行已停止，结果待核验')
+  expect(verified?.textContent).toContain('本次执行已经停止，最终结果仍待核验。')
+  expect(verified?.textContent).not.toContain('查看完整事项')
+  expect(verified?.textContent).toContain('办理审批')
+  expect(unverified?.textContent).toContain('执行超时，等待处理')
+  expect(unverified?.textContent).toContain('查看完整事项')
+ } finally { view.unmount(); vi.unstubAllGlobals() }
+})
+
 it.each([
  {state:'active' as const,available:undefined},
  {state:'blocked' as const,available:true},

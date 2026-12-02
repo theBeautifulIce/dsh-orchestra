@@ -2272,6 +2272,7 @@ it('同一审批获宿主停止回执后给来源会话一次更新，保留人�
     })
     await vi.advanceTimersByTimeAsync(2000)
     expect(test.notices).toHaveLength(1)
+    expect(test.notices[0]!.message.content).toContainEqual(expect.objectContaining({ text: expect.stringContaining('执行超时，等待处理') }))
     await human.admit(test.notices[0]!.message, false)
     withTx(db, tx => recordOrdinaryHostStop(tx, runtime.secret, {
       nodeRunId: nodeId, attempt: 1, generation: 1, agentId: 'sample-worker', stoppedAt: now,
@@ -2284,10 +2285,16 @@ it('同一审批获宿主停止回执后给来源会话一次更新，保留人�
     await human.admit(notice.message, false)
     const review = await human.call({ action: 'review', decision_title: '执行已停止，结果待核验' })
     expect(review).toMatchObject({ kind: 'panel_review', location: { decisionId: decision, runId } })
+    const fromOlderNotice = await human.call({ action: 'review', decision_title: '执行超时，等待处理' })
+    expect(fromOlderNotice).toMatchObject({ kind: 'panel_review', title: '执行已停止，结果待核验', location: { decisionId: decision, runId } })
     await vi.advanceTimersByTimeAsync(6000)
     expect(test.notices).toHaveLength(2)
     expect(db.raw.prepare('SELECT status,resolved_by FROM decisions WHERE decision_id=?').get(decision))
       .toMatchObject({ status: 'pending', resolved_by: null })
+    withTx(db, tx => openDecision(tx, { decisionId: decisionId(), runId, nodeRunId: null, kind: 'action_overrun',
+      approver: 'human', payload: {} }))
+    const ambiguous = await human.call({ action: 'review', decision_title: '执行超时，等待处理' })
+    expect(ambiguous).toMatchObject({ state: 'error', code: 'RESOLUTION_NOT_AVAILABLE' })
     expect(test.approval).not.toHaveBeenCalled()
   } finally { await test.close(); vi.useRealTimers() }
 })
