@@ -435,11 +435,21 @@ describe('待核实页', () => {
   })
 
   it('查询失败时显示错误提示和重试入口', async () => {
-    const { api } = apiFrom(() => { throw new Error('服务没起来') })
+    let available = false
+    const { api } = apiFrom(() => {
+      if (!available) throw new Error('服务没起来')
+      return { ok: true, data: page([]) }
+    })
     const view = await renderPanel(<UnverifiedEffects api={api} />)
     await view.flush()
     expect(view.byRole('alert').length).toBe(1)
     expect(view.text()).toContain(COPY.queryFailed)
+    expect(view.text()).toContain('服务未连接')
+    available = true
+    await view.click(view.findAll('button').find(button => button.textContent === COPY.retry)!)
+    await view.flush()
+    expect(view.byRole('alert')).toHaveLength(0)
+    expect(view.text()).toContain(COPY.emptyEffects)
     view.unmount()
   })
 

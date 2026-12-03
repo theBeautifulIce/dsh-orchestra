@@ -1,3 +1,4 @@
+import { describeChatError } from '../../src/service/chat-error-display.ts'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -1169,4 +1170,14 @@ it('plain /orc selects relevant context without compulsory options or inherited 
  expect(incomplete).toMatchObject({kind:'ready',request:{requirements_contract:{handoff:{omitted:2}}}})
  const preview=compileCommandHandoff(snapshot,{...raw,plan_only:true})
  expect(preview).toMatchObject({kind:'ready',request:{requirements_contract:{start_policy:'plan_only'}}})
+})
+
+it('explains a blocked profile upgrade in the source receipt and preserves uncertain replay status', () => {
+  const notice = describeChatError({state:'error', code:'SERVICE_UNAVAILABLE', retryable:true, reason:'legacy_cutover_pending',
+    diagnostic:{request_key:'production-request',phase:'profile',code:'SERVICE_UNAVAILABLE',validation_fields:[],
+      reason:'legacy_cutover_pending',run_state:'check_receipt',persistence:'journal'}},'start')
+  expect(notice.heading).toContain('旧任务结算')
+  expect(notice.body).toContain('全局任务中心')
+  expect(notice.body).toContain('原回执')
+  expect(notice.body).toContain('production-request')
 })

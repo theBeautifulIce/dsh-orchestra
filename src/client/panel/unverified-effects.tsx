@@ -31,7 +31,7 @@ export function UnverifiedEffects({ api, reloadVersion = 0, onSnapshot, client, 
   const [cursor, setCursor] = useState<string | undefined>()
   const [nextCursor, setNextCursor] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
-  const [failed, setFailed] = useState(false)
+  const [failure, setFailure] = useState('')
   const [retry, setRetry] = useState(0)
   const lastReload = useRef(reloadVersion)
   const [developerView, setDeveloperView] = useState(false)
@@ -46,14 +46,16 @@ export function UnverifiedEffects({ api, reloadVersion = 0, onSnapshot, client, 
   useEffect(() => {
     let current = true
     setLoading(true)
-    setFailed(false)
+    setFailure('')
     void api.listUnverifiedEffects({ limit: 50, cursor }).then((result) => {
       if (!current) return
       setItems((previous) => cursor ? [...previous, ...result.data.items] : result.data.items)
       setNextCursor(result.data.next_cursor)
       onSnapshot?.(result.as_of_seq)
-    }).catch(() => {
-      if (current) setFailed(true)
+    }).catch((error: unknown) => {
+      if (!current) return
+      const reason = error instanceof Error ? error.message : ''
+      setFailure(reason && reason !== COPY.queryFailed ? `${COPY.queryFailed}。${reason}` : COPY.queryFailed)
     }).finally(() => {
       if (current) setLoading(false)
     })
@@ -77,15 +79,15 @@ export function UnverifiedEffects({ api, reloadVersion = 0, onSnapshot, client, 
       <button type="button" onClick={refresh} disabled={loading} className="ops-button">{loading ? '正在更新…' : '刷新'}</button>
       </div>
     </header>
-    {failed && <div role="alert" data-orchestra-motion="notice" style={errorStyle}><span>{COPY.queryFailed}</span><button type="button" onClick={refresh} style={buttonStyle}>{COPY.retry}</button></div>}
+    {failure && <div role="alert" data-orchestra-motion="notice" style={errorStyle}><span>{failure}</span><button type="button" onClick={refresh} style={buttonStyle}>{COPY.retry}</button></div>}
     {loading && <p role="status" style={mutedStyle}>正在读取待核实事项…</p>}
-    {!loading && !failed && items.length === 0 && <p className="ops-surface ops-empty">{COPY.emptyEffects}</p>}
+    {!loading && !failure && items.length === 0 && <p className="ops-surface ops-empty">{COPY.emptyEffects}</p>}
     <div className="ops-card-grid" data-orchestra-motion="block">
     {items.map((effect) => <EffectCard key={effect.node_run_id} effect={effect} developerView={developerView} onOpenDecision={onOpenDecision}>
-      {client && <EffectEvidenceReview api={api} client={client} nodeId={effect.node_run_id} onResolved={refresh} />}
+      {client && <EffectEvidenceReview api={api} client={client} nodeId={effect.node_run_id} runId={effect.run_id} onResolved={refresh} />}
     </EffectCard>)}
     </div>
-    {nextCursor && !failed && <button type="button" disabled={loading} onClick={() => setCursor(nextCursor)} style={buttonStyle}>加载更多</button>}
+    {nextCursor && !failure && <button type="button" disabled={loading} onClick={() => setCursor(nextCursor)} style={buttonStyle}>加载更多</button>}
   </section>
 }
 

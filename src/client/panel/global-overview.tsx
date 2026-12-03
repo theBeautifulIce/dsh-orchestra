@@ -29,7 +29,10 @@ export function GlobalOverview({ page, error, pending, hasSource, onRetry, onNav
     <header className="ops-page-header">
       <div><h1 id="overview-title" data-orchestra-motion="title">总览</h1>
         <p className="ops-overview-intro">全部获授权工作区的任务、待办和交付结果。</p></div>
-      <button type="button" className="ops-button" onClick={() => onNavigate('tasks')}>打开任务工作台 <span aria-hidden="true">↗</span></button>
+      <div className="ops-actions">
+        <button type="button" className="ops-button" onClick={() => onNavigate('effects')}>操作核验</button>
+        <button type="button" className="ops-button" onClick={() => onNavigate('tasks')}>打开任务工作台 <span aria-hidden="true">↗</span></button>
+      </div>
     </header>
     {children}
     {error && <div role="alert" className="ops-overview-notice" data-orchestra-motion="notice">
@@ -62,7 +65,6 @@ export function GlobalOverview({ page, error, pending, hasSource, onRetry, onNav
       <header className="ops-overview-section-head"><h2 id="overview-source-tools">当前来源会话</h2></header>
       <div className="ops-overview-shortcuts">
         <Shortcut title="Workflow 管理" description="查看来源流程与版本" onClick={() => onNavigate('workflows')} />
-        <Shortcut title="操作核验" description="核对操作的实际结果" onClick={() => onNavigate('effects')} />
         <Shortcut title="事件日志" description="查看来源事件和记录" onClick={() => onNavigate('activity')} />
       </div>
     </section>}

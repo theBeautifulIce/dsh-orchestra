@@ -196,16 +196,21 @@ function StepInspection({ step, steps, doc, titles, onOpenRun, onOpenResult, onO
     </dl>}
     {(assignment || node?.node_type === 'agent') && <div className="task-step-model">
       {assignment && <p><strong>{modelLabel}</strong> · {modelName}</p>}
-      {assignment?.reasoning_effort !== undefined && <span>派发思考深度 · {assignment.reasoning_effort ?? '模型默认'}</span>}
-      {model?.reasoning_effort && <span>实际请求思考深度 · {model.reasoning_effort}</span>}
-      {metering?.settlement_incomplete && <p>执行提前结束，仅显示模型已报告的用量。</p>}
-      <p>本次尝试模型用量（Token）{metering
-        ? <> · 输入（未缓存）{metering.tokens.uncached_input_tokens ?? '不可用'} · 输出{metering.tokens.output_tokens ?? '不可用'}
-          {' · 缓存读取'}{metering.tokens.cache_read_tokens ?? '不可用'} · 缓存写入{metering.tokens.cache_write_tokens ?? '不可用'}</>
-        : ' · 不可用'}</p>
-      <p>上下文压缩{metering?.context_compactions
-        ? <> · 摘要 {metering.context_compactions.summaries} 次 · 工具结果裁剪 {metering.context_compactions.tool_result_prunes} 次</>
-        : ' · 不可用'}</p>
+      <details><summary>模型用量与思考深度</summary>
+        {assignment?.reasoning_effort !== undefined && <p>派发思考深度 · {assignment.reasoning_effort ?? '模型默认'}</p>}
+        {model?.reasoning_effort && <p>实际请求思考深度 · {model.reasoning_effort}</p>}
+        <p>本次尝试模型用量（Token）{!metering && ' · 不可用'}</p>
+        {metering && <dl className="task-step-metering">
+          <div><dt>输入（未缓存）</dt><dd>{metering.tokens.uncached_input_tokens ?? '不可用'}</dd></div>
+          <div><dt>输出</dt><dd>{metering.tokens.output_tokens ?? '不可用'}</dd></div>
+          <div><dt>缓存读取</dt><dd>{metering.tokens.cache_read_tokens ?? '不可用'}</dd></div>
+          <div><dt>缓存写入</dt><dd>{metering.tokens.cache_write_tokens ?? '不可用'}</dd></div>
+        </dl>}
+        {metering?.settlement_incomplete && <p>执行提前结束，仅显示模型已报告的用量。</p>}
+        <p>上下文压缩{metering?.context_compactions
+          ? <> · 摘要 {metering.context_compactions.summaries} 次 · 工具结果裁剪 {metering.context_compactions.tool_result_prunes} 次</>
+          : ' · 不可用'}</p>
+      </details>
     </div>}
     {(assignment || description || step.definition?.raw.runtime_step != null || node) && <details className="task-step-more"
       onToggle={(event) => setOpen(event.currentTarget.open)}>
@@ -229,10 +234,10 @@ function StepInspection({ step, steps, doc, titles, onOpenRun, onOpenResult, onO
   </div>
 }
 
-const terminal = new Set(['done', 'failed', 'timeout', 'abandoned_unverified', 'failed_with_unverified', 'orphaned', 'superseded'])
+const heartbeatExpected = new Set(['dispatched', 'started', 'stopping', 'timing_out'])
 
 function heartbeatNotice(node: NodeRunView): string | null {
-  if (!node.heartbeat_at || terminal.has(node.status)) return null
+  if (!node.heartbeat_at || !heartbeatExpected.has(node.status)) return null
   const seconds = Math.floor((Date.now() - Date.parse(node.heartbeat_at)) / 1000)
   return seconds > 30 ? `${COPY.heartbeatStopped} ${seconds} 秒` : null
 }

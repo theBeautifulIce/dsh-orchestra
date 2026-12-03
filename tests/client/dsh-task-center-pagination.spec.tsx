@@ -255,3 +255,27 @@ it('keeps the selected preview bound to its ledger when an earlier notice finish
     expect(view.container.querySelector('h1')?.textContent).toBe('总览')
   } finally {view.unmount();vi.unstubAllGlobals()}
 })
+
+it('opens global effect review with no selected session and sends evidence queries only to the original ledger', async () => {
+  const calls: URL[]=[]
+  vi.stubGlobal('fetch',vi.fn(async (input: RequestInfo|URL) => {
+    const url=new URL(String(input),'http://dsh.test'), target=new URL(url.searchParams.get('path')!,'http://local')
+    calls.push(url)
+    if(target.pathname==='/v1/effects/review') return Response.json({ok:true,schema_version:1,as_of_seq:0,data:{node_run_id:'node-a',run_id:'run-a',evidence:[]}})
+    return response({...result(target.searchParams),effects:[{origin,task_id:'task-a',title:'待核对付款',run_id:'run-a',
+      node_run_id:'node-a',node_id:'收款核对',status:'indeterminate_side_effect',side_effect_policy:'irreversible',sort_at:'2026-12-01T00:00:00Z'}]})
+  }))
+  const view=await renderPanel(<DshTaskCenter />)
+  try {
+    await view.click(view.findAll('button').find(b=>b.textContent==='操作核验')!)
+    await view.flush()
+    expect(view.text()).toContain('待核对付款')
+    await view.click(view.findAll('button').find(b=>b.textContent==='核对系统证据')!)
+    await view.flush()
+    expect(view.text()).toContain('目前没有能用于这次核实的系统证据')
+    const query=calls.find(u=>u.searchParams.get('path')?.startsWith('/v1/effects/review'))!
+    expect(query.searchParams.get('scope')).toBe('task-manage')
+    expect(query.searchParams.get('ledgerId')).toBe(origin.ledger_id)
+    expect(query.searchParams.get('sessionId')).toBeNull()
+  } finally {view.unmount();vi.unstubAllGlobals()}
+})

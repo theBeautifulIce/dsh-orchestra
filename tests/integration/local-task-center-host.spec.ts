@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdtempSync, readFileSync, readdirSync, renameSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync } from 'node:fs'
 import { tmpdir, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { Context, Service } from '@deepseek-ai/cordis'
@@ -86,9 +86,9 @@ function recordStop(db: ReturnType<typeof openDb>, nodeRunId: string, secret: st
   withTx(db, tx => recordOrdinaryHostStop(tx, secret, { nodeRunId, attempt: 1, generation: 2, agentId: 'worker', stoppedAt: now }))
 }
 
-async function hostFixture(directory: string, workspaces: Workspace[], nativeChat = true) {
+async function hostFixture(directory: string, workspaces: Workspace[], nativeChat = true, profileHome?: string, profileName = 'desktop') {
   const ctx = new Context(), connection = new Connection(ctx)
-  const profileDir = join(directory, 'desktop-profile')
+  const profileDir = profileHome ? join(profileHome, 'profiles', profileName) : join(directory, 'desktop-profile')
   const archivedSessionIds: string[] = []
   const registry = { list: () => workspaces, get: (id: string) => workspaces.find(w => w.id === id), archivedSessionIds }
   let credential: { kind: 'grant'; payload: string } | undefined = { kind: 'grant', payload: master }
@@ -99,11 +99,11 @@ async function hostFixture(directory: string, workspaces: Workspace[], nativeCha
   })
   ctx.provide('credentials', { modifyRecord: updateCredential })
   ctx.provide('workspaceRegistry', registry)
-  ctx.provide('profileContext', { name: 'desktop', dir: profileDir })
+  ctx.provide('profileContext', { name: profileName, dir: profileDir, home: profileHome })
   const serve = vi.fn<typeof serveDshOrchestra>(async (_options) => {
     throw new Error('Global reads must not start an execution service')
   })
-  const plugin = ctx.plugin(host => installLocalDshHost(host, localDshHostConfig.parse({ local: { enabled: true, dataDirectory: directory } }).local, serve, nativeChat))
+  const plugin = ctx.plugin(host => installLocalDshHost(host, localDshHostConfig.parse({ local: { enabled: true, dataDirectory: profileHome ? undefined : directory } }).local, serve, nativeChat))
   await plugin.await()
   await expect.poll(() => typeof connection.handler).toBe('function')
   const request = (path = '/v1/local-task-center', options: { scope?: string; ledgerId?: string; method?: 'POST'; body?: unknown; headers?: Record<string, string>; source?: Record<string, string> } = {}) => {
@@ -310,6 +310,7 @@ it('cold V2 reads verify published profile authority without attaching any sourc
         })
         definitions.adopt(published.definition, published.definition_hash)
         const run = createRun(db, definitions, { taskTitle: workspace.id, workflowId, workflowVersion: published.version, localSourceScope: identity, now })
+        db.raw.prepare("UPDATE node_runs SET side_effect_policy='irreversible' WHERE node_run_id=?").run(run.nodes[0]!.node_run_id)
         const decisionId = 'profile-recovery-' + workspace.id, nodeId = run.nodes.find(node => node.node_type === 'agent')!.node_run_id
         const signingKey = workspace.id === 'alpha' ? secret : deriveLedgerSecret(master, identity)
         openRecovery(db, nodeId, decisionId, signingKey, now)
@@ -325,6 +326,8 @@ it('cold V2 reads verify published profile authority without attaching any sourc
     expect(all.data.items.map((row: { origin: { ledger_id: string } }) => row.origin.ledger_id).sort()).toEqual(refs.map(ref => profileSourceKey(authority, ref.identity)).sort())
     const approvals = await (await test.request('/v1/local-task-center?view=decisions')).json()
     expect(approvals.data.decisions).toHaveLength(2)
+    const review = await (await test.request('/v1/local-task-center?view=effects&workspace=alpha')).json()
+    expect(review.data.effects).toMatchObject([{run_id: refs[0]!.run_id, origin: {ledger_id:profileSourceKey(authority, refs[0]!.identity)}}])
     const verified = approvals.data.decisions.find((row: { decision_id: string }) => row.decision_id === refs[0]!.decisionId)
     const deniedStop = approvals.data.decisions.find((row: { decision_id: string }) => row.decision_id === refs[1]!.decisionId)
     expect(verified).toMatchObject({ run_id: refs[0]!.run_id, host_stop_confirmed: true })
@@ -394,4 +397,54 @@ it('an in-flight read cannot publish a snapshot after its authenticated read sco
     expect(test.connection.handler).toBeUndefined()
     expect(test.serve).not.toHaveBeenCalled()
   } finally { await test.plugin.dispose(); rmSync(directory, { recursive: true, force: true }) }
+})
+
+it.each(['desktop', 'web'])('rediscovers old tasks only in the launched %s home across reloads with identical source credentials', async profileName => {
+  const root = mkdtempSync(join(tmpdir(), 'orch-home-isolation-'))
+  const workspace = {id:'shared', path:join(root,'workspace'), sessionIds:['shared-session']}
+  const homes = [join(root,'production'),join(root,'isolated')]
+  const ledgers = homes.map(home => {
+    const directory = join(home,'orchestra','personal')
+    mkdirSync(directory,{recursive:true})
+    return seedLegacy(directory,workspace,'shared-session')
+  })
+  vi.stubEnv('DSH_HOME', homes[0]!)
+  try {
+    for (const index of [1,0,1]) {
+      const test = await hostFixture(root,[workspace],profileName === 'desktop',homes[index],profileName)
+      try {
+        const result = await (await test.request()).json()
+        expect(result.data.items.map((row: {task_id:string}) => row.task_id)).toEqual([ledgers[index]!.task_id])
+        expect(result.data.unavailable_ledgers).toBe(0)
+        expect(test.serve).not.toHaveBeenCalled()
+      } finally { await test.plugin.dispose() }
+    }
+  } finally { vi.unstubAllEnvs(); rmSync(root,{recursive:true,force:true}) }
+})
+
+it('lists outstanding effects across authorized legacy sources without opening a writer and binds pagination to that view', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'orch-cold-effects-'))
+  const workspaces = ['alpha','beta'].map(id=>({id,path:join(directory,id),sessionIds:[id]}))
+  const ledgers = workspaces.map(w=>seedLegacy(directory,w,w.id))
+  for (const ledger of ledgers) {
+    const db=openDb(ledger.file)
+    try { db.raw.prepare("UPDATE node_runs SET status='indeterminate_side_effect',side_effect_policy='irreversible' WHERE node_run_id=?").run(ledger.nodes[0]!.node_run_id) }
+    finally { db.raw.close() }
+  }
+  const test=await hostFixture(directory, workspaces)
+  try {
+    const first=await (await test.request('/v1/local-task-center?view=effects&limit=1')).json()
+    expect(first.data.effects).toHaveLength(1)
+    expect(first.data.items).toEqual([])
+    const next=encodeURIComponent(first.data.next_cursor)
+    const second=await (await test.request('/v1/local-task-center?view=effects&limit=1&cursor='+next)).json()
+    expect([...first.data.effects,...second.data.effects].map(row=>row.run_id).sort()).toEqual(ledgers.map(ledger=>ledger.run_id).sort())
+    const wrongList=await (await test.request('/v1/local-task-center?view=tasks&limit=1&cursor='+next)).json()
+    expect(wrongList.error.code).toBe('CURSOR_FILTER_MISMATCH')
+    workspaces.splice(1,1)
+    const remaining=await (await test.request('/v1/local-task-center?view=effects')).json()
+    expect(remaining.data.effects).toMatchObject([{origin:{workspace_id:'alpha'},run_id:ledgers[0]!.run_id}])
+    expect(remaining.data.unavailable_ledgers).toBe(1)
+    expect(test.serve).not.toHaveBeenCalled()
+  } finally { await test.plugin.dispose(); rmSync(directory,{recursive:true,force:true}) }
 })

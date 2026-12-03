@@ -17,7 +17,26 @@ const MAX_WORKFLOW_ROWS = 100000
 const RUN_TERMINAL = ['succeeded','succeeded_with_unverified','failed','failed_with_unverified','orphaned','cancelled'] as const
 const quoted = (values: readonly string[]) => values.map(value => "'" + value + "'").join(',')
 
-export type LegacyBlocker = { ledger_id: string; code: string; count?: number }
+export type LegacyBlocker = { ledger_id: string; code: string; count?: number; source_unavailable?: true }
+const settlementReasons: Record<string, string> = {
+  ACTIVE_RUN: '运行尚未收口', ACTIVE_NODE: '步骤尚未收口', PENDING_DECISION: '人工决定',
+  ACTIVE_WAIT: '等待条件', PENDING_SOURCE_REPORT: '回执待送达原会话', UNVERIFIED_EFFECT: '外部操作待核验',
+  UNSETTLED_COMMAND: '已登记命令待完成', PENDING_TOOL_RECEIPT: '工具回执待确认', UNSETTLED_COMPENSATION: '补偿待核实',
+  UNSETTLED_MEMORY: '记忆写入待处理', ACTIVE_REWORK: '返工待完成', DELIVERY_HOLD: '交付待审', ENABLED_TRIGGER: '旧触发器仍启用',
+}
+
+export function describeLegacyBlockers(blockers: readonly LegacyBlocker[]): string {
+  const totals = new Map<string, number>()
+  const unverified = new Set<string>()
+  for (const blocker of blockers) {
+    const label = !blocker.source_unavailable && Object.hasOwn(settlementReasons, blocker.code) && settlementReasons[blocker.code]
+    if (label) totals.set(label, (totals.get(label) ?? 0) + (blocker.count ?? 1))
+    else unverified.add(blocker.ledger_id)
+  }
+  const items = Array.from(totals, ([label, count]) => `${label} ${count} 项`)
+  if (unverified.size) items.push(`${unverified.size} 本旧账的归属、版本或完整性待核对`)
+  return '升级等待旧账本结算。' + items.join('，') + '。在任务中心处理原任务、审批和操作核验；待送达的回执须回到原会话核对。结算后自动复查。'
+}
 export type LegacyVersion = { workflow_id: string; version: string; content_hash: string; published_by: string | null }
 export type LegacyWorkflow = { workflow_id: string; name: string; status: string; scope: string; current_version: string | null; owner_task_id: string | null }
 export type LegacyInventory = {
@@ -200,7 +219,7 @@ export function scanLegacyCutover(directory:string,registry:LocalRegistry,human:
         const secret=deriveLedgerSecret(master,id)
         const snapshot=inspectLegacySnapshot(ctx,id,steps)
         const hard=snapshot.blockers.filter(b=>!isDormantDraftBlocker(b.code))
-        if(hard.length)return {blockers:hard}
+        if (hard.some(b => !Object.hasOwn(settlementReasons,b.code))) return {blockers:hard.filter(b => !Object.hasOwn(settlementReasons,b.code))}
         // Even for a sealed history, validate the chain. Never waive corrupt
         // signatures, unknown schema, uncertain effects, or outstanding work.
         let owner:LedgerOrigin|null
@@ -220,6 +239,7 @@ export function scanLegacyCutover(directory:string,registry:LocalRegistry,human:
         try{authorized=authorizeLedger(db,id,master,registry,human,legacy.get(id))}catch(error){
           if(!(error instanceof OrchError&&error.code==='FORBIDDEN'))throw error
         }
+        if (hard.length) return {blockers: authorized ? hard : hard.map(blocker => ({...blocker, source_unavailable:true as const}))}
         const source:CutoverSource={ledger_id:id,epoch:db.epoch,as_of_seq:ctx.as_of_seq,...(authorized&&{origin:authorized.origin,state:authorized.state})}
         const notices:LegacyArchiveNotice[]=authorized?snapshot.blockers.filter(b=>isDormantDraftBlocker(b.code)).map(b=>({ledger_id:id,code:b.code as 'UNSTARTED_PLAN'|'OPEN_WORKFLOW_DRAFT',count:b.count??1})): [{ledger_id:id,code:'SOURCE_UNAUTHORIZED',count:1}]
         return {source,notices,blockers:[] as LegacyBlocker[]}

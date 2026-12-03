@@ -15,7 +15,7 @@ export function createLocalTaskIndex(directory: string, registry: LocalRegistry,
   return { async page(master: string, params: LocalIndexParams, signal?: AbortSignal): Promise<GlobalTaskPage> {
     const projection = await scanLocalTaskProjection(directory, registry, human, master, params, signal, profile)
     const { page, decisions, now, legacy, profileKeys, activeProfile, assertCurrent, checkBudget, ...summary } = projection
-    type Group = { tasks: typeof page; decisions: GlobalDecisionRow[] }
+    type Group = { tasks: (typeof page)[number][]; decisions: GlobalDecisionRow[] }
     const items: GlobalTaskRow[] = [], groups = new Map<string, Group>()
     const stopped = new Set<GlobalDecisionRow>()
     const groupFor = (id: string) => {

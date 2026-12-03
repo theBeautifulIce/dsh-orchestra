@@ -8,8 +8,8 @@ import { newOperationId } from '../api/workflow-commands.ts'
 import { PanelCommandButton } from './shell.tsx'
 import { THEMED_COLOR as COLOR, FONT_PX } from './tokens.ts'
 
-export function EffectEvidenceReview({ api, client, nodeId, onResolved }: {
-  api: ResourcesApi; client: ApiClient; nodeId: string; onResolved: () => void
+export function EffectEvidenceReview({ api, client, nodeId, runId, onResolved }: {
+  api: ResourcesApi; client: ApiClient; nodeId: string; runId: string; onResolved: () => void
 }) {
   const [review, setReview] = useState<EffectReview | null>(null)
   const [evidenceId, setEvidenceId] = useState('')
@@ -20,7 +20,11 @@ export function EffectEvidenceReview({ api, client, nodeId, onResolved }: {
     setNotice('')
     setReview(null)
     setEvidenceId('')
-    try { setReview((await api.getEffectReview(nodeId)).data) }
+    try {
+      const result = (await api.getEffectReview(nodeId)).data
+      if (result.node_run_id !== nodeId || result.run_id !== runId) throw new Error('核验记录的步骤或运行已变化，请刷新。')
+      setReview(result)
+    }
     catch (error) { setNotice(error instanceof Error ? operatorReason(error.message) : '证据查询没有完成。') }
     finally { setBusy(false) }
   }

@@ -15,6 +15,8 @@ type PlanningIssue = keyof typeof PLANNING_ISSUES
 
 // 同一错误码下的可操作原因：用户看到的是“哪一步不成立、现在能做什么”，而不是宿主误诊。
 const ERROR_REASONS = {
+  legacy_cutover_pending: ['升级正在等待旧任务结算','请打开 Orchestra 的全局任务中心，按升级提示办理原任务的审批、操作核验或待送达回执。服务会在结算后自动复查。'],
+  profile_engine_unavailable: ['当前 DSH 的任务引擎尚未就绪','请在 Orchestra 全局任务中心查看该宿主的账本启动状态。'],
   development_workspace_unauthorized: ['研发工作区授权不可用','请核对当前来源会话及测试工作区的绑定。不要改为全局完全访问。'],
   development_profile_missing: ['未配置受信研发策略','请核对当前测试 Desktop 启动时的研发策略环境变量，不要改用日用配置。'],
   development_workflow_mismatch: ['研发流程与批准策略不匹配','请核对当前来源会话的已发布流程 ID、固定版本、哈希及本机批准策略。'],
@@ -104,6 +106,10 @@ function startErrorDisplay(outcome: ChatErrorOutcome): readonly [string, string]
     if (outcome.code === 'CONFIRMATION_MISMATCH' && (outcome.reason === 'plan_updated' || outcome.reason === 'plan_discarded')) {
       const [heading, body] = ERROR_REASONS[outcome.reason]
       return ['本次请求状态需核验 · ' + heading, body]
+    }
+    if (outcome.reason === 'legacy_cutover_pending' || outcome.reason === 'profile_engine_unavailable') {
+      const [heading, body] = ERROR_REASONS[outcome.reason]
+      return [heading, body + ' 此次尝试停在准入检查；同一请求的既有结果仍以原回执为准。']
     }
     const cause = outcome.reason ? ERROR_REASONS[outcome.reason][0]
       : outcome.planning_issue ? PLANNING_ISSUES[outcome.planning_issue][0] : undefined

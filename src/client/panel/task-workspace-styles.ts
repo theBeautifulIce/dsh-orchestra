@@ -1,6 +1,17 @@
 import { THEMED_COLOR as COLOR, FONT_PX } from './tokens.ts'
 
+const TASK_DETAIL_CONTROLS_CSS = `
+.task-type-badge { display: inline-flex; padding: 1px 6px; align-items: center; background: #eef2f7; color: #34465f; border-radius: 5px; }
+.task-run-facts { display: flex; flex-wrap: wrap; gap: 7px 16px; margin: 0; padding: 7px 0; }
+.task-run-facts dd { margin: 0; font-weight: 600; }
+.task-flow-empty { margin: 0; padding: 9px 12px; overflow-wrap: anywhere; color: ${COLOR.inkMuted}; }
+.task-quiet-button { min-height: 44px; padding: 8px 14px; border-radius: 8px; border: 1px solid ${COLOR.line}; background: ${COLOR.surface}; color: ${COLOR.ink}; font: inherit; cursor: pointer; }
+.task-quiet-button:hover { border-color: #91a5be; }
+.task-run-facts dt { color: ${COLOR.inkMuted}; font-size: ${FONT_PX.menu}px; }
+`
+
 export const TASK_WORKSPACE_CSS = `
+${TASK_DETAIL_CONTROLS_CSS}
 .task-workspace { min-width: 0; }
 .task-list { container-type: inline-size; container-name: task-list; display: grid; gap: 20px; min-width: 0; }
 .task-scope { margin: 0 0 5px; color: ${COLOR.inkMuted}; font-size: ${FONT_PX.menu}px; }
@@ -204,20 +215,14 @@ export const TASK_WORKSPACE_CSS = `
 .task-flow-picker, .task-flow-run-head, .task-flow-graph { min-width: 0; border: 1px solid ${COLOR.line}; border-radius: 10px; background: ${COLOR.surface}; }
 .task-flow-picker { display: grid; overflow: auto; max-height: calc(100dvh - 40px); }
 .task-flow-picker button.task-flow-pick { min-width: 0; display: grid; gap: 4px; text-align: left; overflow-wrap: anywhere; padding: 10px 12px; border: 0; border-top: 1px solid ${COLOR.line}; border-radius: 0; }
-.task-flow-pick > span:last-child, .task-flow-pick-meta, .task-flow-section-head span, .task-run-facts dt { color: ${COLOR.inkMuted}; font-size: ${FONT_PX.menu}px; }
+.task-flow-pick > span:last-child, .task-flow-pick-meta, .task-flow-section-head span { color: ${COLOR.inkMuted}; font-size: ${FONT_PX.menu}px; }
 .task-flow-pick-meta { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 5px 8px; }
-.task-type-badge { display: inline-flex; padding: 1px 6px; align-items: center; background: #eef2f7; color: #34465f; border-radius: 5px; }
 .task-flow-section-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; padding: 10px 12px; }
 .task-flow-run-head { display: grid; justify-items: start; gap: 6px; padding: 15px 17px; }
 .task-flow-run-head h2 { margin: 0; font-size: ${FONT_PX.title}px; line-height: 1.3; }
 .task-flow-run-head p { margin: 0; color: ${COLOR.inkMuted}; }
-.task-run-facts { display: flex; flex-wrap: wrap; gap: 7px 16px; margin: 0; padding: 7px 0; }
-.task-run-facts dd { margin: 0; font-weight: 600; }
-.task-flow-empty { margin: 0; padding: 9px 12px; overflow-wrap: anywhere; color: ${COLOR.inkMuted}; }
 .task-flow-empty button { margin-inline-start: 7px; }
-.task-quiet-button { min-height: 44px; padding: 8px 14px; border-radius: 8px; border: 1px solid ${COLOR.line}; background: ${COLOR.surface}; color: ${COLOR.ink}; font: inherit; cursor: pointer; }
 .task-flow-pick:focus-visible { outline: 2px solid ${COLOR.link}; outline-offset: -2px; }
-.task-quiet-button:hover { border-color: #91a5be; }
 .task-flow-graph { overflow: hidden; }
 .task-flow-graph > [data-canvas-root] { min-width: 0; max-width: 100%; grid-template-columns: minmax(0, 1fr); }
 .task-flow-graph summary { padding: 10px 12px; cursor: pointer; font-weight: 600; }
@@ -279,7 +284,11 @@ export const TASK_RUN_STEPS_CSS = `
 .task-step-dependencies { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 8px; margin: 0; }
 .task-step-dependencies dt { color: ${COLOR.inkMuted}; }
 .task-step-dependencies dd { margin: 0; }
-.task-step-model { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+.task-step-model { display: grid; gap: 5px; min-width: 0; }
+.task-step-model summary { width: fit-content; color: ${COLOR.link}; cursor: pointer; padding-block: 4px; }
+.task-step-metering { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(120px, 100%), 1fr)); gap: 6px 14px; margin: 6px 0; }
+.task-step-metering dt { color: ${COLOR.inkMuted}; font-size: ${FONT_PX.helper}px; }
+.task-step-metering dd { margin: 0; font-variant-numeric: tabular-nums; }
 .task-step-more { border-top: 1px solid ${COLOR.line}; }
 .task-step-more summary { padding: 6px 0; cursor: pointer; color: ${COLOR.link}; }
 .task-step-more-body { display: grid; gap: 8px; padding: 3px 0 6px; }
@@ -292,6 +301,7 @@ export const TASK_RUN_STEPS_CSS = `
 `
 
 export const TASK_INSPECTOR_CSS = `
+${TASK_DETAIL_CONTROLS_CSS}
 .task-inspector { box-sizing: border-box; position: fixed; inset: 0; margin: auto; width: min(1160px, calc(100vw - 48px)); height: min(880px, calc(100dvh - 48px)); padding: 0; overflow: hidden; background: ${COLOR.surface}; color: ${COLOR.ink}; border: 1px solid #d8dee8; border-radius: 14px; box-shadow: 0 24px 72px #172c4933; overflow-wrap: anywhere; }
 .task-inspector[open] { display: flex; flex-direction: column; }
 .task-inspector:has(.task-run-grid[data-single=true]) { height: fit-content; max-height: min(880px, calc(100dvh - 48px)); }
@@ -314,7 +324,8 @@ export const TASK_INSPECTOR_CSS = `
 .task-drawer-section h3 { margin: 0; font-size: ${FONT_PX.section}px; }
 .task-drawer-card { min-width: 0; padding: 18px; border: 1px solid ${COLOR.line}; border-radius: 12px; background: ${COLOR.surface}; }
 .task-schedule-card { background: #f4f7fb; }
-.task-drawer-card .task-run-facts { padding: 0; }
+.task-drawer-card .task-run-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr)); gap: 8px 16px; padding: 0; }
+.task-run-facts + details { margin-top: 8px; }
 .task-schedule-card .task-run-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .task-run-history { min-width: 0; display: grid; overflow: hidden; border: 1px solid ${COLOR.line}; border-radius: 12px; }
 .task-run-history button { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) auto; gap: 7px; align-items: center; min-width: 0; padding: 8px 10px; min-height: 43px; text-align: left; overflow-wrap: anywhere; border: 0; border-bottom: 1px solid ${COLOR.line}; background: ${COLOR.surface}; color: ${COLOR.ink}; font: inherit; cursor: pointer; }

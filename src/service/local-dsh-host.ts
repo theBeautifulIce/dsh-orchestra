@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { homedir, userInfo } from 'node:os'
+import { userInfo } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { AgentHandle } from '@deepseek-ai/dsh-agent'
@@ -43,7 +43,7 @@ import { readPlanningSettings } from './planning-settings.ts'
 import { readExecutionCapacitySettings } from './execution-capacity-settings.ts'
 import { validatePersistedWorkflowConcurrency } from './workflow-concurrency-settings.ts'
 import { prepareProfileCutover, readProfileActivation } from './engine-v2-cutover.ts'
-import { scanLegacyCutover, legacyFiles } from './engine-v2-legacy-inventory.ts'
+import { describeLegacyBlockers, scanLegacyCutover, legacyFiles } from './engine-v2-legacy-inventory.ts'
 import { acquireDbLock } from '../infra/lock.ts'
 import { makeTx, openDb, withTx, type Db } from '../infra/sqlite/driver.ts'
 import { profileLedgerPresent } from './local-profile-reads.ts'
@@ -75,7 +75,7 @@ type NativeModelCatalog = {
   failures?: readonly { id: string; name?: string }[]
 }
 type Credential = { kind: 'grant'; payload: unknown } | { kind: 'api-key'; key?: string }
-type Profile = { name?: string; installAnchor?: string; dir?: string }
+type Profile = { name?: string; installAnchor?: string; dir?: string; home?: string }
 
 type LocalHost = Context & {
   connection: {
@@ -179,8 +179,13 @@ function selectedWorkspace(host: LocalHost, workspaceId: string, sessionId: stri
   return liveSourceWorkspace(host.workspaceRegistry,sessionId,workspaceId)
 }
 
-function localDataDirectory(options: LocalOptions) {
-  return options.dataDirectory ?? join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'orchestra', 'personal')
+function localDataDirectory(options: LocalOptions, profile: Profile | undefined): string {
+  if (options.dataDirectory) return options.dataDirectory
+  if (profile?.home && isAbsolute(profile.home)) {
+    // Both Desktop and explicitly enabled hosts keep the ledger location used before the upgrade.
+    return join(profile.home, 'orchestra', 'personal')
+  }
+  throw new OrchError('SERVICE_UNAVAILABLE', '宿主未提供有效的数据目录，无法确认任务账本所属环境')
 }
 
 async function ledgerMaster(host:LocalHost):Promise<string|undefined>{
@@ -348,9 +353,8 @@ async function openLocalSourceResources(host: LocalHost, options: LocalOptions, 
   }
 }
 
-async function openLocalService(host: LocalHost, options: LocalOptions, workspace: Workspace, sessionId: string,
+async function openLocalService(host: LocalHost, options: LocalOptions, directory: string, workspace: Workspace, sessionId: string,
   identity: string, human: string, serve: Serve, executionPermissionMode: () => ExecutionPermissionMode, scheduler: ConfigurableExecutionScheduler) {
-  const directory = localDataDirectory(options)
   await mkdir(directory, { recursive: true, mode: 0o700 })
   const dbFile = join(directory, `${identity}.sqlite`)
   const secret = await ledgerSecret(host, identity, dbFile)
@@ -391,9 +395,9 @@ async function openLocalService(host: LocalHost, options: LocalOptions, workspac
 
 /** One Desktop profile owns one writer and one scheduler. Source adapters
  * contain no database or scheduler ownership and may be replaced independently. */
-async function openLocalProfileService(host:LocalHost,options:LocalOptions,authority:LocalProfileAuthority,master:string,serve:Serve,
+async function openLocalProfileService(host:LocalHost,options:LocalOptions,directory:string,authority:LocalProfileAuthority,master:string,serve:Serve,
     executionPermissionMode:()=>ExecutionPermissionMode,scheduler:ConfigurableExecutionScheduler,lifetime:AbortSignal) {
-  const directory=localDataDirectory(options),human=authority.human
+  const human=authority.human
   const cutover=await prepareProfileCutover({directory,authority,master,registry:host.workspaceRegistry,lock:acquireDbLock,validateSettings:tx=>{
     readModelRoutingSettings(tx);readPlanningSettings(tx);readExecutionCapacitySettings(tx);validatePersistedWorkflowConcurrency(tx)
   }})
@@ -495,10 +499,12 @@ export function installLocalDshHost(ctx: Context, options: LocalOptions, serve: 
   ctx.inject(['connection', 'credentials', 'workspaceRegistry'], ready => {
     const host = ready as LocalHost
     const stop = new AbortController()
-    const profileDir = (host.get('profileContext') as Profile | undefined)?.dir
+    const context = host.get('profileContext') as Profile | undefined
+    const directory = localDataDirectory(options, context)
+    const profileDir = context?.dir
     const human = `local-dsh:${userInfo().username}`
     const profile = nativeChat && profileDir && isAbsolute(profileDir) ? localProfileAuthority(profileDir, human) : undefined
-    const reader = createLocalTaskCenterRead({ directory: localDataDirectory(options), human, registry: host.workspaceRegistry,
+    const reader = createLocalTaskCenterRead({ directory, human, registry: host.workspaceRegistry,
       profile, master: () => ledgerMaster(host), signal: stop.signal, isAuthorized: () => localListener(host) })
     let execution: { fetch: LocalRequestHandler; status(): LocalEngineStatus | undefined } | undefined
     host.effect(() => async () => { stop.abort(); await reader.close() }, 'Orchestra global read services')
@@ -523,7 +529,7 @@ export function installLocalDshHost(ctx: Context, options: LocalOptions, serve: 
       if (!execution) return failure(503, 'SERVICE_UNAVAILABLE', '执行组件尚未就绪；可先在全局工作台查看任务，操作仍需原任务来源授权。')
       return execution.fetch(request)
     } })
-    installLocalDshRuntime(host, options, serve, nativeChat, reader, (runtime, fetch, status) => {
+    installLocalDshRuntime(host, options, directory, serve, nativeChat, reader, (runtime, fetch, status) => {
       // The handler belongs to this execution generation, not the longer-lived
       // read route. Removing any execution dependency revokes it immediately.
       runtime.effect(() => {
@@ -535,7 +541,7 @@ export function installLocalDshHost(ctx: Context, options: LocalOptions, serve: 
   })
 }
 
-function installLocalDshRuntime(ctx: Context, options: LocalOptions, serve: Serve, nativeChat: boolean,
+function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: string, serve: Serve, nativeChat: boolean,
   reader: LocalCenterRead, register: (owner: Context, fetch: LocalRequestHandler, status: () => LocalEngineStatus | undefined) => void): void {
   const dependencies = ['agents', 'llm', 'tools', 'connection', 'credentials', 'workspaceRegistry', 'sessionController']
   if (options.allowWorkspaceListing || options.sampleFile) dependencies.push('workspaceFiles')
@@ -571,7 +577,6 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, serve: Serv
       return executionPermissions.read().mode
     }
     const identityFor = (workspace: Workspace, sessionId: string) => ledgerIdentity(workspace,sessionId,human)
-    const directory=localDataDirectory(options)
     const authority=nativeChat&&profileDir&&isAbsolute(profileDir)?localProfileAuthority(profileDir,human):undefined
     let profileEngine:Awaited<ReturnType<typeof openLocalProfileService>>|undefined
     let profileFlight:Promise<void>|undefined
@@ -641,7 +646,7 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, serve: Serv
         if (pendingClose) await pendingClose
         stop.signal.throwIfAborted()
         const scheduler = executionPool.openScope()
-        try { return await openLocalService(host, options, workspace, sessionId, identity, human, serve, executionPermissionMode, scheduler) }
+        try { return await openLocalService(host, options, directory, workspace, sessionId, identity, human, serve, executionPermissionMode, scheduler) }
         catch (error) { await scheduler.close({drain:false}); throw error }
       })()
       const lease: Lease = { startup, sessionId, inflight: 0, lastUsed: Date.now(), released: false, closed: false }
@@ -649,6 +654,15 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, serve: Serv
       void startup.then(({ service }) => { lease.service = service },
         () => { if (services.get(identity) === lease) services.delete(identity) })
       return lease
+    }
+    let retryCutover: ReturnType<typeof setTimeout> | undefined
+    function scheduleCutoverCheck() {
+      if (retryCutover || stop.signal.aborted || profileMode !== 'draining' || !authority) return
+      retryCutover = setTimeout(() => {
+        retryCutover = undefined
+        if (!stop.signal.aborted && profileMode === 'draining') void ensureProfile()
+      }, 30_000)
+      retryCutover.unref()
     }
     const ensureProfile=():Promise<void>=>{
       if(!authority||!profileFile||profileEngine)return Promise.resolve()
@@ -669,7 +683,7 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, serve: Serv
           if(!activated){
             const old=scanLegacyCutover(directory,host.workspaceRegistry,human,master)
             if(old.blockers.length){
-              profileMode='draining';profileReason='旧账本待处理：'+old.blockers.slice(0,8).map(b=>b.ledger_id.slice(0,8)+' '+b.code+(b.count?' ×'+b.count:'')).join('；');return
+              profileMode='draining';profileReason=describeLegacyBlockers(old.blockers);return
             }
           }
           // No new old-source lease may be created while this promise owns the
@@ -682,7 +696,7 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, serve: Serv
           await Promise.all([...closing.values()])
           stop.signal.throwIfAborted()
           scheduler=executionPool.openScope()
-          profileEngine=await openLocalProfileService(host,options,authority,master,serve,executionPermissionMode,scheduler,stop.signal)
+          profileEngine=await openLocalProfileService(host,options,directory,authority,master,serve,executionPermissionMode,scheduler,stop.signal)
           profileMode='active';profileReason=profileEngine.archiveCount?'旧草案、重复或冲突流程及未获授权的静止账本已保留为历史；不会继承旧执行批准。':''
         }catch(error){
           await scheduler?.close({drain:false}).catch(()=>{})
@@ -694,13 +708,17 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, serve: Serv
             try{if(!committed(master)){profileMode='draining';profileReason+='（请在原任务中完成或放弃待处理事项）'}}catch{/* fail closed */}
           }
         }
-      })().finally(()=>{if(profileFlight===running)profileFlight=undefined})
+      })().finally(()=>{
+        if(profileFlight===running)profileFlight=undefined
+        scheduleCutoverCheck()
+      })
       profileFlight=running;return running
     }
     const requireProfileForNewTask=async()=>{
       if(!authority)return
       await ensureProfile()
-      if(!profileEngine)throw new OrchError('SERVICE_UNAVAILABLE',profileReason||'统一任务引擎尚未就绪；旧任务保持原账本')
+      if(!profileEngine)throw new OrchError('SERVICE_UNAVAILABLE',profileReason||'统一任务引擎尚未就绪；旧任务保持原账本',
+        {reason:profileMode==='draining'?'legacy_cutover_pending':'profile_engine_unavailable'})
     }
     const serviceFor=async(workspace:Workspace,sessionId:string,retain=false):Promise<Lease>=>{
       const retainLease=(lease:Lease)=>{if(lease.closed)throw new OrchError('SERVICE_UNAVAILABLE','旧账本正在切换');if(retain)lease.inflight++;return lease}
@@ -770,6 +788,7 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, serve: Serv
     })
     host.effect(() => async () => {
       stop.abort()
+      clearTimeout(retryCutover)
       await artifactBrowser.close()
       await Promise.allSettled([...services.entries()].map(async ([identity, lease]) => {
         lease.closed = true
@@ -886,6 +905,7 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, serve: Serv
       let sessionId = query.get('sessionId') ?? ''
       const scope=query.get('scope')
       let managedIdentity:string|undefined
+      let managedProfile:boolean|undefined
       if(scope==='task-manage'){
         if(request.headers.get('x-orchestra-request')!=='1')return failure(403,'FORBIDDEN','统一任务中心需要本机面板请求')
         try{
@@ -895,6 +915,7 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, serve: Serv
           const origin=withCenterOrigin(identity,master,(_db,origin,state,_secret,shared)=>{
             if(!shared&&authority&&committed(master))throw new OrchError('FORBIDDEN','已切换的旧账本只读，不能再开启旧执行服务')
             if(state!=='available')throw new OrchError('RESOLUTION_NOT_AVAILABLE','来源会话已归档或不可用；历史与成果可读，执行操作需恢复原授权')
+            managedProfile = shared
             return origin
           })
           const resolved=await host.sessionController.resolveAgent(origin.sessionId).catch(()=>undefined)
@@ -1038,6 +1059,9 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, serve: Serv
       let lease: Lease | undefined
       try {
         lease = await serviceFor(workspace, sessionId,true)
+        if (managedProfile !== undefined && Boolean(lease.profile) !== managedProfile) {
+          throw new OrchError('STALE_GENERATION','任务账本已切换，请刷新原任务后再办理')
+        }
         // 在途请求在取得租约的同步步骤中登记，切换判定不会抢占它。
         const { service, secret, proof } = await lease.startup
         const signal = AbortSignal.any([request.signal, stop.signal])
