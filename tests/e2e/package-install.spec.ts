@@ -224,7 +224,10 @@ it.runIf(Boolean(installed && tarball && sha))('实装 tarball 的服务、迁�
         return view.text()
       }, { timeout: 4000 }).toContain('S6')
       expect(view.text()).toContain('设置')
-      expect(view.text()).toContain('服务已连接')
+      const statusField=(label:string)=>Array.from(view.container.querySelectorAll('dt'))
+        .find(field=>field.textContent===label)?.nextElementSibling?.textContent
+      expect(statusField('服务连接')).toBe('已连接')
+      expect(statusField('协议版本')).toBe('与服务一致')
     } finally { view.unmount() }
     await legacy.dispose()
     await adapter.dispose()
