@@ -39,12 +39,16 @@ test('flow header binds the current run pinned version and refuses a mismatched 
 })
 
 test('terminal transition timestamps are bound to the current attempt and retain older block reason',()=>{
- const q=readFileSync(new URL('../../src/service/queries/nodes.ts',import.meta.url),'utf8').match(/`(WITH observed AS \(SELECT e\.node_run_id[\s\S]+?)`,\[runId\]\)/)[1]
+ const source=readFileSync(new URL('../../src/service/queries/nodes.ts',import.meta.url),'utf8')
+ const q=source.match(/`(WITH candidates AS \([\s\S]+? FROM latest WHERE rn=1 ORDER BY node_run_id,seq DESC)`,\[runId\]\)/)?.[1]
+ assert.ok(q,'flow event projection query must be exercised')
  const db=new DatabaseSync(':memory:')
  try{
  db.exec(`CREATE TABLE node_runs(node_run_id TEXT,run_id TEXT,status TEXT,replacement_node_run_id TEXT,attempt INTEGER,action_generation INTEGER); CREATE TABLE node_run_events(node_run_id TEXT,type TEXT,payload TEXT,seq INTEGER,created_at TEXT); INSERT INTO node_runs VALUES ('n','r','done',NULL,2,3);`)
  const put=db.prepare('INSERT INTO node_run_events VALUES (?,?,?,?,?)');const add=(seq,body)=>put.run('n','status_changed',JSON.stringify(body),seq,'2026-11-27T00:00:0'+seq+'Z')
  add(1,{attempt:1,to:'done'});add(2,{attempt:2,action_generation:2,to:'done'});add(3,{attempt:2,action_generation:3,to:'blocked_post',verify_human:{reason:'test'}});add(4,{attempt:2,action_generation:3,to:'done'});add(5,{attempt:2,action_generation:3,to:'started'})
- const rows=db.prepare(q).all('r');assert.deepEqual(rows.map(r=>r.seq??JSON.parse(r.payload).to),['done','blocked_post']);assert.equal(rows[0].terminal,1);assert.equal(rows[0].created_at,'2026-11-27T00:00:04Z');assert.equal(rows[1].terminal,0)
+ const rows=db.prepare(q).all('r')
+ assert.deepEqual(rows.map(r=>[r.seq,JSON.parse(r.payload).to]),[[5,'started'],[4,'done'],[3,'blocked_post']])
+ assert.equal(rows[0].timing_bound,1);assert.equal(rows[1].terminal,1);assert.equal(rows[1].created_at,'2026-11-27T00:00:04Z');assert.equal(rows[2].terminal,0)
  }finally{db.close()}
 })

@@ -16,10 +16,10 @@ type Store<T> = {
 }
 
 type SessionList = {
-  byId: Readonly<Record<string, { id: string; retainedBy: { mainView?: number } }>>
+  byId: Readonly<Record<string, { id: string; title?:string; retainedBy: { mainView?: number } }>>
 }
 type WorkspaceList = {
-  items: readonly { workspaceId: string; sessionIds: readonly string[] }[]
+  items: readonly { workspaceId: string; title?:string; sessionIds: readonly string[] }[]
   archivedSessionIds: readonly string[]
 }
 
@@ -115,8 +115,18 @@ export function DshLocalPanel({ sessions = noSessions, workspaces = noWorkspaces
     if (!workspaceId || !sessionId) return undefined
     return createLocalSessionFetcher({ sessions, workspaces }, workspaceId, sessionId)
   }, [sessionId, workspaceId, sessions, workspaces])
+  const resourceBindings=useMemo(()=>{
+    const owners=new Map<string,number>()
+    for(const workspace of workspaceList.items)for(const id of new Set(workspace.sessionIds))owners.set(id,(owners.get(id)??0)+1)
+    const archived=new Set(workspaceList.archivedSessionIds)
+    return workspaceList.items.flatMap(w=>[...new Set(w.sessionIds)].filter(id=>owners.get(id)===1&&!archived.has(id)).map(id=>({
+      id:JSON.stringify([w.workspaceId,id]),sessionId:id,workspace:w.title||w.workspaceId,
+      fetcher:createLocalFetcher(w.workspaceId,id,()=>workspaceForSession(id,workspaces.list.getSnapshot())===w.workspaceId),
+    })))
+  },[workspaceList,workspaces])
+  const resourceSources=resourceBindings.map(s=>({id:s.id,fetcher:s.fetcher,label:s.workspace+' / '+(sessionList.byId[s.sessionId]?.title||s.sessionId)}))
 
   // Selection is only the context for creating work / source tools. Global task
   // visibility and identity never depend on which conversation is open.
-  return <DshTaskCenter sourceFetcher={fetcher} initialLocation={initialLocation} receiptNavigation={receiptNavigation} clientCommands={clientCommands} />
+  return <DshTaskCenter sourceFetcher={fetcher} resourceSources={resourceSources} initialLocation={initialLocation} receiptNavigation={receiptNavigation} clientCommands={clientCommands} />
 }

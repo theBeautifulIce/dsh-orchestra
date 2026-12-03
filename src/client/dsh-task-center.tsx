@@ -5,10 +5,10 @@ import { EffectEvidenceReview } from './panel/effect-evidence-review.tsx'
 import { ApiError, createApiClient } from './api/client.ts'
 import { createResourcesApi } from './api/resources.ts'
 import type { GlobalTaskPage, GlobalTaskRow, TaskLedgerOrigin, GlobalDecisionRow, GlobalEffectRow } from '../core/local-task-center.ts'
-import { canManageGlobalDecision, globalTaskKey, hasReadableTaskIndex, isGlobalTaskView, type GlobalTaskView } from '../core/local-task-center.ts'
+import { canManageGlobalDecision, hasReadableTaskIndex, isGlobalTaskView, type GlobalTaskView } from '../core/local-task-center.ts'
 import type { PanelReceiptLocation } from '../core/receipt-location.ts'
 import type { TaskSummary, TaskNextAction } from './api/types.ts'
-import { TaskFlowOverview } from './panel/task-flow-overview.tsx'
+import { GlobalTaskViews } from './panel/global-task-views.tsx'
 import { FlowInlineDetail } from './panel/flow-inline-detail.tsx'
 import { LegacyArchive } from './panel/legacy-archive.tsx'
 import { PanelHost } from './panel-host.tsx'
@@ -96,13 +96,16 @@ function ManageTarget({target,backLabel,onBack,onRead,clientCommands}:{target:Ta
  const fetcher=useMemo(()=>createCenterFetcher('task-manage',target.origin.ledger_id),[target.origin.ledger_id]);const location=focusLocation(target)
  return <div className="local-center-focus" data-orchestra-style={preferences.panelStyle}><style>{css}</style><style>{PANEL_THEME_CSS}</style><div className="local-center-back"><button type="button" onClick={onBack}>{backLabel}</button><button type="button" onClick={onRead}>查看只读记录</button><span>办理指定任务 · 原执行授权不变</span></div><PanelHost key={JSON.stringify([target.origin.ledger_id,target.taskId,target.runId,target.decisionId])} baseUrl={localPanelBase} fetcher={fetcher} initialLocation={location} initialTaskId={target.taskId} initialTaskAction={target.action} focusOnly onExitFocus={onBack} workflowLaunchRequiresPlan scopeLabel="任务所属账本" clientCommands={clientCommands}/></div>
 }
-export function DshTaskCenter({sourceFetcher,initialLocation,clientCommands,receiptNavigation}:{sourceFetcher?:FetchLike;initialLocation?:PanelReceiptLocation;clientCommands?:ClientCommandReservations;receiptNavigation?:import('./dsh-panel-navigation.ts').ReceiptNavigationControl}){
+type ResourceSource={id:string;label:string;fetcher:FetchLike}
+export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,clientCommands,receiptNavigation}:{sourceFetcher?:FetchLike;resourceSources?:ResourceSource[];initialLocation?:PanelReceiptLocation;clientCommands?:ClientCommandReservations;receiptNavigation?:import('./dsh-panel-navigation.ts').ReceiptNavigationControl}){
  const client=useMemo(()=>centerClient(),[]),api=useMemo(()=>createResourcesApi(client),[client]);const [page,setPage]=useState<GlobalTaskPage>(EMPTY),[query,setQuery]=useState(''),[search,setSearch]=useState(''),[workspace,setWorkspace]=useState(''),[archived,setArchived]=useState(false),[cursor,setCursor]=useState<string>(),[decisionCursor,setDecisionCursor]=useState<string>(),[route,setRoute]=useState<GlobalTaskView>('tasks'),[pending,setPending]=useState(true),[error,setError]=useState(''),[version,setVersion]=useState(0),[readTarget,setReadTarget]=useState<Target>(),[manage,setManage]=useState<Target>(),[receiptError,setReceiptError]=useState(''),[pageNotice,setPageNotice]=useState('')
  const [sourceRoute,setSourceRoute]=useState<{route:PanelRoute; fetcher:FetchLike}>()
+ const [resourceRoute,setResourceRoute]=useState<'memory'|'workflows'>(),[chosenSource,setChosenSource]=useState('')
+ const resourceSource=resourceSources.find(s=>s.id===chosenSource)
  const receiptRequest=useRef<AbortController | null>(null)
  const [refreshNonce,setRefreshNonce]=useState(0),[showArchive,setShowArchive]=useState(false)
  const { preferences }=useDisplayPreferences()
- useEffect(()=>{setSourceRoute(undefined)},[sourceFetcher])
+ useEffect(()=>{setSourceRoute(undefined);setResourceRoute(undefined);setChosenSource('')},[sourceFetcher])
  useEffect(()=>{setPage(old=>({...EMPTY,workspaces:old.workspaces}));setError('')},[search,workspace,archived,cursor,decisionCursor,route])
  const apis=useRef(new Map<string,ReturnType<typeof createResourcesApi>>())
  const apiFor=(id:string)=>{let a=apis.current.get(id);if(!a){a=createResourcesApi(centerClient(id));apis.current.set(id,a)}return a}
@@ -119,7 +122,7 @@ export function DshTaskCenter({sourceFetcher,initialLocation,clientCommands,rece
  useEffect(()=>{
    if(!initialLocation)return
    const abort=new AbortController(); receiptRequest.current=abort
-   setShowArchive(false);setManage(undefined);setReadTarget(undefined);setSourceRoute(undefined);setReceiptError('')
+   setShowArchive(false);setManage(undefined);setReadTarget(undefined);setSourceRoute(undefined);setResourceRoute(undefined);setReceiptError('')
    void resolveCenterOrigin(initialLocation,abort.signal).then(origin=>{
      if(!abort.signal.aborted)setReadTarget({origin,taskId:initialLocation.taskId,runId:initialLocation.runId,decisionId:initialLocation.kind==='decision'?initialLocation.decisionId:undefined})
    }).catch(e=>{if(!abort.signal.aborted)setReceiptError(e instanceof Error?e.message:'通知来源不可用')}).finally(()=>{
@@ -127,7 +130,6 @@ export function DshTaskCenter({sourceFetcher,initialLocation,clientCommands,rece
    })
    return ()=>abort.abort()
  },[initialLocation,receiptNavigation])
- const map=new Map<TaskSummary,GlobalTaskRow>(page.items.map(row=>[row.task,row]))
  const originLabel=(o:TaskLedgerOrigin)=>`${page.workspaces.find(w=>w.id===o.workspace_id)?.label??o.workspace_id}${o.source_state==='archived'?' · 来源已归档':o.source_state==='unavailable'?' · 来源不可用':''}${o.read_only?' · 历史只读':''}`
  const confirmedIndex=hasReadableTaskIndex(page) && !error
  const unreadableIndex=Boolean(page.captured_at) && !hasReadableTaskIndex(page)
@@ -149,10 +151,11 @@ export function DshTaskCenter({sourceFetcher,initialLocation,clientCommands,rece
  function openSource(next: PanelRoute) {
    dismissReceipt()
    if (sourceFetcher) setSourceRoute({route:next, fetcher:sourceFetcher})
+   else if(next==='memory'||next==='workflows'){setResourceRoute(next);setChosenSource('')}
    else setReceiptError('此来源工具需要活动会话；全局总览、任务及审批查询仍可使用。')
  }
  function navigate(next: PanelRoute) {
-   setReadTarget(undefined); setShowArchive(false)
+   setReadTarget(undefined); setShowArchive(false);setResourceRoute(undefined)
    if (!isGlobalTaskView(next)) { openSource(next); return }
    dismissReceipt()
    setSourceRoute(undefined)
@@ -168,6 +171,14 @@ export function DshTaskCenter({sourceFetcher,initialLocation,clientCommands,rece
    navigate(next)
  }
  const back=()=>{dismissReceipt();setManage(undefined);setSourceRoute(undefined);setReadTarget(undefined);setCursor(undefined);setDecisionCursor(undefined)}
+ if(resourceRoute&&!sourceFetcher)return <PanelShell activeRoute={resourceRoute} onNavigate={navigate} serviceConnected={confirmedIndex} streamStatus="polling">
+   <section className="ops-page"><h1>{resourceRoute==='memory'?'记忆管理':'Workflow 管理'}</h1>
+     <label>来源会话 <select value={resourceSource?.id??''} onChange={e=>setChosenSource(e.target.value)}><option value="">选择工作区与会话</option>
+       {resourceSources.map(s=><option key={s.id} value={s.id}>{s.label}</option>)}</select></label>
+     {!resourceSources.length&&<p>在 DSH 打开一个工作区会话后，即可查看该来源的记录。</p>}
+     {resourceSource&&<PanelHost key={resourceRoute+resourceSource.id} baseUrl={localPanelBase} fetcher={resourceSource.fetcher} initialRoute={resourceRoute}
+       focusOnly onExitFocus={()=>setResourceRoute(undefined)} scopeLabel={resourceSource.label} workflowLaunchRequiresPlan clientCommands={clientCommands}/>}
+   </section></PanelShell>
  if(manage)return <ManageTarget target={manage} backLabel={backLabel} onBack={back} onRead={()=>read(manage)} clientCommands={clientCommands}/>
  if(sourceRoute && sourceRoute.fetcher===sourceFetcher)return <div className="local-center-focus" data-orchestra-style={preferences.panelStyle}><style>{css}</style><style>{PANEL_THEME_CSS}</style><div className="local-center-back"><button type="button" onClick={back}>{backLabel}</button><span>来源工具 · 当前选定会话（仅此区域）</span></div><PanelHost baseUrl={localPanelBase} fetcher={sourceRoute.fetcher} key={sourceRoute.route} initialRoute={sourceRoute.route} onGlobalNavigate={navigate} scopeLabel="当前来源会话" workflowLaunchRequiresPlan clientCommands={clientCommands}/></div>
  return <PanelShell activeRoute={route} onNavigate={navigate} serviceConnected={confirmedIndex} snapshotStale={!!error || unreadableIndex} streamStatus="polling">
@@ -184,7 +195,7 @@ export function DshTaskCenter({sourceFetcher,initialLocation,clientCommands,rece
   {engineNotice&&<span role="status">{engineNotice}</span>}
   {archiveAvailable&&<button className="center-action" type="button" onClick={()=>{dismissReceipt();setShowArchive(true)}}>查看历史迁移记录</button>}
  </div>}{pageNotice&&<p role="status">{pageNotice}</p>}{receiptError&&<p role="alert" data-orchestra-motion="notice">{receiptError}</p>}{error&&<p role="alert" data-orchestra-motion="notice">{error} · 本次索引未能确认，刷新后再办理。</p>}{coverageNotice}
- {pending&&!page.captured_at?<p role="status" data-orchestra-loading="true">正在读取任务索引…</p>:!confirmedIndex?null:route==='tasks'?<TaskFlowOverview api={api} tasks={page.items.map(row=>row.task)} reloadVersion={version} onOpenTask={()=>{}} onOpenTaskRow={(task,_button,runId,action)=>{const row=map.get(task);if(row)open(row,runId,action)}} onManageTaskRow={(task,_button,runId)=>{const row=map.get(task);if(row&&canManageRow(row.origin))beginManage({origin:row.origin,taskId:row.task_id,runId})}} apiForTask={task=>apiFor(map.get(task)!.origin.ledger_id)} keyForTask={task=>globalTaskKey(map.get(task)!)} originLabelForTask={task=>originLabel(map.get(task)!.origin)} readOnlyForTask={task=>!canManageRow(map.get(task)!.origin)} refreshing={pending} failed={!!error} hasMore={!!page.next_cursor} laneCounts={page.lane_counts} scopeLabel="全部获授权任务"/>:route==='effects'?<div className="local-center-approvals">
+ {pending&&!page.captured_at?<p role="status" data-orchestra-loading="true">正在读取任务索引…</p>:!confirmedIndex?null:route==='tasks'?<GlobalTaskViews api={api} page={page} archived={archived} refreshing={pending} version={version} apiFor={apiFor} label={originLabel} canManage={canManageRow} onOpen={open} onManage={(row,runId)=>beginManage({origin:row.origin,taskId:row.task_id,runId})}/>:route==='effects'?<div className="local-center-approvals">
    {page.effects?.map(row=><GlobalEffectCard key={JSON.stringify([row.origin.ledger_id,row.node_run_id])}
      row={row} label={originLabel(row.origin)} manageable={canManageRow(row.origin)}
      onRead={()=>read({origin:row.origin,taskId:row.task_id,runId:row.run_id})} onResolved={()=>{setCursor(undefined);setRefreshNonce(n=>n+1)}} />)}

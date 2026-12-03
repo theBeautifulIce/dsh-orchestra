@@ -8,7 +8,7 @@ import { registerLocalExecutionSource } from './local-task-authority.ts'
 import { bindLocalWorkflowSource, workspaceWorkflowFilter } from './local-workflow-directory.ts'
 import { authorizeLedger, legacyOrigins, sourceState, withLocalLedger, type LedgerOrigin, type LocalRegistry } from './local-task-ownership.ts'
 import { withReadTxOnReader, type ReadCtx } from './queries/read-tx.ts'
-import { inspectLegacySnapshot, legacyFiles, scanLegacyCutover, isDormantDraftBlocker, type LegacyArchiveNotice } from './engine-v2-legacy-inventory.ts'
+import { canSettleLegacyBlocker, inspectLegacySnapshot, legacyFiles, scanLegacyCutover, isDormantDraftBlocker, type LegacyArchiveNotice } from './engine-v2-legacy-inventory.ts'
 import { verifyLedgerInReadTx } from './queries/verify_ledger.ts'
 import type { WorkflowDefinition } from '../core/workflow-def.ts'
 
@@ -130,7 +130,7 @@ function verifyDirectory(snapshots:readonly Snapshot[], validateDefinition:(def:
  * No caller-supplied snapshot is accepted. The target must be a disposable,
  * empty staging database, NOT a live service. The caller must still complete
  * profile-wide cutover fencing before using the target for real tasks. */
-export function stageLegacyPublicationDirectory(target:Db, input:{directory:string;ledgerIds:readonly string[];registry:LocalRegistry;human:string;master:string;validateDefinition:(def:WorkflowDefinition)=>void;commitActivation?:(tx:Tx,summary:StagedDirectory)=>void;archiveInactive?:boolean}) {
+export function stageLegacyPublicationDirectory(target:Db, input:{directory:string;ledgerIds:readonly string[];registry:LocalRegistry;human:string;master:string;validateDefinition:(def:WorkflowDefinition)=>void;commitActivation?:(tx:Tx,summary:StagedDirectory)=>void;archiveInactive?:boolean;settlementIds?:readonly string[]}) {
   const {directory,ledgerIds,registry,human,master,validateDefinition}=input
   if(!/^[a-f0-9]{64}$/u.test(master)||ledgerIds.length>4096||new Set(ledgerIds).size!==ledgerIds.length||ledgerIds.some(id=>!/^[a-f0-9]{64}$/u.test(id)))throw new OrchError('FORBIDDEN','迁移目录身份无效')
   const expected=new Set(ledgerIds)
@@ -140,13 +140,15 @@ export function stageLegacyPublicationDirectory(target:Db, input:{directory:stri
   }
   assertCompleteDirectory()
   const legacy=legacyOrigins(registry,human,expected)
-  const scan=input.archiveInactive?scanLegacyCutover(directory,registry,human,master):undefined
+  const scan=input.archiveInactive?scanLegacyCutover(directory,registry,human,master,Boolean(input.settlementIds)):undefined
   if(scan?.blockers.length)throw new OrchError('FORBIDDEN','旧账本存在迁移阻断项',{blockers:scan.blockers})
+  if(input.settlementIds && canonicalJson(input.settlementIds)!==canonicalJson(scan?.settlementIds))throw new OrchError('STALE_GENERATION','旧任务的办理清单已变化')
   const eligible=scan?.authorizedIds??ledgerIds
   const snapshots=eligible.map(id=>withLocalLedger(directory,id,db=>withReadTxOnReader(db,ctx=>{
     const {origin,state,secret}=authorizeLedger(db,id,master,registry,human,legacy.get(id))
     const inventory=inspectLegacySnapshot(ctx,id)
-    if(inventory.blockers.some(b=>!input.archiveInactive||!isDormantDraftBlocker(b.code))||!verifyLedgerInReadTx(ctx,secret).item.valid)throw new OrchError('FORBIDDEN','旧账本存在迁移阻断项',{ledger_id:id,blockers:inventory.blockers})
+    const separate=scan?.settlementIds.includes(id)
+    if(inventory.blockers.some(b=>!input.archiveInactive||!(isDormantDraftBlocker(b.code)||separate&&canSettleLegacyBlocker(b.code)))||!verifyLedgerInReadTx(ctx,secret).item.valid)throw new OrchError('FORBIDDEN','旧账本存在迁移阻断项',{ledger_id:id,blockers:inventory.blockers})
     return extract(ctx,origin,db.epoch,state)
   })))
   const verified=verifyDirectory(snapshots,validateDefinition,input.archiveInactive)

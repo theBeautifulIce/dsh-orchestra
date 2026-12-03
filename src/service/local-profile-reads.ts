@@ -39,21 +39,23 @@ export function profileReadSources(ctx:ReadCtx,authority:LocalProfileAuthority,r
 }
 /** A bootstrapped database is not yet a published authority. Reads do not
  * discover a staging database, even while the cutover is taking place. */
-export function profileActivationPresent(directory:string,authority:LocalProfileAuthority,master:string):boolean {
-  if(!profileLedgerPresent(directory,authority))return false
+export function localProfileActivation(directory:string,authority:LocalProfileAuthority,master:string) {
+  if(!profileLedgerPresent(directory,authority))return undefined
   const secret=deriveLedgerSecret(master,authority.identity)
   const db=openDb(join(directory,localProfileLedgerName(authority)),{readonly:true,busyTimeoutMs:100})
   try{
     // During bootstrap, the migration transaction may not yet have created
     // events. No signed activation means this file is not a read authority.
-    if(!db.raw.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='service_meta'").get())return false
-    if(!readProfileActivation(makeTx(db.raw),authority,secret))return false
+    if(!db.raw.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='service_meta'").get())return undefined
+    if(!readProfileActivation(makeTx(db.raw),authority,secret))return undefined
     return withReadTxOnReader(db,ctx=>{
-    if(!readProfileActivation(ctx.tx,authority,secret))return false
+    const record=readProfileActivation(ctx.tx,authority,secret)
+    if(!record)return undefined
     assertLocalProfileLedgerReady(db,authority,secret)
-    return true
+    return record
   })}finally{db.raw.close()}
 }
+export const profileActivationPresent=(directory:string,authority:LocalProfileAuthority,master:string)=>Boolean(localProfileActivation(directory,authority,master))
 /** This port is read-only and never activates a session or a writer. The
  * owner proof and query execute in one SQLite snapshot. */
 export function withAuthorizedProfileReader<T>(directory:string,authority:LocalProfileAuthority,master:string,fn:(db:Db,ctx:ReadCtx,secret:string)=>T):T {

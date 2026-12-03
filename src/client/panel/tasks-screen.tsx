@@ -313,7 +313,7 @@ export function TaskListScreen({ api, onSelectTask, selectedTaskId, reloadVersio
             : onSelectTask(task.task_id, trigger)} />)}
       </section>)}
     </div>}</TaskBoardScroll>}
-    {items.length > 0 && (filter.archived || view === 'list') && <TaskTable tasks={items} archived={Boolean(filter.archived)} selectedTaskId={selectedTaskId} onSelect={onSelectTask} />}
+    {items.length > 0 && (filter.archived || view === 'list') && <TaskTable tasks={items} archived={Boolean(filter.archived)} selectedTaskId={selectedTaskId} onSelect={(task,...args)=>onSelectTask(task.task_id,...args)} />}
     {items.length > 0 && flowMode && <TaskFlowOverview api={api} tasks={items} onOpenTask={onSelectTask}
       reloadVersion={reload} reworkEnabled={reworkEnabled} refreshing={loading} failed={error} hasMore={Boolean(nextCursor)} laneCounts={laneCounts} scopeLabel={scopeLabel} />}
     {items.length > 0 && !filter.archived && view === 'queue' &&
@@ -339,16 +339,20 @@ function dateBounds(period: string, from: string, to: string): Pick<ListTasksPar
   return { updated_from: start.toISOString(), updated_before: end.toISOString() }
 }
 
-function TaskTable({ tasks, archived, selectedTaskId, onSelect }: { tasks: TaskSummary[]; archived: boolean; selectedTaskId?: string | null; onSelect: TaskListScreenProps['onSelectTask'] }) {
+export function TaskTable({ tasks, archived, selectedTaskId, onSelect, keyForTask, originLabel, actions, readOnly }: {
+  tasks: TaskSummary[]; archived: boolean; selectedTaskId?: string | null
+  onSelect:(task:TaskSummary,trigger:HTMLButtonElement,runId?:string,action?:TaskNextAction)=>void
+  keyForTask?:(task:TaskSummary)=>string; originLabel?:(task:TaskSummary)=>string; actions?:(task:TaskSummary)=>ReactNode; readOnly?:(task:TaskSummary)=>boolean
+}) {
   return <div className="task-table-scroll"><table className="task-table" aria-label={archived ? '归档任务' : '任务列表'}>
     <thead><tr><th scope="col">任务</th><th scope="col">下一步</th><th scope="col">状态</th><th scope="col">关注事项</th><th scope="col">运行</th><th scope="col">{archived ? '归档时间' : '更新时间'}</th></tr></thead>
-    <tbody>{tasks.map((task) => <tr key={task.task_id} data-orchestra-motion="row" data-selected={selectedTaskId === task.task_id || undefined}>
-      <td data-label="任务"><button className="task-link" type="button" onClick={(event) => onSelect(task.task_id, event.currentTarget)}>{task.title || '未命名任务'}</button>
-        <small>{taskOriginLabel(task)} · {taskAutonomyLabel(task)}</small></td>
-      <td data-label="下一步">{task.next_action
+    <tbody>{tasks.map((task) => <tr key={keyForTask?.(task)??task.task_id} data-orchestra-motion="row" data-selected={selectedTaskId === task.task_id || undefined}>
+      <td data-label="任务"><button className="task-link" type="button" onClick={(event) => onSelect(task, event.currentTarget)}>{task.title || '未命名任务'}</button>
+        {originLabel&&<small>{originLabel(task)}</small>}<small>{taskOriginLabel(task)} · {taskAutonomyLabel(task)}</small></td>
+      <td data-label="下一步">{task.next_action&&!readOnly?.(task)
         ? <button type="button" className="task-link" data-task-primary-action={task.next_action.kind}
-            onClick={(event) => onSelect(task.task_id, event.currentTarget, task.next_action?.run_id ?? undefined, task.next_action)}>{task.next_action.label}</button>
-        : <span>{'—'}</span>}</td>
+            onClick={(event) => onSelect(task, event.currentTarget, task.next_action?.run_id ?? undefined, task.next_action)}>{task.next_action.label}</button>
+        : !actions && <span>—</span>}{actions?.(task)}</td>
       <td data-label="状态">{taskCardStatus(task).label ?? <UnknownState value={task.status} />}</td>
       <td data-label="当前情况">{task.attention_reason ? operatorReason(task.attention_reason) : '—'}
         {task.open_decision_count > 0 && <small>{task.open_decision_count} 项{COPY.awaitingDecision}</small>}
@@ -382,10 +386,11 @@ function mergeByTaskId(previous: TaskSummary[], incoming: TaskSummary[]): TaskSu
   return merged
 }
 
-function TaskCard({ task, selected, compact, onSelect, expanded, onExpand, steps }: {
+export function TaskCard({ task, selected, compact, onSelect, expanded, onExpand, steps, originLabel, actions, readOnly }: {
   task: TaskSummary; selected: boolean; compact: boolean
   onSelect: (trigger: HTMLButtonElement, action?: TaskNextAction) => void
-  expanded: boolean; onExpand: () => void; steps: ReactNode
+  expanded?: boolean; onExpand?: () => void; steps?: ReactNode
+  originLabel?:string; actions?:ReactNode; readOnly?:boolean
 }) {
   const stepsId = useId()
   const attention = ATTENTION_LABEL[task.attention]
@@ -404,6 +409,7 @@ function TaskCard({ task, selected, compact, onSelect, expanded, onExpand, steps
     </div>
     <h3 className="task-card-title"><button type="button" data-task-card-focus="inspect" onClick={(event) => onSelect(event.currentTarget)} title={task.title} style={compact ? compactTitleStyle : taskTitleStyle}
       aria-expanded={selected} aria-controls={selected ? 'task-inspector' : undefined}>{task.title || '未命名任务'}</button></h3>
+    {originLabel && <p className="task-card-type">{originLabel}</p>}
     {!quiet && <p className="task-card-type">{taskOriginLabel(task)} · {taskAutonomyLabel(task)}</p>}
     {(task.step_total ?? 0) > 0 && <p className="task-card-progress">{(task.step_done ?? 0)} / {task.step_total} 步已完成</p>}
     {task.attention_reason && <p className="task-card-reason">{operatorReason(task.attention_reason)}</p>}
@@ -417,7 +423,7 @@ function TaskCard({ task, selected, compact, onSelect, expanded, onExpand, steps
       {hasUnverified && <span>{task.max_side_effect_level === 'irreversible' ? COPY.pendingIrreversible : COPY.pendingExternalEffect}</span>}
     </div>}
     {/* 首屏只给一个能办的动作：直接打开当前这个人该处理的那一份（T01/T02）。 */}
-    {task.next_action && <div className="task-card-primary">
+    {task.next_action && !readOnly && <div className="task-card-primary">
       <button type="button" className="ops-button task-primary-button" data-task-primary-action={task.next_action.kind}
         onClick={(event) => onSelect(event.currentTarget, task.next_action)}>{task.next_action.label}</button>
     </div>}
@@ -436,7 +442,8 @@ function TaskCard({ task, selected, compact, onSelect, expanded, onExpand, steps
           </>}
       <time dateTime={task.updated_at} title={formatDate(task.updated_at)}>{formatDate(task.updated_at)}</time>
     </div>
-    {task.current_run_id && <div className="task-card-steps">
+    {actions}
+    {task.current_run_id && onExpand && <div className="task-card-steps">
       <button type="button" className="task-quiet-button" data-task-card-focus="steps" aria-expanded={expanded} aria-controls={stepsId}
         aria-label={`${expanded ? '收起' : '展开'}步骤：${task.title || '未命名任务'}`}
         onClick={onExpand}>{expanded ? '收起步骤' : '展开步骤'}</button>

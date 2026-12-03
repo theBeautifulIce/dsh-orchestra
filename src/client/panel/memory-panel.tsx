@@ -62,9 +62,10 @@ export type MemoryPanelProps = {
 type Notice = { text: string; tone: 'ok' | 'error' }
 type ReadResult = {
   retry: number
+  history: boolean
   reloadVersion: number
   onSnapshot: MemoryPanelProps['onSnapshot']
-} & ({ status: 'ready'; batches: MemoryBatchView[] } | { status: 'failed' })
+} & ({ status: 'ready'; batches: MemoryBatchView[]; historyAvailable: boolean } | { status: 'failed'; reason?: string })
 
 const EMPTY_BATCHES: MemoryBatchView[] = []
 
@@ -95,6 +96,7 @@ function MemoryPanelContent({ api, recovery, memoryEnabled, proposalOnly, reload
   const itemDetailsId = useId()
   const [readResult, setReadResult] = useState<ReadResult | null>(null)
   const [retry, setRetry] = useState(0)
+  const [history, setHistory] = useState(false)
   const [developerView, setDeveloperView] = useState(false)
   const [openedItem, setOpenedItem] = useState<string | null>(null)
   const [notice, setNotice] = useState<Notice | null>(null)
@@ -103,21 +105,21 @@ function MemoryPanelContent({ api, recovery, memoryEnabled, proposalOnly, reload
 
   useEffect(() => {
     let current = true
-    const request = { retry, reloadVersion, onSnapshot }
-    void api.listMemoryBatches({}).then((result) => {
+    const request = { retry, reloadVersion, onSnapshot, history }
+    void api.listMemoryBatches({},history).then((result) => {
       if (!current) return
-      setReadResult({ ...request, status: 'ready', batches: result.data.items })
-      onSnapshot?.(result.as_of_seq)
-    }).catch(() => {
-      if (current) setReadResult({ ...request, status: 'failed' })
+      setReadResult({ ...request, status: 'ready', batches: result.data.items, historyAvailable:result.data.history_available===true })
+      if(!history)onSnapshot?.(result.as_of_seq)
+    }).catch((error:unknown) => {
+      if (current) setReadResult({ ...request, status: 'failed', reason:error instanceof ApiError?error.message:undefined })
     })
     return () => { current = false }
-  }, [api, retry, reloadVersion, onSnapshot])
+  }, [api, retry, reloadVersion, onSnapshot, history])
 
-  const result = readResult?.retry === retry && readResult.reloadVersion === reloadVersion && readResult.onSnapshot === onSnapshot
+  const result = readResult?.retry === retry && readResult.history === history && readResult.reloadVersion === reloadVersion && readResult.onSnapshot === onSnapshot
     ? readResult : null
   const batches = result?.status === 'ready' ? result.batches : EMPTY_BATCHES
-  const readOnly = memoryEnabled === false
+  const readOnly = history || memoryEnabled === false
   const latest = useMemo(() => {
     if (batches.length === 0) return undefined
     return [...batches].sort((a, b) =>
@@ -172,7 +174,7 @@ function MemoryPanelContent({ api, recovery, memoryEnabled, proposalOnly, reload
     <header className="ops-page-header">
       <div>
         <h1 data-orchestra-motion="title" id="memory-panel-title">记忆管理</h1>
-        <p className="ops-meta">{readOnly ? '当前宿主未启用记忆整理，页面为只读。连接正常时，仍可查看已有条目和历史整理结果。'
+        <p className="ops-meta">{history ? '正在查看本会话升级前的记忆整理记录。' : readOnly ? '当前宿主未启用记忆整理，页面为只读。连接正常时，仍可查看已有条目和历史整理结果。'
           : proposalOnly ? '当前工作区开放记忆提议和来源核对，写入尚未开放。'
             : memoryEnabled ? '把成功任务中值得复用的经验整理成条目，核对提议和来源后，再批准写入。'
               : '查看任务整理出的记忆条目、提议和来源。'}</p>
@@ -183,8 +185,10 @@ function MemoryPanelContent({ api, recovery, memoryEnabled, proposalOnly, reload
         开发者视图
       </label>}
     </header>
+    {(history || (result?.status==='ready' && result.historyAvailable)) &&
+      <button type="button" className="ops-review-button" onClick={()=>{setHistory(!history);setNotice(null);setOpenedItem(null);setProof(null)}}>{history?'返回当前记忆':'查看升级前记忆'}</button>}
     {result?.status === 'ready' && notice && <p role={notice.tone === 'error' ? 'alert' : 'status'} style={notice.tone === 'error' ? errorTextStyle : mutedStyle}>{notice.text}</p>}
-    {result?.status === 'failed' && <div role="alert" data-orchestra-motion="notice" style={errorStyle}><span>记忆{COPY.queryFailed}</span><button type="button" onClick={() => setRetry((value) => value + 1)} className="ops-review-button">{COPY.retry}</button></div>}
+    {result?.status === 'failed' && <div role="alert" data-orchestra-motion="notice" style={errorStyle}><span>记忆{COPY.queryFailed} {result.reason}</span><button type="button" onClick={() => setRetry((value) => value + 1)} className="ops-review-button">{COPY.retry}</button></div>}
     {!result && <p role="status" data-orchestra-loading="true" style={mutedStyle}>正在读取记忆…</p>}
 
     {result?.status === 'ready' && <div className="ops-memory-grid">

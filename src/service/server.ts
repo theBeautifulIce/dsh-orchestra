@@ -400,8 +400,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
     const raw = profile && req.method === 'POST' ? await readJsonBody(req) : undefined
     const method = req.method ?? ''
     const authorize = () => {
-      if(!profile)return undefined
       bound?.assertCurrent?.()
+      if(!profile)return undefined
       return authorizeLocalProfileHttp(profile, bound?.sourceScope, method, url, raw)
     }
     if (profile) human()
@@ -411,13 +411,13 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
     const operationId = raw && typeof raw === 'object' && 'operation_id' in raw && typeof raw.operation_id === 'string'
       ? raw.operation_id : undefined
     const runWrite = <T>(fn: () => T | Promise<T>): Promise<T> => queue.run(() => {
-      if (!profile || !localSourceScope) return fn()
       authorize() // Recheck live authority and immutable target after queue wait.
+      if (!profile || !localSourceScope) return fn()
       return withLocalProfileOperation(profile.db,localSourceScope,operationId,fn,()=>{authorize()})
     })
     const runAsyncWrite = <T>(fn: () => Promise<T>): Promise<T> => {
-      if (!profile || !localSourceScope) return fn()
       authorize()
+      if (!profile || !localSourceScope) return fn()
       return withLocalProfileOperation(profile.db,localSourceScope,operationId,fn,()=>{authorize()})
     }
     // Source identity is obtained from the authenticated host proof, never from the request payload.

@@ -13,7 +13,7 @@ import { applySteps, defaultMigrationsDir, loadSteps } from './infra/db/migrate.
 import { bumpEpoch, openServiceDb } from './infra/db/open.ts'
 import { assertLocalLedgerStartup, claimLocalLedgerStartup, type LedgerOrigin } from './service/local-task-ownership.ts'
 import { assertLocalProfileLedgerStartup, claimLocalProfileLedgerStartup, assertLocalProfileLedgerReady, assertNotProfileLedgerStartup, type LocalProfileAuthority } from './service/local-profile-authority.ts'
-import { requireProfileActivation } from './service/engine-v2-cutover.ts'
+import { assertSettlementGeneration, requireProfileActivation } from './service/engine-v2-cutover.ts'
 import type { WorkflowDefinition } from './core/workflow-def.ts'
 import { bindProvenLegacyChatScopes } from './service/chat-task-receipts.ts'
 import { adoptProvenLocalLegacyAuthority, assertLocalNodeAuthority } from './service/local-task-authority.ts'
@@ -65,7 +65,7 @@ import { resolveRecoveryUncertain } from './service/commands/recovery.ts'
 import { listRecoveryUncertain } from './service/queries/recovery.ts'
 import { listTaskSummaries, getTaskSummarySnapshot, getWorkspaceOverview } from './service/queries/tasks.ts'
 import { listRuns, getRun } from './service/queries/runs.ts'
-import { listNodes, getNodeSnapshot, readRunNodeDisplay } from './service/queries/nodes.ts'
+import { listNodes, getNodeSnapshot } from './service/queries/nodes.ts'
 import { getArtifactContent, getArtifactSnapshot, listRunArtifacts } from './service/queries/artifacts.ts'
 import { getAttestationSnapshot } from './service/queries/attestations.ts'
 import { getDecisionSnapshot, listDecisions } from './service/queries/decisions.ts'
@@ -100,7 +100,7 @@ import { createRunNotes, type RunNotes } from './service/run-notes.ts'
 import { callDshCollaboration } from './service/dsh-collaboration.ts'
 import { createReworkHost, type ReworkHost } from './service/rework-coordinator.ts'
 import { createDeliveryReviewHost, requireReviewOperator } from './service/delivery-review.ts'
-import { createRunCoordination, type RunCoordination } from './service/run-coordination.ts'
+import { createHumanRunCoordination, type RunCoordination } from './service/run-coordination.ts'
 import { createTaskSupervisor } from './service/task-supervisor.ts'
 import { createReworkPlanningHost, type ReworkPlanner } from './service/rework-planning.ts'
 import { createPlanningSettingsHost, type PlanningSettingsHost } from './service/planning-settings.ts'
@@ -402,6 +402,7 @@ export type OrchestraOptions = {
   dbFile: string
   /** Trusted host-only, single-source v1 provenance; never a request argument. */
   localLedgerOrigin?: LedgerOrigin
+  localSettlementProof?: string
   /** Trusted shared profile owner, mutually exclusive with a legacy source. */
   localProfileAuthority?: LocalProfileAuthority
   /** Internal cutover and recovery preparation under the profile writer lock. */
@@ -915,9 +916,17 @@ export async function openServiceOrchestra(opts: OrchestraOptions): Promise<{
     else {
       assertNotProfileLedgerStartup(opts.dbFile)
       if(origin)assertLocalLedgerStartup(opts.dbFile,origin,opts.secret)
+      if(opts.localSettlementProof){
+        if(!origin)throw new OrchError('FORBIDDEN','旧任务办理需要原账本归属')
+        const reader=openDb(opts.dbFile,{readonly:true})
+        try{assertSettlementGeneration(makeTx(reader.raw),opts.localSettlementProof)}finally{reader.raw.close()}
+      }
     }
     const epoch = bumpEpoch(opts.dbFile, profile ? tx=>claimLocalProfileLedgerStartup(tx,profile,opts.secret)
-      : origin ? tx => claimLocalLedgerStartup(tx, origin, opts.secret) : undefined)
+      : origin ? tx => {
+        if(opts.localSettlementProof)assertSettlementGeneration(tx,opts.localSettlementProof)
+        claimLocalLedgerStartup(tx, origin, opts.secret)
+      } : undefined)
     db = openServiceDb(opts.dbFile, epoch)
     if(profile){
       if(!opts.initializeLocalProfile)throw new OrchError('FORBIDDEN','全局写者缺少可信切换初始化端口')
@@ -978,12 +987,7 @@ export async function serveOrchestra(opts: OrchestraOptions & {
   const orchestra = service.orchestra
   const collaboration = opts.collaboration ? createCollaborationHost(orchestra.db, opts.secret) : undefined
   const runNotes = opts.phase === 'S6' ? createRunNotes(orchestra.db, opts.secret) : undefined
-  const coordination = opts.phase === 'S6' ? createRunCoordination(orchestra.db, opts.secret,
-    (tx,actor,run) => { requireReviewOperator(tx,opts.secret,actor,run,true) }, Date.now,
-    (tx,run,node) => {
-      const logical = tx.get<{node_id: string}>('SELECT node_id FROM node_runs WHERE run_id=? AND node_run_id=?',[run,node])?.node_id
-      return logical ? readRunNodeDisplay(tx,run).nodes.get(logical)?.title ?? logical : node
-    }) : undefined
+  const coordination = opts.phase === 'S6' ? createHumanRunCoordination(orchestra.db,opts.secret) : undefined
   const humanReviewOnly = opts.phase === 'S6'
   const rework = opts.phase === 'S5' || humanReviewOnly
     ? createReworkHost(orchestra.db, opts.secret, { clock: orchestra.runtime.clock, humanOnly: humanReviewOnly }) : undefined

@@ -2,6 +2,7 @@ import { OrchError } from '../core/errors.ts'
 import type { PlanningTimeoutSnapshot } from './planning-settings.ts'
 import type { HandoffMaterial } from '../core/handoff-materials.ts'
 import { withTx, type Db, type Tx } from '../infra/sqlite/driver.ts'
+import { RUN_TERMINAL } from './commands/run-close.ts'
 
 export type ChatTaskOrigin = {
   sourceScope: string
@@ -64,44 +65,58 @@ export function findChatPlan(db: Db, origin: ChatTaskOrigin): string | undefined
 const RUN_RECEIPTS = ' FROM chat_task_receipts c JOIN task_plans p USING(plan_id)'
   + ' JOIN start_run_operations o ON p.launch_operation_id=o.operation_id'
 const SOURCE_FILTER = ' WHERE p.created_by=? AND c.source_scope=?'
-
-export function chatRun(db: Db, actor: string, sourceScope: string, runId?: string): string | undefined {
-  assertScope(sourceScope)
-  return db.raw.prepare('SELECT o.run_id' + RUN_RECEIPTS + SOURCE_FILTER
-    + (runId ? ' AND o.run_id=?' : ' ORDER BY o.rowid DESC') + ' LIMIT 1')
-    .get(...(runId ? [actor, sourceScope, runId] : [actor, sourceScope]))?.run_id as string | undefined
+// Only the host may select this path after checking single-ledger ownership,
+// schema and source bindings. Pre-082 receipts have no source_scope column.
+function receiptFilter(db:Db,verifiedLegacy:boolean) {
+  if(!verifiedLegacy)return SOURCE_FILTER
+  const scoped=db.raw.prepare('PRAGMA table_info(chat_task_receipts)').all().some(row=>row.name==='source_scope')
+  return scoped?' WHERE p.created_by=? AND COALESCE(c.source_scope,?)=?':' WHERE p.created_by=?'
+}
+function receiptParams(filter:string,actor:string,scope:string) {
+  return filter===SOURCE_FILTER?[actor,scope]:filter.includes('COALESCE')?[actor,scope,scope]:[actor]
 }
 
-export function chatRunByTitle(db: Db, actor: string, sourceScope: string, title: string): string | undefined {
+export function chatRun(db: Db, actor: string, sourceScope: string, runId?: string,verifiedLegacy=false): string | undefined {
   assertScope(sourceScope)
+  const filter=receiptFilter(db,verifiedLegacy)
+  return db.raw.prepare('SELECT o.run_id' + RUN_RECEIPTS + filter
+    + (runId ? ' AND o.run_id=?' : ' ORDER BY o.rowid DESC') + ' LIMIT 1')
+    .get(...receiptParams(filter,actor,sourceScope),...(runId?[runId]:[]))?.run_id as string | undefined
+}
+
+export function chatRunByTitle(db: Db, actor: string, sourceScope: string, title: string,verifiedLegacy=false): string | undefined {
+  assertScope(sourceScope)
+  const filter=receiptFilter(db,verifiedLegacy)
   const rows = db.raw.prepare('SELECT DISTINCT o.run_id' + RUN_RECEIPTS
-    + ' JOIN tasks t ON t.task_id=o.task_id' + SOURCE_FILTER + ' AND t.title=? LIMIT 2')
-    .all(actor, sourceScope, title)
+    + ' JOIN tasks t ON t.task_id=o.task_id' + filter + ' AND t.title=? LIMIT 2')
+    .all(...receiptParams(filter,actor,sourceScope),title)
   if (rows.length > 1) throw new OrchError('RESOLUTION_NOT_AVAILABLE', '请在面板选择具体的同名任务')
   return rows[0]?.run_id as string | undefined
 }
 
 /** Older transcripts may have been compacted. Only use an acknowledged terminal receipt. */
-export function latestDeliveredChatRun(db: Db, actor: string, identity: string): string | undefined {
+export function latestDeliveredChatRun(db: Db, actor: string, identity: string, verifiedLegacy=false): string | undefined {
   assertScope(identity)
-  const eligible = 'SELECT DISTINCT o.run_id' + RUN_RECEIPTS + SOURCE_FILTER
+  const filter=receiptFilter(db,verifiedLegacy),params=receiptParams(filter,actor,identity)
+  const eligible = 'SELECT DISTINCT o.run_id' + RUN_RECEIPTS + filter
     + " AND c.reported_key LIKE 'delivered:terminal:%'"
     + " AND EXISTS(SELECT 1 FROM run_acceptance_results r WHERE r.run_id=o.run_id AND r.outcome='passed' AND r.kind IN ('artifact','chat/text_result'))"
   const last = db.raw.prepare("SELECT json_extract(value,'$.runId') AS run_id FROM service_meta WHERE key=? AND json_valid(value)")
     .get('chat_last_original/' + identity)?.run_id
-  if (typeof last === 'string') return db.raw.prepare(eligible + ' AND o.run_id=?').get(actor, identity, last)?.run_id as string | undefined
+  if (typeof last === 'string') return db.raw.prepare(eligible + ' AND o.run_id=?').get(...params, last)?.run_id as string | undefined
   // Historical receipts have no delivery sequence. Ambiguity needs a title instead of guessing by start time.
-  const rows = db.raw.prepare(eligible + ' LIMIT 2').all(actor, identity)
+  const rows = db.raw.prepare(eligible + ' LIMIT 2').all(...params)
   if (rows.length === 1) return String(rows[0]!.run_id)
 }
 
 export type ChatRunReceipt = { run_id: string; reported_key: string | null; cursor: number }
 
-export function pendingChatReports(db: Db, actor: string, sourceScope: string, after: number, limit: number): ChatRunReceipt[] {
+export function pendingChatReports(db: Db, actor: string, sourceScope: string, after: number, limit: number, terminalOnly = false): ChatRunReceipt[] {
   assertScope(sourceScope)
   return db.raw.prepare('SELECT o.run_id,c.reported_key,o.rowid AS cursor' + RUN_RECEIPTS + SOURCE_FILTER
+    + (terminalOnly ? ` AND EXISTS(SELECT 1 FROM runs r WHERE r.run_id=o.run_id AND r.status IN (${RUN_TERMINAL.map(()=>'?').join(',')}))` : '')
     + " AND o.rowid>? AND COALESCE(c.reported_key,'') NOT LIKE 'delivered:terminal:%' ORDER BY o.rowid LIMIT ?")
-    .all(actor, sourceScope, after, limit) as ChatRunReceipt[]
+    .all(actor, sourceScope, ...(terminalOnly ? RUN_TERMINAL : []), after, limit) as ChatRunReceipt[]
 }
 
 /** The write uses exactly the same source restriction as selection. A stale/cross-source ack cannot mutate receipts. */

@@ -13,31 +13,34 @@ import { TaskStepOverview, useRunStepSnapshot } from './task-step-overview.tsx'
 import { operatorReason } from '../../core/operator-language.ts'
 import { COPY } from './copy.ts'
 
-export function TaskFlowView({ api, tasks, onOpenTask, reloadVersion, reworkEnabled, queue = false }: {
-  api: ResourcesApi; tasks: TaskSummary[]; onOpenTask: (taskId: string, trigger: HTMLButtonElement, runId?: string) => void; reloadVersion: number; reworkEnabled?: boolean
+export function TaskFlowView({ api, tasks, onOpenTask, reloadVersion, reworkEnabled, queue = false, keyForTask = task=>task.task_id,apiForTask,originLabel,actions }: {
+  api: ResourcesApi; tasks: TaskSummary[]; onOpenTask?: (taskId: string, trigger: HTMLButtonElement, runId?: string) => void; reloadVersion: number; reworkEnabled?: boolean
   queue?: boolean
+  keyForTask?:(task:TaskSummary)=>string; apiForTask?:(task:TaskSummary)=>ResourcesApi
+  originLabel?:(task:TaskSummary)=>string; actions?:(task:TaskSummary)=>import('react').ReactNode
 }) {
   const [selection, setSelection] = useState('')
   const available = queue ? tasks.filter((task) => task.current_run_id) : tasks
-  const selected = available.find((task) => task.task_id === selection)
+  const selected = available.find((task) => keyForTask(task) === selection)
     ?? available.find((task) => task.lane === 'running' || task.current_run_status === 'running')
     ?? available[0]
   if (!selected) return queue ? <p className="task-flow-empty">当前列表中没有已创建运行的任务。</p> : null
   return <div className="task-flow-view">
     <nav className="task-flow-picker" aria-label={queue ? '选择任务查看队列' : '选择任务流程'}>
       <header className="task-flow-section-head"><strong>任务</strong><span>{available.length} 项</span></header>
-      {available.map((task) => <button key={task.task_id} className="task-flow-pick" type="button" aria-pressed={task === selected}
-        onClick={() => setSelection(task.task_id)}>
+      {available.map((task) => <button key={keyForTask(task)} className="task-flow-pick" type="button" aria-pressed={task === selected}
+        onClick={() => setSelection(keyForTask(task))}>
         <span className="task-flow-pick-meta"><span className="task-type-badge">{taskOriginLabel(task)}</span>
           <span>{taskCardStatus(task).label ?? COPY.oldPanel}</span></span>
         <strong>{task.title || '未命名任务'}</strong>
+        {originLabel&&<small>{originLabel(task)}</small>}
         <span>{task.attention_reason ? operatorReason(task.attention_reason) : `${task.run_count} 次运行`}</span>
         {task.next_trigger_at && <span>下次 · {formatTaskDate(task.next_trigger_at)}</span>}
       </button>)}
     </nav>
-    {queue ? <TaskRunQueue api={api} task={selected} reloadVersion={reloadVersion} />
+    {queue ? <div><TaskRunQueue key={keyForTask(selected)} api={apiForTask?.(selected)??api} task={selected} reloadVersion={reloadVersion} />{actions?.(selected)}</div>
       : <TaskRunFlow key={`${selected.task_id}:${selected.current_run_id ?? ''}:${selected.workflow_version ?? ''}`}
-        reworkEnabled={reworkEnabled} api={api} task={selected} reloadVersion={reloadVersion} onOpenTask={(trigger, runId) => onOpenTask(selected.task_id, trigger, runId)} />}
+        reworkEnabled={reworkEnabled} api={api} task={selected} reloadVersion={reloadVersion} onOpenTask={(trigger, runId) => onOpenTask?.(selected.task_id, trigger, runId)} />}
   </div>
 }
 

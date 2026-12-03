@@ -25,6 +25,36 @@ function result(params: URLSearchParams): GlobalTaskPage {
 }
 const response = (data: unknown) => Response.json({ ok: true, schema_version: 1, as_of_seq: 0, data })
 
+it('keeps four global task views and routes duplicate task IDs to the selected workspace', async()=>{
+  const calls:URLSearchParams[]=[]
+  const items=[row('same','alpha'),row('same','beta')]
+  vi.stubGlobal('fetch',vi.fn(async(input:RequestInfo|URL)=>{
+    const query=new URL(String(input),'http://localhost').searchParams
+    calls.push(query)
+    const path=new URL(query.get('path')!,'http://orchestra.invalid').pathname
+    if(path==='/v1/local-task-center')return response({...result(new URLSearchParams()),items})
+    if(path==='/health')return response({ok:true,scope:'task-center',management_available:true})
+    if(path==='/v1/tasks/get')return response(items[1]!.task)
+    return response(page([]))
+  }))
+  const test=await fixture(),view=test.view
+  try{
+    await view.flush()
+    for(const label of ['看板','流程','队列','列表']){
+      const group=view.container.querySelector('[aria-label="任务视图"]')!
+      const button=Array.from(group.querySelectorAll('button')).find(b=>b.textContent===label)!
+      await view.click(button)
+      expect(button.getAttribute('aria-pressed')).toBe('true')
+    }
+    const target=view.findAll('tr').find(tr=>tr.textContent?.includes('beta 任务 same'))!
+    await view.click(Array.from(target.querySelectorAll('button')).find(b=>b.textContent==='办理任务')!)
+    await view.flush()
+    const commands=calls.filter(q=>q.get('scope')==='task-manage')
+    expect(commands.length).toBeGreaterThan(0)
+    expect(commands.every(q=>q.get('ledgerId')===items[1]!.origin.ledger_id)).toBe(true)
+  }finally{view.unmount();await test.plugin.dispose();vi.unstubAllGlobals()}
+})
+
 async function fixture() {
   const host = new Context(), entries = new Map<string, () => ReactElement>()
   const slots: DshPanelContext['slots'] = {
@@ -83,6 +113,7 @@ it('global center opens before source stores and preserves filters, page and tas
     expect(calls.at(-1)?.get('workspace')).toBe('beta')
     expect(calls.at(-1)?.get('query')).toBe('保留筛选')
     expect(calls.at(-1)?.get('cursor')).toBe('page-2')
+    await view.click(view.findAll('button').find(button=>button.textContent==='流程')!)
     await view.click(view.container.querySelector('button[aria-label="查看完整流程"]')!)
     await view.flush()
     await view.click(view.findAll('button').find(button => button.textContent === '技术信息')!)

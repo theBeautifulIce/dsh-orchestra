@@ -3,7 +3,7 @@
 import { readdirSync } from 'node:fs'
 import { canonicalJson, sha256Hex } from '../core/canonical.ts'
 import { OrchError } from '../core/errors.ts'
-import { TERMINAL_STATUSES } from '../core/state-machine.ts'
+import { NON_TERMINAL_STATUSES, TERMINAL_STATUSES } from '../core/state-machine.ts'
 import { loadSteps, defaultMigrationsDir } from '../infra/db/migrate.ts'
 import { UNVERIFIED_EFFECT_OCCURRED } from '../infra/db/unverified-effects.ts'
 import { authorizeLedger, deriveLedgerSecret, ledgerIdentity, legacyOrigins, legacyOwnerProven, readOwner, sourceState, withLocalLedger, type LedgerOrigin, type LocalRegistry } from './local-task-ownership.ts'
@@ -23,6 +23,10 @@ const settlementReasons: Record<string, string> = {
   ACTIVE_WAIT: '等待条件', PENDING_SOURCE_REPORT: '回执待送达原会话', UNVERIFIED_EFFECT: '外部操作待核验',
   UNSETTLED_COMMAND: '已登记命令待完成', PENDING_TOOL_RECEIPT: '工具回执待确认', UNSETTLED_COMPENSATION: '补偿待核实',
   UNSETTLED_MEMORY: '记忆写入待处理', ACTIVE_REWORK: '返工待完成', DELIVERY_HOLD: '交付待审', ENABLED_TRIGGER: '旧触发器仍启用',
+}
+
+export function canDrainLegacyBlockers(blockers: readonly LegacyBlocker[]) {
+  return blockers.length > 0 && blockers.every(b => !b.source_unavailable && Object.hasOwn(settlementReasons, b.code))
 }
 
 export function describeLegacyBlockers(blockers: readonly LegacyBlocker[]): string {
@@ -84,6 +88,8 @@ export function inspectLegacySnapshot(ctx: ReadCtx, ledgerId: string, steps = lo
     versions: count('workflow_versions'), plans: count('task_plans'), receipts: count('chat_task_receipts'),
   }
   const conditions: Record<string, string> = {
+    UNKNOWN_RUN_STATUS: `runs WHERE status NOT IN (${quoted([...RUN_TERMINAL,'queued','running','paused','settling'])})`,
+    UNKNOWN_NODE_STATUS: `node_runs WHERE status NOT IN (${quoted([...TERMINAL_STATUSES,...NON_TERMINAL_STATUSES])})`,
     ACTIVE_RUN: `runs WHERE status NOT IN (${quoted(RUN_TERMINAL)})`,
     ACTIVE_NODE: `node_runs WHERE status NOT IN (${quoted(TERMINAL_STATUSES)})`,
     UNVERIFIED_EFFECT: `node_runs n WHERE ${UNVERIFIED_EFFECT_OCCURRED}`,
@@ -209,10 +215,15 @@ export const LEGACY_ARCHIVE_CODES = ['UNSTARTED_PLAN','OPEN_WORKFLOW_DRAFT','SOU
 export type LegacyArchiveNotice = {ledger_id:string;code:typeof LEGACY_ARCHIVE_CODES[number];count:number;workflow_id?:string;workflow_name?:string}
 export type CutoverSource = {ledger_id:string;epoch:number;as_of_seq:number;origin?:LedgerOrigin;state?:NonNullable<ReturnType<typeof sourceState>>}
 export function isDormantDraftBlocker(code:string):boolean {return code==='UNSTARTED_PLAN'||code==='OPEN_WORKFLOW_DRAFT'}
-export function scanLegacyCutover(directory:string,registry:LocalRegistry,human:string,master:string) {
+// Only an already bound run or its notification can continue on a settlement
+// ledger. In-flight commands, triggers and unknown effects retain the strict gate.
+const recoverable = new Set(['ACTIVE_RUN','ACTIVE_NODE','ACTIVE_WAIT','PENDING_DECISION','PENDING_SOURCE_REPORT','UNVERIFIED_EFFECT','DELIVERY_HOLD','ACTIVE_REWORK'])
+export const canSettleLegacyBlocker = (code:string) => recoverable.has(code)
+export function scanLegacyCutover(directory:string,registry:LocalRegistry,human:string,master:string,allowSettlement=false) {
   if(!/^[a-f0-9]{64}$/u.test(master))throw new OrchError('FORBIDDEN','旧账本归属凭据不可用')
   const ids=legacyFiles(directory),legacy=legacyOrigins(registry,human,new Set(ids)),steps=loadSteps(defaultMigrationsDir())
   const sources:CutoverSource[]=[],blockers:LegacyBlocker[]=[],archives:LegacyArchiveNotice[]=[]
+  const settlementIds:string[]=[]
   for(const id of ids){
     try{
       const found=withLocalLedger(directory,id,db=>withReadTxOnReader(db,ctx=>{
@@ -239,16 +250,18 @@ export function scanLegacyCutover(directory:string,registry:LocalRegistry,human:
         try{authorized=authorizeLedger(db,id,master,registry,human,legacy.get(id))}catch(error){
           if(!(error instanceof OrchError&&error.code==='FORBIDDEN'))throw error
         }
-        if (hard.length) return {blockers: authorized ? hard : hard.map(blocker => ({...blocker, source_unavailable:true as const}))}
+        const settlement = hard.length > 0 && allowSettlement && Boolean(authorized) && hard.every(b=>canSettleLegacyBlocker(b.code))
+        if (hard.length && !settlement) return {blockers: authorized ? hard : hard.map(blocker => ({...blocker, source_unavailable:true as const}))}
         const source:CutoverSource={ledger_id:id,epoch:db.epoch,as_of_seq:ctx.as_of_seq,...(authorized&&{origin:authorized.origin,state:authorized.state})}
         const notices:LegacyArchiveNotice[]=authorized?snapshot.blockers.filter(b=>isDormantDraftBlocker(b.code)).map(b=>({ledger_id:id,code:b.code as 'UNSTARTED_PLAN'|'OPEN_WORKFLOW_DRAFT',count:b.count??1})): [{ledger_id:id,code:'SOURCE_UNAUTHORIZED',count:1}]
-        return {source,notices,blockers:[] as LegacyBlocker[]}
+        return {source,notices,settlement,blockers:[] as LegacyBlocker[]}
       }))
       blockers.push(...found.blockers)
+      if(found.settlement)settlementIds.push(id)
       if(found.source){sources.push(found.source);archives.push(...found.notices)}
     }catch{blockers.push({ledger_id:id,code:'LEGACY_READ_FAILED'})}
   }
   if(canonicalJson(ids)!==canonicalJson(legacyFiles(directory))||sources.some(s=>s.origin&&sourceState(s.origin,registry,human)!==s.state))
     throw new OrchError('STALE_GENERATION','旧账本或工作区归属在盘点期间变化')
-  return {sources,blockers,archives,authorizedIds:sources.filter(s=>s.origin).map(s=>s.ledger_id)}
+  return {sources,blockers,archives,settlementIds,authorizedIds:sources.filter(s=>s.origin).map(s=>s.ledger_id)}
 }

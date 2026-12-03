@@ -1,4 +1,5 @@
-import { profileActivationPresent,profilePublicOrigin,profileReadSources,withAuthorizedProfileReader } from './local-profile-reads.ts'
+import { localProfileActivation,profileActivationPresent,profilePublicOrigin,profileReadSources,withAuthorizedProfileReader } from './local-profile-reads.ts'
+import { withLegacyTaskLedger } from './engine-v2-cutover.ts'
 import type { LocalProfileAuthority } from './local-profile-authority.ts'
 import { performance } from 'node:perf_hooks'
 import { priorityRank } from '../core/decision-priority.ts'
@@ -7,7 +8,7 @@ import { OrchError } from '../core/errors.ts'
 import { UNVERIFIED_EFFECT_OCCURRED } from '../infra/db/unverified-effects.ts'
 import type { GlobalEffectRow, GlobalDecisionRow, GlobalTaskView, TaskLedgerOrigin } from '../core/local-task-center.ts'
 import type { TaskLane } from '../core/task-workspace.ts'
-import { authorizeLedger, legacyOrigins, listLedgerIds, publicOrigin, sourceState, withLocalLedger,
+import { authorizeLedger, legacyOrigins, listLedgerIds, publicOrigin, sourceState,
   type LedgerOrigin, type LocalRegistry } from './local-task-ownership.ts'
 import { withReadTxOnReader, type ReadCtx } from './queries/read-tx.ts'
 import { CURSOR_TTL_MS } from './queries/cursor.ts'
@@ -100,7 +101,8 @@ export async function scanLocalTaskProjection(directory: string, registry: Local
   const observed: { origin: LedgerOrigin; state: TaskLedgerOrigin['source_state'] }[] = []
   const profileKeys=new Set<string>()
   let profileRead = false
-  const activeProfile=profile?profileActivationPresent(directory,profile,master):false
+  const activation=profile?localProfileActivation(directory,profile,master):undefined
+  const activeProfile=Boolean(activation)
   const unavailable = new Set<string>(), tasks: IndexedTaskRow[] = [], decisions: GlobalDecisionRow[] = []
   const effects: GlobalEffectRow[] = []
   const effectsOnly = params.view === 'effects'
@@ -110,7 +112,7 @@ export async function scanLocalTaskProjection(directory: string, registry: Local
     check()
     if (++i % 16 === 0) { await new Promise<void>(resolve => setImmediate(resolve)); check() }
     try {
-      const result = withLocalLedger(directory, id, db => withReadTxOnReader(db, ctx => {
+      const result = withLegacyTaskLedger(directory, id, activation, master, db => withReadTxOnReader(db, ctx => {
         const { origin, state } = authorizeLedger(db, id, master, registry, human, legacy.get(id))
         if (filter.workspace && origin.workspaceId !== filter.workspace) return { origin, state, tasks: [], decisions: [], effects: [] }
         if (effectsOnly) return { origin, state, tasks: [], decisions: [], effects: readEffectRows(ctx) }
@@ -121,14 +123,16 @@ export async function scanLocalTaskProjection(directory: string, registry: Local
         }
       }))
       if (result.tasks.length > ROW_CAP || result.decisions.length > ROW_CAP || result.effects.length > ROW_CAP) throw new OrchError('RANGE_TOO_LARGE', '账本索引超过上限')
-      const origin = {...publicOrigin(result.origin, result.state),...(activeProfile&&{read_only:true})}
+      const origin = {...publicOrigin(result.origin, result.state),...(activeProfile&&!activation?.settlementIds?.includes(id)&&{read_only:true})}
       observed.push({ origin: result.origin, state: result.state })
       for (const effect of result.effects) if (matches(effect)) effects.push({ ...effect, origin })
       for (const t of result.tasks) if (matches(t)) tasks.push({ ...t, origin })
       for (const d of result.decisions) if (matches(d)) decisions.push(decisionRow(d, origin))
     } catch (error) {
       if (error instanceof OrchError && error.code === 'RANGE_TOO_LARGE') throw error
-      unavailable.add(id)
+      // A sealed, verified, unowned history was deliberately excluded at upgrade.
+      // Keep reporting genuine read failures and later revocations as partial coverage.
+      if(!(error instanceof OrchError && error.code==='FORBIDDEN' && activation?.archives?.some(n=>n.ledger_id===id && n.code==='SOURCE_UNAUTHORIZED')))unavailable.add(id)
     }
     if (tasks.length > ROW_CAP || decisions.length > ROW_CAP || effects.length > ROW_CAP) throw new OrchError('RANGE_TOO_LARGE', '任务索引超过上限，请按工作区筛选')
   }
@@ -177,7 +181,7 @@ export async function scanLocalTaskProjection(directory: string, registry: Local
     lane_counts[task.lane]++
     if (params.view === 'overview' && lane_counts[task.lane] <= 4) previews.push(task)
   }
-  const summary = { now, legacy, profileKeys, activeProfile, assertCurrent, checkBudget: check, lane_counts,
+  const summary = { now, legacy, profileKeys, activeProfile, activation, assertCurrent, checkBudget: check, lane_counts,
     total: tasks.length, pending_decisions: decisions.length,
     workspaces: registry.list().map(w=>({id:w.id,label:w.path.split(/[\\/]/).filter(Boolean).at(-1)??w.id})),
     ledger_count: observed.length-profileKeys.size+Number(profileRead), unavailable_ledgers: unavailable.size }

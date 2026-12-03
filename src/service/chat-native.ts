@@ -53,6 +53,10 @@ type Message = Parameters<Agent['followup']>[0]
 type ToolDefinition = Parameters<Context['tools']['register']>[0]
 type ToolExecution = Parameters<ToolDefinition['execute']>[1]
 type Service = Awaited<ReturnType<typeof serveDshOrchestra>>
+type ReportService = Partial<Pick<Service,'coordination'|'pendingNativeApprovals'|'rework'|'recoverChatModelAssignment'>> & {
+  orchestra: { db: Service['orchestra']['db']; runtime: Pick<Service['orchestra']['runtime'],'secret'> }
+}
+type ReportLease = { service: ReportService; terminalOnly?: boolean; release(): void | Promise<void> }
 type Binding = { identity: string; workspaceId: string; sessionId: string }
 type ManagedTask = { outcome?: ChatOutcome; runId?: string; receiptNote?: string }
 type Turn = { number: number; signal: AbortSignal; human?: Message; noticeRun?: string; managed?: ManagedTask;
@@ -132,7 +136,7 @@ function reportMessageId(identity: string, runId: string, key: string): Message[
 }
 
 /** The most recent result the operator saw may precede another, still-running task. */
-function lastDeliveredRun(agent: Agent, binding: Binding, db: Service['orchestra']['db'], operator: string) {
+function lastDeliveredRun(agent: Agent, binding: Binding, db: Service['orchestra']['db'], operator: string,legacy=false) {
   const events = agent.session.snapshotEvents()
   for (let index = events.length - 1; index >= 0; index--) {
     const event = events[index]!
@@ -142,11 +146,15 @@ function lastDeliveredRun(agent: Agent, binding: Binding, db: Service['orchestra
     const link = chatArtifactLink.safeParse(source.artifacts[0])
     if (!link.success) continue
     const loc = link.data.location
-    if (loc.sessionId !== binding.sessionId || loc.workspaceId !== binding.workspaceId || !chatRun(db, operator, binding.identity, loc.runId)) continue
+    if (loc.sessionId !== binding.sessionId || loc.workspaceId !== binding.workspaceId || !chatRun(db, operator, binding.identity, loc.runId,legacy)) continue
     const run = getRun(db, loc.runId)
-    if (isRunTerminal(run.status) && event.data.id === reportMessageId(binding.identity, loc.runId, 'terminal:' + run.status)) return loc.runId
+    if (isRunTerminal(run.status) && run.task_id===loc.taskId && event.data.id === reportMessageId(binding.identity, loc.runId, 'terminal:' + run.status)) return {runId:loc.runId,seq:event.seq}
   }
-  return latestDeliveredChatRun(db, operator, binding.identity)
+  const runId=latestDeliveredChatRun(db, operator, binding.identity,legacy)
+  if(runId) {
+    const bookmark=db.raw.prepare("SELECT json_extract(value,'$.seq') AS seq FROM service_meta WHERE key=? AND json_valid(value) AND json_extract(value,'$.runId')=?").get('chat_last_original/'+binding.identity,runId)
+    return {runId,seq:typeof bookmark?.seq==='number'?bookmark.seq:undefined}
+  }
 }
 
 function validatedTaskText(text: string): string {
@@ -323,7 +331,7 @@ function readChatRunScope(db: Service['orchestra']['db'], runId: string, binding
 }
 type ChatRunScope = ReturnType<typeof readChatRunScope>
 
-function describeRun(service: Service, runId: string, operator: string, scope: ChatRunScope, includeText = true) {
+function describeRun(service: ReportService, runId: string, operator: string, scope: ChatRunScope, includeText = true) {
   const { db } = service.orchestra
   const run = getRun(db, runId, { includeAcceptanceArtifactIds: true })
   const terminal = isRunTerminal(run.status)
@@ -535,6 +543,8 @@ export function installNativeChat(host: Context, options: {
   bindingFor(agent: Agent): Binding | undefined
   serviceFor(binding: Binding): Promise<Service>
   acquireService?(binding: Binding): Promise<{ service: Service; release(): void }>
+  readHistory?<T>(binding:Binding,read:(db:Service['orchestra']['db'])=>T):Promise<T|undefined>
+  acquireSettlementReports?(binding:Binding):Promise<ReportLease|undefined>
   hasService(binding: Binding): boolean
   assertNewIntakeAllowed?():Promise<void>
   replayLegacy?(binding:Binding,origin:ChatTaskOrigin,command:string|undefined):Promise<ChatOutcome|undefined>
@@ -553,7 +563,7 @@ export function installNativeChat(host: Context, options: {
   const claimedNotices = new WeakMap<Agent, Map<Message['id'], number>>()
   const issued = new WeakMap<Agent, Map<string, string>>()
   const sessions = new Map<Agent, Binding>()
-  const cursors = new WeakMap<Agent, number>()
+  const cursors = new WeakMap<Agent, Map<string,number>>()
   const checkedModelRecovery = new WeakMap<Agent, ChatModelRecoveryChecks>()
   const operations = new Map<string, Promise<unknown>>()
   const commandInputs = new Map<string,string>()
@@ -798,8 +808,10 @@ export function installNativeChat(host: Context, options: {
           try {
             assertCurrent()
             const db = lease.service.orchestra.db
-            const runId = lastDeliveredRun(agent, binding, db, options.operator)
-            if (runId) {
+            const collect=(db:Service['orchestra']['db'],legacy=false)=>{
+              const marker=lastDeliveredRun(agent,binding,db,options.operator,legacy)
+              if(!marker)return
+              const {runId}=marker
               const run = getRun(db, runId, { includeAcceptanceArtifactIds: true })
               const checks = run.delivery_checks?.items ?? []
               const presentation = chatResultPresentation(db, runId)
@@ -810,6 +822,15 @@ export function installNativeChat(host: Context, options: {
                 .sort((a, b) => (a.item_index ?? Infinity) - (b.item_index ?? Infinity))
                 .map(item => item.title ?? item.file_name ?? '')
               const selected = selectChatResults(links, selector, names)
+              return {...marker,selected}
+            }
+            const current=collect(db),previous=await options.readHistory?.(binding,old=>collect(old,true))
+            assertCurrent()
+            const newest=!current?previous:!previous?current:
+              current.seq===undefined||previous.seq===undefined||previous.seq===current.seq?undefined:
+              previous.seq>current.seq?previous:current
+            if(newest){
+              const {runId,selected}=newest
               if (selected.length) {
                 read.runId = runId
                 const calls = selected.map(target => {
@@ -1212,6 +1233,25 @@ export function installNativeChat(host: Context, options: {
       const selectedRun = scopedRun ?? requestedRun ?? (input.action === 'status' ? undefined : turn.lastStatusRun)
       if (input.action !== 'status' && !selectedRun && !taskTitle) throw new OrchError('NOT_FOUND', '请先查看对应任务的状态')
       const runId = taskTitle && !scopedRun ? chatRunByTitle(db, options.operator, binding.identity, taskTitle) : chatRun(db, options.operator, binding.identity, selectedRun)
+      if((selectedRun||taskTitle||!runId)&&options.readHistory){
+        const old=await options.readHistory(binding,history=>{
+          const oldId=taskTitle&&!scopedRun?chatRunByTitle(history,options.operator,binding.identity,taskTitle,true):chatRun(history,options.operator,binding.identity,selectedRun,true)
+          if(!oldId)return
+          if(runId)throw new OrchError('RESOLUTION_NOT_AVAILABLE','有多条匹配记录，请从任务中心选择具体任务')
+          const task=getRun(history,oldId,{includeAcceptanceArtifactIds:true})
+          if(scopedTaskLookup&&task.task_id!==requestedRun||scopedRun&&taskTitle&&task.task_title!==taskTitle)throw new OrchError('FORBIDDEN','原回执与请求不匹配')
+          const location={kind:'task' as const,workspaceId:binding.workspaceId,sessionId:binding.sessionId,taskId:task.task_id,runId:oldId}
+          if(input.action==='artifact'&&input.artifact_id&&turn.artifactRead){
+            const item=readChatArtifactContent(history,oldId,input.artifact_id,task.delivery_checks?.items??[],Date.now())
+            if(item.sha256!==turn.artifactRead.targets.get(input.artifact_id)?.location.sha256)throw new OrchError('CONFIRMATION_MISMATCH','原件版本已变化')
+            turn.artifactRead.consumed.add(input.artifact_id)
+            return {...item,location:{...location,kind:'artifact' as const,artifactId:input.artifact_id,sha256:item.sha256}}
+          }
+          return {kind:'historical_task' as const,title:task.task_title,status:task.status,location}
+        })
+        assertCurrent()
+        if(old)return old
+      }
       if (!runId) throw new OrchError('NOT_FOUND', '当前会话没有对应的编排运行')
       const scope = readChatRunScope(db, runId, binding)
       if (scopedTaskLookup && getRun(db, runId).task_id !== requestedRun)
@@ -1462,6 +1502,9 @@ export function installNativeChat(host: Context, options: {
             ...(display.stepExcerpts && { stepExcerpts: display.stepExcerpts }),
             artifactLinks: result.artifact_links, attentionLinks: result.attention_links, attentionSnapshot }
         }
+        if ('kind' in result && result.kind === 'historical_task') return {
+          ...respond(result,`「${result.title}」的原任务记录已找到，可打开任务查看详情或办理。`),location:result.location,
+        }
         if ('kind' in result && result.kind === 'panel_review') return {
           ...respond(result, `${result.title}\n${result.summary}\n${result.reason}\n请点击「前往审批中心」核对材料并选择操作。此项仍待你处理。`),
           location: result.location,
@@ -1482,20 +1525,22 @@ export function installNativeChat(host: Context, options: {
     },
   }, { when: ({ agent }) => Boolean(options.bindingFor(agent)) })
 
-  const publish = async (agent: Agent, binding: Binding) => {
-    if (!sameBinding(agent, binding)) { if (sessions.get(agent) === binding) sessions.delete(agent); return }
-    const lease = await acquire(binding)
+  const publishLedger = async (agent: Agent,binding:Binding,lease:ReportLease,watch:boolean) => {
     const { service } = lease
     try {
       if (options.signal.aborted || !sameBinding(agent, binding)) return
-      reportPump?.watch(agent,service.orchestra.db)
-      const receipts = pendingChatReports(service.orchestra.db, options.operator, binding.identity, cursors.get(agent) ?? 0, 16)
-      cursors.set(agent, receipts.length === 16 ? receipts.at(-1)!.cursor : 0)
+      if(watch)reportPump?.watch(agent,service.orchestra.db)
+      const positions=cursors.get(agent)??new Map<string,number>()
+      cursors.set(agent,positions)
+      const key=binding.identity+(watch?'/current':'/settlement')
+      const receipts = pendingChatReports(service.orchestra.db, options.operator, binding.identity, positions.get(key) ?? 0, 16,lease.terminalOnly)
+      positions.set(key, receipts.length === 16 ? receipts.at(-1)!.cursor : 0)
       const checked = checkedModelRecovery.get(agent) ?? new Map()
       checkedModelRecovery.set(agent, checked)
       await visitChatReports(receipts, () => !options.signal.aborted && sameBinding(agent, binding), async (receipt) => {
         const isCurrent = () => sameBinding(agent, binding)
         const scope = readChatRunScope(service.orchestra.db, receipt.run_id, binding)
+        if(lease.terminalOnly)service.coordination?.sweep({runId:receipt.run_id,actor:options.operator})
         const retrying = await service.recoverChatModelAssignment?.({ actor: options.operator, sourceScope: binding.identity, runId: receipt.run_id, signal: options.signal,
           checked, isCurrent }).catch(() => undefined)
         if (options.signal.aborted || !isCurrent()) return 'stop'
@@ -1579,7 +1624,14 @@ export function installNativeChat(host: Context, options: {
             hasOriginals ? consumedAtCheckpoint.seq : undefined)
         }
       })
-    } finally { lease.release() }
+    } finally { await lease.release() }
+  }
+  const publish = async (agent:Agent,binding:Binding)=>{
+    if (!sameBinding(agent, binding)) { if (sessions.get(agent) === binding) sessions.delete(agent); return }
+    await publishLedger(agent,binding,await acquire(binding),true)
+    if(options.signal.aborted||!sameBinding(agent,binding))return
+    const settlement=await options.acquireSettlementReports?.(binding)
+    if(settlement)await publishLedger(agent,binding,settlement,false)
   }
   reportPump = createChatReportPump(sessions,publish,options.signal)
   discoverReportSources()

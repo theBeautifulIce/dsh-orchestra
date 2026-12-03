@@ -11,12 +11,13 @@ import {applySteps,loadSteps,defaultMigrationsDir} from '../../src/infra/db/migr
 import {canonicalJson,sha256Hex} from '../../src/core/canonical.ts'
 import {ledgerIdentity,ledgerOwnerRecord,deriveLedgerSecret,OWNER_KEY} from '../../src/service/local-task-ownership.ts'
 import {localProfileAuthority,localProfileLedgerName,claimLocalProfileLedgerStartup} from '../../src/service/local-profile-authority.ts'
-import {prepareProfileCutover,readProfileActivation} from '../../src/service/engine-v2-cutover.ts'
+import {prepareProfileCutover,readProfileActivation,settlementLocation,withLegacyTaskLedger} from '../../src/service/engine-v2-cutover.ts'
 import {readLegacyArchive} from '../../src/service/local-legacy-archive.ts'
 import {resolveSemanticWorkflow} from '../../src/service/semantic-workflow.ts'
 import {registerLocalExecutionSource,bindLocalTaskSource} from '../../src/service/local-task-authority.ts'
 import {assertArchivedWorkflowIdAvailable,assertEditableWorkflow,assertLocalPublishedClosure,assertLocalWorkflowAccess} from '../../src/service/local-workflow-directory.ts'
 import {profileActivationPresent} from '../../src/service/local-profile-reads.ts'
+import {pendingChatReports,reportChatRun} from '../../src/service/chat-task-receipts.ts'
 const human='local-dsh:test',master='a'.repeat(64),now='2026-11-28T00:00:00Z',steps=loadSteps(defaultMigrationsDir())
 function fixture(t,targetSteps=steps){
  const directory=mkdtempSync(join(tmpdir(),'orch-cutover-')),authority=localProfileAuthority(join(directory,'profile'),human),secret=deriveLedgerSecret(master,authority.identity),w={id:'w',path:'C:/project',sessionIds:['a','b']},registry={list:()=>[w],archivedSessionIds:[]},origin=s=>({identity:ledgerIdentity(w,s,human),workspaceId:w.id,workspacePath:w.path,sessionId:s}),held=new Set();
@@ -27,6 +28,62 @@ function fixture(t,targetSteps=steps){
 }
 function publication(tx,id,opts={}){const def={workflow_id:id,workflow_version:'1',nodes:opts.nodes??[{node_id:'a',type:'agent'}],edges:[]};tx.run("INSERT INTO workflows(workflow_id,name,status,current_version,created_by,updated_by,created_at,updated_at,scope,owner_task_id) VALUES(?,?,'active','1',?,?,?,?,'reusable',NULL)",[id,opts.name??id,human,human,now,now]);tx.run('INSERT INTO workflow_versions(workflow_id,version,content_hash,definition_json,created_at,published_by) VALUES(?,?,?,?,?,?)',[id,'1',sha256Hex(canonicalJson(def)),canonicalJson(def),now,human])}
 const validate=def=>assert.ok(def.nodes?.length)
+function insertOldRun(tx,status) {
+ tx.run("INSERT INTO tasks(task_id,title,status,created_at,updated_at) VALUES('t','old task','queued',?,?)",[now,now])
+ tx.run("INSERT INTO runs(run_id,task_id,status,created_at,updated_at) VALUES('r','t',?,?,?)",[status,now,now])
+}
+test('authorized unfinished work has one signed management copy across restart and keeps the original frozen',async t=>{
+ const f=fixture(t),id=f.origin('a').identity,file=f.legacy('a',tx=>insertOldRun(tx,'running')),before=readFileSync(file)
+ const activation=await prepareProfileCutover(f.input)
+ let record
+ try{record=await activation.initialize(f.target,validate)}finally{await activation.release()}
+ assert.equal(record.version,3);assert.deepEqual(record.settlementIds,[id])
+ const working=join(settlementLocation(f.directory,record,id,f.secret).directory,id+'.sqlite')
+ const writer=openDb(working)
+ try{withTx(writer,tx=>tx.run("UPDATE runs SET status='paused' WHERE run_id='r'"))}finally{writer.raw.close()}
+ const status=db=>db.raw.prepare("SELECT status FROM runs WHERE run_id='r'").get().status
+ assert.equal(withLegacyTaskLedger(f.directory,id,record,master,status),'paused')
+ const restart=await prepareProfileCutover(f.input)
+ try{assert.deepEqual(await restart.initialize(f.target,validate),record)}finally{await restart.release()}
+ assert.equal(withLegacyTaskLedger(f.directory,id,record,master,status),'paused')
+ assert.deepEqual(readFileSync(file),before)
+ const tampered=openDb(working)
+ try{withTx(tampered,tx=>tx.run("UPDATE service_meta SET value='wrong' WHERE key='local_settlement_generation'"))}finally{tampered.raw.close()}
+ assert.throws(()=>withLegacyTaskLedger(f.directory,id,record,master,status),/不属于本次升级/)
+})
+test('an unknown persisted run state cannot be resumed as authorized historical work',async t=>{
+ const f=fixture(t);f.legacy('a',tx=>insertOldRun(tx,'future-state'))
+ const cutover=await prepareProfileCutover(f.input)
+ try{await assert.rejects(()=>cutover.initialize(f.target,validate),e=>e.details?.blockers.some(b=>b.code==='UNKNOWN_RUN_STATUS'))}
+ finally{await cutover.release()}
+ assert.equal(readProfileActivation(makeTx(f.target.raw),f.authority,f.secret),undefined)
+})
+test('one terminal receipt can be delivered on a migrated ledger with a second live run',async t=>{
+ const f=fixture(t),id=f.origin('a').identity
+ const file=f.legacy('a',tx=>{
+  insertOldRun(tx,'running')
+  tx.run("INSERT INTO runs(run_id,task_id,status,created_at,updated_at) VALUES('done','t','succeeded',?,?)",[now,now])
+  for(const run of ['r','done']){
+   tx.run("INSERT INTO task_plans(plan_id,created_by,input_json,proposal_json,quality_json,content_hash,launch_operation_id,created_at) VALUES(?,?,'{}','{}','{}','hash',?,?)",[run,human,run,now])
+   tx.run('INSERT INTO start_run_operations(operation_id,task_id,run_id,created_at) VALUES(?,?,?,?)',[run,'t',run,now])
+   tx.run("INSERT INTO chat_task_receipts(message_key,request_key,input_hash,plan_id) VALUES(?,?,'hash',?)",[run,run,run])
+  }
+ })
+ const original=readFileSync(file),cutover=await prepareProfileCutover(f.input)
+ try{
+  const record=await cutover.initialize(f.target,validate)
+  const copy=openDb(join(settlementLocation(f.directory,record,id,f.secret).directory,id+'.sqlite'))
+  try{
+   assert.deepEqual(pendingChatReports(copy,human,id,0,16,true).map(r=>r.run_id),['done'])
+   assert.deepEqual(pendingChatReports(copy,human,f.origin('b').identity,0,16,true),[])
+   reportChatRun(copy,human,id,'done','delivered:terminal:succeeded')
+   assert.deepEqual(pendingChatReports(copy,human,id,0,16,true),[])
+   assert.deepEqual(pendingChatReports(copy,human,id,0,16).map(r=>r.run_id),['r'])
+   assert.equal(copy.raw.prepare("SELECT status FROM runs WHERE run_id='r'").get().status,'running')
+  }finally{copy.raw.close()}
+  assert.deepEqual(readFileSync(file),original)
+ }finally{await cutover.release()}
+})
 test('activation and publication import commit together with verified backup, original files unchanged, restart does not import again',async t=>{
  const f=fixture(t),a=f.legacy('a',tx=>publication(tx,'flow')),original=readFileSync(a); const p=await prepareProfileCutover(f.input);
  assert.equal(f.held.size,2);const active=await p.initialize(f.target,validate);assert.equal(active.backups.length,1);assert.ok(existsSync(join(f.directory,active.directory,active.backups[0].ledger_id+'.sqlite')));assert.equal(f.target.raw.prepare('SELECT COUNT(*) n FROM workflows').get().n,1);assert.deepEqual(readFileSync(a),original);await p.release();assert.equal(f.held.size,0);

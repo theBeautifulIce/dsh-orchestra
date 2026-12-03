@@ -60,8 +60,8 @@ export function createResourcesApi(client: ApiClient) {
     listDecisions: (params: ListDecisionsParams = {}, signal?: AbortSignal): Promise<ApiResult<Page<DecisionView>>> =>
       client.get('/v1/decisions', compact(params), signal),
     // 记忆批次只读：面板不写记忆，也不发任何写命令。
-    listMemoryBatches: (params: ListMemoryBatchesParams = {}): Promise<ApiResult<Page<MemoryBatchView>>> =>
-      client.get('/v1/memory/batches', compact(params)),
+    listMemoryBatches: (params: ListMemoryBatchesParams = {}, history = false): Promise<ApiResult<Page<MemoryBatchView> & { history_available?: boolean }>> =>
+      client.get(history ? '/v1/local-memory-history' : '/v1/memory/batches', compact(params)),
     getDecision: (decision_id: string, signal?: AbortSignal): Promise<ApiResult<DecisionView>> =>
       client.get('/v1/decisions/get', { decision_id }, signal),
     listUnverifiedEffects: (params: { run_id?: string; limit?: number; cursor?: string } = {}): Promise<ApiResult<Page<UnverifiedEffectView>>> =>

@@ -4,18 +4,21 @@ import { mkdir, mkdtemp, open } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { canonicalJson } from '../core/canonical.ts'
 import { OrchError } from '../core/errors.ts'
-import { backupSqliteFile, makeTx, openDb, type Db, type Tx } from '../infra/sqlite/driver.ts'
+import { backupSqliteFile, makeTx, openDb, withTx, type Db, type Tx } from '../infra/sqlite/driver.ts'
 import { stageLegacyPublicationDirectory, restoreArchivedPublications, type StagedDirectory } from './engine-v2-directory-import.ts'
 import { scanLegacyCutover, legacyFiles, LEGACY_ARCHIVE_CODES, type LegacyArchiveNotice } from './engine-v2-legacy-inventory.ts'
 import { assertLocalProfileLedgerReady, type LocalProfileAuthority } from './local-profile-authority.ts'
 import { deriveLedgerSecret, ledgerFile, withLocalLedger, type LocalRegistry } from './local-task-ownership.ts'
 import type { WorkflowDefinition } from '../core/workflow-def.ts'
 import { withReadTxOnReader } from './queries/read-tx.ts'
+import { applySteps, defaultMigrationsDir, loadSteps } from '../infra/db/migrate.ts'
+import { bindProvenLegacyChatScopes } from './chat-task-receipts.ts'
 
 const KEY='local_profile_cutover_v2'
 type Stamp={ledger_id:string;epoch:number;as_of_seq:number}
 type Backup=Stamp&{sha256:string}
-export type Activation={authority:string;version:2;directory:string;backups:Backup[];archives?:LegacyArchiveNotice[]}
+export type Activation={authority:string;version:2|3;directory:string;backups:Backup[];archives?:LegacyArchiveNotice[];settlementIds?:string[]}
+const SETTLEMENT_KEY='local_settlement_generation'
 type Reader=Pick<Tx,'get'>
 const fail=(message:string,details:Record<string,unknown>={}):never=>{throw new OrchError('FORBIDDEN',message,details)}
 const mac=(body:string,secret:string)=>createHmac('sha256',secret).update('orchestra-engine-v2-cutover\0'+body).digest('hex')
@@ -26,10 +29,15 @@ export function readProfileActivation(tx:Reader,authority:LocalProfileAuthority,
   if(!row)return undefined
   let record:Activation
   try{const x=JSON.parse(row.value);if(typeof x.body!=='string'||x.mac!==mac(x.body,secret))throw Error();record=JSON.parse(x.body)}catch{return fail('全局账本切换记录签名不一致')}
-  if(!record||record.authority!==authority.identity||record.version!==2||typeof record.directory!=='string'
+  if(!record||record.authority!==authority.identity||![2,3].includes(record.version)||typeof record.directory!=='string'
     ||!/^engine-v2-backup-[A-Za-z0-9]{6,32}$/u.test(record.directory)||!Array.isArray(record.backups)||record.backups.length>4096
     ||record.backups.some(b=>!b||!idValid(b.ledger_id)||!idValid(b.sha256)||!counter(b.epoch)||!counter(b.as_of_seq))
     ||new Set(record.backups.map(b=>b.ledger_id)).size!==record.backups.length)return fail('全局账本切换记录无效')
+  if(record.version===3){
+    const ids=new Set(record.backups.map(b=>b.ledger_id))
+    if(!Array.isArray(record.settlementIds)||!record.settlementIds.length||record.settlementIds.length>ids.size
+      ||new Set(record.settlementIds).size!==record.settlementIds.length||record.settlementIds.some(id=>!ids.has(id)))return fail('旧任务办理清单无效')
+  }else if(record.settlementIds!==undefined)return fail('旧任务办理版本无效')
   if(record.archives!==undefined){
     const ids=new Set(record.backups.map(b=>b.ledger_id))
     if(!Array.isArray(record.archives)||record.archives.length>200000||record.archives.some(n=>!n||!ids.has(n.ledger_id)||!LEGACY_ARCHIVE_CODES.includes(n.code)||!counter(n.count)||n.count===0||
@@ -43,6 +51,24 @@ export function requireProfileActivation(tx:Reader,authority:LocalProfileAuthori
 function assertPlain(path:string,kind:'file'|'dir') {
   const stat=lstatSync(path,{throwIfNoEntry:false})
   if(!stat||stat.isSymbolicLink()||(kind==='file'?!stat.isFile():!stat.isDirectory()))fail('迁移备份对象无效')
+}
+export function settlementLocation(directory:string,record:Activation,id:string,profileSecret:string) {
+  if(!record.settlementIds?.includes(id))return undefined
+  const snapshot=record.backups.find(b=>b.ledger_id===id)
+  if(!snapshot)throw new OrchError('FORBIDDEN','旧任务缺少签名备份')
+  const backup=join(directory,record.directory),working=join(backup,'settlement')
+  assertPlain(backup,'dir');assertPlain(working,'dir')
+  return {directory:working,proof:mac(canonicalJson(['settlement',record.authority,record.directory,snapshot]),profileSecret)}
+}
+export function assertSettlementGeneration(tx:Reader,proof:string) {
+  if(tx.get<{value:string}>('SELECT value FROM service_meta WHERE key=?',[SETTLEMENT_KEY])?.value!==proof)fail('旧任务办理副本不属于本次升级')
+}
+export function withLegacyTaskLedger<T>(directory:string,id:string,record:Activation|undefined,master:string,read:(db:Db)=>T):T {
+  const location=record && settlementLocation(directory,record,id,deriveLedgerSecret(master,record.authority))
+  return withLocalLedger(location?.directory??directory,id,db=>{
+    if(location)assertSettlementGeneration(makeTx(db.raw),location.proof)
+    return read(db)
+  })
 }
 async function digest(path:string):Promise<string> {
   assertPlain(path,'file');const hash=createHash('sha256')
@@ -135,7 +161,7 @@ export async function prepareProfileCutover(input:CutoverInput) {
         restoreArchivedPublications(db,{directory:frozenDirectory,registry,human:authority.human,master,stamps:existing.backups.map(({sha256:_hash,...stamp})=>stamp),archives:existing.archives??[],validateDefinition})
         prepared=true;return existing
       }
-      const inventory=scanLegacyCutover(directory,registry,authority.human,master)
+      const inventory=scanLegacyCutover(directory,registry,authority.human,master,true)
       if(inventory.blockers.length)fail('仍有旧任务、草稿、回报或证据未结算；不能启用全局写者',{blockers:inventory.blockers})
       if(canonicalJson(current)!==canonicalJson(inventory.sources.map(({ledger_id,epoch,as_of_seq})=>({ledger_id,epoch,as_of_seq}))))fail('旧账本盘点与冻结清单不一致')
       const modelSettings=mergeLegacyModelSettings(directory,inventory.authorizedIds)
@@ -157,7 +183,30 @@ export async function prepareProfileCutover(input:CutoverInput) {
       // Linux supports directory fsync. Windows doesn't consistently expose it;
       // the actual backup bytes have already been synced and originals remain intact.
       if(process.platform!=='win32'){const handle=await open(backupDir,'r');try{await handle.sync()}finally{await handle.close()}}
-      const activation:Activation={version:2,authority:authority.identity,directory:basename(backupDir),backups}
+      const activation:Activation={version:inventory.settlementIds.length?3:2,authority:authority.identity,directory:basename(backupDir),backups}
+      if(inventory.settlementIds.length){
+        activation.settlementIds=inventory.settlementIds
+        const working=join(backupDir,'settlement')
+        await mkdir(working,{mode:0o700})
+        const steps=loadSteps(defaultMigrationsDir())
+        for(const id of inventory.settlementIds){
+          const target=join(working,id+'.sqlite')
+          await backupSqliteFile(ledgerFile(backupDir,id),target)
+          const copy=openDb(target)
+          try{
+            const location=settlementLocation(directory,activation,id,secret)!
+            applySteps(copy,steps)
+            withTx(copy,tx=>{
+              bindProvenLegacyChatScopes(tx,id)
+              tx.run('INSERT INTO service_meta(key,value,updated_at) VALUES(?,?,?)',[SETTLEMENT_KEY,location.proof,new Date().toISOString()])
+            })
+          }finally{copy.raw.close()}
+          const handle=await open(target,'r+');try{await handle.sync()}finally{await handle.close()}
+        }
+        if(process.platform!=='win32')for(const path of [working,backupDir]){
+          const handle=await open(path,'r');try{await handle.sync()}finally{await handle.close()}
+        }
+      }
       assertStamps(activation,directory)
       const commitActivation=(tx:Tx,summary:StagedDirectory)=>{
         if(canonicalJson(summary.source_ledgers)!==canonicalJson(current))fail('发布目录与冻结账本版本不一致')
@@ -171,7 +220,7 @@ export async function prepareProfileCutover(input:CutoverInput) {
         const body=canonicalJson(activation)
         tx.run('INSERT INTO service_meta(key,value,updated_at) VALUES(?,?,?)',[KEY,JSON.stringify({body,mac:mac(body,secret)}),new Date().toISOString()])
       }
-      stageLegacyPublicationDirectory(db,{directory,ledgerIds:ids,registry,human:authority.human,master,validateDefinition,commitActivation,archiveInactive:true})
+      stageLegacyPublicationDirectory(db,{directory,ledgerIds:ids,registry,human:authority.human,master,validateDefinition,commitActivation,archiveInactive:true,settlementIds:inventory.settlementIds})
       prepared=true;return requireProfileActivation(makeTx(db.raw),authority,secret)
     }
     return {initialize,release,secret}

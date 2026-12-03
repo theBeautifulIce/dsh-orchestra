@@ -4,6 +4,9 @@ import { uuidv7 } from '../core/ids.ts'
 import { appendEvent, chainIsIntact, readChain, readChainHead } from '../infra/db/ledger.ts'
 import { withTx, type Db, type Tx } from '../infra/sqlite/driver.ts'
 import { withReadTx, type ReadTx } from './queries/read-tx.ts'
+import { requireReviewOperator } from './delivery-review.ts'
+import { readRunNodeDisplay } from './queries/nodes.ts'
+import { isRunTerminal } from './commands/run-close.ts'
 
 export type CoordinationBinding = { node_run_id: string; attempt: number; action_generation: number; executor_session_id: string }
 export type CoordinationItem = {
@@ -247,16 +250,26 @@ export function createRunCoordination(db: Db, secret: string, authorize: (tx: Re
           || row.source_node===node.node_run_id && ['answered','expired','unavailable'].includes(row.state)).map(row=>item(tx,row))
       })
     },
-    sweep() {
+    sweep(terminal?:{runId:string;actor:string}) {
       const now=clock()
+      const checkTerminal=(tx:ReadTx)=>{
+        if(!terminal)return
+        authorize(tx,terminal.actor,terminal.runId)
+        const run=tx.get<{status:string}>('SELECT status FROM runs WHERE run_id=?',[terminal.runId])
+        if(!run||!isRunTerminal(run.status))forbidden('仅能结算该终态运行的协作事项')
+      }
       // Read first: avoid an empty write transaction during every event-driven wake.
       const candidates = withReadTx(db,({tx})=>{
-        const page=tx.all<Row>(`SELECT * FROM run_coordination WHERE state='pending' AND id>? ORDER BY id LIMIT ${MAX_SWEEP}`,[sweepCursor])
-        sweepCursor=page.length===MAX_SWEEP ? page.at(-1)!.id : ''
+        const page=terminal
+          ? tx.all<Row>(`SELECT * FROM run_coordination WHERE state='pending' AND run_id=? ORDER BY id LIMIT ${MAX_RUN}`,[terminal.runId])
+          : tx.all<Row>(`SELECT * FROM run_coordination WHERE state='pending' AND id>? ORDER BY id LIMIT ${MAX_SWEEP}`,[sweepCursor])
+        if(terminal&&page.length)checkTerminal(tx)
+        if(!terminal)sweepCursor=page.length===MAX_SWEEP ? page.at(-1)!.id : ''
         return page.filter(row=>authentic(tx,row)).filter(row=>pendingState(tx,row,now))
       })
       if (!candidates.length) return 0
       return withTx(db,tx=>{
+        checkTerminal(tx)
         let settled=0
         for (const previous of candidates) {
           const row=tx.get<Row>('SELECT * FROM run_coordination WHERE id=?',[previous.id])
@@ -298,3 +311,10 @@ export function createRunCoordination(db: Db, secret: string, authorize: (tx: Re
   }
 }
 export type RunCoordination = ReturnType<typeof createRunCoordination>
+
+export function createHumanRunCoordination(db:Db,secret:string) {
+  return createRunCoordination(db,secret,(tx,actor,run)=>{requireReviewOperator(tx,secret,actor,run,true)},Date.now,(tx,run,node)=>{
+    const logical=tx.get<{node_id:string}>('SELECT node_id FROM node_runs WHERE run_id=? AND node_run_id=?',[run,node])?.node_id
+    return logical ? readRunNodeDisplay(tx,run).nodes.get(logical)?.title ?? logical : node
+  })
+}

@@ -104,7 +104,7 @@ function FlowMeta({flow}:{flow:TaskFlowSummary}){
   return name?<span className="flow-monitor-meta" title={name+(flow.workflow_version!=null?' · v'+flow.workflow_version:'')} aria-label={'固定流程 '+name+(flow.workflow_version!=null?' v'+flow.workflow_version:'')}>{flow.workflow_version!=null?'v'+flow.workflow_version:'流程'}</span>:null
 }
 export function TaskFlowOverview({api,tasks,reloadVersion,onOpenTask,refreshing,failed,hasMore,laneCounts,scopeLabel='当前来源会话',keyForTask,apiForTask,onOpenTaskRow,onManageTaskRow,originLabelForTask,readOnlyForTask}:{
-  api:ResourcesApi;tasks:TaskSummary[];reloadVersion:number;reworkEnabled?:boolean;onOpenTask:(taskId:string,button:HTMLButtonElement,runId?:string,action?:TaskNextAction)=>void;refreshing:boolean;failed:boolean;hasMore:boolean;laneCounts?:Partial<Record<string,number>>;scopeLabel?:string;keyForTask?:(task:TaskSummary)=>string;apiForTask?:(task:TaskSummary)=>ResourcesApi;onOpenTaskRow?:(task:TaskSummary,button:HTMLButtonElement,runId?:string,action?:TaskNextAction)=>void;onManageTaskRow?:(task:TaskSummary,button:HTMLButtonElement,runId?:string)=>void;originLabelForTask?:(task:TaskSummary)=>string;readOnlyForTask?:(task:TaskSummary)=>boolean
+  api:ResourcesApi;tasks:TaskSummary[];reloadVersion:number;reworkEnabled?:boolean;onOpenTask?:(taskId:string,button:HTMLButtonElement,runId?:string,action?:TaskNextAction)=>void;refreshing:boolean;failed:boolean;hasMore:boolean;laneCounts?:Partial<Record<string,number>>;scopeLabel?:string;keyForTask?:(task:TaskSummary)=>string;apiForTask?:(task:TaskSummary)=>ResourcesApi;onOpenTaskRow?:(task:TaskSummary,button:HTMLButtonElement,runId?:string,action?:TaskNextAction)=>void;onManageTaskRow?:(task:TaskSummary,button:HTMLButtonElement,runId?:string)=>void;originLabelForTask?:(task:TaskSummary)=>string;readOnlyForTask?:(task:TaskSummary)=>boolean
 }){
   // Stable task identity (global caller supplies ledger_id + task_id). A new run
   // must not close or remount the detail; the child follows or pins the run.
@@ -122,7 +122,7 @@ export function TaskFlowOverview({api,tasks,reloadVersion,onOpenTask,refreshing,
       const flow=task.flow?.run_id===task.current_run_id?task.flow:undefined,steps=flow?.steps??[],groups=new Map<string,FlowStep[]>()
       for(const step of steps){const group=groups.get(step.run_id)??[];group.push(step);groups.set(step.run_id,group)}
       const runs=[...groups].sort(([a],[b])=>Number(b===task.current_run_id)-Number(a===task.current_run_id)),status=taskCardStatus(task),taskKey=keyForTask?.(task)??task.task_id,key=taskKey
-      const open=(button:HTMLButtonElement,runId?:string,action?:TaskNextAction)=>onOpenTaskRow?onOpenTaskRow(task,button,runId??task.current_run_id??undefined,action):onOpenTask(task.task_id,button,runId??task.current_run_id??undefined,action)
+      const open=(button:HTMLButtonElement,runId?:string,action?:TaskNextAction)=>onOpenTaskRow?onOpenTaskRow(task,button,runId??task.current_run_id??undefined,action):onOpenTask?.(task.task_id,button,runId??task.current_run_id??undefined,action)
       const total=task.step_total??0,done=task.step_done??0
       return <article key={taskKey} className="flow-monitor-task" data-orchestra-motion="row" data-flow-task={task.task_id}>
         <div className="flow-monitor-task-main">
@@ -139,6 +139,7 @@ export function TaskFlowOverview({api,tasks,reloadVersion,onOpenTask,refreshing,
               {runs.map(([id,list])=><RunStrip key={id} steps={list} title={id===task.current_run_id?'根流程':`子流程 · ${id.slice(-8)}`} showTitle={runs.length>1} capturedAt={flow.captured_at} onOpen={open}/>)}
             </>}
             <CurrentSituation steps={steps} task={task}/>
+            {onManageTaskRow&&!readOnlyForTask?.(task)&&<button type="button" className="task-quiet-button" onClick={e=>onManageTaskRow(task,e.currentTarget,task.current_run_id??undefined)}>办理任务</button>}
           </div>
         </div>
         {detail===key&&<div className="flow-monitor-detail" data-orchestra-motion="detail"><FlowInlineDetail key={key} api={apiForTask?.(task)??api} task={task} reloadVersion={reloadVersion} onManage={(button,runId)=>onManageTaskRow?onManageTaskRow(task,button,runId):open(button,runId)} originLabel={originLabelForTask?.(task)} readOnly={readOnlyForTask?.(task)}/></div>}

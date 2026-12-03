@@ -23,6 +23,7 @@ import { installNativeChat } from './chat-native.ts'
 import { artifactBrowserPath, artifactDownloadPath, createArtifactBrowserReader } from './artifact-browser.ts'
 import { acceptedArtifactTitle, getArtifactContent } from './queries/artifacts.ts'
 import { getRun } from './queries/runs.ts'
+import { listMemoryBatches } from './queries/memory-batches.ts'
 import { RUN_TERMINAL } from './commands/run-close.ts'
 import { createNativeChatRoutingSettings, nativeChatRoutingUpdate } from './native-chat-routing-settings.ts'
 import { checkNativeTaskCommand, createNativeCommandSettings, nativeCommandCheck, nativeCommandUpdate } from './native-command-settings.ts'
@@ -32,7 +33,7 @@ import type { ExecutionPermissionMode } from '../core/execution-permissions.ts'
 import { PROJECT_CONTEXT_FILE, type ProjectContextSource } from './project-shared-context.ts'
 import { requestControlPipe } from './windows-control-pipe.ts'
 import { createLocalTaskCenterRead } from './local-task-center-read.ts'
-import { deriveLedgerSecret, getAuthorizedLedger, ledgerIdentity, type LedgerOrigin } from './local-task-ownership.ts'
+import { assertLocalLedgerStartup, deriveLedgerSecret, getAuthorizedLedger, ledgerFile, ledgerIdentity, type LedgerOrigin } from './local-task-ownership.ts'
 import { createExecutionSchedulerPool, type ConfigurableExecutionScheduler } from './execution-scheduler.ts'
 import { loadConfig } from '../core/config.ts'
 import { liveSourceWorkspace, liveSourceBinding, resolveLiveLocalSource } from './local-live-authority.ts'
@@ -42,8 +43,10 @@ import { readModelRoutingSettings } from './model-routing-settings.ts'
 import { readPlanningSettings } from './planning-settings.ts'
 import { readExecutionCapacitySettings } from './execution-capacity-settings.ts'
 import { validatePersistedWorkflowConcurrency } from './workflow-concurrency-settings.ts'
-import { prepareProfileCutover, readProfileActivation } from './engine-v2-cutover.ts'
-import { describeLegacyBlockers, scanLegacyCutover, legacyFiles } from './engine-v2-legacy-inventory.ts'
+import { assertSettlementGeneration, prepareProfileCutover, readProfileActivation, settlementLocation, type Activation } from './engine-v2-cutover.ts'
+import { canDrainLegacyBlockers, describeLegacyBlockers, scanLegacyCutover, legacyFiles } from './engine-v2-legacy-inventory.ts'
+import { pendingChatReports } from './chat-task-receipts.ts'
+import { createHumanRunCoordination } from './run-coordination.ts'
 import { acquireDbLock } from '../infra/lock.ts'
 import { makeTx, openDb, withTx, type Db } from '../infra/sqlite/driver.ts'
 import { profileLedgerPresent } from './local-profile-reads.ts'
@@ -104,7 +107,7 @@ const executionPermissionsPath = '/v1/settings/execution-permissions'
 const responseHeaders = ['content-type', 'content-disposition', 'cache-control', 'x-content-type-options']
 const catalog = {
   GET: new Set([
-    '/v1/local-task-center', '/v1/local-task-center/origin', '/v1/local-task-center/legacy-archive',
+    '/v1/local-task-center', '/v1/local-task-center/origin', '/v1/local-task-center/legacy-archive', '/v1/local-memory-history',
     '/v1/run-notes', '/v1/run-coordination',
     chatRoutingPath,
     taskCommandPath,
@@ -354,7 +357,7 @@ async function openLocalSourceResources(host: LocalHost, options: LocalOptions, 
 }
 
 async function openLocalService(host: LocalHost, options: LocalOptions, directory: string, workspace: Workspace, sessionId: string,
-  identity: string, human: string, serve: Serve, executionPermissionMode: () => ExecutionPermissionMode, scheduler: ConfigurableExecutionScheduler) {
+  identity: string, human: string, serve: Serve, executionPermissionMode: () => ExecutionPermissionMode, scheduler: ConfigurableExecutionScheduler, settlementProof?:string) {
   await mkdir(directory, { recursive: true, mode: 0o700 })
   const dbFile = join(directory, `${identity}.sqlite`)
   const secret = await ledgerSecret(host, identity, dbFile)
@@ -364,12 +367,14 @@ async function openLocalService(host: LocalHost, options: LocalOptions, director
   const { parent } = native
   let service: LocalService | undefined
   service = await serve({
-    dbFile, secret, localLedgerOrigin: origin,
+    dbFile, secret, localLedgerOrigin: origin, localSettlementProof:settlementProof,
     phase: 'S6', tools: { registry, runner }, scheduler, preferNamedPipe: true, taskTriggersWritable: false,
     projectContext,
     localExecutionResources: authority=>sameLedgerOrigin(authority,origin)?resources:undefined,
     localSourceResources: authority=>sameLedgerOrigin(authority,origin)?resources:undefined,
-    resolveHttpHuman: (req) => req.headers['x-orchestra-local-proof'] === proof ? { id: human, sourceScope: origin.identity } : null,
+    resolveHttpHuman: (req) => req.headers['x-orchestra-local-proof'] === proof ? { id: human, sourceScope: origin.identity,assertCurrent(){
+      if(!resources.projectContext.isAuthorized()||parent()!==resources.boundAgent)throw new OrchError('FORBIDDEN','原会话授权已变化')
+    } } : null,
     dsh: { context: host, parentForNode: (nodeRunId) => {
       if(service?.orchestra?.db){try{assertLocalNodeAuthority(service.orchestra.db,nodeRunId,origin)}catch{return undefined}}
       return parent()
@@ -405,6 +410,7 @@ async function openLocalProfileService(host:LocalHost,options:LocalOptions,direc
   type Adapter={resources:Resources;proof:string}
   const sources=new Map<string,Adapter>(),proofs=new Map<string,string>(),flights=new Map<string,Promise<Adapter>>()
   let db:Db|undefined,service:LocalService|undefined,closing=false,archiveCount=0
+  let activation:Activation|undefined
   const checkLifetime=()=>{lifetime.throwIfAborted();if(closing)throw new OrchError('SERVICE_UNAVAILABLE','统一任务引擎正在停止')}
   const requireAdapter=(scope:string)=>{
     checkLifetime();const adapter=sources.get(scope)
@@ -446,7 +452,7 @@ async function openLocalProfileService(host:LocalHost,options:LocalOptions,direc
     service=await serve({
       dbFile:join(directory,localProfileLedgerName(authority)),secret:cutover.secret,localProfileAuthority:authority,
       async initializeLocalProfile(writer,validate){
-        checkLifetime();const activation=await cutover.initialize(writer,validate);archiveCount=activation.archives?.length??0;db=writer
+        checkLifetime();activation=await cutover.initialize(writer,validate);archiveCount=activation.archives?.length??0;db=writer
         // Recover the ORIGINAL Agent via the official controller, never the
         // currently selected session. A missing source remains unavailable;
         // the existing recovery/settlement protocol decides the actual outcome.
@@ -475,7 +481,11 @@ async function openLocalProfileService(host:LocalHost,options:LocalOptions,direc
     const shared=service
     checkLifetime()
     let completion:Promise<void>|undefined
-    return {service:shared,secret:cutover.secret,archiveCount,
+    return {service:shared,secret:cutover.secret,archiveCount,settlementCount:activation?.settlementIds?.length??0,
+      settlement:(id:string)=>activation&&settlementLocation(directory,activation,id,cutover.secret),
+      hasSettlement:(id:string)=>Boolean(activation?.settlementIds?.includes(id)),
+      hasHistory:(id:string)=>Boolean(activation?.backups.some(b=>b.ledger_id===id)
+        && !activation.archives?.some(a=>a.ledger_id===id&&a.code==='SOURCE_UNAUTHORIZED')),
       async source(workspace:Workspace,sessionId:string){const origin={identity:ledgerIdentity(workspace,sessionId,human),workspaceId:workspace.id,workspacePath:workspace.path,sessionId};const adapter=await attach(origin);return {service:shared,secret:cutover.secret,archiveCount,proof:adapter.proof}},
       hasSource(scope:string){return Boolean(db?.raw.prepare('SELECT 1 FROM local_execution_sources WHERE source_scope=?').get(scope))},
       disposeSession(agent:Agent){for(const [scope,adapter] of sources)if(adapter.resources.origin.sessionId===agent.session.id&&adapter.resources.boundAgent===agent)void retire(scope,adapter).catch(()=>{})},
@@ -559,8 +569,10 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
       closed: boolean
       service?: LocalService
       profile?: boolean
+      settlement?: boolean
     }
     const services = new Map<string, Lease>()
+    const receiptWriters = new Map<string,Promise<void>>()
     const closing = new Map<string, Promise<void>>()
     // Physical capacity is owned by this Desktop profile instance, not its source services.
     const executionPool = (()=>{try{const {execution}=loadConfig('orchestra.config.json');return createExecutionSchedulerPool({concurrency:execution.concurrency,humanSlots:execution.human_slots,maxWaiting:execution.max_waiting})}catch{return createExecutionSchedulerPool()}})()
@@ -623,10 +635,10 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
       try { if (liveRuns(settled) > 0) return } catch { return }
       await closeLease(identity, lease)
     }
-    const legacyServiceFor = (workspace: Workspace, sessionId: string) => {
+    const legacyServiceFor = (workspace: Workspace, sessionId: string,settlement?:ReturnType<typeof settlementLocation>) => {
       if (stop.signal.aborted) throw new OrchError('SERVICE_UNAVAILABLE', '编排服务正在停止')
       const identity = identityFor(workspace, sessionId)
-      if(authority&&(profileMode!=='draining'||!legacyFiles(directory).includes(identity)))throw new OrchError('SERVICE_UNAVAILABLE','旧版仅允许办理既有任务；新任务等待统一引擎切换。'+profileReason)
+      if(authority&&!settlement&&(profileMode!=='draining'||!legacyFiles(directory).includes(identity)))throw new OrchError('SERVICE_UNAVAILABLE','旧版仅允许办理既有任务；新任务等待统一引擎切换。'+profileReason)
       const existing = services.get(identity)
       if (existing) {
         existing.lastUsed = Date.now()
@@ -634,7 +646,7 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
       }
       if (services.size >= MAX_SERVICES) {
         // 只回收已关闭会话且没有在途请求与运行的闲置服务；仍在使用中的不抢占。
-        const idle = [...services.entries()].filter(([, lease]) => lease.released && lease.inflight === 0 && !lease.closed
+        const idle = [...services.entries()].filter(([, lease]) => (lease.released||lease.settlement) && lease.inflight === 0 && !lease.closed
           && lease.service && liveRuns(lease.service) === 0).sort((a, b) => a[1].lastUsed - b[1].lastUsed)[0]
         if (idle) void closeLease(idle[0], idle[1])
         else throw new OrchError('SERVICE_UNAVAILABLE', `同时打开的编排会话已达上限 ${MAX_SERVICES} 个，且没有可回收的闲置会话`, {
@@ -642,14 +654,16 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
         })
       }
       const startup = (async () => {
+        const reporting = receiptWriters.get(identity)
+        if(reporting)await reporting
         const pendingClose = closing.get(identity)
         if (pendingClose) await pendingClose
         stop.signal.throwIfAborted()
         const scheduler = executionPool.openScope()
-        try { return await openLocalService(host, options, directory, workspace, sessionId, identity, human, serve, executionPermissionMode, scheduler) }
+        try { return await openLocalService(host, options, settlement?.directory??directory, workspace, sessionId, identity, human, serve, executionPermissionMode, scheduler,settlement?.proof) }
         catch (error) { await scheduler.close({drain:false}); throw error }
       })()
-      const lease: Lease = { startup, sessionId, inflight: 0, lastUsed: Date.now(), released: false, closed: false }
+      const lease: Lease = { startup, sessionId, inflight: 0, lastUsed: Date.now(), released: false, closed: false, settlement:Boolean(settlement) }
       services.set(identity, lease)
       void startup.then(({ service }) => { lease.service = service },
         () => { if (services.get(identity) === lease) services.delete(identity) })
@@ -681,9 +695,10 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
           if(!master)throw new OrchError('FORBIDDEN','全局账本凭据不可用')
           const activated=committed(master)
           if(!activated){
-            const old=scanLegacyCutover(directory,host.workspaceRegistry,human,master)
+            const old=scanLegacyCutover(directory,host.workspaceRegistry,human,master,true)
             if(old.blockers.length){
-              profileMode='draining';profileReason=describeLegacyBlockers(old.blockers);return
+              profileMode=canDrainLegacyBlockers(old.blockers)?'draining':'blocked'
+              profileReason=describeLegacyBlockers(old.blockers);return
             }
           }
           // No new old-source lease may be created while this promise owns the
@@ -697,14 +712,17 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
           stop.signal.throwIfAborted()
           scheduler=executionPool.openScope()
           profileEngine=await openLocalProfileService(host,options,directory,authority,master,serve,executionPermissionMode,scheduler,stop.signal)
-          profileMode='active';profileReason=profileEngine.archiveCount?'旧草案、重复或冲突流程及未获授权的静止账本已保留为历史；不会继承旧执行批准。':''
+          profileMode='active'
+          profileReason=profileEngine.settlementCount
+            ? '新任务已可使用。旧任务仍可在所属任务中办理，已归档的任务可通过「已归档任务」查看。待送达回执会在原会话打开时核对。'
+            : profileEngine.archiveCount?'旧草案、重复或冲突流程及未获授权的静止账本已保留为历史；不会继承旧执行批准。':''
         }catch(error){
           await scheduler?.close({drain:false}).catch(()=>{})
           profileMode='blocked';profileReason=error instanceof OrchError?error.message:'统一任务引擎启动失败；禁止自动回退旧写者'
           // Only verified, pre-commit business blockers can reopen existing old
           // ledgers. Lock failure, corrupt proof or post-commit failure cannot.
           const master=await ledgerMaster(host).catch(()=>undefined)
-          if(error instanceof OrchError&&Array.isArray(error.details.blockers)&&master){
+          if(error instanceof OrchError&&Array.isArray(error.details.blockers)&&canDrainLegacyBlockers(error.details.blockers)&&master){
             try{if(!committed(master)){profileMode='draining';profileReason+='（请在原任务中完成或放弃待处理事项）'}}catch{/* fail closed */}
           }
         }
@@ -720,11 +738,16 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
       if(!profileEngine)throw new OrchError('SERVICE_UNAVAILABLE',profileReason||'统一任务引擎尚未就绪；旧任务保持原账本',
         {reason:profileMode==='draining'?'legacy_cutover_pending':'profile_engine_unavailable'})
     }
-    const serviceFor=async(workspace:Workspace,sessionId:string,retain=false):Promise<Lease>=>{
+    const serviceFor=async(workspace:Workspace,sessionId:string,retain=false,settle=false):Promise<Lease>=>{
       const retainLease=(lease:Lease)=>{if(lease.closed)throw new OrchError('SERVICE_UNAVAILABLE','旧账本正在切换');if(retain)lease.inflight++;return lease}
       if(!authority)return retainLease(legacyServiceFor(workspace,sessionId))
       if(profileFlight)await profileFlight
       if(profileEngine){
+        if(settle){
+          const location=profileEngine.settlement(identityFor(workspace,sessionId))
+          if(!location)throw new OrchError('FORBIDDEN','此旧账本已封存')
+          return retainLease(legacyServiceFor(workspace,sessionId,location))
+        }
         const startup=profileEngine.source(workspace,sessionId)
         return retainLease({startup,sessionId,inflight:0,lastUsed:Date.now(),released:false,closed:false,profile:true,service:profileEngine.service})
       }
@@ -736,6 +759,17 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
     if(authority)void ensureProfile()
     const withCenterOrigin = reader.withOrigin
     const originForRun = reader.originForRun
+    async function acquireChatService(binding:{workspaceId:string;sessionId:string;identity:string},settle=false) {
+      const workspace=selectedWorkspace(host,binding.workspaceId,binding.sessionId)
+      if(!workspace||identityFor(workspace,binding.sessionId)!==binding.identity)throw new OrchError('FORBIDDEN','工作区会话授权已失效')
+      const lease=await serviceFor(workspace,binding.sessionId,true,settle)
+      let released=false
+      const release=()=>{
+        if(released)return
+        released=true;lease.inflight--;lease.lastUsed=Date.now();void maybeRelease(binding.identity,lease)
+      }
+      try{const {service}=await lease.startup;stop.signal.throwIfAborted();return {service,release}}catch(error){release();throw error}
+    }
     const readCenterArtifact = reader.readArtifact
     const readChatArtifact = async (location: ArtifactReceiptLocation, identity: string) => {
       const authorized = () => {
@@ -796,6 +830,7 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
         await (await lease.startup).service.close()
       }))
       await Promise.allSettled([...closing.values()])
+      await Promise.allSettled([...receiptWriters.values()])
       await profileFlight
       await profileEngine?.close()
       await executionPool.close({drain:false})
@@ -844,7 +879,7 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
         async replayLegacy(binding,origin,command):Promise<ChatOutcome|undefined>{
           if(!authority||!legacyFiles(directory).includes(binding.identity))return
           if(profileFlight)await profileFlight
-          if(!profileEngine)return
+          if(!profileEngine?.hasHistory(binding.identity))return
           const master=await requireMaster();origin.assertCurrent()
           return getAuthorizedLedger(directory,binding.identity,master,host.workspaceRegistry,human,db=>{
             const rows=makeTx(db.raw).all<{input_hash:string;plan_id:string}>(`SELECT input_hash,plan_id FROM chat_task_receipts WHERE message_key=? OR request_key=?`,[origin.messageKey,origin.requestKey])
@@ -854,7 +889,7 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
           })
         },
         hasService(binding) {
-          return profileEngine?profileEngine.hasSource(binding.identity):(!authority||profileMode==='draining')&&(services.has(binding.identity)||existsSync(join(directory,`${binding.identity}.sqlite`)))
+          return profileEngine?(profileEngine.hasSource(binding.identity)||profileEngine.hasHistory(binding.identity)):(!authority||profileMode==='draining')&&(services.has(binding.identity)||existsSync(join(directory,`${binding.identity}.sqlite`)))
         },
         async serviceFor(binding) {
           const workspace = selectedWorkspace(host, binding.workspaceId, binding.sessionId)
@@ -863,25 +898,44 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
           }
           return (await (await serviceFor(workspace, binding.sessionId)).startup).service
         },
-        async acquireService(binding) {
-          const workspace = selectedWorkspace(host, binding.workspaceId, binding.sessionId)
-          if (!workspace || identityFor(workspace, binding.sessionId) !== binding.identity) {
-            throw new OrchError('FORBIDDEN', '工作区会话授权已失效')
+        acquireService:binding=>acquireChatService(binding),
+        async readHistory(binding,read) {
+          if(!profileEngine?.hasHistory(binding.identity))return
+          return withCenterOrigin(binding.identity,await requireMaster(),(db,origin,state)=>{
+            if(state!=='available'||origin.workspaceId!==binding.workspaceId||origin.sessionId!==binding.sessionId)throw new OrchError('FORBIDDEN','原任务来源已变化')
+            return read(db)
+          })
+        },
+        async acquireSettlementReports(binding) {
+          const id=binding.identity
+          const location=profileEngine?.settlement(id)
+          if(!location)return
+          const master=await requireMaster()
+          if(services.has(id))return acquireChatService(binding,true)
+          if(closing.has(id)||receiptWriters.has(id))return
+          const origin=withCenterOrigin(id,master,(db,source,state)=>state==='available'
+            && source.workspaceId===binding.workspaceId && source.sessionId===binding.sessionId
+            && pendingChatReports(db,human,id,0,1,true).length ? source : undefined)
+          if(!origin)return
+          // A receipt for a completed run must never start a supervisor for a
+          // different, unfinished run in the same historical ledger.
+          const file=ledgerFile(location.directory,id),secret=deriveLedgerSecret(master,id)
+          let done!:()=>void, unlock:(()=>Promise<void>)|undefined, db:Db|undefined
+          receiptWriters.set(id,new Promise<void>(resolve=>{done=resolve}))
+          const release=async()=>{
+            try{try{db?.raw.close()}finally{await unlock?.()}}
+            finally{receiptWriters.delete(id);done()}
           }
-          const lease = await serviceFor(workspace, binding.sessionId,true)
-          let released = false
-          const release = () => {
-            if (released) return
-            released = true
-            lease.inflight -= 1
-            lease.lastUsed = Date.now()
-            void maybeRelease(binding.identity, lease)
-          }
-          try {
-            const { service } = await lease.startup
+          try{
+            unlock=await acquireDbLock(file)
             stop.signal.throwIfAborted()
-            return { service, release }
-          } catch (error) { release(); throw error }
+            const agent=host.agents.get(binding.sessionId as Agent['session']['id'])
+            if(!agent||bindingFor(agent)?.identity!==id)throw new OrchError('FORBIDDEN','原会话授权已变化')
+            assertLocalLedgerStartup(ledgerFile(location.directory,id),origin,secret)
+            db=openDb(file)
+            assertSettlementGeneration(makeTx(db.raw),location.proof)
+            return {service:{orchestra:{db,runtime:{secret}},coordination:createHumanRunCoordination(db,secret)},terminalOnly:true,release}
+          }catch(error){await release();throw error}
         },
       })
       chatCtx.effect(() => {
@@ -906,6 +960,7 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
       const scope=query.get('scope')
       let managedIdentity:string|undefined
       let managedProfile:boolean|undefined
+      const managedEngine=profileEngine
       if(scope==='task-manage'){
         if(request.headers.get('x-orchestra-request')!=='1')return failure(403,'FORBIDDEN','统一任务中心需要本机面板请求')
         try{
@@ -913,7 +968,7 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
           const identity=query.get('ledgerId')??''
           if(request.method==='POST'&&(/\/settings\//u.test(target.pathname)||target.pathname.startsWith('/v1/workflows')||target.pathname.startsWith('/v1/task-plans')||target.pathname==='/v1/runs/start'))throw new OrchError('FORBIDDEN','任务办理入口不负责新建流程、计划或修改全局设置')
           const origin=withCenterOrigin(identity,master,(_db,origin,state,_secret,shared)=>{
-            if(!shared&&authority&&committed(master))throw new OrchError('FORBIDDEN','已切换的旧账本只读，不能再开启旧执行服务')
+            if(!shared&&authority&&committed(master)&&!profileEngine?.hasSettlement(identity))throw new OrchError('FORBIDDEN','已切换的旧账本只读，不能再开启旧执行服务')
             if(state!=='available')throw new OrchError('RESOLUTION_NOT_AVAILABLE','来源会话已归档或不可用；历史与成果可读，执行操作需恢复原授权')
             managedProfile = shared
             return origin
@@ -1058,8 +1113,10 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
       }
       let lease: Lease | undefined
       try {
-        lease = await serviceFor(workspace, sessionId,true)
-        if (managedProfile !== undefined && Boolean(lease.profile) !== managedProfile) {
+        if(managedProfile!==undefined && profileFlight)await profileFlight
+        if(managedProfile!==undefined && managedEngine!==profileEngine)throw new OrchError('STALE_GENERATION','任务账本已切换，请刷新原任务后再办理')
+        lease = await serviceFor(workspace, sessionId,true,managedProfile===false)
+        if (managedProfile !== undefined && (Boolean(lease.profile) !== managedProfile || managedEngine!==profileEngine)) {
           throw new OrchError('STALE_GENERATION','任务账本已切换，请刷新原任务后再办理')
         }
         // 在途请求在取得租约的同步步骤中登记，切换判定不会抢占它。
@@ -1072,6 +1129,17 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
           if(!agent||bindingFor(agent)?.identity!==identity)throw new OrchError('FORBIDDEN','工作区会话授权已失效')
         }
         assertForwardAuthority()
+        if(request.method==='GET'&&target.pathname==='/v1/local-memory-history'){
+          if(!lease.profile||managedIdentity||!profileEngine?.hasHistory(identity))throw new OrchError('NOT_FOUND','此来源没有获授权的升级前记忆记录')
+          const master=await requireMaster()
+          assertForwardAuthority()
+          const result=withCenterOrigin(identity,master,(db,origin,state)=>{
+            if(state!=='available'||origin.workspaceId!==workspaceId||origin.sessionId!==sessionId)throw new OrchError('FORBIDDEN','原会话授权已变化')
+            return listMemoryBatches(db,{limit:target.searchParams.has('limit')?Number(target.searchParams.get('limit')):50,
+              task_id:target.searchParams.get('task_id')??undefined,cursor:target.searchParams.get('cursor')??undefined})
+          })
+          return Response.json(okEnvelope(result.as_of_seq,{items:result.items,next_cursor:result.next_cursor,history_available:true}),{headers:{'cache-control':'no-store'}})
+        }
         const headers = new Headers({ 'x-orchestra-secret': secret, 'x-orchestra-local-proof': proof })
         const contentType = request.headers.get('content-type')
         if (contentType) headers.set('content-type', contentType)
@@ -1095,6 +1163,12 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
         for (const name of responseHeaders) {
           const value = response.headers.get(name)
           if (value) forwarded.set(name, value)
+        }
+        if(request.method==='GET'&&target.pathname==='/v1/memory/batches'&&response.ok&&lease.profile&&!managedIdentity&&profileEngine?.hasHistory(identity)){
+          const page=await response.json() as {ok?:boolean;data?:Record<string,unknown>}
+          assertForwardAuthority()
+          if(page.ok&&page.data)page.data.history_available=true
+          return Response.json(page,{status:response.status,headers:forwarded})
         }
         if (request.method === 'GET' && target.pathname === '/health' && response.ok && (chatRouting || executionPermissions)) {
           const health = await response.json() as { ok?: boolean; data?: Record<string, unknown> }

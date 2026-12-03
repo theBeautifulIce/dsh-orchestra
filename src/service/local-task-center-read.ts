@@ -4,12 +4,13 @@ import { artifactReceiptLocation, type ArtifactReceiptLocation } from '../core/r
 import type { Db } from '../infra/sqlite/driver.ts'
 import { artifactBrowserPath, artifactDownloadPath, createArtifactBrowserReader } from './artifact-browser.ts'
 import { legacyFiles } from './engine-v2-legacy-inventory.ts'
+import { withLegacyTaskLedger } from './engine-v2-cutover.ts'
 import { readLegacyArchive } from './local-legacy-archive.ts'
 import type { LocalProfileAuthority } from './local-profile-authority.ts'
 import { authorizeLocalProfileHttp } from './local-profile-http.ts'
-import { getAuthorizedProfileSource, profileActivationPresent, profileLedgerPresent, profilePublicOrigin, profileSourceKey } from './local-profile-reads.ts'
+import { getAuthorizedProfileSource, localProfileActivation, profileActivationPresent, profileLedgerPresent, profilePublicOrigin, profileSourceKey } from './local-profile-reads.ts'
 import { createLocalTaskIndex } from './local-task-index.ts'
-import { getAuthorizedLedger, ledgerIdentity, publicOrigin, type LedgerOrigin, type LocalRegistry, type RegistryWorkspace } from './local-task-ownership.ts'
+import { authorizeLedger, legacyOrigins, ledgerIdentity, publicOrigin, type LedgerOrigin, type LocalRegistry, type RegistryWorkspace } from './local-task-ownership.ts'
 import { LOCAL_TASK_READS, localTaskRead } from './local-task-reads.ts'
 import { acceptedArtifactTitle, getArtifactContent } from './queries/artifacts.ts'
 import { getDecisionSnapshot } from './queries/decisions.ts'
@@ -46,7 +47,11 @@ export function createLocalTaskCenterRead(options: Options) {
     fn: (db: Db, origin: LedgerOrigin, state: TaskLedgerOrigin['source_state'], secret: string, shared: boolean) => T): T => {
     check()
     if (legacyFiles(directory).includes(identity)) {
-      return getAuthorizedLedger(directory, identity, master, registry, human, (db, origin, state, secret) => fn(db, origin, state, secret, false))
+      const record=profile&&localProfileActivation(directory,profile,master)
+      return withLegacyTaskLedger(directory,identity,record,master,db=>{
+        const {origin,state,secret}=authorizeLedger(db,identity,master,registry,human,legacyOrigins(registry,human,new Set([identity])).get(identity))
+        return fn(db,origin,state,secret,false)
+      })
     }
     if (!profile) throw new OrchError('NOT_FOUND', '任务账本不存在')
     return getAuthorizedProfileSource(directory, profile, master, registry, identity, (db, origin, state, secret) => fn(db, origin, state, secret, true))
@@ -136,7 +141,9 @@ export function createLocalTaskCenterRead(options: Options) {
             if (run.task_id !== target.searchParams.get('task_id')) throw new OrchError('FORBIDDEN', '通知任务归属不匹配')
             const decisionId = target.searchParams.get('decision_id')
             if (decisionId && getDecisionSnapshot(db, decisionId).item.run_id !== run.run_id) throw new OrchError('FORBIDDEN', '通知审批归属不匹配')
-            return shared && profile ? profilePublicOrigin(profile, origin, state) : { ...publicOrigin(origin, state), ...(activated(master) && { read_only: true }) }
+            if(shared && profile)return profilePublicOrigin(profile,origin,state)
+            const record=profile&&localProfileActivation(directory,profile,master)
+            return {...publicOrigin(origin,state),...(record&&!record.settlementIds?.includes(identity)&&{read_only:true})}
           })
           return json(result)
         }

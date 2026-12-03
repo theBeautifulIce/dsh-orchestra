@@ -1,7 +1,8 @@
 import { profilePublicOrigin,profileReadSources,withAuthorizedProfileReader } from './local-profile-reads.ts'
 import type { LocalProfileAuthority } from './local-profile-authority.ts'
 import { OrchError } from '../core/errors.ts'
-import { authorizeLedger, publicOrigin, withLocalLedger, type LocalRegistry } from './local-task-ownership.ts'
+import { authorizeLedger, publicOrigin, type LocalRegistry } from './local-task-ownership.ts'
+import { withLegacyTaskLedger } from './engine-v2-cutover.ts'
 import { withReadTxOnReader, type ReadCtx } from './queries/read-tx.ts'
 import { getTaskSummaryInReadTx } from './queries/tasks.ts'
 import { readTaskFlowSummaries } from './queries/task-flow.ts'
@@ -14,7 +15,7 @@ import { assertIndexedTaskRows, localIndexChanged, readIndexedDecisionStops, sca
 export function createLocalTaskIndex(directory: string, registry: LocalRegistry, human: string, profile?: LocalProfileAuthority) {
   return { async page(master: string, params: LocalIndexParams, signal?: AbortSignal): Promise<GlobalTaskPage> {
     const projection = await scanLocalTaskProjection(directory, registry, human, master, params, signal, profile)
-    const { page, decisions, now, legacy, profileKeys, activeProfile, assertCurrent, checkBudget, ...summary } = projection
+    const { page, decisions, now, legacy, profileKeys, activeProfile, activation, assertCurrent, checkBudget, ...summary } = projection
     type Group = { tasks: (typeof page)[number][]; decisions: GlobalDecisionRow[] }
     const items: GlobalTaskRow[] = [], groups = new Map<string, Group>()
     const stopped = new Set<GlobalDecisionRow>()
@@ -64,9 +65,9 @@ export function createLocalTaskIndex(directory: string, registry: LocalRegistry,
       for(const [id,group] of groups){
         if(profileKeys.has(id))continue
         checkBudget()
-        withLocalLedger(directory,id,db=>withReadTxOnReader(db,ctx=>{
+        withLegacyTaskLedger(directory,id,activation,master,db=>withReadTxOnReader(db,ctx=>{
           const {origin,state,secret}=authorizeLedger(db,id,master,registry,human,legacy.get(id))
-          hydrate(ctx,group,{...publicOrigin(origin,state),...(activeProfile&&{read_only:true})},secret)
+          hydrate(ctx,group,{...publicOrigin(origin,state),...(activeProfile&&!activation?.settlementIds?.includes(id)&&{read_only:true})},secret)
         }))
       }
     }catch(error){
