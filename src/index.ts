@@ -385,7 +385,7 @@ import type { ProjectContextSource } from './service/project-shared-context.ts'
 export type { MemoryHostOptions, MemoryPluginWriter } from './service/memory-host.ts'
 
 export const name = 'dsh-orchestra'
-export const version = '0.1.0'
+export const version = '0.1.1'
 
 export { inspectMemoryRecovery, resolveMemoryRecovery } from './service/commands/memory-recovery.ts'
 export { createMemoryRuntime, type MemoryRuntimeOptions } from './service/commands/memory-runtime.ts'
