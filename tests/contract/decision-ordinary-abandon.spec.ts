@@ -252,7 +252,7 @@ it.each(['signed', 'expired'] as const)('opens ordinary recovery cards from main
     expect(JSON.parse(combined.payload_json).affected.map((entry: { node_run_id: string }) => entry.node_run_id)).toEqual(['uncertain', 'unverified'])
     expect((await submit(command(ack, 'approved'))).body).toMatchObject({ error: { code: 'DECISION_REVISION_CONFLICT' } })
     expect((await view(combined.decision_id)).body).toMatchObject({ data: { allowed_resolutions: ['approved'] } })
-    const sign = command(combined, 'approved')
+    let sign = command(combined, 'approved')
     if (mode === 'expired') {
       const expiresAt = db().raw.prepare('SELECT expires_at FROM decisions WHERE decision_id=?').get(combined.decision_id) as { expires_at: string }
       sweepNow(service.orchestra.runtime, expiresAt.expires_at)
@@ -261,7 +261,16 @@ it.each(['signed', 'expired'] as const)('opens ordinary recovery cards from main
         .toEqual({ status: 'resolved', closed_reason: 'expired_final' })
       expect((await submit(sign)).body).toMatchObject({ error: { code: 'DECISION_REVISION_CONFLICT' } })
       expect(db().raw.prepare('SELECT COUNT(*) AS n FROM unverified_resolutions').get()).toEqual({ n: 0 })
-      return
+      await service.close()
+      service = await serveOrchestra(options)
+      sweepNow(service.orchestra.runtime, expiresAt.expires_at)
+      const followup = card('abandon_ack')
+      expect(followup.decision_id).not.toBe(combined.decision_id)
+      expect(JSON.parse(followup.payload_json)).toMatchObject({ previous_ack:combined.decision_id })
+      expect((await view(followup.decision_id)).body).toMatchObject({data:{allowed_resolutions:['approved']}})
+      expect(db().raw.prepare("SELECT COUNT(*) AS n FROM decisions WHERE kind='abandon_ack'").get()).toEqual({n:2})
+      sign = command(followup, 'approved')
+      expect((await submit(sign, false)).status).toBe(403)
     }
     expect((await submit(sign)).status).toBe(200)
     expect(run()).toEqual({ status: 'running' })

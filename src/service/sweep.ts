@@ -14,7 +14,7 @@ import { sweepWaitTimeouts } from './commands/wait.ts'
 import { finishSubworkflowChild } from './commands/subworkflow.ts'
 import { closeRun } from './commands/run-close.ts'
 import { activeDecision, openDecision, sweepDecisions } from './commands/decisions.ts'
-import { openOrdinaryRecoveryDecision, ordinaryRecoveryTarget, reconcileCancelledAgent, retireOrdinaryStartupDecision, type OrdinaryRecoveryCard } from './decision/ordinary-recovery.ts'
+import { openOrdinaryRecoveryDecision, ordinaryRecoveryTarget, reconcileCancelledAgent, renewExpiredAbandonAcks, retireOrdinaryStartupDecision, type OrdinaryRecoveryCard } from './decision/ordinary-recovery.ts'
 import { IN_FLIGHT_COMMAND_STATUSES } from './commands/idempotency.ts'
 import { TIMEOUT_RECEIPT } from './commands/rejected-receipts.ts'
 import { receiptRetention } from './receipt-retention.ts'
@@ -372,6 +372,7 @@ export function sweep(db: Db, secret: string, params: SweepParams): SweepResult 
     // 决策超时：2h 升级、24h 按默认动作过期。必须进维护扫描，
     // 否则服务每两秒扫一次租约/Wait，却永远不处理挂在人身上的卡（审计 P1-3）。
     const decisions = sweepDecisions(tx, secret, { now: params.now, skipNodeRunIds: skipNodes, skipRunIds: taintedRuns })
+    if (params.ordinaryRecovery) renewExpiredAbandonAcks(tx,secret,params.now,taintedRuns)
     // 控制节点链路不依赖宿主再发一次空 dispatch：每轮扫描对“节点全终态”的 run 统一收口。
     const runsClosed: string[] = []
     for (const row of tx.all<{ run_id: string }>("SELECT run_id FROM runs WHERE status = 'running' ORDER BY run_id")) {

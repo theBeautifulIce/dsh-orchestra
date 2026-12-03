@@ -9,9 +9,43 @@ import { RELEASE_CHECK_WORKFLOW_ID, RELEASE_GROUPS, RELEASE_WORKFLOW_ID, judgeRe
 import { BridgeClient } from '../../src/executor/bridge.ts'
 import { ReadOnlyToolRunner, ToolRegistry } from '../../src/executor/tools.ts'
 import { prepareReleasePair, readReleaseRunSnapshot } from '../../src/service/release-gate.ts'
-import { releaseDefinitionHash } from '../../src/service/release-workflow.ts'
+import { createReleaseWorkflowHost, readReleaseGateCard, releaseDefinitionHash } from '../../src/service/release-workflow.ts'
+import { WorkflowCatalog } from '../../src/service/workflows.ts'
+import { makeTx } from '../../src/infra/sqlite/driver.ts'
+import { ScriptedClock } from '../../src/core/clock.ts'
 import { fakeAgentBridge, type FakeAgentBridge } from '../fixtures/agent-bridge.ts'
 import { releaseEvidenceFixture } from '../fixtures/release-evidence.ts'
+
+it('records one blocked collection, dispatches no late checks and requires a fresh authorized start', async () => {
+  const dir = mkdtempSync(join(tmpdir(),'release-collection-'))
+  const secret = 'collection-test', now = Date.now()
+  const clock = new ScriptedClock('collection',{wallClockMs:now,monotonicNs:0})
+  const evidence = releaseEvidenceFixture(), credential = Symbol()
+  const service = await openServiceOrchestra({dbFile:join(dir,'ledger.db'),phase:'S6',secret})
+  try {
+    const db = service.orchestra.db, registry = new ToolRegistry()
+    registry.register({name:RELEASE_CHECK_WORKFLOW_ID,capability:'read_only',command:{bin:'fixture-read',args:[]}})
+    const catalog = new WorkflowCatalog('S6',db,k=>registry.lookup(k)?.capability==='read_only',registry)
+    let calls = 0
+    const host = createReleaseWorkflowHost({db,secret,clock,catalog,workspace:{
+      authorizeStart:c=>c===credential?'human:operator':undefined, frozenEvidence:()=>({manifest:evidence.manifest,reader:evidence.reader()}),
+      verifyGroup:()=>false,verifyApproval:()=>undefined,runGroup:async()=>{calls++},
+    }})
+    const at = () => new Date(clock.sample().wallClockMs).toISOString()
+    const {run_id} = host.start({operation_id:uuidv7()},credential,at())
+    expect((await host.advance(run_id,at())).status).toBe('waiting')
+    clock.advanceMs(1200001); clock.setWallClockMs(now+1200001)
+    for (let i=0;i<2;i++) expect(await host.advance(run_id,at())).toMatchObject({status:'blocked',missing:Object.keys(RELEASE_GROUPS)})
+    expect(calls).toBe(6)
+    expect(readReleaseGateCard(makeTx(db.raw))).toBe('blocked')
+    expect(db.raw.prepare('SELECT display_status FROM tasks WHERE current_run_id=?').get(run_id)).toEqual({display_status:'blocked'})
+    expect(db.raw.prepare("SELECT COUNT(*) AS n FROM events WHERE type='release.groups_missing' AND run_id=?").get(run_id)).toEqual({n:1})
+    expect(()=>host.approve(run_id,credential,uuidv7(),at())).toThrow()
+    expect(()=>host.start({operation_id:uuidv7()},Symbol(),at())).toThrow()
+    expect(host.start({operation_id:uuidv7()},credential,at()).run_id).not.toBe(run_id)
+    expect(db.raw.prepare('SELECT status FROM runs WHERE run_id=?').get(run_id)).toEqual({status:'cancelled'})
+  } finally { await service.release(); rmSync(dir,{recursive:true,force:true}) }
+})
 
 it.each([false, true])('executes the six fixed groups through the registered production tool and fails closed on changed bytes=%s', async (mutated) => {
   const dir = mkdtempSync(join(tmpdir(), 'wf-release-fixture-'))

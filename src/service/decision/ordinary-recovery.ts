@@ -21,6 +21,7 @@ const targetSummary = { startup_unknown: '这次执行的启动状态有待确�
 const active = "('pending','acknowledged','blocked_for_human')"
 const stopEvent = 'recovery.host_stopped'
 const abandonEvent = 'decision.abandoned'
+const reissuedAck = 'decision.abandon_ack_reissued'
 const abandonAckWindowMs = 24 * 60 * 60 * 1000
 const clearStartupClock = {
   startup_unknown_deadline_at: null, startup_unknown_boot_id: null,
@@ -211,8 +212,8 @@ export function ordinaryAbandonTargets(tx: RecoveryRead, card: Card): Node[] {
   if (!Array.isArray(targets) || targets.length === 0) return []
   const membership = tx.get<{ n: number }>(`SELECT COUNT(DISTINCT n.node_run_id) AS n
     FROM node_runs n JOIN node_run_events e USING(node_run_id)
-    WHERE n.run_id=? AND e.type=? AND json_valid(e.payload) AND json_extract(e.payload,'$.abandon_ack_id')=?`,
-  [card.run_id, abandonEvent, card.decision_id])
+    WHERE n.run_id=? AND e.type IN (?,?) AND json_valid(e.payload) AND json_extract(e.payload,'$.abandon_ack_id')=?`,
+  [card.run_id, abandonEvent, reissuedAck, card.decision_id])
   if (membership?.n !== targets.length) return []
   const nodes: Node[] = []
   for (const target of targets) {
@@ -220,10 +221,10 @@ export function ordinaryAbandonTargets(tx: RecoveryRead, card: Card): Node[] {
     const node = ordinaryNode(tx, target.node_run_id)
     if (!node || node.run_id !== card.run_id || node.status !== 'abandoned_unverified' || node.hang_reason !== null
       || node.attempt !== target.attempt || node.action_generation !== target.action_generation || node.rearm_generation !== target.rearm_generation
-      || !tx.get(`SELECT 1 FROM node_run_events WHERE node_run_id=? AND type=?
+      || !tx.get(`SELECT 1 FROM node_run_events WHERE node_run_id=? AND type IN (?,?)
         AND json_extract(payload,'$.abandon_ack_id')=? AND json_extract(payload,'$.attempt')=?
         AND json_extract(payload,'$.action_generation')=? AND json_extract(payload,'$.rearm_generation')=?`,
-      [node.node_run_id, abandonEvent, card.decision_id, node.attempt, node.action_generation, node.rearm_generation])) return []
+      [node.node_run_id, abandonEvent, reissuedAck, card.decision_id, node.attempt, node.action_generation, node.rearm_generation])) return []
     nodes.push(node)
   }
   return nodes
@@ -287,6 +288,12 @@ export function signOrdinaryAbandon(tx: Tx, secret: string, card: Card, req: Res
       ...identity(node), decision_id: card.decision_id, decision_revision: req.revision + 1, actor_id: req.actor.id, occurred_at: req.now,
     })
   }
+  // Only release the exact pause caused by the expired acknowledgement. The independent host-stop proof still governs closure.
+  const renewal = tx.get<{pause_revision:number | null}>(`SELECT json_extract(payload,'$.pause_revision') AS pause_revision
+    FROM node_run_events WHERE node_run_id=? AND type=? AND json_extract(payload,'$.abandon_ack_id')=?`,
+    [nodes[0]!.node_run_id, reissuedAck, card.decision_id])
+  if (renewal?.pause_revision != null) tx.run("UPDATE runs SET status='running',revision=revision+1,updated_at=? WHERE run_id=? AND status='paused' AND revision=?",
+    [req.now,card.run_id,renewal.pause_revision])
 }
 
 /** Called only after the ordinary executor's host lifecycle confirmed stop and disposal. */
@@ -429,8 +436,8 @@ export function applyOrdinaryEffectResolution(tx: Tx, secret: string, req: Resol
 export function hasUnfinishedOrdinaryAbandon(tx: Tx, secret: string, runId: string): boolean {
   const nodes = tx.all<Node & { abandon_ack_id: string }>(`SELECT n.*, json_extract(e.payload,'$.abandon_ack_id') AS abandon_ack_id
     FROM node_runs n JOIN node_run_events e ON e.node_run_id=n.node_run_id AND e.seq=(
-      SELECT MAX(seq) FROM node_run_events WHERE node_run_id=n.node_run_id AND type=?
-    ) WHERE n.run_id=? AND n.status='abandoned_unverified'`, [abandonEvent, runId])
+      SELECT MAX(seq) FROM node_run_events WHERE node_run_id=n.node_run_id AND type IN (?,?)
+    ) WHERE n.run_id=? AND n.status='abandoned_unverified'`, [abandonEvent, reissuedAck, runId])
   return nodes.some(node => !tx.get(`SELECT 1 FROM node_run_events WHERE node_run_id=? AND type='decision.abandon_signed'
     AND json_extract(payload,'$.decision_id')=? AND json_extract(payload,'$.attempt')=?
     AND json_extract(payload,'$.action_generation')=? AND json_extract(payload,'$.rearm_generation')=?`,
@@ -441,10 +448,38 @@ export function expireOrdinaryAbandon(tx: Tx, secret: string, card: Card, now: s
   const nodes = ordinaryAbandonTargets(tx, card)
   if (nodes.length === 0 || nodes.some(node => !chainIsIntact(secret, readChain(tx, node.node_run_id), readChainHead(tx, node.node_run_id), true))) return false
   if (!cancelDecision(tx, secret, { decisionId: card.decision_id, reason: 'expired_final', now }).changed) return false
-  tx.run("UPDATE runs SET status='paused', revision=revision+1, updated_at=? WHERE run_id=? AND status='running'", [now, card.run_id])
+  const paused = tx.get<{revision:number}>("UPDATE runs SET status='paused', revision=revision+1, updated_at=? WHERE run_id=? AND status='running' RETURNING revision", [now, card.run_id])
   appendEvent(tx, { type: 'decision.abandon_ack_expired', decisionId: card.decision_id, runId: card.run_id,
-    payload: { affected: nodes.map(node => node.node_run_id), occurred_at: now, reason: 'unverified_effect_ack_missing' } })
+    payload: { affected: nodes.map(node => node.node_run_id), occurred_at: now, reason: 'unverified_effect_ack_missing', pause_revision: paused?.revision ?? null } })
   return true
+}
+
+/** Keep the expired card immutable. The replacement waits for a human, without another expiry loop. */
+export function renewExpiredAbandonAcks(tx: Tx, secret: string, now: string, excludedRuns: ReadonlySet<string>) {
+  const expired = tx.all<Card & { run_revision:number; updated_at:string; cancel_requested_at:string|null; expiry_fact:string }>(`
+    SELECT d.*, r.revision AS run_revision, r.updated_at, r.cancel_requested_at, e.payload_redacted AS expiry_fact
+    FROM runs r JOIN decisions d USING(run_id) JOIN events e ON e.run_id=r.run_id AND e.decision_id=d.decision_id
+    WHERE r.status='paused' AND d.node_run_id IS NULL AND d.kind='abandon_ack' AND d.status='resolved'
+      AND d.closed_reason='expired_final' AND e.type='decision.abandon_ack_expired' AND json_valid(e.payload_redacted)
+      AND NOT EXISTS (SELECT 1 FROM decisions a WHERE a.run_id=r.run_id AND a.kind='abandon_ack' AND a.status IN ${active})
+      AND NOT EXISTS (SELECT 1 FROM decisions a WHERE a.run_id=r.run_id AND a.kind='abandon_ack'
+        AND json_extract(CASE WHEN json_valid(a.payload_json) THEN a.payload_json END,'$.previous_ack')=d.decision_id)
+    ORDER BY d.decision_id`)
+  for (const card of expired) {
+    if (excludedRuns.has(card.run_id) || activeDecision(tx, card.run_id, 'abandon_ack', null)) continue
+    const nodes = ordinaryAbandonTargets(tx, card)
+    if (!nodes.length || nodes.some(n => n.replacement_node_run_id || n.recovery_uncertain || !chainIsIntact(secret,readChain(tx,n.node_run_id),readChainHead(tx,n.node_run_id),true))) continue
+    const expiry = JSON.parse(card.expiry_fact)
+    if (expiry?.reason !== 'unverified_effect_ack_missing' || !Array.isArray(expiry.affected)
+      || expiry.affected.length !== nodes.length || !nodes.every(n=>expiry.affected.includes(n.node_run_id))) continue
+    const wasPausedByExpiry = expiry.pause_revision === card.run_revision
+      || (!Object.hasOwn(expiry,'pause_revision') && card.cancel_requested_at && card.updated_at === expiry.occurred_at)
+    const next = 'dec_' + uuidv7()
+    openDecision(tx, { decisionId:next, runId:card.run_id, nodeRunId:null, kind:'abandon_ack', approver:'human', createdAt:now,
+      payload:{ affected:nodes.map(n=>identity(n)), previous_ack:card.decision_id, target_summary:'上次签字已过期。请重新核对这些步骤，签字仅表示接受仍有未核实的结果。' } })
+    for (const n of nodes) appendNodeRunEvent(tx,secret,n.node_run_id,reissuedAck,{ ...identity(n),
+      abandon_ack_id:next, previous_ack:card.decision_id, pause_revision:wasPausedByExpiry ? card.run_revision : null })
+  }
 }
 
 export function closeTerminalOrdinaryRecoveryCards(tx: Tx, secret: string, runId: string, now: string): void {

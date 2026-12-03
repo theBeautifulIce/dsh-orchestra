@@ -12,7 +12,7 @@ import { withTx, type Db, type Tx } from '../infra/sqlite/driver.ts'
 import { acquireLease, loadNodeRun, releaseLease } from './commands/lease.ts'
 import { applyTransition } from './commands/nodes.ts'
 import { closeRun } from './commands/run-close.ts'
-import { finishSubworkflowChild, startSubworkflowNode } from './commands/subworkflow.ts'
+import { finishSubworkflowChild, propagateRunCancellation, startSubworkflowNode } from './commands/subworkflow.ts'
 import { enterWaiting, getWaitRegistration, timeoutWaiting, wakeOnEvent } from './commands/wait.ts'
 import { requestHashOf, runIdempotentCommand } from './commands/idempotency.ts'
 import { createRunInTx } from './runs.ts'
@@ -158,6 +158,46 @@ export function createReleaseWorkflowHost(deps: { db: Db; secret: string; catalo
     return true
   }
   const bindingOnly = ({ manifest_hash, candidate_hash, evidence_index_hash }: BoundEvidence): BoundEvidence => ({ manifest_hash, candidate_hash, evidence_index_hash })
+  function blockExpiredCollection(tx: Tx, runId: string, now: string) {
+    const root = run(tx, runId)
+    const collect = node(tx, runId, 'collect')
+    if (getWaitRegistration(tx, collect.node_run_id)?.state !== 'timed_out'
+      && (root.status !== 'running' || !timeoutWaiting(tx,secret,collect.node_run_id,now,clock))) return
+    assertChainIntact(tx,secret,collect.node_run_id)
+    if (!eventData(tx,collect.node_run_id,'wait.event_timeout')) return
+    const missing = groups.filter(group=>{
+      const parent = node(tx,runId,group)
+      assertChainIntact(tx,secret,parent.node_run_id)
+      return !eventData(tx,parent.node_run_id,'release.group_verified')
+    })
+    if (root.status === 'running' && !root.cancel_requested_at) {
+      tx.run("UPDATE runs SET status='paused',revision=revision+1,updated_at=? WHERE run_id=? AND status='running'",[now,runId])
+      tx.run("UPDATE tasks SET display_status='blocked',revision=revision+1,updated_at=? WHERE current_run_id=?",[now,runId])
+      appendNodeRunEvent(tx,secret,collect.node_run_id,'release.collection_blocked',{missing})
+      appendEvent(tx,{type:'release.groups_missing',runId,payload:{missing}})
+    }
+    return {status:'blocked',missing}
+  }
+
+  function retireExpiredCheck(tx: Tx, runId: string, now: string) {
+    const root = run(tx,runId)
+    if (!['running','paused'].includes(root.status) || root.cancel_requested_at || !blockExpiredCollection(tx,runId,now)) return false
+    const collect = node(tx,runId,'collect')
+    if (!eventData(tx,collect.node_run_id,'release.collection_blocked')) return false
+    const children = groups.map(group=>childOf(tx,runId,group))
+    for (const child of children) {
+      if (!child || runningGroups.has(child.run_id)) return false
+      const check = node(tx,child.run_id,'check')
+      assertChainIntact(tx,secret,check.node_run_id)
+      if (!['queued','done','failed','superseded','timeout'].includes(check.status)) return false
+    }
+    // The explicitly authorized new check may retire only this fixed, timed-out, read-only cohort.
+    // Unsent child checks are cancelled through the existing state machine. Any unresolved evidence rolls back the retry.
+    propagateRunCancellation(tx,secret,{runId,cancelResult:'unknown',graceMs:30000,now,clock})
+    for (const child of children) closeRun(tx,secret,child!.run_id,now)
+    tx.run("UPDATE runs SET status='running',revision=revision+1,updated_at=? WHERE run_id=? AND status='paused' AND cancel_requested_at IS NOT NULL",[now,runId])
+    return closeRun(tx,secret,runId,now)==='cancelled'
+  }
   return {
     start(input: { operation_id: string }, credential: unknown, now: string) {
       const actor = principal.safeParse(workspace.authorizeStart(credential))
@@ -166,7 +206,8 @@ export function createReleaseWorkflowHost(deps: { db: Db; secret: string; catalo
       const binding = bindingOnly(observed)
       return withTx(db, (tx) => runIdempotentCommand(tx, { kind: 'release.start', operationId: input.operation_id, now,
         requestHash: requestHashOf('release.start', { actor: actor.data, ...binding }) }, () => {
-        if (tx.get("SELECT 1 FROM runs WHERE workflow_id=? AND parent_run_id IS NULL AND status IN ('running','paused')", [RELEASE_WORKFLOW_ID])) {
+        const previous = tx.all<{run_id:string}>("SELECT run_id FROM runs WHERE workflow_id=? AND parent_run_id IS NULL AND status IN ('running','paused')",[RELEASE_WORKFLOW_ID])
+        if (previous.some(row=>!retireExpiredCheck(tx,row.run_id,now))) {
           throw new OrchError('COMMAND_BUSY', '已有核验运行等待检查或处置')
         }
         const root = createRunInTx(tx, catalog, { taskTitle: 'G6 发布核验', workflowVersion: RELEASE_VERSION,
@@ -191,17 +232,24 @@ export function createReleaseWorkflowHost(deps: { db: Db; secret: string; catalo
     async advance(runId: string, now: string) {
       const observed = frozen()
       const binding = bindingOnly(observed)
-      const ready = withTx(db, (tx) => {
+      const preparation = withTx(db, (tx) => {
         ensureFrozen(tx, runId, binding)
         const root = run(tx, runId)
-        if (root.status !== 'running' || root.cancel_requested_at) return []
-        return groups.flatMap((group) => {
+        if (!root.cancel_requested_at && ['running','paused'].includes(root.status)) {
+          const blocked = blockExpiredCollection(tx,runId,now)
+          if (blocked) return blocked
+        }
+        if (root.status !== 'running' || root.cancel_requested_at) return { status:root.status }
+        const ready = groups.flatMap((group) => {
           const child = childOf(tx, runId, group)
           if (!child || child.status !== 'running') return []
           const check = node(tx, child.run_id, 'check')
           return check.status === 'queued' ? [{ group, child_run_id: child.run_id, check_node_run_id: check.node_run_id }] : []
         })
+        return {ready}
       })
+      if (!('ready' in preparation) || !preparation.ready) return preparation
+      const ready = preparation.ready
       await Promise.allSettled(ready.map(async (group) => {
         if (runningGroups.has(group.child_run_id)) return
         runningGroups.add(group.child_run_id)
@@ -224,15 +272,12 @@ export function createReleaseWorkflowHost(deps: { db: Db; secret: string; catalo
       return withTx(db, (tx) => {
         ensureFrozen(tx, runId, judged)
         const root = run(tx, runId)
+        if (!root.cancel_requested_at && (root.status==='running' || root.status==='paused')) {
+          const blocked = blockExpiredCollection(tx,runId,now)
+          if (blocked) return blocked
+        }
         if (root.status !== 'running' || root.cancel_requested_at) return { status: root.status }
         const collect = node(tx, runId, 'collect')
-        if (getWaitRegistration(tx, collect.node_run_id)?.state === 'timed_out'
-          || timeoutWaiting(tx, secret, collect.node_run_id, now, clock)) {
-          const missing = groups.filter((group) => !eventData(tx, node(tx, runId, group).node_run_id, 'release.group_verified'))
-          tx.run("UPDATE runs SET status='paused',display_status='blocked',revision=revision+1,updated_at=? WHERE run_id=? AND status='running'", [now, runId])
-          appendEvent(tx, { type: 'release.groups_missing', runId, payload: { missing } })
-          return { status: 'blocked', missing }
-        }
         const missing = groups.filter((group) => !inspectGroup(tx, runId, group, binding, now))
         if (missing.length) return { status: 'waiting', missing }
         if (collect.status === 'waiting') wakeOnEvent(tx, secret, { runId, eventType: COLLECTION_EVENT, idempotencyKey: 'release-complete:' + runId, now, clock })
