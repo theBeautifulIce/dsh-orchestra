@@ -3,7 +3,7 @@ import type { Db, Tx } from '../infra/sqlite/driver.ts'
 import { inTx } from '../infra/db/tx.ts'
 import { reanchorInTx, refreshCheckpointsInTx, type ReanchorReport } from './clock-recovery.ts'
 import { loadNodeRun, sweepExpiredLeases } from './commands/lease.ts'
-import { pauseForBridge, restoreFromBridge } from './bridge-recovery.ts'
+import { pauseForBridge, rememberDisconnectedStop, restoreFromBridge } from './bridge-recovery.ts'
 import { closeConfirmedLegacyWaits } from './commands/recovery.ts'
 import { pauseMemoryWrite } from './commands/memory-recovery.ts'
 import { pickReplayHead, revokeFence, type FenceRow } from './commands/cancel.ts'
@@ -149,6 +149,12 @@ export function sweep(db: Db, secret: string, params: SweepParams): SweepResult 
     // Confirmed bridge loss wins over lease, fence and watchdog expiry in this sweep.
     const bridgePaused = [...new Set(params.bridgeMissing)].filter(id =>
       !skipNodes.has(id) && pauseForBridge(tx, secret, id, params.now, !!params.ordinaryRecovery))
+    // Also covers a run whose stop request was recorded by an older version during an outage.
+    const deferredStops = tx.all<{node_run_id:string}>(`SELECT n.node_run_id FROM node_runs n JOIN runs r USING(run_id)
+      WHERE n.status='paused_bridge_missing' AND r.cancel_requested_at IS NOT NULL AND n.side_effect_policy<>'irreversible'
+        AND n.recovery_uncertain IS NULL AND (n.cancel_requested_at IS NULL OR NOT EXISTS
+          (SELECT 1 FROM decisions d WHERE d.node_run_id=n.node_run_id AND d.kind='action_overrun' AND d.status IN ('pending','acknowledged','blocked_for_human')))`)
+    for (const {node_run_id} of deferredStops) if (!skipNodes.has(node_run_id)) rememberDisconnectedStop(tx, secret, node_run_id, params.now)
     const bridgeRestored = [...new Set(params.bridgeRestored)].filter(id =>
       !skipNodes.has(id) && restoreFromBridge(tx, secret, id, params.now, params.clock))
     const leaseExpired = [...expiredMemory, ...sweepExpiredLeases(tx, secret, {

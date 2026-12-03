@@ -1,4 +1,5 @@
 import { nodeCancellationResult, runCancellationResult } from './cancel-before-dispatch.ts'
+import { rememberDisconnectedStop } from '../bridge-recovery.ts'
 // src/service/commands/subworkflow.ts —— 子流程 pin 版本、深度/环检测、子运行与取消传播（S3 Task 10）
 import { assertWorkflowUsable } from './workflows.ts'
 import { localBoundSource } from '../local-task-authority.ts'
@@ -764,6 +765,7 @@ export function propagateRunCancellation(
   const cancelledNodes: string[] = []
   const skippedIrreversible: string[] = []
   const pendingHumanDecisions: string[] = []
+  let deferred = false
 
   const runRow = loadRun(tx, p.runId)
   if (isRunTerminal(runRow.status)) {
@@ -796,6 +798,14 @@ export function propagateRunCancellation(
     [p.runId],
   )
   for (const node of ownNodes) {
+    if (node.status === 'paused_bridge_missing') {
+      deferred = true
+      if (node.side_effect_policy === 'irreversible') { skippedIrreversible.push(node.node_run_id); continue }
+      const card = rememberDisconnectedStop(tx, secret, node.node_run_id, p.now)
+      if (card) pendingHumanDecisions.push(card)
+      cancelledNodes.push(node.node_run_id)
+      continue
+    }
     if (node.status === 'blocked_pre') {
       const nodeResult = nodeCancellationResult(tx,node.node_run_id,p.cancelResult)
       // 取消 run 时压在审批卡上的节点不能留着：批准入口会在取消后把它放回 queued，
@@ -871,6 +881,7 @@ export function propagateRunCancellation(
     if (isRunTerminal(child.status)) continue
     cancelledRuns.push(child.run_id)
     const nested = propagateRunCancellation(tx, secret, { ...p, runId: child.run_id })
+    if (nested.runStatus === 'cancelling') deferred = true
     cancelledRuns.push(...nested.cancelledRuns)
     cancelledNodes.push(...nested.cancelledNodes)
     skippedIrreversible.push(...nested.skippedIrreversible)
@@ -883,7 +894,7 @@ export function propagateRunCancellation(
     pendingHumanDecisions: [...new Set(pendingHumanDecisions)],
     runStatus: pendingHumanDecisions.length > 0
       ? 'cancellation_pending'
-      : cancelledRuns.length > 0 || skippedIrreversible.length > 0 ? 'cancelling' : 'cancelled',
+      : deferred || cancelledRuns.length > 0 || skippedIrreversible.length > 0 ? 'cancelling' : 'cancelled',
   }
 }
 

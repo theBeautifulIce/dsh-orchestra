@@ -50,6 +50,43 @@ type ChannelRow = {
   checkpoint_ns: number | null
 }
 
+function rebaseCheckpoint(tx: Tx, secret: string, clock: ClockProvider, nowIso: string,
+  channel: ReanchorChannel, nodeRunId: string, checkpointNs: number | null, report: ReanchorReport) {
+  const budget = remainingAfterRestart(channel, checkpointNs)
+  if (!budget.trusted) {
+    // 算不出可信剩余：不猜、不自动推进，落不确定状态等宿主处理
+    report.uncertain.push(nodeRunId)
+    appendNodeRunEvent(tx, secret, nodeRunId, 'timer_uncertain', {
+      channel,
+      reason: 'checkpoint_missing',
+      action_required: 'confirm_node_state',
+    })
+    tx.run(
+      'UPDATE node_runs SET recovery_uncertain = ?, recovery_uncertain_at = ? WHERE node_run_id = ?',
+      [channel, nowIso, nodeRunId],
+    )
+    return null
+  }
+  const deadline = deadlineFromSample(clock, budget.remainingMs)
+  report.reanchored.push(nodeRunId)
+  appendNodeRunEvent(tx, secret, nodeRunId, 'deadline.reanchored', {
+    channel,
+    remaining_ms: budget.remainingMs,
+    trusted: true,
+  })
+  return deadline
+}
+
+/** An event can arrive before the first maintenance tick after startup. Use the same persisted wait budget. */
+export function reanchorWait(tx: Tx, secret: string, clock: ClockProvider, now: string, nodeRunId: string,
+  oldBoot: string, checkpoint: number | null, report: ReanchorReport = { reanchored: [], expired: [], uncertain: [] }) {
+  const next = rebaseCheckpoint(tx, secret, clock, now, 'wait_timer', nodeRunId, checkpoint, report)
+  if (next) tx.run(
+    "UPDATE node_runs SET wait_deadline_at=?, wait_deadline_boot_id=?, wait_deadline_monotonic_ns=? WHERE node_run_id=? AND wait_deadline_boot_id=? AND status='waiting' AND recovery_uncertain IS NULL",
+    [new Date(next.wallClockMs).toISOString(), next.bootId, next.monotonicNs, nodeRunId, oldBoot])
+  return next
+}
+
 /**
  * 事务内换算：把上一个 boot 写下的锚点改写成当前 boot 的锚点。
  * 必须在读取这些行之前调用；重复调用幂等（换完 boot_id 就等于当前时钟）。
@@ -67,30 +104,9 @@ export function reanchorInTx(
   const skip = (id: string) => newlyUncertain.has(id) || skipNodeRunIds?.has(id) === true
 
   const rebase = (channel: ReanchorChannel, nodeRunId: string, checkpointNs: number | null) => {
-    const budget = remainingAfterRestart(channel, checkpointNs)
-    if (!budget.trusted) {
-      // 算不出可信剩余：不猜、不自动推进，落不确定状态等宿主处理
-      report.uncertain.push(nodeRunId)
-      newlyUncertain.add(nodeRunId)
-      appendNodeRunEvent(tx, secret, nodeRunId, 'timer_uncertain', {
-        channel,
-        reason: 'checkpoint_missing',
-        action_required: 'confirm_node_state',
-      })
-      tx.run(
-        'UPDATE node_runs SET recovery_uncertain = ?, recovery_uncertain_at = ? WHERE node_run_id = ?',
-        [channel, nowIso, nodeRunId],
-      )
-      return null
-    }
-    const deadline = deadlineFromSample(clock, budget.remainingMs)
-    report.reanchored.push(nodeRunId)
-    appendNodeRunEvent(tx, secret, nodeRunId, 'deadline.reanchored', {
-      channel,
-      remaining_ms: budget.remainingMs,
-      trusted: true,
-    })
-    return deadline
+    const next = rebaseCheckpoint(tx, secret, clock, nowIso, channel, nodeRunId, checkpointNs, report)
+    if (!next) newlyUncertain.add(nodeRunId)
+    return next
   }
 
   // 动作截止
@@ -130,12 +146,7 @@ export function reanchorInTx(
   )
   for (const row of waits) {
     if (skip(row.node_run_id)) continue
-    const next = rebase('wait_timer', row.node_run_id, row.checkpoint_ns)
-    if (!next) continue
-    tx.run(
-      'UPDATE node_runs SET wait_deadline_at = ?, wait_deadline_boot_id = ?, wait_deadline_monotonic_ns = ?, wait_remaining_ns = ? WHERE node_run_id = ? AND wait_deadline_boot_id = ?',
-      [new Date(next.wallClockMs).toISOString(), next.bootId, next.monotonicNs, row.checkpoint_ns, row.node_run_id, row.deadline_boot_id],
-    )
+    if (!reanchorWait(tx, secret, clock, nowIso, row.node_run_id, row.deadline_boot_id!, row.checkpoint_ns, report)) newlyUncertain.add(row.node_run_id)
   }
 
   // startup_unknown 的 watchdog

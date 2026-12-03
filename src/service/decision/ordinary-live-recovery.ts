@@ -110,7 +110,7 @@ function availability(tx: Read, card: Card, recovery?: OrdinaryLiveRecovery): { 
     return { choices, targets }
   }
   const target = ordinaryRecoveryTarget(tx, card)
-  if (!target || !['startup_unknown', 'action_overrun'].includes(card.kind)) return { choices, targets }
+  if (!target || target.status === 'paused_bridge_missing' || !['startup_unknown', 'action_overrun'].includes(card.kind)) return { choices, targets }
   const live = observe(tx, target, recovery)
   if (!live) return { choices, targets }
   targets.push(live)

@@ -48,6 +48,9 @@ it.each([[7, 10], [2, 3]])('uses %i receipt days and %i in-flight minutes in pro
     expect(getOperationSnapshot(db, pending, flightBoundary - 1).item).toMatchObject({ status: 'running' })
     expect(scan(flightBoundary - 1).operations_timed_out).toBe(0)
     expect(scan(flightBoundary).operations_timed_out).toBe(1)
+    const afterRejection = baseline()
+    expect(db.raw.prepare("SELECT COUNT(*) AS count FROM events WHERE type='command.rejected' AND idempotency_key=?")
+      .get('command.rejected:' + pending)).toEqual({ count:1 })
     expect(getOperationSnapshot(db, pending, flightBoundary).item).toMatchObject({
       status: 'rejected', receipt_json: expect.stringContaining('OPERATION_TIMEOUT'),
     })
@@ -57,7 +60,7 @@ it.each([[7, 10], [2, 3]])('uses %i receipt days and %i in-flight minutes in pro
     expect(db.raw.prepare('SELECT status, receipt_json FROM inbox WHERE operation_id=?').get(archived.operation_id))
       .toMatchObject({ status: 'applied', receipt_json: null })
     expect(db.raw.prepare("SELECT archived_at FROM tasks WHERE task_id='t1'").get()).toMatchObject({ archived_at: time(START) })
-    expect(baseline()).toEqual(initial)
+    expect(baseline()).toEqual(afterRejection)
   } finally { await service.release(); rmSync(dir, { recursive: true, force: true }) }
 })
 

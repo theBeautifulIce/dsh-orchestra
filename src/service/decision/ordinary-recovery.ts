@@ -68,11 +68,38 @@ export function openOrdinaryRecoveryDecision(tx: Tx, secret: string, nodeId: str
   return true
 }
 
+/** A human may stop tracking a disconnected child while preserving its unknown outcome. */
+export function bridgeStopDecision(tx: Tx, secret: string, id: string, now: string) {
+  const node = ordinaryNode(tx, id)
+  if (!node || node.status !== 'paused_bridge_missing' || !node.run_cancel_requested_at || !node.cancel_requested_at
+    || node.hang_reason || node.recovery_uncertain || node.blocked_decision_id) return
+  const existing = activeDecision(tx, node.run_id, 'action_overrun', id)
+  if (existing) return existing.decision_id
+  const decisionId = 'dec_' + uuidv7()
+  openDecision(tx, { decisionId, runId: node.run_id, nodeRunId: id, kind: 'action_overrun', approver:'human', createdAt:now,
+    payload:{ ordinary_recovery:identity(node), bridge_stop:true, target_summary:'已请求停止。宿主离线，可等待重连，或放弃跟踪并签字保留未核实结果。' } })
+  appendNodeRunEvent(tx, secret, id, 'decision.recovery_opened', { decision_id:decisionId, kind:'action_overrun', bridge_stop:true, ...identity(node) })
+  return decisionId
+}
+
+export function retireBridgeStopDecision(tx: Tx, secret: string, id: string, now: string) {
+  const card = tx.get<Card>("SELECT * FROM decisions WHERE node_run_id=? AND kind='action_overrun' AND status IN " + active, [id])
+  if (card && isBridgeStopCard(card) && ordinaryRecoveryTarget(tx, card)) {
+    cancelDecision(tx, secret, { decisionId:card.decision_id, reason:'cancelled', now })
+  }
+}
+
+function isBridgeStopCard(card: Card) {
+  return card.kind === 'action_overrun' && parseCard(card).bridge_stop === true
+}
+
 export function ordinaryRecoveryTarget(tx: RecoveryRead, card: Card): Node | undefined {
   if (!card.node_run_id || !Object.hasOwn(sourceOf, card.kind)) return undefined
   const kind = card.kind as RecoveryKind
   const node = ordinaryNode(tx, card.node_run_id)
-  if (!node || node.run_id !== card.run_id || node.status !== sourceOf[kind] || node.fence_state === 'armed'
+  const bridgeStop = isBridgeStopCard(card)
+  if (!node || node.run_id !== card.run_id
+    || (bridgeStop ? node.status !== 'paused_bridge_missing' || !node.cancel_requested_at || !node.run_cancel_requested_at : node.status !== sourceOf[kind] || node.fence_state === 'armed')
     || (node.hang_reason !== null && !(kind === 'action_overrun' && node.hang_reason === 'action_overrun'))) return undefined
   const expected = parseCard(card).ordinary_recovery
   if (!expected || expected.node_run_id !== node.node_run_id || expected.attempt !== node.attempt
@@ -84,11 +111,11 @@ function hasRecoveryOpening(tx: RecoveryRead, card: Card, target: Target): boole
   return Boolean(tx.get(`SELECT 1 FROM node_run_events WHERE node_run_id=? AND type IN ('decision.recovery_opened','decision.recovery_rearmed')
     AND json_extract(payload,'$.decision_id')=? AND json_extract(payload,'$.kind')=?
     AND json_extract(payload,'$.attempt')=? AND json_extract(payload,'$.action_generation')=?
-    AND json_extract(payload,'$.rearm_generation')=?`,
-  [target.node_run_id, card.decision_id, card.kind, target.attempt, target.action_generation, target.rearm_generation]))
+    AND json_extract(payload,'$.rearm_generation')=? AND COALESCE(json_extract(payload,'$.bridge_stop'),0)=?`,
+  [target.node_run_id, card.decision_id, card.kind, target.attempt, target.action_generation, target.rearm_generation, Number(isBridgeStopCard(card))]))
 }
 
-function parseCard(card: Card): { ordinary_recovery?: Target; affected?: Target[] } {
+function parseCard(card: Card): { ordinary_recovery?: Target; affected?: Target[]; bridge_stop?: boolean } {
   try { return JSON.parse(card.payload_json) ?? {} } catch { return {} }
 }
 
@@ -203,9 +230,17 @@ export function ordinaryAbandonTargets(tx: RecoveryRead, card: Card): Node[] {
 }
 
 export function abandonOrdinaryRecovery(tx: Tx, secret: string, card: Card, req: ResolveDecisionRequest): void {
-  const node = ordinaryRecoveryTarget(tx, card)
+  let node = ordinaryRecoveryTarget(tx, card)
   if (!node || req.actor?.kind !== 'human' || Object.keys(req.payload ?? {}).length !== 0) {
     throw new OrchError('RESOLUTION_NOT_AVAILABLE', '停止跟踪需要对应当前执行尝试的人工裁决')
+  }
+  const disconnected = node.status === 'paused_bridge_missing'
+  if (disconnected) {
+    // The operator attests uncertainty only. Both transitions and the separate acknowledgement are atomic.
+    applyTransition(tx, secret, { nodeRunId:node.node_run_id, from:[node.status], to:'indeterminate_side_effect', ruleId:'M-50',
+      attempt:node.attempt, expectedRevision:node.revision, actionGeneration:node.action_generation,
+      rearmGeneration:node.rearm_generation, now:req.now, patch:{resume_state:null} })
+    node = ordinaryNode(tx, node.node_run_id)!
   }
   const currentAck = tx.get<{ decision_id: string; revision: number; payload_json: string }>(
     "SELECT decision_id,revision,payload_json FROM decisions WHERE run_id=? AND node_run_id IS NULL AND kind='abandon_ack' AND status IN " + active,
@@ -225,7 +260,7 @@ export function abandonOrdinaryRecovery(tx: Tx, secret: string, card: Card, req:
       payload: { affected: [affected], target_summary: '签字接受所列步骤的副作用仍未核实。' } })
   }
   applyTransition(tx, secret, { nodeRunId: node.node_run_id, from: [node.status], to: 'abandoned_unverified',
-    ruleId: abandonRule[card.kind as RecoveryKind], attempt: node.attempt, expectedRevision: node.revision,
+    ruleId: disconnected ? 'M-53' : abandonRule[card.kind as RecoveryKind], attempt: node.attempt, expectedRevision: node.revision,
     actionGeneration: node.action_generation, rearmGeneration: node.rearm_generation, bumpRearm: true, now: req.now,
     allowHung: node.hang_reason === 'action_overrun', patch: { ...clearStartupClock, hang_reason: null,
       deadline_at: null, deadline_boot_id: null, deadline_monotonic_ns: null, action_remaining_ns: null },

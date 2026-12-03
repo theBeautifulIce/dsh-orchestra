@@ -170,7 +170,8 @@ export function sweepNow(deps: RuntimeDeps, now: string): SweepResult {
   for (const id of result.bridge_restored) {
     const binding = deps.db.raw.prepare(`SELECT node_run_id AS nodeRunId, attempt, action_generation AS actionGeneration,
       executor_agent_id AS executorAgentId, executor_session_id AS executorSessionId FROM node_runs
-      WHERE node_run_id=? AND owner_epoch=? AND status='timing_out' AND fence_state='armed'
+      WHERE node_run_id=? AND owner_epoch=? AND side_effect_policy<>'irreversible'
+        AND ((status='timing_out' AND fence_state='armed') OR status IN ('stopping','startup_unknown'))
         AND cancel_requested_at IS NOT NULL AND executor_agent_id IS NOT NULL AND executor_session_id IS NOT NULL`).get(id, deps.db.epoch)
     if (binding) deps.repeatConfirmedCancel?.(binding as ResidentAttemptBinding)
   }

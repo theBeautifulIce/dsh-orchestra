@@ -35,11 +35,12 @@ export function requestOperatorRunStop(db: Db, taskId: string, runId: string, ca
   const result = operatorStopState(initial.status, initial.cancel_requested_at) === 'available'
     ? cancel({ runId, cancelResult: 'unknown', graceMs: 30_000, now }) : undefined
   const current = result ? readOperatorRunStop(db, runId) : initial
+  const decisionSummary = readStopDecisionSummary(db, runId)
   return {
     state: 'stop_requested' as const, run_id: runId, status: current.status,
     terminal: isRunTerminal(current.status), cancel_result: current.cancel_result,
     skipped_irreversible: result?.skippedIrreversible.length ?? 0,
-    pending_decisions: result?.pendingHumanDecisions.length ?? 0,
-    decision_summary: readStopDecisionSummary(db, runId),
+    pending_decisions: result?.pendingHumanDecisions.length ?? decisionSummary?.pending ?? 0,
+    decision_summary: decisionSummary,
   }
 }

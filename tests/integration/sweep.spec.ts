@@ -3,6 +3,7 @@ import { bindRunVersion, catalogFor, freshLedger, seed, TEST_SECRET } from '../f
 import { withTx } from '../../src/infra/sqlite/driver.ts'
 import { acquireLease, loadNodeRun } from '../../src/service/commands/lease.ts'
 import { applyCancel } from '../../src/service/commands/cancel.ts'
+import { propagateRunCancellation } from '../../src/service/commands/subworkflow.ts'
 import { applyReport } from '../../src/service/commands/apply-report.ts'
 import { sweep } from '../../src/service/sweep.ts'
 import { ScriptedClock } from '../../src/core/clock.ts'
@@ -259,6 +260,23 @@ describe('维护扫描：围栏撤销、租约过期、判定时限', () => {
     expect(row(db)).toMatchObject({ status:'verifying', verify_deadline_monotonic_ns:140e9 })
     tick(clock,6000)
     expect(sweep(db, TEST_SECRET, { now: NOW, clock }).verify_timed_out).toEqual(['nr_sw'])
+    db.raw.close()
+  })
+
+  it('keeps an offline stop actionable and forwards it when that attempt reconnects', () => {
+    const db = setup()
+    const clock = new ScriptedClock('reconnect', { wallClockMs: Date.parse(NOW), monotonicNs:0 })
+    sweep(db,TEST_SECRET,{now:NOW, clock, bridgeMissing:['nr_sw']})
+    const stop = () => withTx(db,tx=>propagateRunCancellation(tx,TEST_SECRET,{runId:'r1',cancelResult:'unknown',graceMs:30000,now:NOW,clock}))
+    const first = stop()
+    expect(first.cancelledNodes).toContain('nr_sw')
+    expect(first.runStatus).toBe('cancellation_pending')
+    expect(stop().pendingHumanDecisions).toEqual(first.pendingHumanDecisions)
+    expect(row(db)).toMatchObject({status:'paused_bridge_missing',cancel_requested_at:NOW})
+    sweep(db,TEST_SECRET,{now:NOW,clock,ordinaryRecovery:true,bridgeRestored:['nr_sw']})
+    expect(row(db)).toMatchObject({status:'stopping',cancel_requested_at:NOW})
+    expect(db.raw.prepare('SELECT status,closed_reason FROM decisions WHERE decision_id=?').get(first.pendingHumanDecisions[0]!))
+      .toMatchObject({status:'resolved',closed_reason:'cancelled'})
     db.raw.close()
   })
 

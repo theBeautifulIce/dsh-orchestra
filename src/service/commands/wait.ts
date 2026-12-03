@@ -4,6 +4,7 @@ import { canonicalJson } from '../../core/canonical.ts'
 import { appendNodeRunEvent, appendEvent, assertChainIntact } from '../../infra/db/ledger.ts'
 import type { Tx } from '../../infra/sqlite/driver.ts'
 import { applyTransition } from './nodes.ts'
+import { reanchorWait } from '../clock-recovery.ts'
 import { closeRun } from './run-close.ts'
 import { deadlineFromAnchors, deadlineFromSample, type ClockProvider } from '../../core/clock.ts'
 
@@ -137,13 +138,17 @@ function scanRegistration(tx: Tx, secret: string, registration: WaitRegistration
     if (!matches(registration.match, row.event_type, payload)) continue
     const node = tx.get<{
       attempt: number; wait_deadline_at: string | null; wait_deadline_boot_id: string | null
-      wait_deadline_monotonic_ns: number | null; recovery_uncertain: string | null
+      wait_deadline_monotonic_ns: number | null; wait_remaining_ns: number | null; recovery_uncertain: string | null
     }>(
-      "SELECT attempt, wait_deadline_at, wait_deadline_boot_id, wait_deadline_monotonic_ns, recovery_uncertain FROM node_runs WHERE node_run_id = ? AND status = 'waiting'", [registration.nodeRunId],
+      "SELECT attempt, wait_deadline_at, wait_deadline_boot_id, wait_deadline_monotonic_ns, wait_remaining_ns, recovery_uncertain FROM node_runs WHERE node_run_id = ? AND status = 'waiting'", [registration.nodeRunId],
     )
     if (!node || node.recovery_uncertain) return false
     if (clock !== 'before_registration') {
-      const deadline = deadlineFromAnchors({ deadlineAt: node.wait_deadline_at, bootId: node.wait_deadline_boot_id, monotonicNs: node.wait_deadline_monotonic_ns })
+      let deadline = deadlineFromAnchors({ deadlineAt: node.wait_deadline_at, bootId: node.wait_deadline_boot_id, monotonicNs: node.wait_deadline_monotonic_ns })
+      if (deadline && deadline.bootId !== clock.bootId) {
+        assertChainIntact(tx, secret, registration.nodeRunId)
+        deadline = reanchorWait(tx, secret, clock, now, registration.nodeRunId, deadline.bootId, node.wait_remaining_ns)
+      }
       const decision = deadline && clock.decide(deadline)
       if (decision?.kind !== 'pending') {
         assertChainIntact(tx, secret, registration.nodeRunId)
