@@ -862,7 +862,7 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
             }
           }
           if(selection)selection=pinPlanningRoute(selection)
-          return complete(selection,snapshot,signal,assertCurrent,budget)
+          return complete(selection,snapshot,signal,assertCurrent,budget,agent)
         },
         async readMaterials(refs,agent,signal,assertCurrent){
           assertCurrent()

@@ -9,6 +9,7 @@ const endpoints = {
   aihot_daily: 'https://aihot.news/api/v1/agent/daily',
   aihot_guide: 'https://aihot.news/api/v1/agent',
 } as const
+export const PUBLIC_READ_SOURCE = { name:'AI HOT', origin:new URL(endpoints.aihot_guide).origin } as const
 const actions = ['aihot_latest', 'aihot_hot', 'aihot_daily', 'aihot_guide'] as const
 export const publicReadInput = z.strictObject({ action: z.enum(actions) })
 export const publicReadParameters = { type: 'object', properties: {

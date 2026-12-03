@@ -1,7 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { expect, it, vi } from 'vitest'
 import { mergeRequirementsContracts } from '../../src/core/task-requirements.ts'
-import { createDshTaskRequirements } from '../../src/executor/dsh-task-requirements.ts'
+import { createDshCommandHandoff, createDshTaskRequirements, handoffHostContext } from '../../src/executor/dsh-task-requirements.ts'
 import { createDshSemanticInterpreter } from '../fixtures/legacy-admission/semantic-interpreter.ts'
 import type { FormPreparation } from '../../src/core/explicit-form-intake.ts'
 import type { SemanticInput } from '../fixtures/legacy-admission/semantic-admission.ts'
@@ -32,6 +32,35 @@ function setup(reply: (request: FormPreparation) => unknown) {
     replace: () => { current = { session: { id: 'next' } } as Parent } }
 }
 const task = (_input: FormPreparation) => ({ constraints: [], open_conditions: [] })
+
+it('native handoff receives the local day and registered source identifiers without tools, private descriptions or new user citations',async()=>{
+  const tools={schemas:()=>[{name:'bili_search',description:'private plugin text'},{name:'remote_send_message'},{name:'unknown_tool'}]}
+  const parent={ctx:{get:(key:string)=>key==='tools'?tools:undefined}} as unknown as Parent
+  const clock=handoffHostContext(parent,new Date('2026-12-02T17:00:00Z'),'Asia/Shanghai')
+  expect(clock).toMatchObject({local_date:'2026-12-03',time_zone:'Asia/Shanghai',registered_read_tools:['bili_search'],
+    known_public_sources:[{name:'AI HOT',origin:'https://aihot.news'}]})
+  expect(handoffHostContext(undefined,new Date(clock.observed_at),'America/Los_Angeles').local_date).toBe('2026-12-02')
+  const current={message_id:'source',role:'user' as const,text:'从aihot和B站汇总今天的ai热点'}
+  let open_conditions:string[]=[]
+  const stream=vi.fn(async function* (options:{tools:unknown[];system:string;messages:{content:{text:string}[]}[]}) {
+    expect(options.tools).toEqual([])
+    for(const field of ['observed_at','time_zone','local_date','https://aihot.news','bili_search'])expect(options.system).toContain(field)
+    for(const forbidden of ['private plugin text','remote_send_message','unknown_tool'])expect(options.system).not.toContain(forbidden)
+    const request=JSON.parse(options.messages[0]!.content[0]!.text)
+    expect(request.current).toEqual(current)
+    expect(request).not.toHaveProperty('host_context')
+    yield {type:'block-end',block:{type:'text',text:JSON.stringify({proposed_brief:current.text,source_message_ids:['source'],constraints:[],open_conditions})}}
+    yield {type:'finish',reason:{kind:'stop'}}
+  })
+  const llm={async prepareCall(config:unknown){return {config,stream}}} as unknown as Context['llm']
+  const handoff=createDshCommandHandoff(llm)!
+  const snapshot={protocol:'orc-handoff-v1' as const,current,context:[],omitted:0,nonText:0,plan_only:false,snapshot_sha256:'a'.repeat(64)}
+  expect(await handoff(route,snapshot,signal(),()=>{},undefined,parent)).toMatchObject({
+    kind:'ready',request:{requirements_contract:{sources:[{message_id:'source',text:current.text}]}}})
+  open_conditions=['需要有权读取的私有频道']
+  expect(await handoff(route,snapshot,signal(),()=>{},undefined,parent)).toMatchObject({kind:'clarify',fields:['open_conditions']})
+  expect(stream).toHaveBeenCalledTimes(2)
+})
 
 it('interprets the original form once, carries cited plan-only restrictions and keeps the form wording', async () => {
   const f = setup(input => ({ ...task(input), constraints: [{ id: 'a', kind: 'chat_only',

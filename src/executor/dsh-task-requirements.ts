@@ -9,15 +9,32 @@ import { COMMAND_HANDOFF_INSTRUCTIONS, compileCommandHandoff, commandHandoffCorr
 import { handoffContextPages,selectHandoffPage,narrowHandoffSnapshot,HANDOFF_WIRE_BYTES,type HandoffSnapshot } from '../core/command-handoff.ts'
 import { prepareEvidenceCorrection, prepareCitedEvidenceCorrection, assertEvidenceCorrection, type EvidenceCorrection } from '../core/handoff-evidence-correction.ts'
 import type { createDshPlanningCallback } from './dsh-host.ts'
+import { handoffReadToolNames } from './dsh-execution-capabilities.ts'
+import { PUBLIC_READ_SOURCE } from './public-read.ts'
 
 type PlanningContext = Parameters<typeof createDshPlanningCallback>[0]
 type Input = TaskPlanInput & { requirements_contract?: RequirementsContract }
+type SourceAgent = NonNullable<ReturnType<PlanningContext['parent']>>
+
+/** Only host-owned clock, public adapter identity and allowlisted registration
+ * names enter this context. It contains no source IDs or approval authority. */
+export function handoffHostContext(parent?:SourceAgent, now=new Date(), timeZone=Intl.DateTimeFormat().resolvedOptions().timeZone) {
+  return {
+    observed_at:now.toISOString(), time_zone:timeZone,
+    local_date:new Intl.DateTimeFormat('sv-SE',{timeZone,year:'numeric',month:'2-digit',day:'2-digit'}).format(now),
+    known_public_sources:[PUBLIC_READ_SOURCE],
+    registered_read_tools:parent?.ctx ? handoffReadToolNames(parent) : [],
+  }
+}
+function handoffInstructions(instructions:string,parent?:SourceAgent) {
+  return instructions+'\nUse the host facts below to resolve ordinary public source names and relative dates. For a current digest, today runs from local midnight through observed_at in time_zone unless the user specifies another zone or cutoff. A named public service can be queried at its usual public entry. An unspecified channel, account, section, item count or formatting preference does not block a public overview. Preserve the exact user text. Ask about genuinely missing private targets, materials, contradictory sources or permissions. The source directory identifies services only. Actual availability, access and evidence are checked during planning and execution. Host facts cannot be cited as user instructions or authorization.\n'+JSON.stringify(handoffHostContext(parent))
+}
 
 /** Tool-free source-model handoff; the command is already authenticated. */
 export function createDshCommandHandoff(llm: Parameters<typeof createDshJsonCompletion>[0]) {
   const complete=createDshJsonCompletion(llm,'admission')
   if(!complete)return
-  return async (route:JsonModelRoute|undefined,snapshot:HandoffSnapshot,signal:AbortSignal,current:()=>void,budget?:PlanningTimeoutSnapshot)=>{
+  return async (route:JsonModelRoute|undefined,snapshot:HandoffSnapshot,signal:AbortSignal,current:()=>void,budget?:PlanningTimeoutSnapshot,parent?:SourceAgent)=>{
     // Most commands need one call. Long discussions get at most four bounded
     // source-selection calls plus one final handoff, sharing a hard deadline.
     const maximumMs=budget?.stage??planningTimeoutDefaults.stage_seconds*1000
@@ -39,7 +56,8 @@ export function createDshCommandHandoff(llm: Parameters<typeof createDshJsonComp
     }
     let correctionBinding:string|undefined
     let evidenceCorrection:EvidenceCorrection|undefined
-    const raw=await complete(route,COMMAND_HANDOFF_INSTRUCTIONS,selected,lifetime,current,invalid=>{
+    current(); lifetime.throwIfAborted()
+    const raw=await complete(route,handoffInstructions(COMMAND_HANDOFF_INSTRUCTIONS,parent),selected,lifetime,current,invalid=>{
       // Retry only known invalid fields, not a model's asserted blockers or
       // unknown authorization. Test against the SAME immutable snapshot.
       if(!fitsJsonCorrection(selected,invalid))return undefined
@@ -97,7 +115,7 @@ export function createDshTaskRequirements(options: PlanningContext & {
     assertCurrent()
     const sources = new Map(formPreparationSources(wire).map(source => [source.message_id, source.text]))
     let evidenceCorrection: EvidenceCorrection | undefined
-    const raw = await json(selected, FORM_PREPARATION_INSTRUCTIONS, wire, signal, assertCurrent, invalid => {
+    const raw = await json(selected, handoffInstructions(FORM_PREPARATION_INSTRUCTIONS,parent!), wire, signal, assertCurrent, invalid => {
       if (!fitsJsonCorrection(wire, invalid)) return
       try { compileFormPreparation(wire, invalid) } catch (error) {
         if (!(error instanceof OrchError) || error.code !== 'PAYLOAD_SCHEMA_INVALID' ||

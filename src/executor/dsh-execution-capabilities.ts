@@ -125,11 +125,8 @@ async function sameInheritedSkill(registry: Context['skills'], parent: Agent, sc
     && sameSkillSource(source, inherited) && source.content === inherited.content
 }
 
-export async function dshCapabilitySnapshot(parent: Agent, mode: ExecutionPermissionMode, signal: AbortSignal) {
-  signal.throwIfAborted()
+function inheritedToolSchemas(parent: Agent, scope: ScopeKey) {
   const toolRegistry = typeof parent.ctx.get === 'function' ? parent.ctx.get('tools') as Context['tools'] | undefined : parent.ctx.tools
-  const skillRegistry = typeof parent.ctx.get === 'function' ? parent.ctx.get('skills') as Context['skills'] | undefined : parent.ctx.skills
-  const scope = inheritedScope(parent)
   const sourceTools = typeof toolRegistry?.schemas === 'function' ? toolRegistry.schemas(parent)
     .filter(tool => !governedTools.has(tool.name)) : []
   // Identity comparison also excludes a source-only override of a preset tool with the same name.
@@ -137,6 +134,20 @@ export async function dshCapabilitySnapshot(parent: Agent, mode: ExecutionPermis
     const definition = toolRegistry?.get(tool.name, scope)
     return definition !== undefined && definition === toolRegistry?.get(tool.name, parent)
   })
+  return {sourceTools,tools}
+}
+
+/** In-memory registration metadata only. Intake never loads a skill body or calls a tool. */
+export function handoffReadToolNames(parent: Agent): string[] {
+  const {tools} = inheritedToolSchemas(parent,inheritedScope(parent))
+  return [...new Set(tools.map(tool=>tool.name).filter(name=>nativeToolEffect(name)==='read'))].slice(0,64)
+}
+
+export async function dshCapabilitySnapshot(parent: Agent, mode: ExecutionPermissionMode, signal: AbortSignal) {
+  signal.throwIfAborted()
+  const skillRegistry = typeof parent.ctx.get === 'function' ? parent.ctx.get('skills') as Context['skills'] | undefined : parent.ctx.skills
+  const scope = inheritedScope(parent)
+  const {sourceTools,tools}=inheritedToolSchemas(parent,scope)
   const sourceSkills = typeof skillRegistry?.list === 'function'
     ? await skillRegistry.list({ cwd: parent.session.header.cwd, scope: parent, signal }) : []
   const composedSkills = scope === parent ? sourceSkills : await skillRegistry?.list({ cwd: parent.session.header.cwd, scope, signal }) ?? []
