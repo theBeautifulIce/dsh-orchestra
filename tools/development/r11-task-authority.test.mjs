@@ -26,7 +26,7 @@ const error=code=>e=>e?.code===code
 const receipt=(s,id)=>({sourceScope:s,messageKey:'m-'+id,requestKey:'r-'+id,inputHash:'h-'+id,signal:new AbortController().signal,assertCurrent(){}})
 test('local source is adopted once from a signed ledger, old plan and task identities stay unchanged',t=>{
  const db=ledger(t,82);withTx(db,tx=>{setOwner(tx);task(tx,'old');plan(tx,'old-plan','old');run(tx,'old-run','old');node(tx,'old-node','old-run');launch(tx,'old-plan','old','old-run');bindChatPlan(tx,receipt(A.identity,'old'),'old-plan')});
- const old=db.raw.prepare('SELECT * FROM task_plans').all();assert.deepEqual(applySteps(db,steps),[83,84,85,86,87]);withTx(db,adopt);withTx(db,adopt);
+ const old=db.raw.prepare('SELECT * FROM task_plans').all();assert.deepEqual(applySteps(db,steps),[83,84,85,86,87,88]);withTx(db,adopt);withTx(db,adopt);
  assert.deepEqual(db.raw.prepare('SELECT * FROM task_plans').all(),old);assert.deepEqual(resolveLocalNodeAuthority(db,'old-node'),{...A,taskId:'old',runId:'old-run',nodeRunId:'old-node',attempt:1});assert.deepEqual(applySteps(db,steps),[]);
  assert.throws(()=>withTx(db,tx=>adoptProvenLocalLegacyAuthority(tx,B,deriveLedgerSecret(master,B.identity))),error('FORBIDDEN'));
 })
