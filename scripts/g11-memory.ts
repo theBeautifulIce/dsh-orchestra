@@ -8,7 +8,6 @@ import { fileURLToPath } from 'node:url'
 import { contentHash, type MemoryItemInput } from '../src/core/memory-canonical.ts'
 import { uuidv7 } from '../src/core/ids.ts'
 import { openServiceOrchestra } from '../src/index.ts'
-import { wakeOnEvent } from '../src/service/commands/wait.ts'
 import { listUnverifiedEffects } from '../src/service/queries/effects.ts'
 import { ORPHAN_REFERENCES_SQL, sealCheckpoint, type FaultQuery } from './fault-reconcile.ts'
 import { businessQuery, checkpoint, EVENT_PREFIX, faultRows, missingPrefix } from './fault-business-support.ts'
@@ -344,7 +343,7 @@ async function startS6Source(file: string) {
       operationId: uuidv7(), now: NOW }).run_id
     const dispatch = await commands.dispatch({ runId: source, nodes: { source: { tools: [] } }, now: NOW })
     assert.deepEqual(dispatch.map(item => item.status), ['waiting'])
-    const wake = withTx(db, tx => wakeOnEvent(tx, TEST_SECRET, { runId: source, eventType: 'g11.source.done', now: NOW }))
+    const wake = commands.wakeOnEvent({ runId: source, eventType: 'g11.source.done', now: NOW })
     assert.equal(wake.woken, 1)
     assert.equal(db.raw.prepare('SELECT status FROM runs WHERE run_id=?').get(source)?.status, 'succeeded')
     return source

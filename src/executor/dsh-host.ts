@@ -442,7 +442,7 @@ export function createDshPlanningCallback(options: {
           '原工作区及固定检查入口的保护范围由宿主实际批准的修改范围和命令决定，不代表同一 OS 用户下任意代码有安全沙箱。无法由已批准策略证明的保护前提必须列入 open_conditions。',
           '保留任何真实未解决的独立条件，包括材料、权限或不能落实的要求。不得用运行结果、控制项编号、低风险标记或用户一般性同意消除实际缺失。',
           'deliverables 的 title 仅作交付名称，不是执行指令，不写运算、结果或臆造业务要求；按实际原文选择交付形式。实际操作来自原文片段。',
-          '同一句话中并列的职责若没有各自完整的编号，请在并行步骤使用 source_fragment_ids:[] 和 source_quotes:[{"fragment_id":"原片段编号","quote":"逐字引文"}]。引文应是该职责特有的完整名称或短语，大小写和空格照抄，在该片段中唯一出现。有 source_spans 时选择包含该短语的最小现有片段，不再把整个父片段分给同一步骤。例如原文“比较甲刊和乙刊的报道”，两个采集步骤分别引用“甲刊”和“乙刊”，依赖两者的汇总步骤可引用原句。宿主传给执行步骤的任务上下文保留全部原文。审批前隐藏的内容使用已给编号。不要自造编号或字符位置。',
+          '同一句话中并列的职责若没有各自完整的编号，请在并行步骤使用 source_fragment_ids:[] 和 source_quotes:[{"fragment_id":"原片段编号","quote":"逐字引文"}]。引文应是该职责特有的完整名称或短语，大小写和空格照抄，在该片段中唯一出现。有 source_spans 时选择包含该短语的最小现有片段，不再把整个父片段分给同一步骤。例如原文“比较甲刊和乙刊的报道”，两个采集步骤分别引用“甲刊”和“乙刊”，依赖两者的汇总步骤可引用原句。宿主传给执行步骤的任务上下文保留全部原文。子片段已隐藏时，可以引用可见原句内属于单个子片段的独有原文。审批前隐藏的内容使用已给编号。不要自造编号或字符位置。',
           '若 planner_correction 存在，只修正 fields 指明的问题。conflicting_nodes 列出的并行步骤各自需要独有的原文工作范围，可用 source_quotes。保留节点、原始条件和授权约束。',
           '结构示例（节点和片段编号以输入为准）：{"title":"任务","workflow_id":"固定ID","workflow_version":"1","steps":[{"node_id":"agent_a","source_fragment_ids":["s1.1"],"goal_ids":["goal"],"tools":[],"complexity":"simple","model_reason":"按实际工作选择有效档位"}],"deliverables":[{"title":"结果","node_id":"agent_a","goal_ids":["goal"],"acceptance":{"kind":"chat/text_result"}}],"open_conditions":[]}'.replace('"simple"', JSON.stringify(MODEL_COMPLEXITIES[0])),
         ] : [

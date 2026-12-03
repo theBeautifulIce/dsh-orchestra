@@ -63,13 +63,15 @@ export function reanchorInTx(
   report: ReanchorReport,
   skipNodeRunIds?: ReadonlySet<string>,
 ): void {
-  const skip = (id: string) => skipNodeRunIds?.has(id) === true
+  const newlyUncertain = new Set<string>()
+  const skip = (id: string) => newlyUncertain.has(id) || skipNodeRunIds?.has(id) === true
 
   const rebase = (channel: ReanchorChannel, nodeRunId: string, checkpointNs: number | null) => {
     const budget = remainingAfterRestart(channel, checkpointNs)
     if (!budget.trusted) {
       // 算不出可信剩余：不猜、不自动推进，落不确定状态等宿主处理
       report.uncertain.push(nodeRunId)
+      newlyUncertain.add(nodeRunId)
       appendNodeRunEvent(tx, secret, nodeRunId, 'timer_uncertain', {
         channel,
         reason: 'checkpoint_missing',
@@ -108,7 +110,7 @@ export function reanchorInTx(
 
   // 取消宽限
   const fences = tx.all<ChannelRow>(
-    "SELECT node_run_id, fence_grace_until AS deadline_at, fence_grace_boot_id AS deadline_boot_id, fence_remaining_ns AS checkpoint_ns FROM node_runs WHERE fence_state = 'armed' AND fence_grace_boot_id IS NOT NULL AND fence_grace_boot_id != ? AND fence_grace_until IS NOT NULL",
+    "SELECT node_run_id, fence_grace_until AS deadline_at, fence_grace_boot_id AS deadline_boot_id, fence_remaining_ns AS checkpoint_ns FROM node_runs WHERE fence_state = 'armed' AND status != 'paused_bridge_missing' AND fence_grace_boot_id IS NOT NULL AND fence_grace_boot_id != ? AND fence_grace_until IS NOT NULL",
     [clock.bootId],
   )
   for (const row of fences) {
@@ -158,22 +160,16 @@ export function reanchorInTx(
  */
 export function refreshCheckpointsInTx(tx: Tx, clock: ClockProvider): void {
   const mono = clock.sample().monotonicNs
-  const set = (column: string, anchorColumn: string, deadlineColumn: string, extraWhere: string) => {
-    const rows = tx.all<{ node_run_id: string; anchor: number | null }>(
-      `SELECT node_run_id, ${anchorColumn} AS anchor FROM node_runs WHERE ${anchorColumn} IS NOT NULL AND ${deadlineColumn} IS NOT NULL ${extraWhere}`,
-    )
-    for (const row of rows) {
-      if (row.anchor == null) continue
-      const remainingNs = Math.max(0, row.anchor - mono)
-      // 不要求检查点已经非空：老行/手工写入的行第一次扫描也该补上检查点，
-      // 只按「有锚点」判定（P1-2026-11-16-01：NULL 检查点曾被这条条件永久跳过）
-      tx.run(`UPDATE node_runs SET ${column} = ? WHERE node_run_id = ?`, [remainingNs, row.node_run_id])
-    }
+  const set = (column: string, anchor: string, deadline: string, boot: string, condition: string) => {
+    tx.run(`UPDATE node_runs SET ${column} = MAX(0, ${anchor} - ?)
+      WHERE ${boot} = ? AND ${anchor} IS NOT NULL AND ${deadline} IS NOT NULL AND ${condition}
+        AND recovery_uncertain IS NULL AND ${column} IS NOT MAX(0, ${anchor} - ?)`, [mono, clock.bootId, mono])
   }
-  set('action_remaining_ns', 'deadline_monotonic_ns', 'deadline_at', "AND deadline_boot_id = '" + clock.bootId + "'")
-  set('wait_remaining_ns', 'wait_deadline_monotonic_ns', 'wait_deadline_at', "AND wait_deadline_boot_id = '" + clock.bootId + "'")
-  set('fence_remaining_ns', 'fence_grace_monotonic_ns', 'fence_grace_until', "AND fence_grace_boot_id = '" + clock.bootId + "'")
-  set('startup_unknown_remaining_ns', 'startup_unknown_monotonic_ns', 'startup_unknown_deadline_at', "AND startup_unknown_boot_id = '" + clock.bootId + "'")
+  set('action_remaining_ns', 'deadline_monotonic_ns', 'deadline_at', 'deadline_boot_id', '1')
+  set('wait_remaining_ns', 'wait_deadline_monotonic_ns', 'wait_deadline_at', 'wait_deadline_boot_id', "status = 'waiting'")
+  set('fence_remaining_ns', 'fence_grace_monotonic_ns', 'fence_grace_until', 'fence_grace_boot_id', "status != 'paused_bridge_missing'")
+  set('startup_unknown_remaining_ns', 'startup_unknown_monotonic_ns', 'startup_unknown_deadline_at', 'startup_unknown_boot_id', "status = 'startup_unknown'")
+  set('verify_remaining_ns', 'verify_deadline_monotonic_ns', 'verify_deadline_at', 'verify_deadline_boot_id', "status = 'verifying'")
 }
 
 /** 服务启动时调用一次：没有旧锚点时是空操作 */

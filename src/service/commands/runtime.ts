@@ -15,6 +15,7 @@ import { OrchError } from '../../core/errors.ts'
 import { branchAncestryIsIntact, dependencyReadiness, nodePredecessors, pinnedRunTopology, readRunBinding } from '../run-readiness.ts'
 import { recoverStandaloneToolResults } from '../../executor/run-tool-node.ts'
 import { refreshWorkflowParallelGroups, type GroupStop } from '../workflow-parallel.ts'
+import type { ResidentAttemptBinding } from '../../executor/bridge.ts'
 
 export type RuntimeDeps = {
   db: Db
@@ -24,6 +25,7 @@ export type RuntimeDeps = {
   // 判定用的时钟：生产用系统时钟，测试与注入脚本用可编排时钟（规格 3.4 行 171）
   clock: ClockProvider
   cancelParallelAttempt?: (intent: GroupStop) => void
+  repeatConfirmedCancel?: (binding: ResidentAttemptBinding) => void
 }
 
 export type AcquireNodeRunResult = { lease_id: string; expires_at: string; action_generation: number }
@@ -156,7 +158,7 @@ export function sweepNow(deps: RuntimeDeps, now: string): SweepResult {
     return { signals: bridgeSignals(tx, now), stops: groups.flatMap(group => refreshWorkflowParallelGroups(tx, deps.secret, group.run_id, now, deps.clock)) }
   })
   for (const stop of stops) deps.cancelParallelAttempt?.(stop)
-  return sweep(deps.db, deps.secret, {
+  const result = sweep(deps.db, deps.secret, {
     now,
     clock: deps.clock,
     ordinaryRecovery: deps.phase === 'S6',
@@ -165,4 +167,12 @@ export function sweepNow(deps: RuntimeDeps, now: string): SweepResult {
     bridgeRestored: signals.restored,
     executorLost: signals.lost,
   })
+  for (const id of result.bridge_restored) {
+    const binding = deps.db.raw.prepare(`SELECT node_run_id AS nodeRunId, attempt, action_generation AS actionGeneration,
+      executor_agent_id AS executorAgentId, executor_session_id AS executorSessionId FROM node_runs
+      WHERE node_run_id=? AND owner_epoch=? AND status='timing_out' AND fence_state='armed'
+        AND cancel_requested_at IS NOT NULL AND executor_agent_id IS NOT NULL AND executor_session_id IS NOT NULL`).get(id, deps.db.epoch)
+    if (binding) deps.repeatConfirmedCancel?.(binding as ResidentAttemptBinding)
+  }
+  return result
 }

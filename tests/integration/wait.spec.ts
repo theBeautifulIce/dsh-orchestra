@@ -42,6 +42,29 @@ function count(db: Db, sql: string, ...params: any[]): number {
 }
 
 describe('等待节点', () => {
+  it('accepts reordered object keys, preserves array order and settles late matches before a restart', () => {
+    const db = memoryDb()
+    const clock = new ScriptedClock('first', { wallClockMs: Date.parse(NOW), monotonicNs: 0 })
+    for (const id of ['early', 'late']) {
+      seedNode(db, id)
+      withTx(db, tx => enterWaiting(tx, SECRET, {
+        runId: 'r1', nodeRunId: id, attempt: 1, waitKind: 'event', match: { type: id, path:'value', equals:{ a:1, b:[2,3] } },
+        idempotencyKey: id, maxWaitMs: 1000, now: NOW, clock,
+      }))
+    }
+    const signal = (id: string, b: number[]) => withTx(db, tx => wakeOnEvent(tx, SECRET, {
+      runId:'r1', eventType:id, payload:{ value:{ b, a:1 } }, clock, now:NOW,
+    })).woken
+    expect(signal('early', [3,2])).toBe(0)
+    expect(signal('early', [2,3])).toBe(1)
+    clock.advanceMs(1000)
+    expect(signal('late', [2,3])).toBe(0)
+    expect(node(db, 'late').status).toBe('timeout')
+    sweep(db, SECRET, { now: NOW, clock: new ScriptedClock('next', { wallClockMs: Date.parse(NOW), monotonicNs:0 }) })
+    expect(node(db, 'late').status).toBe('timeout')
+    expect(count(db, "SELECT COUNT(*) AS n FROM node_run_events WHERE type='wait.event_timeout'")).toBe(1)
+    db.raw.close()
+  })
   it('事件早到：注册时回扫 inbox，当笔唤醒并释放旧租约', () => {
     const db = memoryDb()
     seedNode(db, 'n1')
@@ -83,12 +106,12 @@ describe('等待节点', () => {
     })
     withTx(db, (tx) => {
       expect(wakeOnEvent(tx, SECRET, {
-        runId: 'r1', eventType: 'build.done', idempotencyKey: 'evt-1', payload: { ok: true }, now: NOW,
+        clock: TEST_CLOCK, runId: 'r1', eventType: 'build.done', idempotencyKey: 'evt-1', payload: { ok: true }, now: NOW,
       })).toMatchObject({ woken: 1 })
     })
     withTx(db, (tx) => {
       expect(wakeOnEvent(tx, SECRET, {
-        runId: 'r1', eventType: 'build.done', idempotencyKey: 'evt-1', payload: { ok: true }, now: NOW,
+        clock: TEST_CLOCK, runId: 'r1', eventType: 'build.done', idempotencyKey: 'evt-1', payload: { ok: true }, now: NOW,
       })).toMatchObject({ woken: 0 })
     })
     expect(count(db, 'SELECT COUNT(*) AS n FROM wait_event_inbox')).toBe(1)
@@ -248,7 +271,7 @@ describe('等待节点', () => {
     expect((db.raw.prepare("SELECT state FROM wait_registrations WHERE node_run_id = 'n1'").get() as any).state).toBe('cancelled')
     withTx(db, (tx) => {
       const out = wakeOnEvent(tx, SECRET, {
-        runId: 'r1', eventType: 'approval.approved', payload: { requestId: 'q1' }, idempotencyKey: 'late-1', now: NOW,
+        clock: TEST_CLOCK, runId: 'r1', eventType: 'approval.approved', payload: { requestId: 'q1' }, idempotencyKey: 'late-1', now: NOW,
       })
       expect(out.woken).toBe(0)
     })

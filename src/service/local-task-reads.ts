@@ -1,4 +1,5 @@
 import { authorizeLocalProfileHttp } from './local-profile-http.ts'
+import { nodeListParams } from './http-query-params.ts'
 import { OrchError, okEnvelope } from '../core/errors.ts'
 import type { Db } from '../infra/sqlite/driver.ts'
 import { getTaskSummarySnapshot } from './queries/tasks.ts'
@@ -16,7 +17,11 @@ export function localTaskRead(db:Db,target:URL,human:string,secret:string,localS
  case '/v1/tasks/get':return item(getTaskSummarySnapshot(db,required('task_id'),now,human))
  case '/v1/runs':{const r=listRuns(db,{task_id:required('task_id'),limit:limit(),cursor:opt('cursor'),localSourceScope});return okEnvelope(r.as_of_seq,{items:r.items,next_cursor:r.next_cursor})}
  case '/v1/runs/get':{const r=getRun(db,required('run_id'),{includeAcceptanceArtifactIds:true});return okEnvelope(r.as_of_seq,r)}
- case '/v1/node-runs':{const r=listNodes(db,required('run_id'),limit(),undefined,opt('cursor'));return okEnvelope(r.as_of_seq,{items:r.items,next_cursor:r.next_cursor,has_more:r.has_more})}
+ case '/v1/node-runs':{
+   const { limit: pageSize, cursor, only } = nodeListParams(target)
+   const r = listNodes(db, required('run_id'), pageSize, undefined, cursor, only)
+   return okEnvelope(r.as_of_seq, {items:r.items, next_cursor:r.next_cursor, has_more:r.has_more})
+ }
  case '/v1/node-runs/get':return item(getNodeSnapshot(db,required('node_run_id')))
  case '/v1/artifacts':{const r=listRunArtifacts(db,required('run_id'),now,{cursor:opt('cursor'),fileName:opt('file_name')});return okEnvelope(r.as_of_seq,{items:r.items,next_cursor:r.next_cursor,has_more:r.has_more})}
  case '/v1/artifacts/get':return item(getArtifactSnapshot(db,required('artifact_id'),now))

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ResourcesApi } from '../api/resources.ts'
 import type { NodeRunView } from '../api/types.ts'
 import { currentAttempts } from './runtime-topology.ts'
@@ -8,7 +8,6 @@ const PAGE_LIMIT = 200
 type StepRead = {
   api: ResourcesApi
   runId: string
-  reloadVersion: number
   retry: number
   pages: number
   failed: boolean
@@ -18,26 +17,43 @@ type StepRead = {
 export function useRunStepSnapshot(api: ResourcesApi, runId: string | null, reloadVersion: number, retainPrevious = false) {
   const [snapshot, setSnapshot] = useState<StepRead>()
   const [retry, setRetry] = useState(0)
-  const [pageRequest, setPageRequest] = useState<{ runId: string; pages: number }>()
-  const pages = pageRequest?.runId === runId ? pageRequest.pages : 1
+  const [pageRequest, setPageRequest] = useState<{ api: ResourcesApi; runId: string; pages: number }>()
+  const pages = pageRequest?.api === api && pageRequest.runId === runId ? pageRequest.pages : 1
+  const refreshRead = useRef<() => void>()
   useEffect(() => {
     if (!runId) return
-    let active = true
-    const key = { api, runId, reloadVersion, retry, pages }
-    void readStepWindow(api, runId, pages, () => active).then((data) => {
-      if (active && data) setSnapshot({ ...key, data, failed: false })
-    }).catch(() => {
-      if (active) setSnapshot((previous) => ({
-        ...key, failed: true, data: previous?.api === api && previous.runId === runId ? previous.data : undefined,
-      }))
-    })
-    return () => { active = false }
-  }, [api, runId, reloadVersion, retry, pages])
+    const controller = new AbortController()
+    const current = () => !controller.signal.aborted
+    const key = { api, runId, retry, pages }
+    let reading = false
+    let requested = false
+    async function load() {
+      requested = true
+      if (reading) return
+      reading = true
+      while (requested && current()) {
+        requested = false
+        try {
+          const data = await readStepWindow(api, key.runId, pages, current, controller.signal)
+          if (data && current()) setSnapshot({ ...key, data, failed: false })
+        } catch {
+          if (current()) setSnapshot((previous) => ({
+            ...key, failed: true, data: previous?.api === api && previous.runId === key.runId ? previous.data : undefined,
+          }))
+        }
+      }
+      reading = false
+    }
+    refreshRead.current = load
+    return () => { controller.abort(); refreshRead.current = undefined }
+  }, [api, runId, retry, pages])
+  // A poll requests another read. Only a new source, run or page invalidates the one already in flight.
+  useEffect(() => { refreshRead.current?.() }, [api, runId, retry, pages, reloadVersion])
   const sameRun = snapshot?.api === api && snapshot.runId === runId ? snapshot : undefined
-  const current = sameRun?.reloadVersion === reloadVersion && sameRun.retry === retry && sameRun.pages === pages ? sameRun : undefined
+  const current = sameRun?.retry === retry && sameRun.pages === pages ? sameRun : undefined
   const data = retainPrevious ? sameRun?.data : current?.failed ? undefined : current?.data
   const loadMore = current?.data?.canLoadMore && runId
-    ? () => setPageRequest({ runId, pages: pages + 1 }) : undefined
+    ? () => setPageRequest({ api, runId, pages: pages + 1 }) : undefined
   return { nodes: data?.nodes, partial: data?.partial, loadMore, failed: current?.failed, refresh: () => setRetry((value) => value + 1) }
 }
 
@@ -207,14 +223,14 @@ export function TaskStepOverview({ nodes, queue = false, partial = nodes.length 
 }
 
 export async function readStepWindow(api: ResourcesApi, runId: string,
-  pages: number, current: () => boolean) {
+  pages: number, current: () => boolean, signal?: AbortSignal) {
   const nodes = new Map<string, NodeRunView>()
   const seen = new Set<string>()
   let cursor: string | undefined
   let partial = false
   for (let i=0; i<pages; i++) {
     if (!current()) return undefined
-    const { data } = await api.listNodes(runId, PAGE_LIMIT, cursor)
+    const { data } = await api.listNodes(runId, PAGE_LIMIT, cursor, undefined, signal)
     if (!current()) return undefined
     for (const item of data.items) {
       if (item.run_id !== runId) throw new Error('步骤归属变化')
@@ -229,7 +245,7 @@ export async function readStepWindow(api: ResourcesApi, runId: string,
   // 还有没读到的步骤时，再补一次「真正需要人处理」的：它们可能排在第 200 条之后（T05）。
   // 只有确实存在更多页才多发这一次请求。
   if (cursor) {
-    const { data } = await api.listNodes(runId, 50, undefined, 'attention')
+    const { data } = await api.listNodes(runId, 50, undefined, 'attention', signal)
     if (!current()) return undefined
     for (const item of data.items) {
       if (item.run_id !== runId) throw new Error('步骤归属变化')

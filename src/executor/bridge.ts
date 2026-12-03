@@ -163,6 +163,11 @@ export class BridgeClient {
     return true
   }
 
+  /** A bridge reconnect may repeat cancellation only for the resident child bound to this exact attempt. */
+  async repeatConfirmedCancel(binding: ResidentAttemptBinding): Promise<void> {
+    if (this.transport.observeAttempt?.(binding)) await this.cancel({ executorAgentId: binding.executorAgentId, attempt: binding.attempt })
+  }
+
   // send 必须在 subscribe 确认之后，否则 BRIDGE_NOT_SUBSCRIBED（规格 7.2 行 584）
   async send(params: SendParams): Promise<void> {
     if (!this.subscribed.has(params.executorAgentId)) {

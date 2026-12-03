@@ -1,3 +1,4 @@
+import { TEST_CLOCK } from '../fixtures/clock.ts'
 // 断链闸门的三个外部入口：上报、执行器迁移、run 收口（S3 r19 P1-1 / S2 r68 P1-1）
 import { describe, expect, it } from 'vitest'
 import { bindRunVersion, catalogFor, freshLedger, seed, TEST_SECRET } from '../fixtures/ledger.ts'
@@ -128,7 +129,7 @@ describe('断链节点的外部写入闸门', () => {
     })
     breakChain(db, 'nr_w')
     expect(codeOf(() => withTx(db, (tx) => wakeOnEvent(tx, TEST_SECRET, {
-      runId: 'r1', eventType: 'done_evt', payload: {}, now: NOW,
+      clock: TEST_CLOCK, runId: 'r1', eventType: 'done_evt', payload: {}, now: NOW,
     })))).toBe('FORBIDDEN')
     const node = db.raw.prepare("SELECT status FROM node_runs WHERE node_run_id = 'nr_w'").get() as { status: string }
     expect(node.status).toBe('waiting')

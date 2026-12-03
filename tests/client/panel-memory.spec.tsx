@@ -13,6 +13,34 @@ import { createFakeService, decisionView, deferred, page, renderPanel, type Fake
 
 type RecordedPost = { path: string; body: Record<string, unknown> }
 
+it('reaches pending memory beyond the first page and resets the cursor when switching history', async () => {
+  const requests: (string | null)[] = []
+  const {api} = panelService(q => {
+    const cursor = q.params.get('cursor')
+    requests.push(cursor)
+    return {ok:true, data:{items:cursor ? [memoryBatch({status:'awaiting_human', pending_count:1})] : [],
+      next_cursor:cursor ? null : 'older', history_available:true}}
+  })
+  const view = await renderPanel(<MemoryPanel api={api}/>)
+  try {
+    await view.flush()
+    const click = async (name:string) => {
+      const button = [...view.container.querySelectorAll('button')].find(b=>b.textContent===name)
+      expect(button).toBeDefined()
+      await act(async()=>button!.click())
+      await view.flush()
+    }
+    await click('下一页')
+    expect(view.text()).toContain('1 条')
+    await click('查看升级前记忆')
+    expect(requests.at(-1)).toBeNull()
+    await click('下一页')
+    expect(requests.at(-1)).toBe('older')
+    await click('返回第一页')
+    expect(requests.at(-1)).toBeNull()
+  } finally { view.unmount() }
+})
+
 /** 假服务外面再包一层：harness 只记路径，这里把请求体也记下来。 */
 function panelService(handler: (query: FakeQuery) => FakeReply | Promise<FakeReply>) {
   const posts: RecordedPost[] = []

@@ -245,6 +245,23 @@ describe('维护扫描：围栏撤销、租约过期、判定时限', () => {
     expect(count()).toBe(1)
   })
 
+  it('freezes verification time across a bridge outage and leaves the action timer running', () => {
+    const clock = new ScriptedClock('bridge', { wallClockMs: Date.parse(NOW), monotonicNs: 0 })
+    const db = setupVerifying(clock)
+    db.raw.prepare("UPDATE node_runs SET deadline_at=?,deadline_boot_id='bridge',deadline_monotonic_ns=? WHERE node_run_id='nr_sw'").run(NOW,15e9)
+    tick(clock,4000)
+    expect(sweep(db, TEST_SECRET, { now: NOW, clock, bridgeMissing: ['nr_sw'] }).bridge_paused).toEqual(['nr_sw'])
+    expect(row(db)).toMatchObject({ status:'paused_bridge_missing', verify_remaining_ns:6e9, verify_deadline_at:null })
+    tick(clock,130000)
+    sweep(db, TEST_SECRET, { now: NOW, clock })
+    expect(row(db)).toMatchObject({ verify_remaining_ns:6e9, action_remaining_ns:0, deadline_monotonic_ns:15e9 })
+    sweep(db, TEST_SECRET, { now: NOW, clock, bridgeRestored: ['nr_sw'] })
+    expect(row(db)).toMatchObject({ status:'verifying', verify_deadline_monotonic_ns:140e9 })
+    tick(clock,6000)
+    expect(sweep(db, TEST_SECRET, { now: NOW, clock }).verify_timed_out).toEqual(['nr_sw'])
+    db.raw.close()
+  })
+
   it('桥恢复：按 resume_state 回原态并 Gr+1，不把 unknown 续成满额', () => {
     const db = setup()
     const clock = new ScriptedClock('boot-b', { wallClockMs: Date.parse(NOW), monotonicNs: 0 })

@@ -7,7 +7,6 @@ import type { WorkflowDefinition } from '../src/core/workflow-def.ts'
 import { openServiceOrchestra, serveOrchestra } from '../src/index.ts'
 import { withTx, type Db } from '../src/infra/sqlite/driver.ts'
 import { openDecision, resolveDecision } from '../src/service/commands/decisions.ts'
-import { wakeOnEvent } from '../src/service/commands/wait.ts'
 import { definitionHashOf } from '../src/service/workflows.ts'
 import type { FaultCase } from './fault-report.ts'
 import { ORPHAN_REFERENCES_SQL, sealCheckpoint } from './fault-reconcile.ts'
@@ -93,8 +92,7 @@ export const caseG10S6: FaultCase = async ({ directory }) => {
     const dispatch = (runId: string) => service.orchestra.commands.dispatch({
       runId, now: NOW, nodes: { gate: { tools: [] }, result: { tools: [] } },
     })
-    const wake = (runId: string, eventType: string) => withTx(service.orchestra.db,
-      (tx) => wakeOnEvent(tx, SECRET, { runId, eventType, now: NOW }))
+    const wake = (runId: string, eventType: string) => service.orchestra.commands.wakeOnEvent({ runId, eventType, now: NOW })
     const oldGate = await dispatch(oldRun)
     assert.deepEqual(oldGate.map(row => [row.node_id, row.status]), [['gate', 'waiting']])
     const before = workflowSnapshot(db, workflowId, [oldRun])

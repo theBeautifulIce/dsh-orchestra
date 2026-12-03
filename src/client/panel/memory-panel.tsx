@@ -62,10 +62,11 @@ export type MemoryPanelProps = {
 type Notice = { text: string; tone: 'ok' | 'error' }
 type ReadResult = {
   retry: number
+  cursor?: string
   history: boolean
   reloadVersion: number
   onSnapshot: MemoryPanelProps['onSnapshot']
-} & ({ status: 'ready'; batches: MemoryBatchView[]; historyAvailable: boolean } | { status: 'failed'; reason?: string })
+} & ({ status: 'ready'; batches: MemoryBatchView[]; historyAvailable: boolean; next: string | null } | { status: 'failed'; reason?: string })
 
 const EMPTY_BATCHES: MemoryBatchView[] = []
 
@@ -97,6 +98,7 @@ function MemoryPanelContent({ api, recovery, memoryEnabled, proposalOnly, reload
   const [readResult, setReadResult] = useState<ReadResult | null>(null)
   const [retry, setRetry] = useState(0)
   const [history, setHistory] = useState(false)
+  const [cursor, setCursor] = useState<string>()
   const [developerView, setDeveloperView] = useState(false)
   const [openedItem, setOpenedItem] = useState<string | null>(null)
   const [notice, setNotice] = useState<Notice | null>(null)
@@ -104,22 +106,30 @@ function MemoryPanelContent({ api, recovery, memoryEnabled, proposalOnly, reload
   const [proof, setProof] = useState<MemoryRecoveryView | null>(null)
 
   useEffect(() => {
-    let current = true
-    const request = { retry, reloadVersion, onSnapshot, history }
-    void api.listMemoryBatches({},history).then((result) => {
-      if (!current) return
-      setReadResult({ ...request, status: 'ready', batches: result.data.items, historyAvailable:result.data.history_available===true })
+    const controller = new AbortController()
+    const request = { retry, reloadVersion, onSnapshot, history, cursor }
+    void api.listMemoryBatches({cursor}, history, controller.signal).then((result) => {
+      if (controller.signal.aborted) return
+      if (cursor && result.data.next_cursor === cursor) throw new Error('记忆分页未前进，请返回第一页')
+      setReadResult({ ...request, status: 'ready', batches: result.data.items, historyAvailable:result.data.history_available===true, next:result.data.next_cursor ?? null })
       if(!history)onSnapshot?.(result.as_of_seq)
     }).catch((error:unknown) => {
-      if (current) setReadResult({ ...request, status: 'failed', reason:error instanceof ApiError?error.message:undefined })
+      if (!controller.signal.aborted) setReadResult({ ...request, status: 'failed', reason:error instanceof Error?error.message:undefined })
     })
-    return () => { current = false }
-  }, [api, retry, reloadVersion, onSnapshot, history])
+    return () => controller.abort()
+  }, [api, retry, reloadVersion, onSnapshot, history, cursor])
 
-  const result = readResult?.retry === retry && readResult.history === history && readResult.reloadVersion === reloadVersion && readResult.onSnapshot === onSnapshot
+  const result = readResult?.retry === retry && readResult.history === history && readResult.cursor === cursor && readResult.reloadVersion === reloadVersion && readResult.onSnapshot === onSnapshot
     ? readResult : null
   const batches = result?.status === 'ready' ? result.batches : EMPTY_BATCHES
   const readOnly = history || memoryEnabled === false
+  const paged = Boolean(cursor || (result?.status === 'ready' && result.next))
+  function changePage(next?: string) {
+    setCursor(next)
+    setOpenedItem(null)
+    setNotice(null)
+    setProof(null)
+  }
   const latest = useMemo(() => {
     if (batches.length === 0) return undefined
     return [...batches].sort((a, b) =>
@@ -178,7 +188,7 @@ function MemoryPanelContent({ api, recovery, memoryEnabled, proposalOnly, reload
           : proposalOnly ? '当前工作区开放记忆提议和来源核对，写入尚未开放。'
             : memoryEnabled ? '把成功任务中值得复用的经验整理成条目，核对提议和来源后，再批准写入。'
               : '查看任务整理出的记忆条目、提议和来源。'}</p>
-        {latest && <p className="ops-meta">最近批次 · {batchStateText(latest, readOnly, proposalOnly)}</p>}
+        {latest && <p className="ops-meta">{cursor ? '本页最近批次' : '最近批次'} · {batchStateText(latest, readOnly, proposalOnly)}</p>}
       </div>
       {result?.status === 'ready' && <label style={toggleStyle}>
         <input type="checkbox" aria-label="开发者视图" checked={developerView} onChange={(event) => setDeveloperView(event.target.checked)} />
@@ -186,7 +196,12 @@ function MemoryPanelContent({ api, recovery, memoryEnabled, proposalOnly, reload
       </label>}
     </header>
     {(history || (result?.status==='ready' && result.historyAvailable)) &&
-      <button type="button" className="ops-review-button" onClick={()=>{setHistory(!history);setNotice(null);setOpenedItem(null);setProof(null)}}>{history?'返回当前记忆':'查看升级前记忆'}</button>}
+      <button type="button" disabled={busy} className="ops-review-button" onClick={()=>{changePage();setHistory(!history)}}>{history?'返回当前记忆':'查看升级前记忆'}</button>}
+    {paged && <nav aria-label="记忆批次分页" className="ops-memory-actions">
+      <span>以下统计与条目仅涵盖本页。</span>
+      {cursor && <button type="button" disabled={busy} className="ops-review-button" onClick={()=>changePage()}>返回第一页</button>}
+      {result?.status === 'ready' && result.next && <button type="button" disabled={busy} className="ops-review-button" onClick={()=>changePage(result.next!)}>下一页</button>}
+    </nav>}
     {result?.status === 'ready' && notice && <p role={notice.tone === 'error' ? 'alert' : 'status'} style={notice.tone === 'error' ? errorTextStyle : mutedStyle}>{notice.text}</p>}
     {result?.status === 'failed' && <div role="alert" data-orchestra-motion="notice" style={errorStyle}><span>记忆{COPY.queryFailed} {result.reason}</span><button type="button" onClick={() => setRetry((value) => value + 1)} className="ops-review-button">{COPY.retry}</button></div>}
     {!result && <p role="status" data-orchestra-loading="true" style={mutedStyle}>正在读取记忆…</p>}
@@ -222,7 +237,7 @@ function MemoryPanelContent({ api, recovery, memoryEnabled, proposalOnly, reload
     <section aria-labelledby="memory-q2-title" className="ops-memory-section" data-orchestra-motion="block">
       <h2 id="memory-q2-title">{!readOnly && proposalOnly ? '提议与来源' : '审批与对账'}</h2>
       {awaitingBatches.length === 0
-        ? <p style={mutedStyle}>{!readOnly && proposalOnly ? '没有可查看的提议' : '没有待确认'}</p>
+        ? <p style={mutedStyle}>{paged ? '本页没有待确认的记忆。' : !readOnly && proposalOnly ? '没有可查看的提议' : '没有待确认'}</p>
         : <>
           <p style={statusStyle}>{readOnly ? `有 ${pendingTotal} 条提议待确认，当前仅可查看。`
             : proposalOnly ? `有 ${pendingTotal} 条记忆提议可查看` : `有 ${pendingTotal} 条等你确认`}</p>

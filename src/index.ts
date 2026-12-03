@@ -489,6 +489,9 @@ export function createOrchestra(opts: OrchestraOptions & { db?: Db }, proof?: sy
   // 生产时钟：墙钟与单调钟同时取样，漂移超过 2 秒就判不确定（规格 3.4 行 171）
   const clock = new SystemClock(randomUUID())
   const runtime: RuntimeDeps = { db, secret: opts.secret, phase: opts.phase, catalog, clock,
+    repeatConfirmedCancel: binding => {
+      void opts.executor?.bridge.repeatConfirmedCancel(binding).catch(() => opts.log?.error('恢复后取消未获宿主确认', { nodeRunId: binding.nodeRunId }))
+    },
     cancelParallelAttempt: ({ nodeRunId, attempt, groupId }) => {
       opts.scheduler?.cancelWaiting?.(nodeRunId, attempt)
       cancels.abort(nodeRunId, attempt, 'parallel-group:' + groupId)
@@ -768,7 +771,7 @@ export function createOrchestra(opts: OrchestraOptions & { db?: Db }, proof?: sy
       assertOrdinaryRun(b.runId)
       const { outcome, stops } = inTx(db, (tx) => {
         const outcome = wakeOnEvent(tx, opts.secret, { runId: b.runId, eventType: b.eventType,
-          payload: b.payload, idempotencyKey: b.idempotencyKey ?? null, now: b.now })
+          payload: b.payload, idempotencyKey: b.idempotencyKey ?? null, now: b.now, clock })
         return { outcome, stops: outcome.woken ? refreshWorkflowParallelGroups(tx, opts.secret, b.runId, b.now, clock) : [] }
       })
       for (const stop of stops) runtime.cancelParallelAttempt?.(stop)

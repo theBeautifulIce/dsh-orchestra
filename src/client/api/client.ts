@@ -23,6 +23,26 @@ export class ApiError extends Error {
 export type ApiResult<T> = { data: T; as_of_seq: number }
 export type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
 
+/** Bound both transport and body reads, including bridges that ignore abort. */
+export async function boundedRead<T>(label: string, read: (signal: AbortSignal) => Promise<T>, parent?: AbortSignal, timeoutMs = 15000): Promise<T> {
+  const local = new AbortController()
+  const signal = parent ? AbortSignal.any([parent, local.signal]) : local.signal
+  signal.throwIfAborted()
+  const timeout = setTimeout(() => local.abort(new ApiError('OPERATION_TIMEOUT', `${label}读取超时，请重试。`, true)), timeoutMs)
+  let onAbort: () => void = () => {}
+  const stopped = new Promise<never>((_, reject) => {
+    onAbort = () => reject(signal.reason)
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+  try {
+    const result = Promise.resolve().then(() => { signal.throwIfAborted(); return read(signal) })
+    return await Promise.race([result, stopped])
+  } finally {
+    clearTimeout(timeout)
+    signal.removeEventListener('abort', onAbort)
+  }
+}
+
 export async function unwrap<T>(res: Response): Promise<ApiResult<T>> {
   let body: ApiEnvelope<T>
   try { body = await res.json() as ApiEnvelope<T> } catch {
@@ -75,7 +95,7 @@ export function createApiClient(baseUrl: string, fetcher: FetchLike = globalThis
   }
   return {
     get: <T>(path: string, query?: Record<string, string | number | undefined>, signal?: AbortSignal) =>
-      send<T>(path, { method: 'GET', headers: { accept: 'application/json' }, ...(signal ? { signal } : {}) }, query),
+      boundedRead('服务', active => send<T>(path, { method: 'GET', headers: { accept: 'application/json' }, signal: active }, query), signal, 30000),
     post: <T>(path: string, payload: unknown, signal?: AbortSignal) => send<T>(path, {
       method: 'POST',
       headers: { accept: 'application/json', 'content-type': 'application/json' },

@@ -46,9 +46,17 @@ export function bindPlanningQuotes<T extends { source_fragment_ids: string[]; so
       uniqueIndex(shown.replace(/〔输入值〕|〔任务输入已保留，批准后提供〕/gu, '\0'), quote)
       const start = uniqueIndex(text, quote), end = start + quote.length
       if (quote === text) return fragment_id
-      if (catalog.some(f => f.id.startsWith(fragment_id + '.p'))) invalidQuote()
       checkRange(text, start, end)
-      return `${fragment_id}.q${start}-${end}`
+      const children = catalog.filter(f => f.id.startsWith(fragment_id + '.p'))
+      if (!children.length) return `${fragment_id}.q${start}-${end}`
+      // The visible sentence authorizes only the quoted text. Persist its existing leaf coordinates.
+      const containing = children.filter(f => f.text.includes(quote))
+      if (containing.length !== 1) invalidQuote()
+      const leaf = containing[0]!
+      if (quote === leaf.text) return leaf.id
+      const offset = uniqueIndex(leaf.text, quote)
+      checkRange(leaf.text, offset, offset + quote.length)
+      return `${leaf.id}.q${offset}-${offset + quote.length}`
     })
     if (ids.length + step.source_fragment_ids.length > 100) invalidQuote()
     return { ...step, source_fragment_ids: [...step.source_fragment_ids, ...ids] }

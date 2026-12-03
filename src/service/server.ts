@@ -1,4 +1,5 @@
 import { draftReferenceSchema } from './task-plan-drafts.ts'
+import { intParam, stringParam, nodeListParams } from './http-query-params.ts'
 // HTTP 入口：只监听 127.0.0.1；/health 免认证，其余路径都要 x-orchestra-secret（规格 12.5 行 1091）
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { timingSafeEqual } from 'node:crypto'
@@ -345,26 +346,11 @@ async function readJsonBody(req: IncomingMessage): Promise<unknown> {
   }
 }
 
-const intParam = (url: URL, name: string, fallback: number): number => {
-  const raw = url.searchParams.get(name)
-  if (raw === null) return fallback
-  const n = Number(raw)
-  if (!Number.isInteger(n) || n < 0) throw new OrchError('PAYLOAD_SCHEMA_INVALID', '查询参数不合法', { name, value: raw })
-  return n
-}
-
 function taskDateParam(url: URL, name: string): string | undefined {
   const value = stringParam(url, name, 30)
   if (value === undefined) return undefined
   const time = Date.parse(value)
   if (!Number.isFinite(time) || new Date(time).toISOString() !== value) throw new OrchError('PAYLOAD_SCHEMA_INVALID', '任务日期格式无效')
-  return value
-}
-
-function stringParam(url: URL, name: string, maxLength = 256): string | undefined {
-  const value = url.searchParams.get(name)
-  if (value === null) return undefined
-  if (value.length > maxLength) throw new OrchError('RANGE_TOO_LARGE', '查询参数太长', { name, limit: maxLength })
   return value
 }
 
@@ -785,9 +771,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
     }
     if (req.method === 'GET' && url.pathname === '/v1/node-runs' && deps.queries) {
       const runId = stringParam(url, 'run_id', 256) ?? ''
-      const only = stringParam(url, 'only', 32) === 'attention' ? 'attention' as const : undefined
-      const result = deps.queries.listNodes(runId, Math.min(intParam(url, 'limit', 100), 200),
-        stringParam(url, 'cursor', 512) ?? undefined, only)
+      const {limit, cursor, only} = nodeListParams(url)
+      const result = deps.queries.listNodes(runId, limit, cursor, only)
       sendJson(res, 200, okEnvelope(result.as_of_seq, { items: result.items, has_more: result.has_more, next_cursor: result.next_cursor ?? null }))
       return
     }

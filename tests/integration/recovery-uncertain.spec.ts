@@ -70,6 +70,22 @@ describe('恢复不确定状态的宿主入口', () => {
     db.raw.close()
   })
 
+  it('closes a confirmed pure wait without inventing a side-effect review', () => {
+    const { db } = freshLedger()
+    seed(db)
+    insertUncertainWait(db)
+    db.raw.prepare("UPDATE node_runs SET node_type='wait',side_effect_policy='pure' WHERE node_run_id='nr_u'").run()
+    const clock = new ScriptedClock('new', { wallClockMs: Date.parse(NOW), monotonicNs: 0 })
+    sweep(db, TEST_SECRET, { now:NOW, clock })
+    const result = inTx(db, tx => resolveRecoveryUncertain(tx, TEST_SECRET, {
+      nodeRunId:'nr_u', revision:nodeOf(db,'nr_u').revision, resolution:'mark_indeterminate_side_effect', now:NOW,
+    }))
+    expect(result.to).toBe('failed')
+    expect(nodeOf(db,'nr_u')).toMatchObject({ status:'failed', recovery_uncertain:null })
+    expect(db.raw.prepare("SELECT state FROM wait_registrations WHERE node_run_id='nr_u'").get()).toEqual({state:'cancelled'})
+    db.raw.close()
+  })
+
   it('确认后按 M-50 落 indeterminate_side_effect，清空不确定标记与锚点，扫描不再标回', () => {
     const { db } = freshLedger()
     seed(db)

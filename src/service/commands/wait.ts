@@ -1,6 +1,7 @@
 // src/service/commands/wait.ts —— 等待节点与事件唤醒（规格 5.8 行 507-513）
 import { OrchError } from '../../core/errors.ts'
-import { appendNodeRunEvent, appendEvent } from '../../infra/db/ledger.ts'
+import { canonicalJson } from '../../core/canonical.ts'
+import { appendNodeRunEvent, appendEvent, assertChainIntact } from '../../infra/db/ledger.ts'
 import type { Tx } from '../../infra/sqlite/driver.ts'
 import { applyTransition } from './nodes.ts'
 import { closeRun } from './run-close.ts'
@@ -74,7 +75,7 @@ function toRegistration(row: WaitRow): WaitRegistration {
 function readPath(input: unknown, path: string): unknown {
   let cursor: unknown = input
   for (const part of path.split('.')) {
-    if (cursor === null || typeof cursor !== 'object') return undefined
+    if (cursor === null || typeof cursor !== 'object' || !Object.hasOwn(cursor, part)) return undefined
     cursor = (cursor as Record<string, unknown>)[part]
   }
   return cursor
@@ -83,7 +84,9 @@ function readPath(input: unknown, path: string): unknown {
 function matches(match: WaitMatch, eventType: string, payload: unknown): boolean {
   if (match.type !== eventType) return false
   if (match.path === undefined) return true
-  return JSON.stringify(readPath(payload, match.path)) === JSON.stringify(match.equals)
+  const actual = readPath(payload, match.path)
+  if (actual === undefined || match.equals === undefined) return actual === match.equals
+  return canonicalJson(actual) === canonicalJson(match.equals)
 }
 
 export function getWaitRegistration(tx: Tx, nodeRunId: string): WaitRegistration | null {
@@ -122,7 +125,7 @@ export function recordWaitEvent(tx: Tx, input: {
   return Number(res.lastInsertRowid)
 }
 
-function scanRegistration(tx: Tx, secret: string, registration: WaitRegistration, now: string): boolean {
+function scanRegistration(tx: Tx, secret: string, registration: WaitRegistration, now: string, clock: ClockProvider | 'before_registration'): boolean {
   const rows = tx.all<{ inbox_seq: number; event_type: string; payload_json: string }>(
     'SELECT inbox_seq, event_type, payload_json FROM wait_event_inbox WHERE run_id = ? AND inbox_seq > ? ORDER BY inbox_seq ASC',
     [registration.runId, registration.cursorSeq],
@@ -132,6 +135,22 @@ function scanRegistration(tx: Tx, secret: string, registration: WaitRegistration
   for (const row of rows) {
     const payload = JSON.parse(row.payload_json) as unknown
     if (!matches(registration.match, row.event_type, payload)) continue
+    const node = tx.get<{
+      attempt: number; wait_deadline_at: string | null; wait_deadline_boot_id: string | null
+      wait_deadline_monotonic_ns: number | null; recovery_uncertain: string | null
+    }>(
+      "SELECT attempt, wait_deadline_at, wait_deadline_boot_id, wait_deadline_monotonic_ns, recovery_uncertain FROM node_runs WHERE node_run_id = ? AND status = 'waiting'", [registration.nodeRunId],
+    )
+    if (!node || node.recovery_uncertain) return false
+    if (clock !== 'before_registration') {
+      const deadline = deadlineFromAnchors({ deadlineAt: node.wait_deadline_at, bootId: node.wait_deadline_boot_id, monotonicNs: node.wait_deadline_monotonic_ns })
+      const decision = deadline && clock.decide(deadline)
+      if (decision?.kind !== 'pending') {
+        assertChainIntact(tx, secret, registration.nodeRunId)
+        if (decision?.kind === 'expired') timeoutWaiting(tx, secret, registration.nodeRunId, now, clock)
+        return false
+      }
+    }
     const res = tx.run(
       "UPDATE wait_registrations SET state = 'woken', cursor_seq = ?, matched_event_seq = ?, matched_payload_json = ?, woke_at = ?, queued_at = ?, updated_at = ? WHERE node_run_id = ? AND state = 'active'",
       [row.inbox_seq, row.inbox_seq, row.payload_json, now, now, now, registration.nodeRunId],
@@ -141,7 +160,7 @@ function scanRegistration(tx: Tx, secret: string, registration: WaitRegistration
       nodeRunId: registration.nodeRunId,
       from: ['waiting'],
       to: 'done',
-      attempt: currentAttempt(tx, registration.nodeRunId),
+      attempt: node.attempt,
       now,
       // 控制节点没有可恢复的宿主实例：等待条件满足即完成（M-63）
       context: { hasToolCall: false, cancelResult: null, hangReason: null, sideEffectVerifiedNone: true, controlCompletion: true },
@@ -151,6 +170,9 @@ function scanRegistration(tx: Tx, secret: string, registration: WaitRegistration
         executor_session_id: null,
         executor_agent_id: null,
         wait_deadline_at: null,
+        wait_deadline_boot_id: null,
+        wait_deadline_monotonic_ns: null,
+        wait_remaining_ns: null,
       },
     })
     appendNodeRunEvent(tx, secret, registration.nodeRunId, 'wait.woken', {
@@ -171,19 +193,13 @@ function scanRegistration(tx: Tx, secret: string, registration: WaitRegistration
   return false
 }
 
-function currentAttempt(tx: Tx, nodeRunId: string): number {
-  const row = tx.get<{ attempt: number }>('SELECT attempt FROM node_runs WHERE node_run_id = ?', [nodeRunId])
-  if (!row) throw new OrchError('NOT_FOUND', 'node_run 不存在', { nodeRunId })
-  return row.attempt
-}
-
-function scanRun(tx: Tx, secret: string, runId: string, now: string): number {
+function scanRun(tx: Tx, secret: string, runId: string, now: string, clock: ClockProvider): number {
   const rows = tx.all<WaitRow>(
     "SELECT * FROM wait_registrations WHERE run_id = ? AND state = 'active' ORDER BY registration_id ASC", [runId],
   )
   let woken = 0
   for (const row of rows) {
-    if (scanRegistration(tx, secret, toRegistration(row), now)) woken++
+    if (scanRegistration(tx, secret, toRegistration(row), now, clock)) woken++
   }
   return woken
 }
@@ -223,7 +239,9 @@ export function enterWaiting(tx: Tx, secret: string, req: {
       })
     }
     if (existing.state === 'active') {
-      return { registration: getWaitRegistration(tx, req.nodeRunId)!, woken: scanRegistration(tx, secret, existing, req.now) }
+      const woken = scanRegistration(tx, secret, existing, req.now, req.clock)
+      if (woken) closeRun(tx, secret, existing.runId, req.now)
+      return { registration: getWaitRegistration(tx, req.nodeRunId)!, woken }
     }
     throw new OrchError('RESOLUTION_NOT_AVAILABLE', '这个等待登记已经收口，不能复用', {
       nodeRunId: req.nodeRunId,
@@ -280,7 +298,8 @@ export function enterWaiting(tx: Tx, secret: string, req: {
     payload: { wait_kind: req.waitKind, deadline_at: deadline },
   })
   const registration = getWaitRegistration(tx, req.nodeRunId)!
-  const woken = scanRegistration(tx, secret, registration, req.now)
+  // The single writer guarantees that these inbox rows predate this new wait and its budget.
+  const woken = scanRegistration(tx, secret, registration, req.now, 'before_registration')
   if (woken) closeRun(tx, secret, req.runId, req.now)
   return { registration: getWaitRegistration(tx, req.nodeRunId)!, woken }
 }
@@ -288,13 +307,14 @@ export function enterWaiting(tx: Tx, secret: string, req: {
 /** 事件到账：先落 inbox，再回放所有活跃等待；返回被唤醒的节点数。 */
 export function wakeOnEvent(tx: Tx, secret: string, input: {
   runId: string
+  clock: ClockProvider
   eventType: string
   payload?: unknown
   idempotencyKey?: string | null
   now: string
 }): { eventSeq: number; woken: number } {
   const eventSeq = recordWaitEvent(tx, input)
-  const woken = scanRun(tx, secret, input.runId, input.now)
+  const woken = scanRun(tx, secret, input.runId, input.now, input.clock)
   // 控制节点等待条件满足即完成：若本 run 已无未终态节点，同一事务内收口
   closeRun(tx, secret, input.runId, input.now)
   return { eventSeq, woken }
@@ -320,7 +340,7 @@ export function timeoutWaiting(tx: Tx, secret: string, nodeRunId: string, now: s
   const row = tx.get<WaitRow>("SELECT * FROM wait_registrations WHERE node_run_id = ? AND state = 'active'", [nodeRunId])
   if (!row) return false
   const node = tx.get<{ status: string; attempt: number; run_id: string; wait_deadline_at: string | null; wait_deadline_boot_id: string | null; wait_deadline_monotonic_ns: number | null }>(
-    'SELECT status, attempt, run_id, wait_deadline_at, wait_deadline_boot_id, wait_deadline_monotonic_ns FROM node_runs WHERE node_run_id = ?', [nodeRunId],
+    'SELECT status, attempt, run_id, wait_deadline_at, wait_deadline_boot_id, wait_deadline_monotonic_ns FROM node_runs WHERE node_run_id = ? AND recovery_uncertain IS NULL', [nodeRunId],
   )
   if (!node || node.status !== 'waiting') return false
   if (node.wait_deadline_at === null) return false
@@ -339,7 +359,7 @@ export function timeoutWaiting(tx: Tx, secret: string, nodeRunId: string, now: s
   tx.run("UPDATE wait_registrations SET state = 'timed_out', updated_at = ? WHERE node_run_id = ? AND state = 'active'", [now, nodeRunId])
   applyTransition(tx, secret, {
     nodeRunId, from: ['waiting'], to: 'timeout', attempt: node.attempt, now, bumpRearm: true,
-    patch: { wait_deadline_at: null, wait_deadline_boot_id: null, wait_deadline_monotonic_ns: null },
+    patch: { wait_deadline_at: null, wait_deadline_boot_id: null, wait_deadline_monotonic_ns: null, wait_remaining_ns: null },
   })
   appendNodeRunEvent(tx, secret, nodeRunId, 'wait.event_timeout', {
     idempotency_key: row.idempotency_key,
@@ -359,7 +379,15 @@ export function sweepWaitTimeouts(tx: Tx, secret: string, now: string, clock: Cl
   let timedOut = 0
   for (const row of rows) {
     if (skipNodeRunIds?.has(row.node_run_id)) continue
-    if (timeoutWaiting(tx, secret, row.node_run_id, now, clock, skipRunIds)) timedOut++
+    if (timeoutWaiting(tx, secret, row.node_run_id, now, clock, skipRunIds)) {
+      timedOut++
+      continue
+    }
+    const registration = getWaitRegistration(tx, row.node_run_id)
+    if (registration && scanRegistration(tx, secret, registration, now, clock)) {
+      if (!skipRunIds?.has(registration.runId)) closeRun(tx, secret, registration.runId, now)
+      continue
+    }
   }
   return timedOut
 }

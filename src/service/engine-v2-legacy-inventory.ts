@@ -9,6 +9,7 @@ import { UNVERIFIED_EFFECT_OCCURRED } from '../infra/db/unverified-effects.ts'
 import { authorizeLedger, deriveLedgerSecret, ledgerIdentity, legacyOrigins, legacyOwnerProven, readOwner, sourceState, withLocalLedger, type LedgerOrigin, type LocalRegistry } from './local-task-ownership.ts'
 import { withReadTxOnReader, type ReadCtx } from './queries/read-tx.ts'
 import { verifyLedgerInReadTx } from './queries/verify_ledger.ts'
+import { countUnsettledCommands } from './commands/rejected-receipts.ts'
 
 const LEGACY_SCHEMAS = new Set([81, 82, 83, 84, 85, 86, 87])
 const MAX_LEDGERS = 4096
@@ -93,7 +94,6 @@ export function inspectLegacySnapshot(ctx: ReadCtx, ledgerId: string, steps = lo
     ACTIVE_RUN: `runs WHERE status NOT IN (${quoted(RUN_TERMINAL)})`,
     ACTIVE_NODE: `node_runs WHERE status NOT IN (${quoted(TERMINAL_STATUSES)})`,
     UNVERIFIED_EFFECT: `node_runs n WHERE ${UNVERIFIED_EFFECT_OCCURRED}`,
-    UNSETTLED_COMMAND: "inbox WHERE status <> 'applied'",
     PENDING_TOOL_RECEIPT: "bridge_tool_outbox WHERE status = 'pending'",
     UNSETTLED_COMPENSATION: "compensations WHERE state IN ('running','unverified')",
     ACTIVE_WAIT: "wait_registrations WHERE state IN ('active','woken') AND EXISTS (SELECT 1 FROM node_runs n WHERE n.node_run_id=wait_registrations.node_run_id AND n.status NOT IN (" + quoted(TERMINAL_STATUSES) + '))',
@@ -127,6 +127,8 @@ export function inspectLegacySnapshot(ctx: ReadCtx, ledgerId: string, steps = lo
     const n = count(query)
     if (n) block(code, n)
   }
+  const unsettledCommands = countUnsettledCommands(tx)
+  if (unsettledCommands) block('UNSETTLED_COMMAND', unsettledCommands)
   if (counts.workflows! > MAX_WORKFLOW_ROWS || counts.versions! > MAX_WORKFLOW_ROWS) {
     block('WORKFLOW_INVENTORY_LIMIT')
     return { counts, versions: [] as LegacyVersion[], workflows: [] as LegacyWorkflow[], blockers }

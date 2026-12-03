@@ -3,6 +3,8 @@ import type { Db, Tx } from '../infra/sqlite/driver.ts'
 import { inTx } from '../infra/db/tx.ts'
 import { reanchorInTx, refreshCheckpointsInTx, type ReanchorReport } from './clock-recovery.ts'
 import { loadNodeRun, sweepExpiredLeases } from './commands/lease.ts'
+import { pauseForBridge, restoreFromBridge } from './bridge-recovery.ts'
+import { closeConfirmedLegacyWaits } from './commands/recovery.ts'
 import { pauseMemoryWrite } from './commands/memory-recovery.ts'
 import { pickReplayHead, revokeFence, type FenceRow } from './commands/cancel.ts'
 import { transitionNode } from './commands/node-state.ts'
@@ -14,14 +16,15 @@ import { closeRun } from './commands/run-close.ts'
 import { activeDecision, openDecision, sweepDecisions } from './commands/decisions.ts'
 import { openOrdinaryRecoveryDecision, ordinaryRecoveryTarget, reconcileCancelledAgent, retireOrdinaryStartupDecision, type OrdinaryRecoveryCard } from './decision/ordinary-recovery.ts'
 import { IN_FLIGHT_COMMAND_STATUSES } from './commands/idempotency.ts'
+import { TIMEOUT_RECEIPT } from './commands/rejected-receipts.ts'
 import { receiptRetention } from './receipt-retention.ts'
 import type { WorkflowCatalog } from './workflows.ts'
 import type { Report } from '../core/report.ts'
-import { chainIsIntact, readChain, appendNodeRunEvent, type ChainPosition } from '../infra/db/ledger.ts'
-import { canTransition, isTerminal, type NodeStatus } from '../core/state-machine.ts'
+import { chainIsIntact, readChain, appendEvent, appendNodeRunEvent, type ChainPosition } from '../infra/db/ledger.ts'
+import { type NodeStatus } from '../core/state-machine.ts'
 import { uuidv7 } from '../core/ids.ts'
 import type { ClockProvider, Deadline } from '../core/clock.ts'
-import { deadlineFromAnchors, deadlineFromSample } from '../core/clock.ts'
+import { deadlineFromAnchors } from '../core/clock.ts'
 
 export type SweepParams = {
   now: string
@@ -112,6 +115,13 @@ export function sweep(db: Db, secret: string, params: SweepParams): SweepResult 
       tx.all<{ node_run_id: string }>("SELECT node_run_id FROM node_runs WHERE recovery_uncertain IS NOT NULL").map((r) => r.node_run_id),
     )
     const skipNodes = new Set<string>([...broken, ...uncertainNodes])
+    const reanchor: ReanchorReport = { reanchored: [], expired: [], uncertain: [] }
+    if (params.clock) {
+      // 服务存活时先把剩余预算按单调钟递减落库：重启后靠它续算，墙钟不参与判定
+      refreshCheckpointsInTx(tx, params.clock)
+      reanchorInTx(tx, secret, params.clock, params.now, reanchor, skipNodes)
+    }
+    for (const id of reanchor.uncertain) skipNodes.add(id)
     // 含断链/不确定节点的 run：不按其中节点的状态收口（评审 P1-1）
     const taintedRuns = new Set<string>(
       tx.all<{ run_id: string }>(
@@ -119,14 +129,9 @@ export function sweep(db: Db, secret: string, params: SweepParams): SweepResult 
         [...skipNodes],
       ).map((r) => r.run_id),
     )
-    const reanchor: ReanchorReport = { reanchored: [], expired: [], uncertain: [] }
-    if (params.clock) {
-      // 服务存活时先把剩余预算按单调钟递减落库：重启后靠它续算，墙钟不参与判定
-      refreshCheckpointsInTx(tx, params.clock)
-      reanchorInTx(tx, secret, params.clock, params.now, reanchor, skipNodes)
-    }
     // wait 到点与租约、围栏同轮处理：同一个扫描入口，不靠外部再记得调一次
     const waitTimedOut = sweepWaitTimeouts(tx, secret, params.now, params.clock, skipNodes, taintedRuns)
+    closeConfirmedLegacyWaits(tx, secret, params.now, skipNodes)
     const governedClaims = tx.all<{ batch_id: string; node_run_id: string; lease_expires_at: string | null; status: string }>(
       "SELECT b.batch_id, n.node_run_id, n.lease_expires_at, b.status FROM memory_batches b " +
       "JOIN node_runs n ON n.node_run_id = b.apply_node_run_id JOIN runs r ON r.run_id = n.run_id " +
@@ -141,6 +146,11 @@ export function sweep(db: Db, secret: string, params: SweepParams): SweepResult 
         expiredMemory.push(claim.node_run_id)
       }
     }
+    // Confirmed bridge loss wins over lease, fence and watchdog expiry in this sweep.
+    const bridgePaused = [...new Set(params.bridgeMissing)].filter(id =>
+      !skipNodes.has(id) && pauseForBridge(tx, secret, id, params.now, !!params.ordinaryRecovery))
+    const bridgeRestored = [...new Set(params.bridgeRestored)].filter(id =>
+      !skipNodes.has(id) && restoreFromBridge(tx, secret, id, params.now, params.clock))
     const leaseExpired = [...expiredMemory, ...sweepExpiredLeases(tx, secret, {
       now: params.now, leaseTtlMs: 0, skipNodeRunIds: skipNodes, clock: params.clock,
     })]
@@ -238,100 +248,6 @@ export function sweep(db: Db, secret: string, params: SweepParams): SweepResult 
         if (params.ordinaryRecovery) retireOrdinaryStartupDecision(tx, secret, row.node_run_id, params.now, 'expired_final')
       } catch {
         // 并发流程已经改过这一行：跳过
-      }
-    }
-
-    // 显式桥断信号：只挂起，不猜副作用；resume_state 留给桥恢复时按原状态继续
-    const bridgePaused: string[] = []
-    for (const nodeRunId of new Set(params.bridgeMissing ?? [])) {
-      if (skipNodes.has(nodeRunId)) continue
-      const row = tx.get<{ attempt: number; status: string; hang_reason: string | null }>(
-        'SELECT attempt, status, hang_reason FROM node_runs WHERE node_run_id = ?',
-        [nodeRunId],
-      )
-      if (!row || recoverySkip(row)) continue
-      try {
-        applyTransition(tx, secret, {
-          nodeRunId,
-          from: [row.status as NodeStatus],
-          to: 'paused_bridge_missing',
-          attempt: row.attempt,
-          now: params.now,
-          bumpRearm: true,
-          patch: { resume_state: row.status },
-        })
-        appendNodeRunEvent(tx, secret, nodeRunId, 'recovery.bridge_missing', {
-          from: row.status,
-          to: 'paused_bridge_missing',
-          resume_state: row.status,
-        })
-        if (params.ordinaryRecovery && row.status === 'startup_unknown') {
-          retireOrdinaryStartupDecision(tx, secret, nodeRunId, params.now, 'cancelled')
-        }
-        bridgePaused.push(nodeRunId)
-      } catch {
-        // 并发流程已经改过这一行：跳过
-      }
-    }
-
-    // 显式桥恢复信号：按 resume_state 回到六态之一；startup_unknown/verifying 按剩余预算重挂，不续满额
-    const bridgeRestored: string[] = []
-    for (const nodeRunId of new Set(params.bridgeRestored ?? [])) {
-      if (skipNodes.has(nodeRunId)) continue
-      const row = tx.get<{
-        attempt: number; status: string; resume_state: string | null; rearm_generation: number
-        startup_unknown_remaining_ns: number | null; verify_remaining_ns: number | null
-      }>(
-        'SELECT attempt, status, resume_state, rearm_generation, startup_unknown_remaining_ns, verify_remaining_ns FROM node_runs WHERE node_run_id = ?',
-        [nodeRunId],
-      )
-      if (!row || row.status !== 'paused_bridge_missing' || !row.resume_state) continue
-      const target = row.resume_state as NodeStatus
-      if (!canTransition('paused_bridge_missing', target)) continue
-      const patch: Record<string, string | number | null> = { resume_state: null }
-      if (target === 'startup_unknown') {
-        // remaining_ns 是纳秒（node-state 写入）：换算成毫秒再重挂
-        const remaining = (row.startup_unknown_remaining_ns ?? 120_000 * 1e6) / 1e6
-        const d = params.clock
-          ? deadlineFromSample(params.clock, remaining)
-          : { bootId: null, monotonicNs: null, wallClockMs: Date.parse(params.now) + remaining }
-        patch.startup_unknown_deadline_at = new Date(d.wallClockMs).toISOString()
-        patch.startup_unknown_boot_id = d.bootId
-        patch.startup_unknown_monotonic_ns = d.monotonicNs
-        // 立刻把新预算写成检查点：只清空的话，紧接着再重启一次就没有可信剩余了（S1 r67 P2-2）
-        patch.startup_unknown_remaining_ns = Math.round(remaining * 1e6)
-      }
-      if (target === 'verifying') {
-        // 断线期间没记下剩余量，恢复时不能按 0 立即到期，给完整一轮判定窗口。
-        // remaining_ns 是纳秒：换算成毫秒再重挂
-        const remaining = (row.verify_remaining_ns ?? 120_000 * 1e6) / 1e6
-        const d = params.clock
-          ? deadlineFromSample(params.clock, remaining)
-          : { bootId: null, monotonicNs: null, wallClockMs: Date.parse(params.now) + remaining }
-        patch.verify_started_at = params.now
-        patch.verify_deadline_at = new Date(d.wallClockMs).toISOString()
-        patch.verify_deadline_boot_id = d.bootId
-        patch.verify_deadline_monotonic_ns = d.monotonicNs
-        patch.verify_remaining_ns = Math.round(remaining * 1e6)
-      }
-      try {
-        applyTransition(tx, secret, {
-          nodeRunId,
-          from: ['paused_bridge_missing'],
-          to: target,
-          attempt: row.attempt,
-          now: params.now,
-          bumpRearm: true,
-          rearmGeneration: row.rearm_generation,
-          patch,
-        })
-        appendNodeRunEvent(tx, secret, nodeRunId, 'recovery.bridge_restored', {
-          resume_state: target,
-          rearm_generation: row.rearm_generation + 1,
-        })
-        bridgeRestored.push(nodeRunId)
-      } catch {
-        // 并发已改这一行：跳过
       }
     }
 
@@ -559,28 +475,27 @@ function sweepInboxReceipts(tx: Tx, now: string): { timedOut: number; expired: n
   const { inFlightMs, receiptMs } = receiptRetention(tx.raw)
   const inFlightBefore = new Date(nowMs - inFlightMs).toISOString()
   const receiptBefore = new Date(nowMs - receiptMs).toISOString()
-  const timedOut = tx.run(
+  type ReceiptIdentity = { operation_id: string; kind: string; request_hash: string }
+  const timedOut = tx.all<ReceiptIdentity>(
     "UPDATE inbox SET status = 'rejected', receipt_json = ?, completed_at = ?, receipt_expired_at = ? " +
-      `WHERE completed_at IS NULL AND created_at <= ? AND status IN (${IN_FLIGHT_COMMAND_STATUSES.map(() => '?').join(',')})`,
-    [JSON.stringify({ error: { code: 'OPERATION_TIMEOUT', message: '命令在途超时，未执行' } }), now, new Date(nowMs + receiptMs).toISOString(), inFlightBefore,
+      `WHERE completed_at IS NULL AND created_at <= ? AND status IN (${IN_FLIGHT_COMMAND_STATUSES.map(() => '?').join(',')}) RETURNING operation_id, kind, request_hash`,
+    [TIMEOUT_RECEIPT, now, new Date(nowMs + receiptMs).toISOString(), inFlightBefore,
       ...IN_FLIGHT_COMMAND_STATUSES],
-  ).changes
+  )
+  for (const item of timedOut) appendEvent(tx, { type: 'command.rejected', idempotencyKey: 'command.rejected:' + item.operation_id,
+    payload: { ...item, code: 'OPERATION_TIMEOUT' } })
+  // Preserve an unrecognized rejection as unknown even after ordinary receipt-body retention.
+  const unknown = tx.all<ReceiptIdentity>(`SELECT operation_id, kind, request_hash FROM inbox
+    WHERE status='rejected' AND completed_at IS NOT NULL AND receipt_json IS NOT NULL AND receipt_json<>?
+      AND (completed_at <= ? OR receipt_expired_at <= ?)`, [TIMEOUT_RECEIPT, receiptBefore, now])
+  for (const item of unknown) appendEvent(tx, { type: 'command.unverified_rejection',
+    idempotencyKey: 'command.unverified_rejection:' + item.operation_id, payload: item })
   const expired = tx.run(
     'UPDATE inbox SET receipt_json = NULL, receipt_expired_at = ? WHERE completed_at IS NOT NULL AND receipt_json IS NOT NULL'
       + ' AND (completed_at <= ? OR receipt_expired_at <= ?)',
     [now, receiptBefore, now],
   ).changes
-  return { timedOut, expired }
-}
-
-function recoverySkip(row: { status: string; hang_reason: string | null }): boolean {
-  if (isTerminal(row.status)) return true
-  if (row.hang_reason !== null) return true
-  return row.status === 'indeterminate_side_effect'
-    || row.status === 'stopping'
-    || row.status === 'timing_out'
-    || row.status === 'paused_bridge_missing'
-    || row.status === 'startup_unknown'
+  return { timedOut: timedOut.length, expired }
 }
 
 // 节点行上的判定锚点 → 判定用的 Deadline；墙钟只是展示用（规格 3.4 行 171）

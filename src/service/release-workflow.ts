@@ -235,7 +235,7 @@ export function createReleaseWorkflowHost(deps: { db: Db; secret: string; catalo
         }
         const missing = groups.filter((group) => !inspectGroup(tx, runId, group, binding, now))
         if (missing.length) return { status: 'waiting', missing }
-        if (collect.status === 'waiting') wakeOnEvent(tx, secret, { runId, eventType: COLLECTION_EVENT, idempotencyKey: 'release-complete:' + runId, now })
+        if (collect.status === 'waiting') wakeOnEvent(tx, secret, { runId, eventType: COLLECTION_EVENT, idempotencyKey: 'release-complete:' + runId, now, clock })
         if (node(tx, runId, 'collect').status !== 'done') return deny('所有检查组尚未经收口等待确认')
         const coordinator = node(tx, runId, RELEASE_COORDINATOR_ID)
         const judgement_hash = releaseHash(judged)
