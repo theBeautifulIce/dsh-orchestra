@@ -15,6 +15,8 @@ type PlanningIssue = keyof typeof PLANNING_ISSUES
 
 // 同一错误码下的可操作原因：用户看到的是“哪一步不成立、现在能做什么”，而不是宿主误诊。
 const ERROR_REASONS = {
+  plan_source_scope_overlap: ['两个并行步骤引用了相同的工作范围','计划未启动。请分别注明每个步骤负责的来源或工作，再发送任务。'],
+  plan_source_quote_invalid: ['计划中的步骤引文与任务原文不符','计划未启动。步骤需要逐字引用能确定其职责的原文。可保留请求编号核对该次规划。'],
   legacy_cutover_pending: ['升级正在等待旧任务结算','请打开 Orchestra 的全局任务中心，按升级提示办理原任务的审批、操作核验或待送达回执。服务会在结算后自动复查。'],
   profile_engine_unavailable: ['当前 DSH 的任务引擎尚未就绪','请在 Orchestra 全局任务中心查看该宿主的账本启动状态。'],
   development_workspace_unauthorized: ['研发工作区授权不可用','请核对当前来源会话及测试工作区的绑定。不要改为全局完全访问。'],

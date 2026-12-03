@@ -1,4 +1,6 @@
 import { OrchError } from './errors.ts'
+import { sourceCoverage, withQuotedSourceRanges, type BoundSourceFragment, type SourceFragment } from './planning-source-quotes.ts'
+export type { SourceFragment } from './planning-source-quotes.ts'
 
 export const SOURCE_BOUND_PLANNING = 'source-bound-v1' as const
 export const CURRENT_SOURCE_BOUND_PLANNING = 'source-bound-v2' as const
@@ -7,7 +9,6 @@ export function isSourceBoundPlanning(value: unknown): value is SourceBoundProto
   return value === SOURCE_BOUND_PLANNING || value === CURRENT_SOURCE_BOUND_PLANNING
 }
 export type PlanningSource = { message_id: string; text: string }
-export type SourceFragment = { id: string; text: string }
 export type PlanningNode = { id: string; type: string; dependsOn: readonly string[] }
 type StepReference = { node_id: string; source_fragment_ids: string[] }
 type BoundStep = StepReference & { description: string; depends_on: string[] }
@@ -53,13 +54,11 @@ export function planningSourceCatalog(fragments: readonly SourceFragment[]): Sou
  * Independent agents need distinguishable work; a dependent reviewer/join
  * may reference its predecessors. Shared context is permitted, but not an
  * identical or fully subsumed independent assignment. */
-export function assertIndependentSourceScopes(steps: readonly StepReference[], nodes: readonly PlanningNode[], fragments: readonly SourceFragment[]) {
+export function assertIndependentSourceScopes(steps: readonly StepReference[], nodes: readonly PlanningNode[], fragments: readonly BoundSourceFragment[]) {
   const agents = nodes.filter(n => n.type === 'agent')
   const nodeMap = new Map(nodes.map(n => [n.id,n]))
-  const scopes = new Map(steps.map(s => [s.node_id, new Set(s.source_fragment_ids.flatMap(id => {
-    const children = fragments.filter(f => f.id.startsWith(id+'.p')).map(f=>f.id)
-    return children.length ? children : [id]
-  }))]))
+  const units = sourceCoverage(fragments)
+  const scopes = new Map(steps.map(s => [s.node_id, new Set(s.source_fragment_ids.flatMap(id => units.get(id) ?? [id]))]))
   function depends(from: string, target: string) {
     const seen = new Set<string>(), pending = [...(nodeMap.get(from)?.dependsOn ?? [])]
     while (pending.length) {
@@ -74,21 +73,27 @@ export function assertIndependentSourceScopes(steps: readonly StepReference[], n
     if (depends(a.id,b.id) || depends(b.id,a.id)) continue
     const x = scopes.get(a.id), y = scopes.get(b.id)
     if (x && y && ([...x].every(id=>y.has(id)) || [...y].every(id=>x.has(id))))
-      throw new OrchError('WORKFLOW_DEFINITION_INVALID','独立步骤的原文职责完全重合或被包含，请选择可区分的工作片段；共同限制由宿主契约保留',{fields:['steps.source_fragment_ids']})
+      throw new OrchError('WORKFLOW_DEFINITION_INVALID','独立步骤需要各自可核对的原文职责',{
+        fields:['steps.source_fragment_ids'], reason:'plan_source_scope_overlap', conflicting_nodes:[a.id,b.id],
+      })
   }
 }
 
-export function bindSourceStep<T extends StepReference>(step: T, node: PlanningNode, fragments: readonly SourceFragment[]): T & BoundStep {
+export function bindSourceStep<T extends StepReference>(step: T, node: PlanningNode, fragments: readonly BoundSourceFragment[]): T & BoundStep {
   if (step.node_id !== node.id) throw new OrchError('WORKFLOW_DEFINITION_INVALID', '计划步骤不属于固定流程', { fields: ['steps.node_id'] })
   const ids = step.source_fragment_ids
-  const source = new Map(fragments.map(f => [f.id, f.text]))
-  if (new Set(ids).size !== ids.length || ids.some(id => !source.has(id) || ids.some(other => other.startsWith(id+'.p'))) || (node.type === 'agent' && !ids.length)) {
+  const selected = new Set(ids)
+  const ordered = fragments.filter(f => selected.has(f.id))
+  const overlaps = ordered.some((f,i) => {
+    if (ids.some(other => other.startsWith(f.id + '.'))) return true
+    const next = ordered[i+1]?.range
+    return f.range && next && next.parent === f.range.parent && next.start < f.range.end
+  })
+  if (ordered.length !== ids.length || overlaps || (node.type === 'agent' && !ids.length)) {
     throw new OrchError('WORKFLOW_DEFINITION_INVALID', '步骤必须绑定真实且不重复的原文片段编号', { fields: ['steps.source_fragment_ids'] })
   }
   // Preserve original source order, not model-selected order. A control node
   // does not interpret user prose to change its actual configured behavior.
-  const selected = new Set(ids)
-  const ordered = fragments.filter(f => selected.has(f.id))
   const description = ordered.map(f => f.text).join('\n') || `固定流程控制节点 ${node.id}（${node.type}）`
   if (description.length > 8000) throw new OrchError('WORKFLOW_DEFINITION_INVALID', '步骤引用的原文超过容量，请选择与本步骤直接相关的原文片段', { fields: ['steps.source_fragment_ids'] })
   return { ...step, source_fragment_ids: ordered.map(f => f.id), description, depends_on: [...node.dependsOn] }
@@ -110,7 +115,7 @@ export function completeFixedControlSteps<T extends StepReference>(steps: readon
   return nodes.map(n => provided.get(n.id) ?? create(n))
 }
 
-export function bindSourceSteps<T extends StepReference>(steps: readonly T[], nodes: readonly PlanningNode[], fragments: readonly SourceFragment[]): (T & BoundStep)[] {
+export function bindSourceSteps<T extends StepReference>(steps: readonly T[], nodes: readonly PlanningNode[], fragments: readonly BoundSourceFragment[]): (T & BoundStep)[] {
   const map = new Map(nodes.map(n => [n.id, n]))
   if (steps.length !== nodes.length || new Set(steps.map(s => s.node_id)).size !== nodes.length || steps.some(s => !map.has(s.node_id))) {
     throw new OrchError('WORKFLOW_DEFINITION_INVALID', '计划必须准确覆盖固定流程的实际节点', { fields: ['steps.node_id'] })
@@ -141,7 +146,8 @@ export function sourceBoundStepIssues(steps: readonly (Omit<BoundStep, 'source_f
   try {
     if (steps.some(s => !s.source_fragment_ids)) return ['计划缺少宿主绑定的原文片段。']
     const original = planningSourceFragments(sources)
-    const catalog = protocol === CURRENT_SOURCE_BOUND_PLANNING ? planningSourceCatalog(original) : original
+    const catalog = protocol === CURRENT_SOURCE_BOUND_PLANNING
+      ? withQuotedSourceRanges(planningSourceCatalog(original), steps.flatMap(s => s.source_fragment_ids!)) : original
     const rebuilt = bindSourceSteps(steps.map(s => ({ ...s, source_fragment_ids: s.source_fragment_ids! })), nodes, catalog)
     if (protocol === CURRENT_SOURCE_BOUND_PLANNING) assertIndependentSourceScopes(rebuilt,nodes,catalog)
     if (rebuilt.some((s, i) => s.description !== steps[i]!.description

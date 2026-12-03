@@ -11,7 +11,7 @@ import { PLAN_RUNTIME_GUARDS, fixedWorkflowRiskGuard, planRiskIssue, type PlanRu
 import { authorizesDataGap, bindWorkspaceFileRequirements, contractAgentRoster, explicitApprovalNames, requestedTaskTitle, requirementsContractSchema, storedRequirementsContractSchema, constraintBindingSchema, mergeRequirementsContracts, type RequirementsContract } from '../core/task-requirements.ts'
 import { canStartAtRequiredGate, rosterWorkflowIssue, requirementIssues } from './task-requirement-checks.ts'
 import { completeApprovalBindings, generatedApprovalLabels } from '../core/approval-binding-closure.ts'
-import type { PlanningStage } from '../core/diagnostic-fields.ts'
+import { safeOrcFields, type PlanningStage } from '../core/diagnostic-fields.ts'
 import { taskAccess } from '../core/task-access.ts'
 import { assertDraftActive, discardDraft, draftReferenceSchema, finishDraftRevision, readDraftEnding, type DraftRevision } from './task-plan-drafts.ts'
 import { decodeCursor, encodeCursor, makeCursor } from './queries/cursor.ts'
@@ -47,6 +47,8 @@ import { definitionHashOf, type WorkflowCatalog } from './workflows.ts'
 import { isProfileLedger } from './local-profile-authority.ts'
 import { SOURCE_BOUND_PLANNING, CURRENT_SOURCE_BOUND_PLANNING, isSourceBoundPlanning, planningSourceCatalog, planningSourceSpans, assertIndependentSourceScopes, planningSourceFragments, bindSourceSteps, completeFixedControlSteps, openConditionRisks, mayCorrectPlanningShape, sourceBoundStepIssues, safePlanningLabel, type SourceFragment } from '../core/source-bound-planning.ts'
 import { exactTextExpression } from '../core/exact-text-result.ts'
+import { bindPlanningQuotes, withQuotedSourceRanges } from '../core/planning-source-quotes.ts'
+import { dshPlanningInput } from '../executor/planning-input.ts'
 import { assertEngineV2Binding, assertEngineV2Contract, compileEngineV2Contract, engineV2ConditionIssues } from '../core/engine-v2-contract.ts'
 
 const claim = z.string().trim().min(1).max(500)
@@ -96,7 +98,10 @@ const proposalSchema = legacyProposalSchema.extend({
 // A separate, strict planner-facing IR. The service supplies prose, dependencies
 // and the condition representation; none may be injected through this schema.
 const sourceBoundProposalSchema = proposalSchema.omit({ steps:true, risks:true, engine_contract:true, risk_policy:true, planning_protocol:true }).extend({
-  steps:z.array(stepSchema.omit({description:true,depends_on:true,source_fragment_ids:true}).extend({source_fragment_ids:z.array(key).max(100)})).min(1).max(100),
+  steps:z.array(stepSchema.omit({description:true,depends_on:true,source_fragment_ids:true}).extend({
+    source_fragment_ids:z.array(key).max(100),
+    source_quotes:z.array(z.strictObject({fragment_id:key,quote:z.string().min(1).max(500)})).min(1).max(100).optional(),
+  })).min(1).max(100),
   open_conditions:z.array(z.strictObject({description:claim,required_resolution:claim,node_id:key.optional()})).max(19),
 })
 
@@ -146,6 +151,7 @@ type WorkflowCandidate = {
   nodes: Array<{ id: string; type: string; title?: string; description?: string; approvalPrompt?: string; sideEffectPolicy?: string; dependsOn: string[]; conditionalFanout?: boolean; runtime_risk_guard?: PlanRuntimeGuard; toolAllow: string[]; declaredTools: string[]; subflowTools?: string[] }>
 }
 type PublishedChoice = { workflow: WorkflowCandidate; hash: string }
+type PlannerCorrection = { fields: readonly string[]; reason?: 'plan_source_scope_overlap' | 'plan_source_quote_invalid'; conflicting_nodes?: readonly string[] }
 export type TaskPlanningOptions = {
   /** Trusted source context supplied by Desktop; not part of the request schema. */
   localSourceScope?: () => string | undefined
@@ -159,7 +165,7 @@ export type TaskPlanningOptions = {
   interpret?: (input: TaskPlanInput, signal: AbortSignal, previous?: Pick<PlanInput, 'goal' | 'requirements' | 'requirements_contract' | 'workflow_id' | 'workflow_version'>, budget?:PlanningTimeoutSnapshot) => Promise<unknown>
   availablePlanningTiers?: () => readonly ModelComplexity[]
   propose(input: PlanInput & { workflows: WorkflowCandidate[]; development_roles?: ReturnType<NonNullable<TaskPlanningOptions['developmentPlanningGuide']>>; model_profiles?: readonly ModelPlanningProfile[];
-    planning_materials?: readonly PlanningMaterialInput[]; engine_v2_contract?: true; source_fragments?: readonly SourceFragment[]; source_spans?: readonly SourceFragment[]; planner_correction?: { fields: readonly string[] }; available_model_tiers?: readonly ModelComplexity[]; model_calibration?: ReadonlyArray<Pick<TaskPlanProposal['steps'][number], 'node_id' | 'description' | 'complexity' | 'model_reason'>> }, signal: AbortSignal, onProgress?: () => void): Promise<unknown>
+    planning_materials?: readonly PlanningMaterialInput[]; engine_v2_contract?: true; source_fragments?: readonly SourceFragment[]; source_spans?: readonly SourceFragment[]; planner_correction?: PlannerCorrection; available_model_tiers?: readonly ModelComplexity[]; model_calibration?: ReadonlyArray<Pick<TaskPlanProposal['steps'][number], 'node_id' | 'description' | 'complexity' | 'model_reason'>> }, signal: AbortSignal, onProgress?: () => void): Promise<unknown>
   timeoutMs?: number
   /** This planner reports nonempty provider output through onProgress. */
   streamProgress?: boolean
@@ -907,10 +913,14 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
       ...(tiers && { available_model_tiers: tiers }) })
     const candidate = await callPlanningStage(
       async (signal, onProgress) => {
-        const ask = (input:typeof offered & {planner_correction?:{fields:readonly string[]}}) => onProgress ? planner(input, signal, onProgress) : planner(input, signal)
+        const ask = (input:typeof offered & {planner_correction?:PlannerCorrection}) => onProgress ? planner(input, signal, onProgress) : planner(input, signal)
+        // Use the same parent/span projection as the DSH child, including
+        // independent pre-approval redaction of subspans. Snapshot before asking.
+        const projected = sourceFragments ? dshPlanningInput(offered).payload as {source_fragments:SourceFragment[];source_spans:SourceFragment[]} : undefined
+        const visible = projected ? [...projected.source_fragments,...projected.source_spans].map(({id,text})=>({id,text})) : []
         const original = await ask(offered)
         if (sourceFragments) {
-          function compile(raw:unknown): { value:unknown } | { fields:string[] } {
+          function compile(raw:unknown): { value:unknown } | PlannerCorrection {
             if (noCandidateSchema.safeParse(raw).success) return {value:raw}
             const parsed = sourceBoundProposalSchema.safeParse(raw)
             if (!parsed.success) return {fields:parsed.error.issues.map(issue=>issue.path.join('.')).slice(0,12)}
@@ -922,15 +932,21 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
               throw new OrchError('FORBIDDEN','主脑不能生成宿主研发回执授权',{reason:'development_plan_invalid'})
             try {
               const bindings=brief.requirements_contract && completeApprovalBindings(brief.requirements_contract,rest.constraint_bindings,selected.nodes)
-              const catalog=planningSourceCatalog(sourceFragments!)
-              const bound=bindSourceSteps(completeFixedControlSteps<(typeof steps)[number]>(steps,selected.nodes,node=>({
+              const baseCatalog=planningSourceCatalog(sourceFragments!)
+              const cited=bindPlanningQuotes(steps,baseCatalog,visible)
+              const catalog=withQuotedSourceRanges(baseCatalog,cited.flatMap(s=>s.source_fragment_ids))
+              const bound=bindSourceSteps(completeFixedControlSteps<(typeof cited)[number]>(cited,selected.nodes,node=>({
                 node_id:node.id,source_fragment_ids:[],goal_ids:[],tools:[],complexity:'routine',model_reason:'宿主固定控制步骤，不调用执行模型',
               })),selected.nodes,catalog)
               assertIndependentSourceScopes(bound,selected.nodes,catalog)
               return {value:{...rest,...(bindings!==undefined&&{constraint_bindings:bindings}),steps:bound,risks:openConditionRisks(open_conditions),planning_protocol:CURRENT_SOURCE_BOUND_PLANNING}}
             } catch(error) {
               if (!(error instanceof OrchError)||error.code!=='WORKFLOW_DEFINITION_INVALID') throw error
-              return {fields:['steps.node_id','steps.source_fragment_ids']}
+              const conflict=error.details.conflicting_nodes
+              if (error.details.reason==='plan_source_quote_invalid') return {fields:safeOrcFields(error.details.fields),reason:'plan_source_quote_invalid'}
+              return {fields:safeOrcFields(error.details.fields),...(error.details.reason==='plan_source_scope_overlap' && {
+                reason:'plan_source_scope_overlap',...(Array.isArray(conflict)&&{conflicting_nodes:conflict.filter((id):id is string=>selected.nodes.some(n=>n.id===id))}),
+              })}
             }
           }
           let compiled=compile(original)
@@ -938,9 +954,9 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
           // An asserted condition or unauthorized host marker never gets retried.
           if ('fields' in compiled && mayCorrectPlanningShape(original)) {
             signal.throwIfAborted()
-            compiled=compile(await ask({...offered,planner_correction:{fields:compiled.fields}}))
+            compiled=compile(await ask({...offered,planner_correction:compiled}))
           }
-          if ('fields' in compiled) throw new OrchError('WORKFLOW_DEFINITION_INVALID','主脑未能返回可核对的原文绑定计划',{fields:compiled.fields})
+          if ('fields' in compiled) throw new OrchError('WORKFLOW_DEFINITION_INVALID','主脑未能返回可核对的原文绑定计划',{fields:compiled.fields,...(compiled.reason&&{reason:compiled.reason})})
           return compiled.value
         }
         const first = proposalSchema.safeParse(original)

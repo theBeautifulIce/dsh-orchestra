@@ -1,6 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {planningSourceFragments,planningSourceCatalog,bindSourceSteps,assertIndependentSourceScopes,sourceBoundStepIssues,CURRENT_SOURCE_BOUND_PLANNING,SOURCE_BOUND_PLANNING} from '../../src/core/source-bound-planning.ts'
+import {bindPlanningQuotes,withQuotedSourceRanges} from '../../src/core/planning-source-quotes.ts'
 import {exactTextExpression,checkExactTextResult} from '../../src/core/exact-text-result.ts'
 import {nodeCancellationResult,runCancellationResult} from '../../src/service/commands/cancel-before-dispatch.ts'
 import {openDb,withTx} from '../../src/infra/sqlite/driver.ts'
@@ -14,6 +15,32 @@ const ref=(id,text)=>({node_id:id,source_fragment_ids:[cat.find(f=>f.text===text
 const a=ref('a','25×16'),b=ref('b','48×12'),report=ref('report','最后在本会话中给出一份简短结果报告。'),gate={node_id:'gate',source_fragment_ids:[],tools:[]}
 const valid=[gate,a,b,report],bind=steps=>bindSourceSteps(steps,nodes,cat)
 const plan=(steps,protocol=CURRENT_SOURCE_BOUND_PLANNING)=>({planning_protocol:protocol,steps,deliverables:['a','b','report'].map(node_id=>({node_id,acceptance:{kind:'chat/text_result'}}))})
+test('verbatim duties compare actual source ranges, including containment, adjacent ranges, repeated text and historic reconstruction',()=>{
+  const sources=[{message_id:'m',text:'汇总东港西港南港的记录'}]
+  const fragments=planningSourceCatalog(planningSourceFragments(sources))
+  const workers=[{id:'first',type:'agent',dependsOn:[]},{id:'second',type:'agent',dependsOn:[]}]
+  function compile(...quotes){
+    const steps=quotes.map((list,i)=>({node_id:workers[i].id,source_fragment_ids:[],
+      source_quotes:list.map(quote=>({fragment_id:'s1.1',quote}))}))
+    const cited=bindPlanningQuotes(steps,fragments,fragments)
+    const catalog=withQuotedSourceRanges(fragments,cited.flatMap(s=>s.source_fragment_ids))
+    const bound=bindSourceSteps(cited,workers,catalog)
+    assertIndependentSourceScopes(bound,workers,catalog)
+    return bound
+  }
+  const good=compile(['东港'],['西港'])
+  assert.deepEqual(sourceBoundStepIssues(good,workers,sources,CURRENT_SOURCE_BOUND_PLANNING),[])
+  assert.ok(sourceBoundStepIssues(good,workers,sources,SOURCE_BOUND_PLANNING).length)
+  assert.ok(sourceBoundStepIssues(good,workers,[{message_id:'m',text:'汇总东城西港南港的记录'}],CURRENT_SOURCE_BOUND_PLANNING).length)
+  for(const assignment of [[['东港'],['东港西港']],[['东港','西港'],['东港西港']],[['东港','东港西港'],['南港']],[['港'],['南港']],[['北港'],['南港']]])assert.throws(()=>compile(...assignment))
+  assert.throws(()=>bindPlanningQuotes([{source_fragment_ids:['s1.1.q2-4']}],fragments,fragments))
+  assert.throws(()=>withQuotedSourceRanges(fragments,['s1.1.q2-999']))
+  const english=[{id:'s1.1',text:'compare scope and telescope'}]
+  const bindEnglish=quote=>bindPlanningQuotes([{source_fragment_ids:[],source_quotes:[{fragment_id:'s1.1',quote}]}],english,english)
+  assert.throws(()=>bindEnglish('scope'))
+  assert.throws(()=>bindEnglish('tele'))
+  assert.doesNotThrow(()=>bindEnglish('telescope'))
+})
 test('actual U04a whole-clause duplicate assignment blocked; corrected fine scopes accepted with original gate and join',()=>{
  const duplicate=bind([gate,{...a,source_fragment_ids:['s1.1','s1.2']},{...b,source_fragment_ids:['s1.1','s1.2']},report]);
  assert.throws(()=>assertIndependentSourceScopes(duplicate,nodes,cat),e=>e.code==='WORKFLOW_DEFINITION_INVALID');

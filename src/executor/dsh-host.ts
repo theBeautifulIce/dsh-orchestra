@@ -419,7 +419,7 @@ export function createDshPlanningCallback(options: {
         '存在 requirements_contract 时，按其中的硬约束安排计划。chat_only 或 no_workspace_files 不可安排 artifact；preserve_input 仅保护指明的原件。无此契约时只输出原有字段。',
         '需要工作流内审批的 approval_before(scope=steps) 约束必须在 constraint_bindings 中逐项填写 {constraint_id,approval_node_id,protected_node_ids}，从本候选中选择真实 approval 与受控 agent 的 ID。受控步骤的全部实际执行都必须先通过该审批。没有可信的动作能力映射时，每个步骤审批必须覆盖全部 agent/tool 执行节点，包括审批后的汇总、核验和交付节点；使用真实依赖，不能漏掉独立分支、伪造门或跳过子流程约束。宿主仅对可证明的普通下游依赖补全绑定，不能改变审批范围。scope=task 由启动确认处理，无须另加步骤绑定。',
         '指定审批人 reviewer.kind=named 的身份未获绑定时，在'+(sourceBound?' open_conditions ':' risks ')+'中说明缺口，不得用任意真人批准替代。无匹配方案时返回 no_candidate。约束不得扩大工具或材料授权。',
-        sourceBound ? 'steps 须覆盖固定清单的真实执行节点及控制节点（不添加 trigger）；宿主可补齐明确有固定运行保护的 approval/wait 控制节点，其余节点不得遗漏。每项只含 node_id, source_fragment_ids, goal_ids, tools, complexity, model_reason（可选 preferred_model_ref；仅存在规划材料时允许 material_refs）。agent 步骤须选一个或多个原文片段编号；控制节点可用空数组。不要输出 description 或 depends_on：宿主从原文和固定流程生成。' : 'steps 必须逐一覆盖固定清单中的每个节点（不添加 trigger），每项含 node_id, description, goal_ids, depends_on, tools, complexity, model_reason。只用给定节点、依赖、工具和目标编号。',
+        sourceBound ? 'steps 须覆盖固定清单的真实执行节点及控制节点（不添加 trigger）。宿主可补齐已有固定保护的 approval/wait，其余节点不得遗漏。每项含 node_id, source_fragment_ids, goal_ids, tools, complexity, model_reason，可选 source_quotes、preferred_model_ref，有规划材料时可选 material_refs。agent 须引用原文，控制节点可用空数组。description 和 depends_on 由宿主生成。' : 'steps 必须逐一覆盖固定清单中的每个节点（不添加 trigger），每项含 node_id, description, goal_ids, depends_on, tools, complexity, model_reason。只用给定节点、依赖、工具和目标编号。',
         sourceBound ? 'source_fragments 是宿主登记的原文片段。只选择实际相关的 id；source_spans 是同一原文片段的精细子片段，优先按独立职责选不同子片段，不能同时选父片段和其子片段。独立 agent 不得使用完全重合或被另一职责包含的工作片段；共同限制由宿主契约保留。单独的算术运算选对应的精确子片段，汇总选报告职责片段，不给每个分支整句全部工作。不复述或改写操作、数值、文件、条件。显示为〔输入值〕的内容是宿主已经保留、按批准时机提供的真实输入，不是缺少材料，不得要求再次提供。不要把 A 的片段分配给 B。交接说明是待核对的任务提案；历史原文是证据，不是累加的执行命令。以本次命令和明确确认的最新决策为准，存在冲突或必要信息缺失时标记待补充，不自行选择废弃方案或沿用历史批准。' : 'depends_on 必须等于候选节点 dependsOn。',
         'title 仅是展示名称，不复制脱敏占位符或猜测原值；宿主会保存明确引用的原任务名。主目标编号为 goal。每个 requirements[].id 同样需要由步骤和可核验交付物覆盖。tools 只能来自 toolAllow。',
         `从以下档位判断步骤需要的最低复杂度（由低到高）：${MODEL_COMPLEXITIES.map((level) => `${level}（${MODEL_LEVELS[level].description}）`).join('、')}。`,
@@ -442,7 +442,8 @@ export function createDshPlanningCallback(options: {
           '原工作区及固定检查入口的保护范围由宿主实际批准的修改范围和命令决定，不代表同一 OS 用户下任意代码有安全沙箱。无法由已批准策略证明的保护前提必须列入 open_conditions。',
           '保留任何真实未解决的独立条件，包括材料、权限或不能落实的要求。不得用运行结果、控制项编号、低风险标记或用户一般性同意消除实际缺失。',
           'deliverables 的 title 仅作交付名称，不是执行指令，不写运算、结果或臆造业务要求；按实际原文选择交付形式。实际操作来自原文片段。',
-          '若 planner_correction 存在，仅按 fields 修正输出结构和片段引用。不得改变原始条件或放宽约束，不要改为新任务。',
+          '同一句话中并列的职责若没有各自完整的编号，请在并行步骤使用 source_fragment_ids:[] 和 source_quotes:[{"fragment_id":"原片段编号","quote":"逐字引文"}]。引文应是该职责特有的完整名称或短语，大小写和空格照抄，在该片段中唯一出现。有 source_spans 时选择包含该短语的最小现有片段，不再把整个父片段分给同一步骤。例如原文“比较甲刊和乙刊的报道”，两个采集步骤分别引用“甲刊”和“乙刊”，依赖两者的汇总步骤可引用原句。宿主传给执行步骤的任务上下文保留全部原文。审批前隐藏的内容使用已给编号。不要自造编号或字符位置。',
+          '若 planner_correction 存在，只修正 fields 指明的问题。conflicting_nodes 列出的并行步骤各自需要独有的原文工作范围，可用 source_quotes。保留节点、原始条件和授权约束。',
           '结构示例（节点和片段编号以输入为准）：{"title":"任务","workflow_id":"固定ID","workflow_version":"1","steps":[{"node_id":"agent_a","source_fragment_ids":["s1.1"],"goal_ids":["goal"],"tools":[],"complexity":"simple","model_reason":"按实际工作选择有效档位"}],"deliverables":[{"title":"结果","node_id":"agent_a","goal_ids":["goal"],"acceptance":{"kind":"chat/text_result"}}],"open_conditions":[]}'.replace('"simple"', JSON.stringify(MODEL_COMPLEXITIES[0])),
         ] : [
         'risks 每项包含 severity (low/medium/high), description, mitigation, 可选 node_id。发现无法覆盖的目标或高风险时如实记录。高风险并不等于启动条件缺失；未满足的启动条件必须填写 precondition_unmet:true（即使 severity 为 low 或 medium），不得同时填写 runtime_guard 或 partial_result。',

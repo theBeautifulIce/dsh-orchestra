@@ -70,6 +70,56 @@ it('profile plan with a real open condition persists as blocked and never starts
     expect(db.raw.prepare('SELECT COUNT(*) AS n FROM runs').get()).toMatchObject({n:0})
   })
 })
+it('同一句双来源交办可纠正并行职责，确认后两个来源和汇总依赖各自可复核',async()=>{
+  const goal='从aihot和B站汇总今天的ai热点'
+  const definition:WorkflowDoc={name:'核验',
+    nodes:[{node_id:'start',type:'trigger',title:'开始',position:{x:0,y:0}},
+      ...['collect_a','collect_b','merge'].map((node_id,i)=>({
+        node_id,type:'agent' as const,title:node_id,position:{x:100+i*100,y:0},config:{side_effect_policy:'pure' as const},
+      }))],
+    edges:[{from:'start',to:'collect_a'},{from:'start',to:'collect_b'},{from:'collect_a',to:'merge'},{from:'collect_b',to:'merge'}]}
+  let calls=0
+  await fixture(async offered=>{
+    calls++
+    expect(offered.source_fragments).toEqual([{id:'s1.1',text:goal}])
+    expect(offered.source_spans).toEqual([])
+    if(calls===2)expect(offered.planner_correction).toEqual({fields:['steps.source_fragment_ids'],reason:'plan_source_scope_overlap',conflicting_nodes:['collect_a','collect_b']})
+    const steps=['collect_a','collect_b','merge'].map((node_id,i)=>({...ir.steps[0],node_id,
+      ...(i<2&&calls===2?{source_fragment_ids:[],source_quotes:[{fragment_id:'s1.1',quote:i===0?'aihot':'B站'}]}:{source_fragment_ids:['s1.1']})}))
+    return {...ir,steps,deliverables:steps.map(({node_id})=>({...ir.deliverables[0],node_id}))}
+  },async({host,db,catalog,registry})=>{
+    const sources=[{message_id:'m',text:goal}]
+    const {view}=await host.propose({...input,goal,requirements_contract:{...contract,sources}},actor,now)
+    expect(calls).toBe(2)
+    expect(view.quality.ready).toBe(true)
+    expect(view.proposal.steps.map(s=>s.description)).toEqual(['aihot','B站',goal])
+    expect(view.proposal.steps[0]).not.toHaveProperty('source_quotes')
+    expect(()=>host.confirm({plan_id:view.plan_id,content_hash:'0'.repeat(64),confirmed:true},actor,now)).toThrow()
+    const launched=host.confirm({plan_id:view.plan_id,content_hash:view.content_hash,confirmed:true},actor,now)
+    const specs=resolveApprovedPlanNodeSpecs(db,catalog,registry,{...launched,workflow_id:'review',workflow_version:'1'})
+    expect(specs?.collect_a?.input).toMatchObject({step:'aihot',task_goal:goal})
+    expect(specs?.collect_b?.input).toMatchObject({step:'B站',task_goal:goal})
+    expect(view.proposal.steps[2]?.depends_on.toSorted()).toEqual(['collect_a','collect_b'])
+    expect(host.confirm({plan_id:view.plan_id,content_hash:view.content_hash,confirmed:true},actor,now).replayed).toBe(true)
+  },definition)
+})
+
+it('审批前已隐藏的子片段不能由模型猜出一段引文',async()=>{
+  const goal='材料：机密样本。先批准再执行。比较北岸项目和南岸项目，汇总发现。'
+  const gated=requirementsContractSchema.parse({version:1,start_policy:'immediate',sources:[{message_id:'m',text:goal}],constraints:[
+    {id:'c1',kind:'approval_before',scope:'steps',reviewer:{kind:'operator'},source_message_id:'m',quote:'先批准再执行。',action:'执行'}]})
+  let attempts=0
+  await fixture(async offered=>{
+    attempts++
+    const parent=offered.source_spans!.find(s=>s.text.includes('北岸项目'))!
+    return {...ir,steps:[{...ir.steps[0],source_fragment_ids:[],source_quotes:[{fragment_id:parent.id,quote:'北岸项目'}]}]}
+  },async({host,db})=>{
+    await expect(host.propose({...input,goal,requirements_contract:gated},actor,now)).rejects.toMatchObject({
+      code:'WORKFLOW_DEFINITION_INVALID',details:{fields:['steps.source_quotes'],reason:'plan_source_quote_invalid'}})
+    expect(attempts).toBe(2)
+    expect(db.raw.prepare('SELECT COUNT(*) AS n FROM runs').get()).toMatchObject({n:0})
+  })
+})
 it('planner with malformed reported conditions gets no correction that might erase the condition',async()=>{
   let calls=0
   await fixture(async()=>{calls++;return {...ir,open_conditions:[{description:'缺少材料'}]}},async({host,db})=>{
