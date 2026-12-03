@@ -45,7 +45,7 @@ const rules:Readonly<Record<string,Rule>>={
  'POST /v1/decisions/acknowledge':R(['decisionId','decision']), 'POST /v1/decisions/resolve':R(['decisionId','decision']),
  'GET /v1/effects/review':Q(['node_run_id','node']), 'GET /v1/effects/unverified':S(['run_id','run',true]),
  'POST /v1/effects/resolve':R(['node_run_id','node'],['run_id','run',true],['evidence_id','evidence',true],['decision_id','decision',true]),
- 'GET /v1/memory/batches':S(['task_id','task',true]),
+ 'GET /v1/memory/batches':S(['task_id','task',true]), 'GET /v1/memory/items/get':S(),
  'GET /v1/activity':S(['run_id','run',true],['task_id','task',true]),
  'GET /v1/execution-history':Q(['run_id','run',true],['task_id','task',true],['node_run_id','node',true]),
  'GET /v1/events':S(),'GET /v1/events/stream':S(),

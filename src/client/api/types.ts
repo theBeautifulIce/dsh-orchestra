@@ -42,6 +42,7 @@ export type MemoryItemView = {
   title: string
   digest: string
   content: string | null
+  content_deferred?: true
   source: string | null
   status: MemoryItemStatus
   verdict: string | null

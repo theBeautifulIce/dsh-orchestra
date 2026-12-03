@@ -1,10 +1,11 @@
+import type { createLegacyQueryCache } from './local-legacy-query-cache.ts'
 import { profilePublicOrigin,profileReadSources,withAuthorizedProfileReader } from './local-profile-reads.ts'
 import type { LocalProfileAuthority } from './local-profile-authority.ts'
 import { OrchError } from '../core/errors.ts'
 import { authorizeLedger, publicOrigin, type LocalRegistry } from './local-task-ownership.ts'
 import { withLegacyTaskLedger } from './engine-v2-cutover.ts'
 import { withReadTxOnReader, type ReadCtx } from './queries/read-tx.ts'
-import { getTaskSummaryInReadTx } from './queries/tasks.ts'
+import { getPageTaskSummaries } from './queries/tasks.ts'
 import { readTaskFlowSummaries } from './queries/task-flow.ts'
 import type { GlobalDecisionRow, GlobalTaskPage, GlobalTaskRow } from '../core/local-task-center.ts'
 import { isOrdinaryHostStopDecision } from './decision/choices.ts'
@@ -12,9 +13,9 @@ import { assertIndexedTaskRows, localIndexChanged, readIndexedDecisionStops, sca
 
 /** Profile-local management index. Discovery and detail hydration are read-only;
  * no session service is started, and each ledger retains its original authority. */
-export function createLocalTaskIndex(directory: string, registry: LocalRegistry, human: string, profile?: LocalProfileAuthority) {
+export function createLocalTaskIndex(directory: string, registry: LocalRegistry, human: string, profile?: LocalProfileAuthority, cache?: ReturnType<typeof createLegacyQueryCache>) {
   return { async page(master: string, params: LocalIndexParams, signal?: AbortSignal): Promise<GlobalTaskPage> {
-    const projection = await scanLocalTaskProjection(directory, registry, human, master, params, signal, profile)
+    const projection = await scanLocalTaskProjection(directory, registry, human, master, params, signal, profile, cache)
     const { page, decisions, now, legacy, profileKeys, activeProfile, activation, assertCurrent, checkBudget, ...summary } = projection
     type Group = { tasks: (typeof page)[number][]; decisions: GlobalDecisionRow[] }
     const items: GlobalTaskRow[] = [], groups = new Map<string, Group>()
@@ -36,11 +37,13 @@ export function createLocalTaskIndex(directory: string, registry: LocalRegistry,
       const { tasks: rows, decisions: decisionRows } = group
       for (const row of readIndexedDecisionStops(ctx, decisionRows, publicRef, params, { ledgerSecret, now }, scope)) stopped.add(row)
       if (!rows.length) return
-      if(scope)for(const row of rows){
-        if(!ctx.tx.get('SELECT 1 FROM local_task_sources WHERE task_id=? AND source_scope=?',[row.task_id,scope]))localIndexChanged(params)
+      const ids=rows.map(row=>row.task_id)
+      if(scope){
+        const owned=ctx.tx.get<{n:number}>('SELECT COUNT(*) AS n FROM local_task_sources WHERE source_scope=? AND task_id IN ('+ids.map(()=>'?').join(',')+')',[scope,...ids])
+        if(owned?.n!==ids.length)localIndexChanged(params)
       }
       assertIndexedTaskRows(ctx,rows,publicRef,params)
-      const tasks=rows.map(row=>getTaskSummaryInReadTx(ctx,row.task_id,now,human).item)
+      const tasks=getPageTaskSummaries(ctx,ids,now,human)
       const flows=readTaskFlowSummaries(ctx,tasks,now)
       for(const task of tasks){
         const flow=flows.get(task.task_id)

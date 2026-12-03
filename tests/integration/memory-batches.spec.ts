@@ -6,7 +6,7 @@
 // ④ 只读：跑完投影前后 memory_batches / memory_items / decisions 行数不变。
 import { describe, expect, it } from 'vitest'
 import { withTx, type Db } from '../../src/infra/sqlite/driver.ts'
-import { listMemoryBatches } from '../../src/service/queries/memory-batches.ts'
+import { getMemoryItem, listMemoryBatches } from '../../src/service/queries/memory-batches.ts'
 import { countOf, freshLedger } from '../fixtures/ledger.ts'
 
 const NOW = '2026-11-18T05:00:00.000Z'
@@ -150,6 +150,23 @@ function errorCode(fn: () => unknown): string {
 }
 
 describe('记忆批次只读投影', () => {
+  it('lists only bounded previews, then reads the exact item through its batch', () => {
+    const {db}=freshLedger()
+    try {
+      seedTask(db,'t')
+      seedRuns(db,'t',['source','memory'])
+      insertBatch(db,{batch_id:'batch',task_id:'t',source_run_id:'source',memory_run_id:'memory'})
+      const content='🌊'.repeat(38)+'标题'+'正文'.repeat(500)
+      insertItem(db,{item_id:'i',batch_id:'batch',client_key:'entry',status:'applied',content})
+      const preview=listMemoryBatches(db,{projection:'preview'}).items[0]!.items[0]!
+      expect(preview).toMatchObject({content:null,content_deferred:true,digest:content.slice(0,80)})
+      expect(JSON.stringify(preview)).not.toContain(content)
+      expect(getMemoryItem(db,{batch_id:'batch',client_key:'entry'}).item.content).toBe(content)
+      expect(listMemoryBatches(db).items[0]!.items[0]!.content).toBe(content)
+      expect(()=>getMemoryItem(db,{batch_id:'another',client_key:'entry'})).toThrow(/未找到/)
+    } finally {db.raw.close()}
+  })
+
   it('字段逐字对齐客户端契约，四个计数从 items 真数出来', () => {
     const { db } = freshLedger()
     seedTask(db, 'tsk_1')

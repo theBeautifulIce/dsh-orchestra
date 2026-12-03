@@ -25,7 +25,7 @@ Orchestra 是 DeepSeek Harness（DSH）的任务管理与工作流编排插件�
 
 **会话是工作的执行载体，任务才是工作的管理对象。** 不论一次工作只需要一个 Agent，还是需要多个 Agent 分工，管理任务的价值都成立。
 
-[下载 v0.1.1 正式版](https://github.com/theBeautifulIce/dsh-orchestra/releases/tag/v0.1.1) · [快速开始](#快速开始) · [任务协作示例](#一项任务如何组织协作) · [实机验收](#真实运行与证据) · [使用指南](#从会话交办到成果验收) · [提交 Issue](https://github.com/theBeautifulIce/dsh-orchestra/issues/new)
+[下载 v0.1.2 正式版](https://github.com/theBeautifulIce/dsh-orchestra/releases/tag/v0.1.2) · [快速开始](#快速开始) · [任务协作示例](#一项任务如何组织协作) · [实机验收](#真实运行与证据) · [使用指南](#从会话交办到成果验收) · [提交 Issue](https://github.com/theBeautifulIce/dsh-orchestra/issues/new)
 
 ### v0.1.0 的实机演示
 
@@ -114,11 +114,11 @@ Orchestra 适用于长期使用 DSH 处理工作的人，尤其是同时推进�
 
 ### 选择版本并安装
 
-**首次安装请选择正式版 `v0.1.1`。** 下载插件包和同一发布页的 `SHA256SUMS.txt`，核对 SHA-256 后再安装。配套更新器版本为 `1.1.1`。
+**首次安装请选择正式版 `v0.1.2`。** 下载插件包和同一发布页的 `SHA256SUMS.txt`，核对 SHA-256 后再安装。配套更新器版本为 `1.1.1`。
 
 | 版本 | 获取方式 |
 | --- | --- |
-| 正式版 `v0.1.1` | 下载 [插件安装包](https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.1.1/dsh-orchestra-0.1.1.tgz) 和 [SHA256SUMS.txt](https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.1.1/SHA256SUMS.txt)。更新工具在[同一发布页](https://github.com/theBeautifulIce/dsh-orchestra/releases/tag/v0.1.1)。 |
+| 正式版 `v0.1.2` | 下载 [插件安装包](https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.1.2/dsh-orchestra-0.1.2.tgz) 和 [SHA256SUMS.txt](https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.1.2/SHA256SUMS.txt)。更新工具在[同一发布页](https://github.com/theBeautifulIce/dsh-orchestra/releases/tag/v0.1.2)。 |
 | 当前 `main` | 按[源码构建命令](#开发与验证)生成安装包，或使用同时提供对应提交和 SHA-256 的构建包。 |
 | 已安装旧预发行版 | 核对[各版本发布记录](https://github.com/theBeautifulIce/dsh-orchestra/releases)，退出 Desktop 后再更新。保留旧包和插件数据备份，便于恢复。 |
 
@@ -138,7 +138,7 @@ $DshDesktopCommand = 'D:\aboutAI\deepseekharness-desktop\resources\runtime\cli\b
 已经取得并核对过 `.tgz` 时，也可以手动安装。以下命令使用上面指定的 Desktop CLI；将包路径改为实际绝对路径，并在自定义数据目录下设置对应的 `$env:DSH_HOME`：
 
 ```powershell
-$OrchestraPackage = 'D:\packages\dsh-orchestra-0.1.1.tgz'
+$OrchestraPackage = 'D:\packages\dsh-orchestra-0.1.2.tgz'
 & $DshDesktopCommand plugin --profile desktop add $OrchestraPackage
 if ($LASTEXITCODE -ne 0) { throw 'Orchestra 安装失败，请查看命令输出。' }
 ```

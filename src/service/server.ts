@@ -33,7 +33,7 @@ import type { DecisionView, ListDecisionParams } from './queries/decisions.ts'
 import type { EvidenceView } from './queries/evidence.ts'
 import type { LedgerVerify } from './queries/verify_ledger.ts'
 import type { ListEffectsParams, UnverifiedEffectView } from './queries/effects.ts'
-import type { ListMemoryBatchesParams, MemoryBatchPage } from './queries/memory-batches.ts'
+import type { ListMemoryBatchesParams, MemoryBatchPage, MemoryItemView, MemoryItemParams } from './queries/memory-batches.ts'
 import type { ListWorkflowParams, WorkflowListItem, WorkflowVersionView, WorkflowView } from './queries/workflows.ts'
 import type { OperationRow } from './queries/get_operation.ts'
 import { LAST_EVENT_ID_HEADER, startEventStream } from './events/stream.ts'
@@ -144,6 +144,7 @@ export type ServerQueries = {
   listUnverifiedEffects: (params: ListEffectsParams) => { items: UnverifiedEffectView[]; next_cursor: string | null; as_of_seq: number }
   inspectEffectEvidence: (nodeRunId: string) => ReturnType<typeof inspectEffectEvidence>
   listMemoryBatches: (params: ListMemoryBatchesParams) => MemoryBatchPage
+  getMemoryItem?: (params: MemoryItemParams) => { item: MemoryItemView; as_of_seq: number }
   listWorkflows: (params: ListWorkflowParams) => { items: WorkflowListItem[]; next_cursor: string | null; as_of_seq: number }
   getWorkflow: (workflowId: string, localSourceScope?: string) => { item: WorkflowView; as_of_seq: number }
   getWorkflowVersion: (workflowId: string, version: number, localSourceScope?: string) => { item: WorkflowVersionView; as_of_seq: number }
@@ -835,9 +836,15 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
       sendJson(res, 200, okEnvelope(result.as_of_seq, result.item))
       return
     }
+    if (req.method === 'GET' && url.pathname === '/v1/memory/items/get' && deps.queries?.getMemoryItem) {
+      const result=deps.queries.getMemoryItem({...scopeFields,batch_id:stringParam(url,'batch_id',256)??'',client_key:stringParam(url,'client_key',64)??''})
+      sendJson(res,200,okEnvelope(result.as_of_seq,{item:result.item}))
+      return
+    }
     if (req.method === 'GET' && url.pathname === '/v1/memory/batches' && deps.queries?.listMemoryBatches) {
       const result = deps.queries.listMemoryBatches({
         ...scopeFields,
+        ...(url.searchParams.get('projection') === 'preview' && {projection:'preview' as const}),
         task_id: stringParam(url, 'task_id', 256),
         limit: intParam(url, 'limit', 50),
         cursor: stringParam(url, 'cursor', 4096),

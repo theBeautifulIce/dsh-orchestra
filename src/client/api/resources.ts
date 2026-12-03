@@ -4,7 +4,7 @@ import type { TaskPlanView } from '../../service/task-planning.ts'
 import type { TaskTriggerView } from '../../core/task-trigger.ts'
 import type { ExecutionEntry } from '../../service/queries/execution-history.ts'
 import type {
-  ArtifactContentMode, ArtifactContentView, ArtifactView, AttestationView, DecisionView, EventView, EvidenceView, LedgerVerify, MemoryBatchView, NodeRunView,
+  ArtifactContentMode, ArtifactContentView, ArtifactView, AttestationView, DecisionView, EventView, EvidenceView, LedgerVerify, MemoryBatchView, MemoryItemView, NodeRunView,
   OperationRow, RunArtifact, RunSummary, TaskSummary, UnverifiedEffectView, WorkflowListItem, WorkflowVersionView, WorkflowView,
 } from './types.ts'
 
@@ -16,7 +16,7 @@ export type ListTasksParams = {
 export type ListDecisionsParams = { run_id?: string; status?: string; inbox?: 'human'; limit?: number; cursor?: string }
 export type ListWorkflowsParams = { limit?: number; cursor?: string; status?: string; scope?: string; query?: string; published?: 1; owner_task_id?: string }
 export type ListEventsParams = { from_seq?: number; limit?: number; cursor?: string }
-export type ListMemoryBatchesParams = { task_id?: string; limit?: number; cursor?: string }
+export type ListMemoryBatchesParams = { task_id?: string; limit?: number; cursor?: string; projection?: 'preview' | 'full' }
 export type ActivityItem = Pick<EventView, 'seq' | 'event_id' | 'type' | 'occurred_at' | 'run_id' | 'node_run_id' | 'decision_id'> & {
   details?: ExecutionEntry['details']; attention?: boolean
 }
@@ -62,6 +62,8 @@ export function createResourcesApi(client: ApiClient) {
     // 记忆批次只读：面板不写记忆，也不发任何写命令。
     listMemoryBatches: (params: ListMemoryBatchesParams = {}, history = false, signal?: AbortSignal): Promise<ApiResult<Page<MemoryBatchView> & { history_available?: boolean }>> =>
       client.get(history ? '/v1/local-memory-history' : '/v1/memory/batches', compact(params), signal),
+    getMemoryItem: (batch_id: string, client_key: string, history = false, signal?: AbortSignal): Promise<ApiResult<{ item: MemoryItemView }>> =>
+      client.get(history ? '/v1/local-memory-history/items/get' : '/v1/memory/items/get', { batch_id, client_key }, signal),
     getDecision: (decision_id: string, signal?: AbortSignal): Promise<ApiResult<DecisionView>> =>
       client.get('/v1/decisions/get', { decision_id }, signal),
     listUnverifiedEffects: (params: { run_id?: string; limit?: number; cursor?: string } = {}): Promise<ApiResult<Page<UnverifiedEffectView>>> =>

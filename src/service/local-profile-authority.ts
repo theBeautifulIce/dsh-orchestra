@@ -63,9 +63,9 @@ function assertProfileRows(tx:Reader,authority:LocalProfileAuthority) {
     }
   }
   const missing=[
-    'SELECT 1 FROM tasks t LEFT JOIN local_task_sources s USING(task_id) WHERE s.source_scope IS NULL LIMIT 1',
-    'SELECT 1 FROM task_plans p LEFT JOIN local_plan_sources s USING(plan_id) WHERE s.source_scope IS NULL LIMIT 1',
-    'SELECT 1 FROM workflows w LEFT JOIN local_workflow_sources s USING(workflow_id) WHERE s.source_scope IS NULL LIMIT 1',
+    'SELECT 1 FROM (SELECT task_id FROM tasks EXCEPT SELECT task_id FROM local_task_sources ORDER BY task_id) LIMIT 1',
+    'SELECT 1 FROM (SELECT plan_id FROM task_plans EXCEPT SELECT plan_id FROM local_plan_sources ORDER BY plan_id) LIMIT 1',
+    'SELECT 1 FROM (SELECT workflow_id FROM workflows EXCEPT SELECT workflow_id FROM local_workflow_sources ORDER BY workflow_id) LIMIT 1',
     `SELECT 1 FROM chat_task_receipts c LEFT JOIN local_plan_sources p USING(plan_id)
       WHERE p.source_scope IS NULL OR c.source_scope IS NOT p.source_scope LIMIT 1`,
     `SELECT 1 FROM chat_planning_progress p LEFT JOIN local_execution_sources s ON s.source_scope=p.scope

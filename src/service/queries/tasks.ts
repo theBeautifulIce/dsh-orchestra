@@ -473,6 +473,14 @@ function pendingFile(reviewSetJson: string | null, acceptedJson: string | null):
   return pending ?? null
 }
 
+/** Hydrate only the displayed task IDs. The action queries already accept a whole page. */
+export function getPageTaskSummaries(ctx: ReadCtx, ids: readonly string[], now: number, actor?: string): TaskSummary[] {
+  if (!ids.length) return []
+  const indexed = ctx.tx.all<TaskRow>(TASK_PAGE_START + 'task_id IN (' + ids.map(() => '?').join(',') + ')) ' + TASK_SUMMARY_SELECT, [...ids])
+  if (indexed.length !== ids.length) throw new OrchError('NOT_FOUND', '任务页在读取期间已变化')
+  return attachNextActions(ctx.tx, indexed.map(row => taskSummary(row, now)), actor, now)
+}
+
 /** Read a task from the caller's existing snapshot, including actionable facts. */
 export function getTaskSummaryInReadTx(ctx: ReadCtx, taskId: string, now: number, actor?: string): { item: TaskSummary; as_of_seq: number } {
   const row = ctx.tx.get<TaskRow>(TASK_PAGE_START + 'task_id = ?) ' + TASK_SUMMARY_SELECT, [taskId])

@@ -113,7 +113,7 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
  // detail/management surface is open; resume the current list on return.
  useEffect(()=>{if(manage||sourceRoute||readTarget||showArchive)return;let live=true;let timer:ReturnType<typeof setTimeout>|undefined;const abort=new AbortController()
   async function load(){setPending(true);let failed=false
-   const params = route === 'overview' ? {view:route} : {view:route,query:search||undefined,workspace:workspace||undefined,archived:route==='tasks'&&archived?'1':undefined,cursor:route==='decisions'?undefined:cursor,decision_cursor:route==='decisions'?decisionCursor:undefined}
+   const params = route === 'overview' ? {view:route} : {view:route,projection:'view',query:search||undefined,workspace:workspace||undefined,archived:route==='tasks'&&archived?'1':undefined,cursor:route==='decisions'?undefined:cursor,decision_cursor:route==='decisions'?decisionCursor:undefined}
    try{const r=await client.get<GlobalTaskPage>('/v1/local-task-center',params,abort.signal);if(live){setPage(r.data);setError('');setVersion(n=>n+1)}}
    catch(e){failed=true;if(live){setPage(EMPTY);if(e instanceof ApiError&&(e.code==='CURSOR_EXPIRED'||e.code==='CURSOR_FILTER_MISMATCH')&&(cursor||decisionCursor)){setPageNotice('列表已变化，已返回第一页。');setCursor(undefined);setDecisionCursor(undefined);setError('')}else setError(e instanceof Error?e.message:'全局索引读取失败')}}
    finally{if(live){setPending(false);if(!cursor&&!decisionCursor)timer=setTimeout(load,failed?10000:4000)}}}

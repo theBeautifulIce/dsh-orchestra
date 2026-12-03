@@ -672,3 +672,24 @@ describe('记忆路由', () => {
     view.unmount()
   })
 })
+
+it('requests one memory body only when its preview is expanded', async () => {
+  const details: string[][]=[]
+  const {api}=panelService(q=>{
+    if(q.path==='/v1/memory/items/get'){
+      details.push([q.params.get('batch_id')!,q.params.get('client_key')!])
+      return {ok:true,data:{item:memoryItem({content:'只有点开才取得的原文'})}}
+    }
+    expect(q.params.get('projection')).toBe('preview')
+    return {ok:true,data:{items:[memoryBatch({items:[memoryItem({content:null,content_deferred:true})]})],next_cursor:null}}
+  })
+  const view=await renderPanel(<MemoryPanel api={api}/>)
+  try{
+    await view.flush()
+    expect(details).toEqual([])
+    await view.click(view.findAll('button').find(button=>button.textContent==='展开看全文与来源')!)
+    await view.flush()
+    expect(view.text()).toContain('只有点开才取得的原文')
+    expect(details).toEqual([['batch-77','item-1']])
+  }finally{view.unmount()}
+})

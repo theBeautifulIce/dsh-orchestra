@@ -11,7 +11,7 @@ import { withReadTxOnReader, type ReadCtx } from './queries/read-tx.ts'
 import { verifyLedgerInReadTx } from './queries/verify_ledger.ts'
 import { countUnsettledCommands } from './commands/rejected-receipts.ts'
 
-const LEGACY_SCHEMAS = new Set([81, 82, 83, 84, 85, 86, 87])
+const LEGACY_SCHEMAS = new Set([81, 82, 83, 84, 85, 86, 87, 88])
 const MAX_LEDGERS = 4096
 const MAX_WORKFLOW_ROWS = 100000
 // The terminal run contract is shared in the database; unknown states block, not pass.

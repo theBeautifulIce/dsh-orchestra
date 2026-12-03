@@ -46,6 +46,7 @@ export type MemoryItemView = {
   title: string;
   digest: string;
   content: string | null;
+  content_deferred?: true;
   source: string | null;
   status: MemoryItemStatus;
   verdict: string | null;
@@ -82,6 +83,7 @@ export type ListMemoryBatchesParams = {
   cursor?: string;
   now?: number;
   recoveryEnabled?: boolean;
+  projection?: 'preview' | 'full';
 };
 
 export type MemoryBatchPage = {
@@ -178,13 +180,14 @@ function allowedResolutionsOf(status: MemoryBatchStatus, decision: DecisionRow |
   return null;
 }
 
-function toItemView(row: ItemRow): MemoryItemView {
+function toItemView(row: ItemRow, preview = false): MemoryItemView {
   return {
     client_key: String(row.client_key ?? ''),
     layer: String(row.layer ?? ''),
     title: String(row.title ?? ''),
     digest: digestOf(String(row.content ?? '')),
-    content: typeof row.content === 'string' ? row.content : null,
+    content: !preview && typeof row.content === 'string' ? row.content : null,
+    ...(preview && { content_deferred: true as const }),
     // memory_items 没有 source 列：服务端没提供就是 null，面板写「服务端未提供」。
     source: null,
     status: toItemStatus(row.status),
@@ -238,28 +241,32 @@ export function listMemoryBatches(db: Db, params: ListMemoryBatchesParams = {}):
     const filter=profileCursorFilter({task_id:params.task_id??null},scope);
     const where: string[] = [];
     const values: unknown[] = [];
-    if(scope){where.push(profileTaskPredicate(scope,'memory'));values.push(scope);}
-    if (filter.task_id) {
-      where.push('task_id = ?');
-      values.push(filter.task_id);
-    }
+    const preview = params.projection === 'preview';
+    // The source-leading index can seek directly to a sparse source's next page.
+    // Unindexed read-only history and public API callers retain their original contract.
+    const sourceOrder = scope && !filter.task_id && ctx.tx.get("SELECT 1 FROM sqlite_schema WHERE name='local_memory_batch_order' AND type='table'");
+    const order = sourceOrder ? 'o' : 'memory_batches';
+    if (sourceOrder) { where.push('o.source_scope=?'); values.push(scope); }
+    if (scope) { where.push(profileTaskPredicate(scope,'memory')); values.push(scope); }
+    if (filter.task_id) { where.push('memory_batches.task_id=?'); values.push(filter.task_id); }
     if (params.cursor) {
       const cursor = decodeCursor(params.cursor, CURSOR_KIND, filter, params.now);
-      where.push('(created_at < ? OR (created_at = ? AND batch_id < ?))');
-      values.push(cursor.last_key, cursor.last_key, cursor.last_id);
+      where.push(`(${order}.created_at,${order}.batch_id) < (?,?)`);
+      values.push(cursor.last_key, cursor.last_id);
     }
+    const from = sourceOrder
+      ? ' FROM local_memory_batch_order o CROSS JOIN memory_batches ON memory_batches.batch_id=o.batch_id AND memory_batches.created_at=o.created_at'
+      : ' FROM memory_batches';
     const rows = ctx.tx.all<BatchRow>(
-      'SELECT batch_id, task_id, status, attempt, outcome, proposal_hash, evaluation_id, decision_id, '
-      + 'error_message, created_at, updated_at'
+      'SELECT memory_batches.batch_id,task_id,status,attempt,outcome,proposal_hash,evaluation_id,decision_id,'
+      + 'error_message,memory_batches.created_at,updated_at'
       + (params.recoveryEnabled ? `, EXISTS (SELECT 1 FROM node_runs n
           LEFT JOIN memory_write_recoveries mr ON mr.node_run_id = n.node_run_id
           WHERE n.node_run_id = memory_batches.apply_node_run_id
             AND ((memory_batches.status = 'applying' AND n.status = 'indeterminate_side_effect')
               OR (memory_batches.status = 'indeterminate' AND mr.status IN ('inspected','abandoned')))) AS recovery_available` : '')
-      + ' FROM memory_batches'
-      + (where.length ? ' WHERE ' + where.join(' AND ') : '')
-      + ' ORDER BY created_at DESC, batch_id DESC LIMIT ?',
-      [...values, limit + 1],
+      + from + (where.length ? ' WHERE ' + where.join(' AND ') : '')
+      + ` ORDER BY ${order}.created_at DESC,${order}.batch_id DESC LIMIT ?`, [...values, limit + 1],
     );
 
     const hasMore = rows.length > limit;
@@ -268,7 +275,9 @@ export function listMemoryBatches(db: Db, params: ListMemoryBatchesParams = {}):
     const batchIds = page.map((row) => String(row.batch_id ?? ''));
     const itemRows = batchIds.length
       ? ctx.tx.all<ItemRow>(
-        'SELECT batch_id, client_key, layer, title, content, status, verdict, judge_reason FROM memory_items '
+        // A byte prefix covers 80 UTF-16 code units and preserves embedded NUL.
+        'SELECT batch_id,client_key,layer,title,' + (preview ? 'CAST(substr(CAST(content AS BLOB),1,320) AS TEXT)' : 'content')
+        + ' AS content,status,verdict,judge_reason FROM memory_items '
         + 'WHERE batch_id IN (' + batchIds.map(() => '?').join(',') + ') ORDER BY batch_id, client_key',
         batchIds,
       )
@@ -287,8 +296,8 @@ export function listMemoryBatches(db: Db, params: ListMemoryBatchesParams = {}):
     for (const row of itemRows) {
       const batchId = String(row.batch_id ?? '');
       const bucket = itemsByBatch.get(batchId);
-      if (bucket) bucket.push(toItemView(row));
-      else itemsByBatch.set(batchId, [toItemView(row)]);
+      if (bucket) bucket.push(toItemView(row, preview));
+      else itemsByBatch.set(batchId, [toItemView(row, preview)]);
     }
     const decisionById = new Map<string, DecisionRow>();
     for (const row of decisionRows) decisionById.set(String(row.decision_id ?? ''), row);
@@ -308,5 +317,21 @@ export function listMemoryBatches(db: Db, params: ListMemoryBatchesParams = {}):
       ? encodeCursor(makeCursor(CURSOR_KIND, filter, String(last.created_at ?? ''), String(last.batch_id ?? ''), ctx.as_of_seq, params.now))
       : null;
     return { items, next_cursor, as_of_seq: ctx.as_of_seq };
+  });
+}
+
+export type MemoryItemParams = { batch_id: string; client_key: string; localSourceScope?: string };
+export function getMemoryItem(db: Db, params: MemoryItemParams): { item: MemoryItemView; as_of_seq: number } {
+  if (!params.batch_id || params.batch_id.length > 256 || !/^[a-z0-9_-]{1,64}$/.test(params.client_key)) {
+    throw new OrchError('PAYLOAD_SCHEMA_INVALID', '记忆批次或条目编号无效');
+  }
+  return withReadTx(db, ctx => {
+    const scope=profileQueryScope(ctx.tx,params.localSourceScope);
+    const item=ctx.tx.get<ItemRow>(`SELECT i.batch_id,i.client_key,i.layer,i.title,i.content,i.status,i.verdict,i.judge_reason
+      FROM memory_items i JOIN memory_batches ON memory_batches.batch_id=i.batch_id
+      WHERE i.batch_id=? AND i.client_key=?` + (scope ? ' AND '+profileTaskPredicate(scope,'memory') : ''),
+      [params.batch_id,params.client_key,...(scope?[scope]:[])]);
+    if (!item) throw new OrchError('NOT_FOUND','未找到可读取的记忆条目');
+    return { item: toItemView(item), as_of_seq: ctx.as_of_seq };
   });
 }

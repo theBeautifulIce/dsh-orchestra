@@ -9,6 +9,7 @@ import { readLegacyArchive } from './local-legacy-archive.ts'
 import type { LocalProfileAuthority } from './local-profile-authority.ts'
 import { authorizeLocalProfileHttp } from './local-profile-http.ts'
 import { getAuthorizedProfileSource, localProfileActivation, profileActivationPresent, profileLedgerPresent, profilePublicOrigin, profileSourceKey } from './local-profile-reads.ts'
+import { createLegacyQueryCache } from './local-legacy-query-cache.ts'
 import { createLocalTaskIndex } from './local-task-index.ts'
 import { authorizeLedger, legacyOrigins, ledgerIdentity, publicOrigin, type LedgerOrigin, type LocalRegistry, type RegistryWorkspace } from './local-task-ownership.ts'
 import { LOCAL_TASK_READS, localTaskRead } from './local-task-reads.ts'
@@ -31,7 +32,8 @@ type Options = {
  * The caller must mount it on the owner-authenticated Connection exact route. */
 export function createLocalTaskCenterRead(options: Options) {
   const { directory, human, registry, profile, signal } = options
-  const index = createLocalTaskIndex(directory, registry, human, profile)
+  const cache = createLegacyQueryCache()
+  const index = createLocalTaskIndex(directory, registry, human, profile, cache)
   const check = (request?: Request) => {
     if (signal.aborted || request?.signal.aborted) throw new OrchError('SERVICE_UNAVAILABLE', '任务中心读取已取消')
     if (!options.isAuthorized()) throw new OrchError('FORBIDDEN', '此面板仅供本机 DSH 操作人使用')
@@ -90,7 +92,7 @@ export function createLocalTaskCenterRead(options: Options) {
     withOrigin,
     originForRun,
     readArtifact,
-    close: () => browser.close(),
+    close: () => {cache.close();browser.close()},
     async fetch(request: Request, target: URL, status: EngineStatus = {}): Promise<Response> {
       try {
         check(request)
@@ -116,7 +118,7 @@ export function createLocalTaskCenterRead(options: Options) {
             archived: target.searchParams.get('archived') === '1',
             cursor: target.searchParams.get('cursor') ?? undefined,
             decisionCursor: target.searchParams.get('decision_cursor') ?? undefined,
-            limit, view,
+            limit, view, viewOnly: target.searchParams.get('projection') === 'view',
           }, AbortSignal.any([signal, request.signal]))
           check(request)
           const unpublished = !page.legacy_archive_available && profile && profileLedgerPresent(directory, profile)

@@ -73,7 +73,7 @@ import { getEvidenceSnapshot } from './service/queries/evidence.ts'
 import { verifyLedgerSnapshot } from './service/queries/verify_ledger.ts'
 import { getWorkflowSnapshot, getWorkflowVersionSnapshot, listWorkflowSummaries as listWorkflowQuery } from './service/queries/workflows.ts'
 import { listUnverifiedEffects } from './service/queries/effects.ts'
-import { listMemoryBatches } from './service/queries/memory-batches.ts'
+import { getMemoryItem, listMemoryBatches } from './service/queries/memory-batches.ts'
 import { listEvents as listEventPage, listEventHistory } from './service/queries/list_events.ts'
 import { listExecutionHistory } from './service/queries/execution-history.ts'
 import { getOperationSnapshot } from './service/queries/get_operation.ts'
@@ -1139,6 +1139,7 @@ export async function serveOrchestra(opts: OrchestraOptions & {
         getOperation: (operationId, now) => getOperationSnapshot(orchestra.db, operationId, now),
         listUnverifiedEffects: (params) => listUnverifiedEffects(orchestra.db, params),
         inspectEffectEvidence: (nodeRunId) => inspectEffectEvidence(orchestra.db, opts.secret, nodeRunId),
+        getMemoryItem: (params) => getMemoryItem(orchestra.db, params),
         listMemoryBatches: (params) => listMemoryBatches(orchestra.db, { ...params, recoveryEnabled: memory !== undefined }),
       },
       appendLedgerEvent: opts.appendLedgerEvent,

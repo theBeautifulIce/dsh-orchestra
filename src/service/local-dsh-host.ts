@@ -23,7 +23,7 @@ import { installNativeChat } from './chat-native.ts'
 import { artifactBrowserPath, artifactDownloadPath, createArtifactBrowserReader } from './artifact-browser.ts'
 import { acceptedArtifactTitle, getArtifactContent } from './queries/artifacts.ts'
 import { getRun } from './queries/runs.ts'
-import { listMemoryBatches } from './queries/memory-batches.ts'
+import { getMemoryItem, listMemoryBatches } from './queries/memory-batches.ts'
 import { RUN_TERMINAL } from './commands/run-close.ts'
 import { createNativeChatRoutingSettings, nativeChatRoutingUpdate } from './native-chat-routing-settings.ts'
 import { checkNativeTaskCommand, createNativeCommandSettings, nativeCommandCheck, nativeCommandUpdate } from './native-command-settings.ts'
@@ -107,7 +107,7 @@ const executionPermissionsPath = '/v1/settings/execution-permissions'
 const responseHeaders = ['content-type', 'content-disposition', 'cache-control', 'x-content-type-options']
 const catalog = {
   GET: new Set([
-    '/v1/local-task-center', '/v1/local-task-center/origin', '/v1/local-task-center/legacy-archive', '/v1/local-memory-history',
+    '/v1/local-task-center', '/v1/local-task-center/origin', '/v1/local-task-center/legacy-archive', '/v1/local-memory-history', '/v1/local-memory-history/items/get',
     '/v1/run-notes', '/v1/run-coordination',
     chatRoutingPath,
     taskCommandPath,
@@ -116,7 +116,7 @@ const catalog = {
     '/health', '/v1/activity', '/v1/artifacts', '/v1/artifacts/content', '/v1/artifacts/get', '/v1/attestations/get',
     '/v1/collaboration/scopes', '/v1/collaboration/scopes/get', '/v1/decisions', '/v1/decisions/get', '/v1/effects/review',
     '/v1/effects/unverified', '/v1/events', '/v1/events/stream', '/v1/evidence/get', '/v1/execution-history', '/v1/ledger/verify',
-    '/v1/memory/batches', '/v1/model-escalation', '/v1/node-runs', '/v1/node-runs/get', '/v1/operations/get', '/v1/rework', '/v1/rework/get',
+    '/v1/memory/batches', '/v1/memory/items/get', '/v1/model-escalation', '/v1/node-runs', '/v1/node-runs/get', '/v1/operations/get', '/v1/rework', '/v1/rework/get',
     '/v1/rework/holds', '/v1/rework/inspections', '/v1/rework/plan', '/v1/rework/topology', '/v1/runs', '/v1/runs/get', '/v1/settings/model-routing', '/v1/settings/planning-timeouts',
     '/v1/task-plans/by-task', '/v1/task-plans/progress', '/v1/task-plans/drafts', '/v1/task-plans/capability', '/v1/task-plans/get', '/v1/task-triggers', '/v1/tasks', '/v1/tasks/get',
     '/v1/workflows', '/v1/workflows/generate/capability', '/v1/workflows/get', '/v1/workflows/versions/get', '/v1/workspace/overview',
@@ -1129,16 +1129,18 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
           if(!agent||bindingFor(agent)?.identity!==identity)throw new OrchError('FORBIDDEN','工作区会话授权已失效')
         }
         assertForwardAuthority()
-        if(request.method==='GET'&&target.pathname==='/v1/local-memory-history'){
+        if(request.method==='GET'&&(target.pathname==='/v1/local-memory-history'||target.pathname==='/v1/local-memory-history/items/get')){
           if(!lease.profile||managedIdentity||!profileEngine?.hasHistory(identity))throw new OrchError('NOT_FOUND','此来源没有获授权的升级前记忆记录')
           const master=await requireMaster()
           assertForwardAuthority()
           const result=withCenterOrigin(identity,master,(db,origin,state)=>{
             if(state!=='available'||origin.workspaceId!==workspaceId||origin.sessionId!==sessionId)throw new OrchError('FORBIDDEN','原会话授权已变化')
-            return listMemoryBatches(db,{limit:target.searchParams.has('limit')?Number(target.searchParams.get('limit')):50,
+            if(target.pathname.endsWith('/items/get'))return getMemoryItem(db,{batch_id:target.searchParams.get('batch_id')??'',client_key:target.searchParams.get('client_key')??''})
+            return listMemoryBatches(db,{projection:target.searchParams.get('projection')==='preview'?'preview':'full',limit:target.searchParams.has('limit')?Number(target.searchParams.get('limit')):50,
               task_id:target.searchParams.get('task_id')??undefined,cursor:target.searchParams.get('cursor')??undefined})
           })
-          return Response.json(okEnvelope(result.as_of_seq,{items:result.items,next_cursor:result.next_cursor,history_available:true}),{headers:{'cache-control':'no-store'}})
+          assertForwardAuthority()
+          return Response.json(okEnvelope(result.as_of_seq,'item' in result ? {item:result.item} : {items:result.items,next_cursor:result.next_cursor,history_available:true}),{headers:{'cache-control':'no-store'}})
         }
         const headers = new Headers({ 'x-orchestra-secret': secret, 'x-orchestra-local-proof': proof })
         const contentType = request.headers.get('content-type')

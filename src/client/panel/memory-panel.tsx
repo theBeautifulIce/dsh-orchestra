@@ -108,7 +108,7 @@ function MemoryPanelContent({ api, recovery, memoryEnabled, proposalOnly, reload
   useEffect(() => {
     const controller = new AbortController()
     const request = { retry, reloadVersion, onSnapshot, history, cursor }
-    void api.listMemoryBatches({cursor}, history, controller.signal).then((result) => {
+    void api.listMemoryBatches({cursor,projection:'preview'}, history, controller.signal).then((result) => {
       if (controller.signal.aborted) return
       if (cursor && result.data.next_cursor === cursor) throw new Error('记忆分页未前进，请返回第一页')
       setReadResult({ ...request, status: 'ready', batches: result.data.items, historyAvailable:result.data.history_available===true, next:result.data.next_cursor ?? null })
@@ -140,7 +140,7 @@ function MemoryPanelContent({ api, recovery, memoryEnabled, proposalOnly, reload
   // ① 已经写进去的条目。
   const writtenItems = useMemo(() => batches.flatMap((batch) => batch.items
     .filter((item) => item.status === 'applied')
-    .map((item) => ({ item, key: JSON.stringify([batch.batch_id, item.client_key]) }))), [batches])
+    .map((item) => ({ item, batchId:batch.batch_id, key: JSON.stringify([batch.batch_id, item.client_key]) }))), [batches])
   // ② 还有什么没定。
   const awaitingBatches = useMemo(() => batches.filter((batch) => batch.status === 'awaiting_human'), [batches])
   const pendingTotal = useMemo(() => awaitingBatches.reduce((sum, batch) => sum + batch.pending_count, 0), [awaitingBatches])
@@ -212,7 +212,7 @@ function MemoryPanelContent({ api, recovery, memoryEnabled, proposalOnly, reload
       {writtenItems.length === 0
         ? <p style={mutedStyle}>这次还没有记下东西。</p>
         : <ul className="ops-memory-entries">
-          {writtenItems.map(({ item, key }, index) => <li key={key} data-orchestra-motion="row">
+          {writtenItems.map(({ item, batchId, key }, index) => <li key={key} data-orchestra-motion="row">
             <div className="ops-memory-entry-header">
               <p className="ops-memory-entry-title">{item.title}</p>
               <span className="ops-memory-layer">层：{item.layer}</span>
@@ -226,8 +226,7 @@ function MemoryPanelContent({ api, recovery, memoryEnabled, proposalOnly, reload
               aria-controls={`${itemDetailsId}-${index}`}
             >{openedItem === key ? '收起' : '展开看全文与来源'}</button>
             {openedItem === key && <div id={`${itemDetailsId}-${index}`} className="ops-memory-detail" data-orchestra-motion="detail">
-              <p style={mutedStyle}>全文：{item.content ?? NOT_PROVIDED}</p>
-              <p style={mutedStyle}>来源：{item.source ?? NOT_PROVIDED}</p>
+              <MemoryItemContent api={api} batchId={batchId} item={item} history={history} />
             </div>}
           </li>)}
         </ul>}
@@ -309,6 +308,26 @@ function MemoryPanelContent({ api, recovery, memoryEnabled, proposalOnly, reload
       </Fragment>)}
     </dl>}
   </section>
+}
+
+function MemoryItemContent({api,batchId,item,history}: {api:ResourcesApi;batchId:string;item:MemoryItemView;history:boolean}) {
+  const [attempt,setAttempt]=useState(0)
+  const [read,setRead]=useState<{item:MemoryItemView}|{error:string}>()
+  useEffect(()=>{
+    if(!item.content_deferred)return
+    const controller=new AbortController()
+    setRead(undefined)
+    void api.getMemoryItem(batchId,item.client_key,history,controller.signal).then(result=>{
+      if(!controller.signal.aborted)setRead({item:result.data.item})
+    }).catch((error:unknown)=>{
+      if(!controller.signal.aborted)setRead({error:error instanceof Error?error.message:'记忆全文读取失败'})
+    })
+    return ()=>controller.abort()
+  },[api,batchId,item.client_key,item.content_deferred,history,attempt])
+  if(item.content_deferred && !read)return <p role="status">正在读取全文…</p>
+  if(read && 'error' in read)return <div role="alert">{read.error} <button type="button" onClick={()=>setAttempt(n=>n+1)}>重试</button></div>
+  const full=read && 'item' in read?read.item:item
+  return <><p style={mutedStyle}>全文：{full.content ?? NOT_PROVIDED}</p><p style={mutedStyle}>来源：{full.source ?? NOT_PROVIDED}</p></>
 }
 
 function batchStateText(batch: MemoryBatchView, readOnly: boolean, proposalOnly?: boolean): string {
