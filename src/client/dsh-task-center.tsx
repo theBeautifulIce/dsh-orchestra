@@ -168,13 +168,14 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
    dismissReceipt()
    setSourceRoute(undefined)
    if (next !== route) {
+     setQuery(''); setSearch('')
      setPage(EMPTY); setPending(true); setError(''); setPageNotice('')
      setCursor(undefined); setDecisionCursor(undefined); setRoute(next)
    }
  }
  function navigateFromOverview(next: PanelRoute) {
    if (next === 'tasks' || next === 'decisions' || next === 'effects') {
-     setQuery(''); setSearch(''); setWorkspace(''); setArchived(false)
+     setWorkspace(''); setArchived(false)
    }
    navigate(next)
  }

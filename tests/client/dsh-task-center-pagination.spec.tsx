@@ -22,6 +22,36 @@ it('keeps task and approval cursors separate and resets them on switching lists'
   await view.click(view.findAll('nav[aria-label="主菜单"] button').find(b=>b.textContent==='任务')!);await view.flush();expect(calls.at(-1)?.get('view')).toBe('tasks');expect(calls.at(-1)?.has('decision_cursor')).toBe(false);expect(view.text()).toContain('任务 1')
  }finally{view.unmount();vi.unstubAllGlobals()}
 })
+it('keeps a result search within its category and clears it when entering approvals', async () => {
+  const requests: URLSearchParams[] = []
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const path = new URL(String(input), 'http://dsh.test').searchParams.get('path')!
+    const params = new URL(path, 'http://local').searchParams
+    requests.push(params)
+    return response({ ...result(params), records: [] })
+  }))
+  const panel = await renderPanel(<DshTaskCenter/>)
+  const button = (label: string) => panel.findAll('button').find(el => el.textContent === label)!
+  try {
+    await panel.click(button('结果管理'))
+    const input = panel.container.querySelector<HTMLInputElement>('input[aria-label="搜索记录"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '洞察简报')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await panel.click(button('搜索'))
+    await panel.click(button('交付验收'))
+    expect(requests.at(-1)?.get('query')).toBe('洞察简报')
+    await panel.click(button('审批中心'))
+    expect(requests.at(-1)?.get('view')).toBe('decisions')
+    expect(requests.at(-1)?.has('query')).toBe(false)
+    expect(panel.container.querySelector<HTMLInputElement>('form input')?.value).toBe('')
+  } finally {
+    panel.unmount()
+    vi.unstubAllGlobals()
+  }
+})
+
 it('returns to first page once after a real cursor expiration and keeps the notice visible',async()=>{
  const calls:URLSearchParams[]=[]
  vi.stubGlobal('fetch',vi.fn(async(input:RequestInfo|URL)=>{const u=new URL(String(input),'http://dsh.test');const p=new URL(u.searchParams.get('path')!,'http://local').searchParams;calls.push(p);if(p.has('cursor'))return Response.json({ok:false,schema_version:1,as_of_seq:0,error:{code:'CURSOR_EXPIRED',message:'changed',retryable:false}},{status:410});return response(result(p))}))
