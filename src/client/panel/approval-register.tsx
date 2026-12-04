@@ -89,14 +89,14 @@ const approvalCss = `
 .local-center.approval-center{gap:12px}.approval-center .local-center-header h1{font-size:24px;margin:2px 0}.approval-center .local-center-header p{margin-block:3px}
 .approval-center .local-center-tools{padding:8px}.approval-center .local-center-source-summary{margin:0}.approval-center .record-tabs{padding:0;gap:4px}
 .approval-center .record-tabs .ops-button{min-height:34px;padding:5px 9px}
-.approval-rows{border-block:1px solid ${c.line}}
+.approval-rows{display:grid;grid-template-columns:auto minmax(0,1fr) auto;border-block:1px solid ${c.line};background:${c.sidebar}}
 .approval-column-head,.approval-row-open{display:grid;grid-template-columns:minmax(0,1fr) minmax(78px,16%) minmax(106px,20%);align-items:center;gap:12px}
-.approval-column-head{padding:7px 14px;background:${c.sidebar};color:${c.inkMuted};font-size:12px}
-.approval-row{display:flex;align-items:center;gap:6px;min-width:0;border-bottom:1px solid ${c.line};background:${c.surface}}
+.approval-column-head{grid-column:2;padding:7px 14px;color:${c.inkMuted};font-size:12px}
+.approval-row{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:center;min-width:0;border-bottom:1px solid ${c.line};background:${c.surface}}
 .approval-row:last-child{border-bottom:0}
 .approval-row:hover,.approval-row:focus-within{background:${c.sidebar}}
-.approval-row>label{margin-inline-start:8px;display:inline-flex;align-items:center}
-.approval-row .approval-row-open{flex:1;min-width:0;padding:7px 14px;min-height:46px;background:transparent;border:0;border-radius:0;color:inherit;font:inherit;text-align:start;cursor:pointer}
+.approval-row>label{grid-area:1/1;margin-inline:8px 6px;display:inline-flex;align-items:center}
+.approval-row .approval-row-open{grid-area:1/2;min-width:0;padding:7px 14px;min-height:46px;background:transparent;border:0;border-radius:0;color:inherit;font:inherit;text-align:start;cursor:pointer}
 .approval-row-open:focus-visible{outline:2px solid ${c.link};outline-offset:-2px}
 .approval-subject,.approval-at{display:grid;gap:2px;min-width:0}
 .approval-subject strong,.approval-subject small,.approval-at small,.approval-state{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -104,7 +104,7 @@ const approvalCss = `
 .approval-row small,.approval-at time{font-size:12px;color:${c.inkMuted};line-height:1.3}
 .approval-at time{font-variant-numeric:tabular-nums}
 .approval-state{color:${c.ink};font-size:12px;line-height:1.5;justify-self:start;max-width:100%}
-.approval-row .approval-action{flex:none;margin-inline-end:8px;font-size:12px;padding:4px 8px;min-height:30px}
+.approval-row .approval-action{grid-area:1/3;margin-inline:6px 8px;font-size:12px;padding:4px 8px;min-height:30px}
 .approval-drawer{box-sizing:border-box;position:fixed;inset:0 0 0 auto;width:min(560px,94vw);max-width:100vw;height:100dvh;max-height:100dvh;margin:0;padding:0;border:0;border-inline-start:1px solid ${c.line};background:${c.surface};color:${c.ink};box-shadow:-8px 0 28px #13213826;overflow:hidden}
 .approval-drawer[open]{display:flex;flex-direction:column}
 .approval-drawer[data-wide=true]{width:min(900px,96vw)}
@@ -117,6 +117,6 @@ const approvalCss = `
 .approval-details dt{color:${c.inkMuted}}.approval-details dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
 .approval-drawer-body .record-trace summary{cursor:pointer}
 .approval-drawer-body .record-actions{margin-block:12px}
-@container approval-list (max-width:570px){.approval-column-head,.approval-row-open{grid-template-columns:minmax(0,1fr) minmax(74px,27%);gap:8px}.approval-column-head span:last-child{display:none}.approval-at{grid-row:2;grid-column:1/-1;display:flex;gap:8px}.approval-row .approval-row-open{padding:6px 8px;row-gap:2px}.approval-subject small{font-size:12px}.approval-row .approval-action{margin-inline-end:3px}}
+@container approval-list (max-width:570px){.approval-column-head,.approval-row-open{grid-template-columns:minmax(0,1fr) minmax(74px,27%);gap:8px}.approval-column-head{padding-inline:8px}.approval-column-head span:last-child{display:none}.approval-at{grid-row:2;grid-column:1/-1;display:flex;gap:8px}.approval-row .approval-row-open{padding:6px 8px;row-gap:2px}.approval-subject small{font-size:12px}.approval-row .approval-action{margin-inline-end:3px}}
 @media(max-width:600px){.approval-drawer,.approval-drawer[data-wide=true]{width:100vw}.approval-drawer .drawer-resize{display:none}.approval-drawer-head,.approval-drawer-body{padding:12px}}
 `
