@@ -58,10 +58,12 @@ function catalog(db: ReturnType<typeof openDb>) {
     nodes: [{ node_id: 'read', type: 'agent' }] })
   return value
 }
-function seedLegacy(directory: string, workspace: Workspace, sessionId: string, owner = human) {
+function seedLegacy(directory: string, workspace: Workspace, sessionId: string, owner = human, schema?:number) {
   const identity = ledgerIdentity(workspace, sessionId, owner)
-  const { db, file } = freshLedger(directory)
+  const file = join(directory,'orchestra.db')
+  const db = schema ? openDb(file) : freshLedger(directory).db
   try {
+    if(schema)applySteps(db,loadSteps(defaultMigrationsDir()).filter(step=>step.version<=schema))
     const run = createRun(db, catalog(db), { taskTitle: `${workspace.id}/${sessionId}`, workflowId: 'cold-history', workflowVersion: '1', now })
     db.raw.prepare('INSERT INTO service_meta(key,value,updated_at) VALUES(?,?,?)').run(OWNER_KEY,
       ledgerOwnerRecord({ identity, workspaceId: workspace.id, workspacePath: workspace.path, sessionId }, deriveLedgerSecret(master, identity)), now)
@@ -331,6 +333,31 @@ it('封存任务按来源整理，列表计数与游标反映移动，旧账本�
       expect(bytes(original.file)).toBe(hash)
     } finally {legacy.raw.close();db.raw.close()}
   } finally {await test.plugin.dispose();rmSync(directory,{recursive:true,force:true})}
+})
+
+it('首次读取已授权的旧结算副本就能办理，分页不会提前写入旧库',async()=>{
+  const directory=mkdtempSync(join(tmpdir(),'orch-legacy-first-control-'))
+  const workspace={id:'alpha',path:join(directory,'alpha'),sessionIds:['A']}
+  const original=seedLegacy(directory,workspace,'A',human,89)
+  const test=await hostFixture(directory,[workspace])
+  const authority=localProfileAuthority(test.profileDir,human),secret=deriveLedgerSecret(master,authority.identity)
+  const file=join(directory,localProfileLedgerName(authority))
+  try {
+    const cutover=await prepareProfileCutover({directory,authority,master,registry:test.registry,lock:async()=>async()=>{}})
+    bumpEpoch(file,tx=>claimLocalProfileLedgerStartup(tx,authority,secret))
+    const db=openDb(file)
+    try{
+      applySteps(db,loadSteps(defaultMigrationsDir()))
+      const activation=await cutover.initialize(db,()=>{})
+      expect(activation.settlementIds).toContain(original.identity)
+      const hash=bytes(original.file)
+      const reply=await (await test.request('/v1/local-task-center?view=tasks')).json()
+      expect(reply.data.items[0]).toMatchObject({task_id:original.task_id,task:{controls:{revision:0,paused_at:null,deleted_at:null}}})
+      expect(reply.data.items[0].filing).toBeUndefined()
+      expect(test.serve).not.toHaveBeenCalled()
+      expect(bytes(original.file)).toBe(hash)
+    }finally{db.raw.close();await cutover.release()}
+  }finally{await test.plugin.dispose();rmSync(directory,{recursive:true,force:true})}
 })
 
 it('cold V2 reads verify published profile authority without attaching any source or writer', async () => {

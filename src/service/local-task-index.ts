@@ -45,7 +45,12 @@ export function createLocalTaskIndex(directory: string, registry: LocalRegistry,
       assertIndexedTaskRows(ctx,rows,publicRef,params)
       const tasks=getPageTaskSummaries(ctx,ids,now,human)
       const flows=readTaskFlowSummaries(ctx,tasks,now)
+      // An authorized settlement writer migrates its working copy before the first command.
+      // Migration 090 supplies these exact defaults; the command still compares the run and revision.
+      const canUpgradeControls = library?.supported && publicRef.source_state==='available'
+        && activation?.settlementIds?.includes(publicRef.ledger_id)
       for(const task of tasks){
+        if(canUpgradeControls && !task.controls)task.controls={revision:0,paused_at:null,deleted_at:null}
         const flow=flows.get(task.task_id)
         if(flow&&flow.run_id===task.current_run_id)task.flow=flow
         const filing=library?.supported && fileable.has(publicRef.ledger_id)
