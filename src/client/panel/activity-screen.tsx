@@ -5,7 +5,7 @@ import { EventDetails } from './execution-history.tsx'
 import { operatorReason } from '../../core/operator-language.ts'
 
 const LABELS: Readonly<Record<string, string>> = {
-  'task.created': '创建任务', 'task.reserved': '预留任务', 'task.archived': '归档任务', 'task.restored': '取回任务',
+  'task.created': '创建任务', 'task.reserved': '预留任务', 'task.paused':'暂停任务', 'task.resumed':'继续任务', 'task.deleted':'移入回收站', 'task.recovered':'从回收站恢复任务', 'task.archived': '归档任务', 'task.restored': '取回任务',
   'run.created': '创建运行', 'run.closed': '结束运行', 'decision.created': '创建审批', 'decision.resolved': '记录审批结果',
   'artifact.registered': '登记交付产物',
   'task_plan.proposed': '生成待确认任务计划',

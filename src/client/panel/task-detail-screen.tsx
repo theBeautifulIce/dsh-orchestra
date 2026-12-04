@@ -54,9 +54,7 @@ export type TaskDetailScreenProps = {
 }
 type DetailData = { task: TaskSummary; runs: RunSummary[]; next: string | null }
 type RunRead = { api: ResourcesApi; taskId: string; runId: string; revision: number; retry: number; run?: RunSummary; failed?: boolean }
-const TASK_TABS = ['概览', '运行', '编排', '事件'] as const
 const RUN_TABS = ['步骤', '结果', '证据', '事件', '协作', '便条'] as const
-type TaskTab = (typeof TASK_TABS)[number]
 type RunTab = (typeof RUN_TABS)[number]
 
 export function TaskDetailScreen({
@@ -69,12 +67,11 @@ export function TaskDetailScreen({
   const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState(false)
   const [reload, setReload] = useState(0)
-  const [taskTab, setTaskTab] = useState<TaskTab>('概览')
-  const [runTab, setRunTab] = useState<RunTab>(actionIsReview ? '结果' : '步骤')
+  const [tab, setTab] = useState<RunTab | '任务资料' | '运行历史'>()
+  const [visitedHistory, setVisitedHistory] = useState(false)
   const [reviewRunId, setReviewRunId] = useState<string | undefined>(actionIsReview ? actionRunId : undefined)
   const [runSelection, setRunSelection] = useState<{ api: ResourcesApi; taskId: string; run: RunSummary }>()
   const [runRead, setRunRead] = useState<RunRead>()
-  const [showRun, setShowRun] = useState(Boolean(actionRunId))
   const close = useRef<HTMLButtonElement>(null)
   const dialog = useRef<HTMLDialogElement>(null)
   const body = useRef<HTMLDivElement>(null)
@@ -88,11 +85,11 @@ export function TaskDetailScreen({
     return () => { if (element.open && typeof element.close === 'function') element.close() }
   }, [])
   useEffect(() => {
-    setShowRun(Boolean(actionRunId))
+    setTab(undefined)
     setRunSelection(undefined)
-    setRunTab(actionIsReview ? '结果' : '步骤')
+    setVisitedHistory(false)
     setReviewRunId(actionIsReview ? actionRunId : undefined)
-  }, [actionRunId, actionIsReview, taskId])
+  }, [actionRunId, actionIsReview, taskId, api])
 
   useEffect(() => {
     let current = true
@@ -116,14 +113,17 @@ export function TaskDetailScreen({
   const taskState = task ? taskCardStatus(task) : null
   const latest = data?.runs.find((item) => item.run_id === task?.current_run_id) ?? data?.runs[0]
   const selection = runSelection?.api === api && runSelection.taskId === taskId ? runSelection.run : undefined
-  const selectedRunId = selection?.run_id ?? actionRunId
+  const selectedRunId = selection?.run_id ?? actionRunId ?? task?.current_run_id ?? latest?.run_id
   const detail = runRead?.api === api && runRead.taskId === taskId && runRead.runId === selectedRunId ? runRead : undefined
   const detailFailed = detail?.failed && detail.revision === reloadVersion && detail.retry === reload
   const summary = data?.runs.find((item) => item.run_id === selectedRunId) ?? selection
   const run = detail?.run ?? summary
-  const stopTarget = showRun ? run : latest
+  const runTab = tab ?? (actionIsReview || (!actionRunId && run && ['succeeded','succeeded_with_unverified','failed','failed_with_unverified','cancelled','orphaned'].includes(run.status)) ? '结果' : selectedRunId ? '步骤' : '任务资料')
+  const taskTab = runTab === '任务资料' || runTab === '运行历史'
+  const headerRun = taskTab ? undefined : run
+  const stopTarget = taskTab ? latest : run
   useEffect(() => {
-    if (!showRun || !selectedRunId) return
+    if (!selectedRunId) return
     let active = true
     const abort=new AbortController()
     const key = { api, taskId, runId: selectedRunId, revision: reloadVersion, retry: reload }
@@ -135,14 +135,12 @@ export function TaskDetailScreen({
         run: last?.api === api && last.taskId === taskId && last.runId === selectedRunId ? last.run : undefined }))
     })
     return () => { active = false; abort.abort() }
-  }, [api, taskId, selectedRunId, showRun, reload, reloadVersion])
+  }, [api, taskId, selectedRunId, reload, reloadVersion])
   const resetScroll = () => { if (body.current) body.current.scrollTop = 0 }
   const closeDetail = useEndfieldDismissal(dialog, () => { dialog.current?.close?.(); onBack() })
-  const returnToTask = () => { setShowRun(false); resetScroll() }
   const openRun = (selected: RunSummary) => {
     setRunSelection({ api, taskId, run: selected })
-    setRunTab('步骤')
-    setShowRun(true)
+    setTab('步骤')
     resetScroll()
   }
   return <dialog ref={dialog} id="task-inspector" className="task-inspector" data-orchestra-motion="detail" aria-labelledby="task-detail-title"
@@ -150,68 +148,54 @@ export function TaskDetailScreen({
     <style>{TASK_INSPECTOR_CSS}</style>
     <header className="task-inspector-top">
       <div className="task-inspector-heading">
-        <div><p className="task-inspector-kicker">{showRun ? '这次运行' : '任务'}</p>
+        <div><p className="task-inspector-kicker">{taskTab ? '任务' : '这次运行'}</p>
           <h2 id="task-detail-title" style={titleStyle}>{task?.title || '任务详情'}</h2></div>
         <button ref={close} type="button" onClick={closeDetail} style={quietButtonStyle} aria-label="关闭任务详情">关闭</button>
       </div>
       {task && <div className="task-inspector-badges">
-        <span className="task-type-badge">{taskOriginLabel(showRun && run ? run : task)}</span>
-        {showRun && run ? <RunStatusLabel status={run.status} displayStatus={run.display_status} />
+        <span className="task-type-badge">{taskOriginLabel(headerRun ?? task)}</span>
+        {headerRun ? <RunStatusLabel status={headerRun.status} displayStatus={headerRun.display_status} />
           : taskState?.label ? <span style={{ color: taskState.tone }}>{taskState.label}</span>
             : <UnknownState value={task.display_status || task.status} />}
-        <span>{showRun && run ? formatTaskDate(run.started_at ?? run.created_at) : taskAutonomyLabel(task)}</span>
-        {task.archived_at && <span className="task-type-badge">已归档</span>}
+        <span>{headerRun ? formatTaskDate(headerRun.started_at ?? headerRun.created_at) : taskAutonomyLabel(task)}</span>
+        {task.archived_at && <span className="task-type-badge">{task.controls?.deleted_at?'已删除':'已归档'}</span>}
       </div>}
       {task && stopRun && stopTarget?.operator_stop_state && stopTarget.task_id === taskId && <RunStopAction
         key={stopTarget.run_id} run={stopTarget} title={task.title} stopRun={stopRun}
         decisionId={task.next_action?.kind === 'decision' && task.next_action.run_id === stopTarget.run_id ? task.next_action.decision_id ?? undefined : undefined}
         onOpenDecision={onOpenDecision} onRefresh={() => setReload((n) => n + 1)} />}
-      {showRun ? <div className="task-inspector-tabs" role="group" aria-label="运行详情视图">
-        {RUN_TABS.filter((label) => (label !== '便条' && label !== '协作') || notesClient).map((label) => <button key={label} type="button" aria-pressed={runTab === label} onClick={() => {
-          if (label === '结果') setReviewRunId(selectedRunId)
-          setRunTab(label)
-          resetScroll()
-        }}>{label}</button>)}
-      </div> : <div className="task-inspector-tabs" role="group" aria-label="任务详情视图">
-        {TASK_TABS.map((label) => <button key={label} type="button" aria-pressed={taskTab === label} onClick={() => { setTaskTab(label); resetScroll() }}>
-          {label}{label === '运行' && task && <span aria-hidden="true"> · {task.run_count}</span>}
-        </button>)}
-      </div>}
+      <div className="task-inspector-tabs" role="group" aria-label="任务详情视图">
+        {([...(selectedRunId ? RUN_TABS.filter(label => (label !== '便条' && label !== '协作') || notesClient) : []),
+          '任务资料', ...(data && (data.runs.length > 1 || data.next || data.task.run_count > 1) ? ['运行历史' as const] : [])] as const).map(label =>
+          <button key={label} type="button" aria-pressed={runTab === label} onClick={() => {
+            if (label === '运行历史') setVisitedHistory(true)
+            if (label === '结果') setReviewRunId(selectedRunId)
+            setTab(label)
+            resetScroll()
+          }}>{label}</button>)}
+      </div>
     </header>
     <div className="task-inspector-content" ref={body}>
       {loading && !data && <p role="status" data-orchestra-loading="true" style={mutedStyle}>正在读取任务详情…</p>}
       {failed && <ReadError onRetry={() => setReload((n) => n + 1)} />}
-      {showRun && <div className="task-inspector-back"><button className="task-quiet-button" type="button" onClick={returnToTask}>返回任务</button></div>}
-      {showRun && !failed && detailFailed && <ReadError onRetry={() => setReload((n) => n + 1)} />}
-      {showRun && task && run && <>
+      {!failed && detailFailed && <ReadError onRetry={() => setReload((n) => n + 1)} />}
+      {task && run && runTab !== '任务资料' && runTab !== '运行历史' && <>
         {runTab === '协作' && notesClient
           ? <RunCoordination key={`coordination:${run.run_id}`} client={notesClient} runId={run.run_id} reloadVersion={reloadVersion} />
           : runTab === '便条' && notesClient
           ? <RunNotes key={`notes:${run.run_id}`} client={notesClient} runId={run.run_id} reloadVersion={reloadVersion} />
           : <RunDetails key={`details:${run.run_id}`} run={run} task={task} api={api} tab={runTab === '便条' || runTab === '协作' ? '步骤' : runTab} reworkEnabled={Boolean(rework)} modelEscalation={modelEscalation}
           reloadVersion={reloadVersion} onSnapshot={onSnapshot} onOpenDecision={onOpenDecision}
-          onOpenResult={() => { setReviewRunId(run.run_id); setRunTab('结果'); resetScroll() }} />}
-        {rework && reviewRunId === run.run_id && <div hidden={runTab !== '结果'}><ReworkPanel key={run.run_id} api={api} commands={rework} runId={run.run_id} runStatus={run.status} plannerEnabled={reworkPlannerEnabled} reloadVersion={reloadVersion} onSnapshot={onSnapshot}
+          onOpenResult={() => { setReviewRunId(run.run_id); setTab('结果'); resetScroll() }} />}
+        {rework && (reviewRunId === run.run_id || runTab === '结果') && <div hidden={runTab !== '结果'}><ReworkPanel key={run.run_id} api={api} commands={rework} runId={run.run_id} runStatus={run.status} plannerEnabled={reworkPlannerEnabled} reloadVersion={reloadVersion} onSnapshot={onSnapshot}
           initialTarget={actionIsReview && actionRunId === run.run_id ? initialAction : undefined} /></div>}
         {runTab === '结果' && run.status === 'succeeded' && run.run_id === task.current_run_id && taskCommands && onOpenMemory
           && <StartMemory key={`memory:${run.run_id}`} runId={run.run_id} commands={taskCommands} onOpenMemory={onOpenMemory} />}
       </>}
-      {!showRun && data && <>
-        {taskTab === '概览' && latest && <ResultLanding api={api} run={latest}
-          reloadVersion={reloadVersion} />}
-        {taskTab === '概览' && <TaskOverview data={data} latest={latest} api={api}
-          reloadVersion={reloadVersion} commands={taskCommands} triggerCommands={triggerCommands}
-          onArchiveChanged={onArchiveChanged} onOpenRun={openRun} />}
-        {taskTab === '概览' && latest && rework &&
-          <ReworkPanel key={latest.run_id} api={api} commands={rework} runId={latest.run_id}
-            runStatus={latest.status} plannerEnabled={reworkPlannerEnabled}
-            reloadVersion={reloadVersion} onSnapshot={onSnapshot} />}
-
-        {taskTab === '编排' && <TaskOrchestration reworkEnabled={Boolean(rework)} api={api} task={data.task} run={latest} reloadVersion={reloadVersion}
-          onOpenDecision={onOpenDecision} />}
-        {taskTab === '事件' && <TaskEventTimeline api={api} scope={{ taskId }} reloadVersion={reloadVersion} />}
-      </>}
-      {data && taskTab === '运行' && <div hidden={showRun}><RunHistory data={data} api={api} selectedRunId={run?.run_id} onOpenRun={openRun} /></div>}
+      {runTab === '任务资料' && data && <TaskInformation data={data} api={api} latest={latest} triggerCommands={triggerCommands}
+        commands={taskCommands} reloadVersion={reloadVersion} onArchiveChanged={onArchiveChanged}
+        reworkEnabled={Boolean(rework)} onOpenDecision={onOpenDecision} />}
+      {visitedHistory && data && <div hidden={runTab !== '运行历史'}><RunHistory data={data} api={api} selectedRunId={selectedRunId} onOpenRun={openRun} /></div>}
     </div>
   </dialog>
 }
@@ -267,11 +251,13 @@ function RunStopAction({ run, title, stopRun, decisionId, onOpenDecision, onRefr
   </div>
 }
 
-function TaskOverview({ data, latest, api, reloadVersion, commands, triggerCommands, onArchiveChanged, onOpenRun }: {
+function TaskInformation({ data, latest, api, reloadVersion, commands, triggerCommands, onArchiveChanged, reworkEnabled, onOpenDecision }: {
   data: DetailData; latest?: RunSummary; api: ResourcesApi; reloadVersion: number; commands?: TaskCommands
-  triggerCommands?: TaskDetailScreenProps['triggerCommands']; onArchiveChanged?: () => void; onOpenRun: (run: RunSummary) => void
+  triggerCommands?: TaskDetailScreenProps['triggerCommands']; onArchiveChanged?: () => void
+  reworkEnabled: boolean; onOpenDecision?: (id: string) => void
 }) {
-  const { task, runs } = data
+  const { task } = data
+  const [section, setSection] = useState<'workflow' | 'events'>()
   const workflow = usePinnedWorkflow(api, latest ? latest.workflow_id : task.workflow_id, latest ? latest.workflow_version : task.workflow_version)
   const nextVersion = latest ? latest.workflow_version : task.workflow_version
   return <>
@@ -288,18 +274,8 @@ function TaskOverview({ data, latest, api, reloadVersion, commands, triggerComma
     {(task.trigger_kind === 'scheduled' || task.trigger_kind === 'event') && <section className="task-drawer-section">
       <header><h3>{task.trigger_kind === 'scheduled' ? '排期与历史运行' : '触发条件与历史运行'}</h3><span className="task-type-badge">一条任务 · 多次运行</span></header>
       <TaskTriggerCard api={api} task={task} commands={triggerCommands} reloadVersion={reloadVersion} />
-      {runs.length > 0 && <><p style={mutedStyle}>最近 {Math.min(runs.length, 4)} 次运行</p><RunRows runs={runs.slice(0, 4)} onOpenRun={onOpenRun} /></>}
     </section>}
-    <section className="task-drawer-section">
-      <header><h3>最近一次运行</h3>{latest && <button className="task-quiet-button" type="button" onClick={() => onOpenRun(latest)}>完整运行</button>}</header>
-      <div className="task-drawer-card" data-orchestra-motion="block">
-        {latest
-          ? <><div><RunStatusLabel status={latest.status} displayStatus={latest.display_status} />{latest.settling ? ' · 正在收尾' : ''}</div>
-              <p style={mutedStyle}>{formatTaskDate(latest.started_at ?? latest.created_at)} · {taskOriginLabel(latest)}{durationSuffix(latest)}</p>
-              <p style={mutedStyle}>{doneCount(latest)} / {stepTotal(latest)} 个步骤已完成</p></>
-          : <p style={mutedStyle}>这项任务还没有运行记录。</p>}
-      </div>
-    </section>
+    {!latest && <p style={mutedStyle}>这项任务还没有运行记录。</p>}
     <section className="task-drawer-section">
       <header><h3>编排与资源</h3></header>
       <div className="task-drawer-card" data-orchestra-motion="block">
@@ -314,7 +290,13 @@ function TaskOverview({ data, latest, api, reloadVersion, commands, triggerComma
         </details>
       </div>
     </section>
-    {(commands || task.archived_at) && <section className="task-drawer-section">
+    <div role="group" aria-label="更多任务资料" className="task-inspector-tabs">
+      <button type="button" aria-pressed={section==='workflow'} onClick={()=>setSection('workflow')}>查看编排</button>
+      <button type="button" aria-pressed={section==='events'} onClick={()=>setSection('events')}>全部任务事件</button>
+    </div>
+    {section==='workflow' && <TaskOrchestration api={api} task={task} run={latest} reloadVersion={reloadVersion} reworkEnabled={reworkEnabled} onOpenDecision={onOpenDecision}/>}
+    {section==='events' && <TaskEventTimeline api={api} scope={{ taskId:task.task_id }} reloadVersion={reloadVersion}/>}
+    {(!task.controls?.deleted_at && (commands || task.archived_at)) && <section className="task-drawer-section">
       <header><h3>归档</h3></header>
       <div className="task-drawer-card" data-orchestra-motion="block">
         {task.archived_at && <p style={mutedStyle}>归档于 {formatTaskDate(task.archived_at)}</p>}
@@ -394,7 +376,8 @@ function RunHistory({ data, api, selectedRunId, onOpenRun }: {
     setLoading(true)
     try {
       const { data: page } = await api.listRuns({ task_id: data.task.task_id, limit: 50, cursor })
-      setMore((previous) => [...previous, ...page.items])
+      if (page.items.some(run => run.task_id !== data.task.task_id)) throw new Error('历史运行不属于这项任务')
+      setMore((previous) => [...previous, ...page.items.filter(run=>!previous.some(item=>item.run_id===run.run_id))])
       setNext(page.next_cursor ?? null)
     } catch (cause) { setError(cause) }
     finally { setLoading(false) }
@@ -461,11 +444,6 @@ function TaskOrchestration({ api, task, run, reloadVersion, reworkEnabled, onOpe
 const stepCounts = (run: RunSummary) => run.step_counts ?? run.counts
 const doneCount = (run: RunSummary) => stepCounts(run)?.find((count) => count.status === 'done')?.count ?? 0
 const stepTotal = (run: RunSummary) => (run.step_counts ?? run.counts ?? []).reduce((sum, count) => sum + count.count, 0) || run.total
-const durationSuffix = (run: RunSummary) => {
-  const duration = runDuration(run)
-  return duration ? ` · 用时 ${duration}` : ''
-}
-
 function StartMemory({ runId, commands, onOpenMemory }: { runId: string; commands: TaskCommands; onOpenMemory: () => void }) {
   const [reason, setReason] = useState('')
   const [operationId, setOperationId] = useState<string>()
@@ -857,13 +835,3 @@ const attentionStyle = { margin: 0, padding: 9, borderRadius: 8, background: '#f
 const cardStyle = { minWidth: 0, padding: 11, marginBottom: 6, border: `1px solid ${COLOR.line}`, borderRadius: 8, background: COLOR.surface }
 const quietButtonStyle = { minHeight: 36, justifySelf: 'start' as const, padding: '0 12px', border: `1px solid ${COLOR.line}`, borderRadius: 7, background: COLOR.surface, color: COLOR.ink, fontSize: FONT_PX.menu, cursor: 'pointer' }
 const errorStyle = { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, padding: 14, borderRadius: 8, background: '#fff1f0', color: COLOR.danger, fontSize: FONT_PX.body } as const
-
-function ResultLanding({api,run,reloadVersion}:{
-  api:ResourcesApi; run:RunSummary; reloadVersion:number
-}) {
-  const finished = ['succeeded','succeeded_with_unverified','failed','failed_with_unverified',
-    'cancelled','orphaned'].includes(run.status)
-  const delivery = useRunDelivery(api,run,finished,false,reloadVersion)
-  if (!finished) return null
-  return <RunResult api={api} run={run} delivery={delivery} verifying={false} nodes={null}/>
-}

@@ -71,11 +71,11 @@ export function isLocalExecutionDenial(error:unknown):error is LocalExecutionDen
  * queued-node failure. No eligibility may be inferred from an exception alone. */
 export function localPreflightDenialEligibility(db:Pick<Db,'raw'>,runId:string,nodeRunId:string,attempt:number,generation?:number):
   {kind:'eligible'}|{kind:'moved';status:string}|{kind:'unbound'} {
-  const current=db.raw.prepare(`SELECT n.status,n.attempt,n.action_generation,n.run_id,r.status AS run_status,r.cancel_requested_at
-    FROM node_runs n JOIN runs r USING(run_id) WHERE n.node_run_id=?`).get(nodeRunId) as
-    {status:string;attempt:number;action_generation:number;run_id:string;run_status:string;cancel_requested_at:string|null}|undefined
+  const current=db.raw.prepare(`SELECT n.status,n.attempt,n.action_generation,n.run_id,r.status AS run_status,r.cancel_requested_at,t.operator_paused_at
+    FROM node_runs n JOIN runs r USING(run_id) JOIN tasks t ON t.task_id=r.task_id WHERE n.node_run_id=?`).get(nodeRunId) as
+    {status:string;attempt:number;action_generation:number;run_id:string;run_status:string;cancel_requested_at:string|null;operator_paused_at:string|null}|undefined
   if(!current||current.run_id!==runId)return {kind:'unbound'}
-  if(current.attempt!==attempt||(generation!==undefined&&current.action_generation!==generation)||current.status!=='queued'||current.run_status!=='running'||current.cancel_requested_at)
+  if(current.attempt!==attempt||(generation!==undefined&&current.action_generation!==generation)||current.status!=='queued'||current.run_status!=='running'||current.cancel_requested_at||current.operator_paused_at)
     return {kind:'moved',status:current.status}
   return {kind:'eligible'}
 }

@@ -248,8 +248,7 @@ it('keeps collaboration and notes on separate run tabs and never carries a note 
     })
     expect(input.value).toBe('draft for run two')
 
-    await view.click(button('返回任务'))
-    await view.click(view.findAll('button').find((item) => item.textContent?.trim().startsWith('运行'))!)
+    await view.click(button('运行历史'))
     await view.flush()
     await view.click(view.findAll('.task-run-history button')[1]!)
     await view.flush()
@@ -296,9 +295,7 @@ it('rechecks the selected run after refresh until its project sources are fixed,
   try {
     await view.flush()
     expect(view.text()).not.toContain('本次派单的项目资料')
-    expect(service.calls.filter(({ path }) => path === '/v1/runs/get')).toEqual([])
-    await view.click(view.findAll('button').find((item) => item.textContent === '完整运行')!)
-    expect(view.text()).not.toContain('本次派单的项目资料')
+    expect(view.findAll('button').some(item => item.textContent === '返回任务')).toBe(false)
     expect(view.text()).toContain('派发思考深度 · high')
     expect(service.calls.filter(({ path }) => path === '/v1/runs/get')).toHaveLength(1)
     pinned = true
@@ -327,10 +324,13 @@ it('rechecks the selected run after refresh until its project sources are fixed,
     expect(service.calls.filter(({ path }) => path === '/v1/runs/get').map(({ params }) => params.get('run_id')))
       .toEqual(['main-run', 'main-run', 'main-run'])
 
-    const replacement = createFakeService(({ path }) => ({ ok: true, data: path === '/v1/tasks/get' ? main : page([run]) }))
+    const otherRun = { ...run, run_id: 'other-source-run' }
+    const replacement = createFakeService(({ path }) => ({ ok: true, data: path === '/v1/tasks/get'
+      ? { ...main, current_run_id: otherRun.run_id } : path === '/v1/runs/get' ? otherRun : path === '/v1/runs' ? page([otherRun]) : page([]) }))
     const replacementApi = createResourcesApi(createApiClient('http://another-source.test', replacement.fetcher))
     await view.rerender(screen(2, replacementApi))
     expect(view.text()).not.toContain('a123456789ab')
-    expect(replacement.calls.filter(({ path }) => path === '/v1/runs/get')).toEqual([])
+    await view.flush()
+    expect(replacement.calls.filter(({ path }) => path === '/v1/runs/get').map(({ params }) => params.get('run_id'))).toEqual(['other-source-run'])
   } finally { view.unmount() }
 })

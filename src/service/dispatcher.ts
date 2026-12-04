@@ -135,7 +135,7 @@ function selectReadyNodes(deps: DispatchDeps, p: DispatchParams, submitted?: Rea
   ).all(p.runId) as DispatchCandidate[]
   const tx = makeTx(deps.db.raw)
   const run = readRunBinding(tx, p.runId)
-  if (!run || run.cancel_requested_at || run.status === 'paused') return undefined
+  if (!run || run.cancel_requested_at || run.status === 'paused' || tx.get('SELECT 1 FROM runs r JOIN tasks t USING(task_id) WHERE r.run_id=? AND t.operator_paused_at IS NOT NULL', [p.runId])) return undefined
   const topology = pinnedRunTopology(run, deps.catalog)
   const preds = topology ? runPredecessors(tx, p.runId, topology.edges) : null
   const directReworkHolds = hasUnresolvedRework(tx, p.runId) ? null : queuedReworkHolds(tx, p.runId)
@@ -285,9 +285,10 @@ async function dispatchOne(
 ): Promise<DispatchOutcome> {
   // 取消与派发可能并发：选行之后、真正执行之前再查一次取消位，
   // 避免已取消的 run 因为节点还留在 queued 又被执行一次。
-  const run = deps.db.raw.prepare('SELECT cancel_requested_at FROM runs WHERE run_id = ?').get(p.runId) as
-    | { cancel_requested_at: string | null }
+  const run = deps.db.raw.prepare('SELECT r.cancel_requested_at,t.operator_paused_at FROM runs r JOIN tasks t USING(task_id) WHERE r.run_id = ?').get(p.runId) as
+    | { cancel_requested_at: string | null; operator_paused_at: string | null }
     | undefined
+  if (run?.operator_paused_at) return { node_run_id: row.node_run_id, node_id: row.node_id, status: 'skipped', reason: 'operator_paused' }
   if (run?.cancel_requested_at) {
     return { node_run_id: row.node_run_id, node_id: row.node_id, status: 'skipped', reason: 'run_cancelled' }
   }
@@ -361,6 +362,8 @@ async function dispatchOne(
       evidence_source: res.evidence?.source,
     }
   } catch (err) {
+    if (err instanceof OrchError && err.details.reason === 'operator_paused')
+      return {node_run_id:row.node_run_id,node_id:row.node_id,status:'skipped',reason:'operator_paused'}
     if (retryOnQueueFull && err instanceof ExecutionQueueFullError) throw err
     if (isLocalExecutionDenial(err)) return outcomeForSettlement(
       settleLocalExecutionDenial(deps,p,row,err),row,err.message,err.code)

@@ -24,6 +24,13 @@ ${TASK_DETAIL_CONTROLS_CSS}
 .task-toolbar > span { margin-right: auto; }
 .task-toolbar label, .task-date-range { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .task-toolbar select, .task-toolbar input[type=date], .task-view-group button, .task-flow-view button { min-height: 44px; padding: 8px 12px; background: ${COLOR.surface}; border: 1px solid ${COLOR.line}; border-radius: 6px; color: ${COLOR.ink}; font: inherit; }
+.task-quick-actions { display:flex; flex-wrap:wrap; align-items:center; gap:4px; margin-block:5px; }
+.task-quick-actions button { min-height:30px; padding:3px 9px; border:1px solid ${COLOR.line}; border-radius:6px; background:${COLOR.surface}; color:${COLOR.ink}; font:inherit; font-size:13px; cursor:pointer; }
+.task-quick-actions button:disabled { opacity:.5; cursor:default; }
+.task-quick-actions button[data-task-danger]:not(:disabled),.task-quick-actions [role=alert] { color:${COLOR.danger}; }
+.task-quick-actions button:focus-visible { outline:2px solid ${COLOR.link}; outline-offset:2px; }
+.task-trash-confirm { display:flex; flex-wrap:wrap; gap:5px; align-items:center; flex-basis:100%; padding:6px 0; }
+.task-trash-confirm span,.task-quick-actions [role=alert] { flex-basis:100%; overflow-wrap:anywhere; }
 .task-archive-toggle { margin-left: auto; }
 .task-view-group { display: flex; flex-wrap: wrap; gap: 4px; }
 .task-view-group button, .task-flow-view button { cursor: pointer; }
@@ -364,7 +371,6 @@ ${TASK_DETAIL_CONTROLS_CSS}
 .task-run-history button:last-child { border-bottom: 0; }
 .task-run-history button:hover, .task-run-history button[aria-current=true] { background: #eef4fc; }
 .task-run-history button small { display: block; color: ${COLOR.inkMuted}; }
-.task-inspector-back { margin-bottom: 5px; }
 .task-inspector-status { padding: 4px 0; color: ${COLOR.inkMuted}; }
 @media (max-width: 660px) {
   .task-inspector { width: calc(100vw - 18px); height: calc(100dvh - 18px); }

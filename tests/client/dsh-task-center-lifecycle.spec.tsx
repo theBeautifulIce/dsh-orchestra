@@ -55,6 +55,60 @@ it('keeps four global task views and routes duplicate task IDs to the selected w
   }finally{view.unmount();await test.plugin.dispose();vi.unstubAllGlobals()}
 })
 
+it('快捷操作绑定当前账本，封存任务的删除需确认并能从回收站恢复', async () => {
+  const live=row('same','alpha'), history=row('same','beta')
+  live.task={...live.task,current_run_id:'run-A',current_run_status:'running',controls:{revision:0,paused_at:null,deleted_at:null}}
+  history.origin={...history.origin,read_only:true}
+  history.filing={folder:0,revision:0,changed_at:''}
+  const writes:{scope:string|null;ledger:string|null;path:string;action:unknown}[]=[]
+  vi.stubGlobal('fetch',vi.fn(async(input:RequestInfo|URL,init?:RequestInit)=>{
+    const query=new URL(String(input),'http://localhost').searchParams
+    const endpoint=new URL(query.get('path')!,'http://orchestra.invalid')
+    if(init?.method==='POST'){
+      const body=JSON.parse(String(init.body))
+      writes.push({scope:query.get('scope'),ledger:query.get('ledgerId'),path:endpoint.pathname,action:body.action??body.folder})
+      if(query.get('scope')==='task-library'){
+        expect(body.expected_revision).toBe(history.filing!.revision)
+        history.filing={folder:body.folder,revision:history.filing!.revision+1,changed_at:'2026-12-04T00:00:00Z'}
+      }else{
+        expect(body.expected_run_id).toBe('run-A')
+        expect(body.expected_revision).toBe(live.task.controls!.revision)
+        live.task={...live.task,controls:{paused_at:body.action==='pause'?'2026-12-04T00:00:00Z':null,deleted_at:null,revision:live.task.controls!.revision+1}}
+      }
+      return response({})
+    }
+    if(endpoint.pathname==='/v1/local-task-center'){
+      const folder=Number(endpoint.searchParams.get('archived')??0)
+      return response({...result(new URLSearchParams()),engine_state:'active',management_available:true,
+        items:[...(folder===0?[live]:[]),...(history.filing!.folder===folder?[history]:[])],next_cursor:null})
+    }
+    if(endpoint.pathname==='/health')return response({ok:true,scope:'task-center',management_available:true})
+    return response(page([]))
+  }))
+  const test=await fixture(),view=test.view
+  const button=(label:string,scope:ParentNode=view.container)=>Array.from(scope.querySelectorAll('button')).find(b=>b.textContent===label)!
+  const group=(task:GlobalTaskRow)=>view.container.querySelector('[aria-label="'+task.task.title+'的快捷操作"]')!
+  try {
+    await view.flush()
+    await view.click(button('列表',view.container.querySelector('[aria-label="任务视图"]')!))
+    expect(button('删除',group(live)).disabled).toBe(true)
+    await view.click(button('暂停',group(live)));await view.flush()
+    await view.click(button('继续',group(live)));await view.flush()
+    await view.click(button('删除',group(history)))
+    await view.click(button('取消',group(history)))
+    expect(writes).toHaveLength(2)
+    await view.click(button('删除',group(history)));await view.click(button('确认删除',group(history)));await view.flush()
+    await view.click(button('回收站'));await view.flush()
+    await view.click(button('恢复到归档箱',group(history)));await view.flush()
+    await view.click(button('归档箱'));await view.flush()
+    await view.click(button('取回',group(history)));await view.flush()
+    expect(writes).toEqual([
+      ...['pause','resume'].map(action=>({scope:'task-manage',ledger:live.origin.ledger_id,path:'/v1/tasks/control',action})),
+      ...[2,1,0].map(action=>({scope:'task-library',ledger:history.origin.ledger_id,path:'/v1/local-task-library',action})),
+    ])
+  } finally {view.unmount();await test.plugin.dispose();vi.unstubAllGlobals()}
+})
+
 async function fixture() {
   const host = new Context(), entries = new Map<string, () => ReactElement>()
   const slots: DshPanelContext['slots'] = {

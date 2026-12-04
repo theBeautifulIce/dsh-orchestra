@@ -32,6 +32,7 @@ import { createExecutionPermissionSettings, executionPermissionUpdate } from './
 import type { ExecutionPermissionMode } from '../core/execution-permissions.ts'
 import { PROJECT_CONTEXT_FILE, type ProjectContextSource } from './project-shared-context.ts'
 import { requestControlPipe } from './windows-control-pipe.ts'
+import { fileHistoryTask, historyFilingInput } from './local-history-task-folders.ts'
 import { createLocalTaskCenterRead } from './local-task-center-read.ts'
 import { assertLocalLedgerStartup, deriveLedgerSecret, getAuthorizedLedger, ledgerFile, ledgerIdentity, type LedgerOrigin } from './local-task-ownership.ts'
 import { createExecutionSchedulerPool, type ConfigurableExecutionScheduler } from './execution-scheduler.ts'
@@ -132,7 +133,7 @@ const catalog = {
     '/v1/collaboration/reassign', '/v1/collaboration/review', '/v1/collaboration/scopes', '/v1/decisions/acknowledge',
     '/v1/decisions/resolve', '/v1/effects/resolve', '/v1/model-escalation', '/v1/rework/hold', '/v1/rework/inspect',
     '/v1/rework/plan', '/v1/rework/plan/approve', '/v1/rework/request', '/v1/rework/review', '/v1/runs/start',
-    '/v1/settings/model-routing', '/v1/settings/planning-timeouts', '/v1/task-plans', '/v1/task-plans/confirm', '/v1/task-plans/discard', '/v1/task-plans/materials', '/v1/task-plans/materials/revoke', '/v1/tasks/archive', '/v1/workflows',
+    '/v1/settings/model-routing', '/v1/settings/planning-timeouts', '/v1/task-plans', '/v1/task-plans/confirm', '/v1/task-plans/discard', '/v1/task-plans/materials', '/v1/task-plans/materials/revoke', '/v1/tasks/archive', '/v1/tasks/control', '/v1/local-task-library', '/v1/workflows',
     '/v1/workflows/generate', '/v1/workflows/open-draft', '/v1/workflows/publish', '/v1/workflows/status', '/v1/workflows/test',
     '/v1/workflows/update',
   ]),
@@ -961,6 +962,22 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
       let managedIdentity:string|undefined
       let managedProfile:boolean|undefined
       const managedEngine=profileEngine
+      if(scope==='task-library' || target.pathname==='/v1/local-task-library'){
+        if(scope!=='task-library' || target.pathname!=='/v1/local-task-library' || request.method!=='POST')
+          return failure(403,'FORBIDDEN','个人分组只接受历史任务整理')
+        try {
+          const input=historyFilingInput.safeParse(await request.json())
+          if(!input.success)return failure(400,'PAYLOAD_SCHEMA_INVALID','任务分组请求无效')
+          const master=await requireMaster(),id=query.get('ledgerId')??''
+          if(stop.signal.aborted || request.signal.aborted || !authority || !managedEngine || managedEngine!==profileEngine || !localListener(host))
+            return failure(503,'SERVICE_UNAVAILABLE','个人任务分组当前不可用')
+          const result=withCenterOrigin(id,master,(history,origin,_state,_secret,shared)=>{
+            if(shared)throw new OrchError('FORBIDDEN','此入口只整理封存任务')
+            return fileHistoryTask(managedEngine.service.orchestra.db,authority,managedEngine.secret,history,id,origin.workspaceId,input.data,new Date().toISOString())
+          })
+          return Response.json(okEnvelope(0,result),{headers:{'cache-control':'no-store'}})
+        } catch(error){return error instanceof OrchError?failure(error.httpStatus,error.code,error.message):failure(400,'PAYLOAD_SCHEMA_INVALID','无法保存历史任务分组')}
+      }
       if(scope==='task-manage'){
         if(request.headers.get('x-orchestra-request')!=='1')return failure(403,'FORBIDDEN','统一任务中心需要本机面板请求')
         try{

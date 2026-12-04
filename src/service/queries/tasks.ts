@@ -15,7 +15,12 @@ import type { TaskFlowSummary } from '../../core/task-flow-summary.ts'
 
 const TASKS_LIMIT_MAX = 100
 
+export function hasTaskControls(tx: ReadTx) {
+  return Boolean(tx.get("SELECT 1 FROM sqlite_schema WHERE type='index' AND name='tasks_in_trash'"))
+}
+
 export type TaskSummary = {
+  controls?: import('../../core/task-controls.ts').TaskControlState
   task_id: string
   title: string
   workflow_id: string | null
@@ -76,6 +81,7 @@ export type ListTaskParams = {
   lane?: TaskLane
   trigger_kind?: TaskOrigin | 'unknown'
   archived?: boolean
+  trash?: boolean
   updated_from?: string
   updated_before?: string
   limit?: number
@@ -152,6 +158,8 @@ function taskSummary(row: TaskRow, now: number): TaskSummary {
     attention_reason: attention.attention_reason,
     updated_at: String(row.updated_at),
     archived_at: nullableString(row.archived_at),
+    ...(typeof row.control_revision === 'number' && { controls: { revision: row.control_revision,
+      paused_at: nullableString(row.operator_paused_at), deleted_at: nullableString(row.deleted_at) } }),
     trigger_kind: row.trigger_kind as TaskOrigin | null,
     next_trigger_at: nullableString(row.next_trigger_at),
     trigger_enabled: row.trigger_enabled === null || row.trigger_enabled === undefined ? null : row.trigger_enabled === 1,
@@ -202,7 +210,7 @@ const RUN_ACCEPTANCE = `FROM run_acceptance_results a WHERE a.run_id = t.current
 const CURRENT_RUN_JOINS = `LEFT JOIN runs r ON r.run_id = t.current_run_id
   LEFT JOIN task_triggers tr ON tr.task_id = t.task_id`
 // Hydrate only the materialized page while keeping the rank, counts and event waterline in the same read snapshot.
-const TASK_SUMMARY_SELECT = `SELECT t.task_id, t.title, t.workflow_id, t.workflow_version, t.status, t.display_status,
+const taskSummarySelect = (tx: ReadTx) => `SELECT ${hasTaskControls(tx) ? 't.control_revision,t.operator_paused_at,t.deleted_at,' : ''} t.task_id, t.title, t.workflow_id, t.workflow_version, t.status, t.display_status,
   t.current_run_id, t.session_id, t.updated_at, t.archived_at, t.trigger_kind, t.autonomy,
   tr.next_fire_at AS next_trigger_at, tr.enabled AS trigger_enabled, r.status AS current_run_status, p.lane, p.sort_at, p.sort_weight,
   CASE WHEN r.status='cancelled' THEN EXISTS (
@@ -278,7 +286,7 @@ export function listTaskSummaries(db: Db, params: ListTaskParams = {}, isWaiting
   if (requestedLimit > TASKS_LIMIT_MAX) throw new OrchError('RANGE_TOO_LARGE', '一次最多要 ' + String(TASKS_LIMIT_MAX) + ' 条', { limit: requestedLimit })
   const baseFilter = {
     actor: params.actor ?? null, status: params.status ?? null, attention: params.attention ?? null, query: params.query ?? null,
-    lane: params.lane ?? null, trigger_kind: params.trigger_kind ?? null, archived: params.archived === true,
+    lane: params.lane ?? null, trigger_kind: params.trigger_kind ?? null, archived: params.archived === true || params.trash === true, ...(params.trash && {trash:true}),
     updated_from: params.updated_from ?? null, updated_before: params.updated_before ?? null,
   }
   return withReadTx(db, (ctx) => {
@@ -287,6 +295,9 @@ export function listTaskSummaries(db: Db, params: ListTaskParams = {}, isWaiting
     const filter=profileCursorFilter(baseFilter,scope)
     const where = ['archived = ?']
     const values: unknown[] = [filter.archived ? 1 : 0]
+    if (filter.archived && hasTaskControls(ctx.tx)) {
+      where.push('task_id '+(params.trash ? 'IN' : 'NOT IN')+' (SELECT task_id FROM tasks WHERE deleted_at IS NOT NULL)')
+    } else if (params.trash) where.push('0')
     if(scope){where.push(profileTaskPredicate(scope,'task'));values.push(scope)}
     if (filter.status) { where.push('status = ?'); values.push(filter.status) }
     if (filter.attention) { where.push('attention_weight = ?'); values.push(attentionWeight(filter.attention)) }
@@ -317,7 +328,7 @@ export function listTaskSummaries(db: Db, params: ListTaskParams = {}, isWaiting
     }
     const rows = ctx.tx.all<TaskRow & { sort_weight: number; sort_at: string }>(
       TASK_PAGE_START + where.join(' AND ') + TASK_PAGE_ORDER + ' LIMIT ?) '
-      + TASK_SUMMARY_SELECT + ' ORDER BY p.sort_weight DESC, p.sort_at DESC, p.task_id DESC',
+      + taskSummarySelect(ctx.tx) + ' ORDER BY p.sort_weight DESC, p.sort_at DESC, p.task_id DESC',
       [...values, limit + 1],
     )
     const laneCounts: Partial<Record<TaskLane, number>> = {}
@@ -476,14 +487,14 @@ function pendingFile(reviewSetJson: string | null, acceptedJson: string | null):
 /** Hydrate only the displayed task IDs. The action queries already accept a whole page. */
 export function getPageTaskSummaries(ctx: ReadCtx, ids: readonly string[], now: number, actor?: string): TaskSummary[] {
   if (!ids.length) return []
-  const indexed = ctx.tx.all<TaskRow>(TASK_PAGE_START + 'task_id IN (' + ids.map(() => '?').join(',') + ')) ' + TASK_SUMMARY_SELECT, [...ids])
+  const indexed = ctx.tx.all<TaskRow>(TASK_PAGE_START + 'task_id IN (' + ids.map(() => '?').join(',') + ')) ' + taskSummarySelect(ctx.tx), [...ids])
   if (indexed.length !== ids.length) throw new OrchError('NOT_FOUND', '任务页在读取期间已变化')
   return attachNextActions(ctx.tx, indexed.map(row => taskSummary(row, now)), actor, now)
 }
 
 /** Read a task from the caller's existing snapshot, including actionable facts. */
 export function getTaskSummaryInReadTx(ctx: ReadCtx, taskId: string, now: number, actor?: string): { item: TaskSummary; as_of_seq: number } {
-  const row = ctx.tx.get<TaskRow>(TASK_PAGE_START + 'task_id = ?) ' + TASK_SUMMARY_SELECT, [taskId])
+  const row = ctx.tx.get<TaskRow>(TASK_PAGE_START + 'task_id = ?) ' + taskSummarySelect(ctx.tx), [taskId])
   if (!row) throw new OrchError('NOT_FOUND', '没找到这个任务', { task_id: taskId })
   return { item: attachNextActions(ctx.tx, [taskSummary(row, now)], actor, now)[0]!, as_of_seq: ctx.as_of_seq }
 }

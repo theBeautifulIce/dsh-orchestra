@@ -16,7 +16,7 @@ import { assertIndexedTaskRows, localIndexChanged, readIndexedDecisionStops, sca
 export function createLocalTaskIndex(directory: string, registry: LocalRegistry, human: string, profile?: LocalProfileAuthority, cache?: ReturnType<typeof createLegacyQueryCache>) {
   return { async page(master: string, params: LocalIndexParams, signal?: AbortSignal): Promise<GlobalTaskPage> {
     const projection = await scanLocalTaskProjection(directory, registry, human, master, params, signal, profile, cache)
-    const { page, decisions, now, legacy, profileKeys, activeProfile, activation, assertCurrent, checkBudget, ...summary } = projection
+    const { page, decisions, now, legacy, profileKeys, activeProfile, activation, library, fileable, assertCurrent, checkBudget, ...summary } = projection
     type Group = { tasks: (typeof page)[number][]; decisions: GlobalDecisionRow[] }
     const items: GlobalTaskRow[] = [], groups = new Map<string, Group>()
     const stopped = new Set<GlobalDecisionRow>()
@@ -48,7 +48,10 @@ export function createLocalTaskIndex(directory: string, registry: LocalRegistry,
       for(const task of tasks){
         const flow=flows.get(task.task_id)
         if(flow&&flow.run_id===task.current_run_id)task.flow=flow
-        items.push({origin:publicRef,task_id:task.task_id,task})
+        const filing=library?.supported && fileable.has(publicRef.ledger_id)
+          ? library.folders.get(publicRef.ledger_id)?.get(task.task_id) ?? {folder:task.archived_at?1 as const:0 as const,revision:0,changed_at:task.archived_at??task.updated_at}
+          : undefined
+        items.push({origin:publicRef,task_id:task.task_id,task,...(filing && {filing:{folder:filing.folder,revision:filing.revision,changed_at:filing.changed_at}})})
       }
     }
     try{

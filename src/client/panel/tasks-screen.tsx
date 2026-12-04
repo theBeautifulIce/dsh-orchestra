@@ -3,6 +3,8 @@ import type { ListTasksParams, ResourcesApi } from '../api/resources.ts'
 import type { TaskNextAction, TaskSummary } from '../api/types.ts'
 import { TASK_LANES, type TaskLane } from '../../core/task-workspace.ts'
 import { TaskFlowView } from './task-flow-view.tsx'
+import { TaskQuickActions } from './task-quick-actions.tsx'
+import { TaskFolders } from './task-folders.tsx'
 import { TaskFlowOverview } from './task-flow-overview.tsx'
 import { TaskPlanForm, type WorkflowPlanRequest } from './task-plan-form.tsx'
 import { TaskStartForm } from './task-start-form.tsx'
@@ -63,6 +65,8 @@ export function taskStatusView(status: string, displayStatus = status): { label:
 }
 
 export function taskCardStatus(task: TaskSummary) {
+  if (task.controls?.deleted_at) return { label: '已删除', tone: COLOR.inkMuted }
+  if (task.controls?.paused_at) return { label: '已暂停派发', tone: COLOR.warning }
   if (task.lane === 'upcoming' && task.trigger_enabled === true) {
     return { label: task.trigger_kind === 'scheduled' ? '已排期' : '等待事件', tone: COLOR.link }
   }
@@ -222,6 +226,9 @@ export function TaskListScreen({ api, onSelectTask, selectedTaskId, reloadVersio
     setReload((n) => n + 1)
   }
 
+  const [actionNotice, setActionNotice] = useState('')
+  const quick = commands ? (task: TaskSummary) => <TaskQuickActions key={task.task_id} task={task} commands={commands}
+    onChanged={message=>{setActionNotice(message);refresh()}} /> : undefined
   const grouped: Record<TaskLane, TaskSummary[]> = { upcoming: [], running: [], attention: [], finished: [] }
   for (const task of items) grouped[taskColumn(task)].push(task)
   return <section className="task-list" aria-labelledby="tasks-title">
@@ -229,8 +236,8 @@ export function TaskListScreen({ api, onSelectTask, selectedTaskId, reloadVersio
     <header className="task-page-header">
       <div>
       <p className="task-scope" role="status">{scopeLabel}中的任务</p>
-        <h1 data-orchestra-motion="title" id="tasks-title" style={titleStyle}>{filter.archived ? '归档箱' : '任务'}</h1>
-      <p style={mutedStyle}>{filter.archived ? '归档任务仍可查看运行记录、结果与证据，也可以取回。'
+        <h1 data-orchestra-motion="title" id="tasks-title" style={titleStyle}>{filter.archived === '2' ? '回收站' : filter.archived ? '归档箱' : '任务'}</h1>
+      <p style={mutedStyle}>{filter.archived === '2' ? '删除的任务可以恢复到归档箱。' : filter.archived ? '归档任务仍可查看运行记录、结果与证据，也可以取回。'
         : '展开任务可查看进度，打开成果可核对本次交付。'}</p>
       </div>
       {!filter.archived && <div className="task-page-actions">
@@ -271,9 +278,10 @@ export function TaskListScreen({ api, onSelectTask, selectedTaskId, reloadVersio
         <label>从 <input type="date" aria-label="开始日期" value={dateFrom} onChange={(event) => { setDateFrom(event.target.value); changePeriod('custom', event.target.value, dateTo) }} /></label>
         <label>至 <input type="date" aria-label="结束日期" value={dateTo} onChange={(event) => { setDateTo(event.target.value); changePeriod('custom', dateFrom, event.target.value) }} /></label>
       </div>}
-      <button type="button" className="task-archive-toggle" style={quietButtonStyle}
-        onClick={() => updateFilter({ archived: filter.archived ? undefined : '1' })}>{filter.archived ? '返回任务' : '归档箱'}</button>
+      <TaskFolders current={filter.archived==='2'?'trash':filter.archived?'archive':'active'}
+        onChange={folder=>{setActionNotice('');updateFilter({archived:folder==='trash'?'2':folder==='archive'?'1':undefined})}} />
     </div>
+    {actionNotice && <p role="status">{actionNotice}</p>}
     {dateInvalid && <p role="alert" data-orchestra-motion="notice" style={mutedStyle}>开始日期应早于或等于结束日期。</p>}
     <div className="task-toolbar task-viewbar">
       <label>类型 <select value={filter.trigger_kind ?? ''} onChange={(event) => updateFilter({ trigger_kind: (event.target.value || undefined) as ListTasksParams['trigger_kind'] })}>
@@ -297,14 +305,14 @@ export function TaskListScreen({ api, onSelectTask, selectedTaskId, reloadVersio
       <button type="button" onClick={refresh} style={quietButtonStyle}>{COPY.retry}</button>
     </div>}
     {loading && <p role="status" data-orchestra-loading="true" style={mutedStyle}>正在读取任务…</p>}
-    {!loading && !error && items.length === 0 && <div style={emptyStyle}>{filter.archived ? '归档箱没有符合条件的任务。'
+    {!loading && !error && items.length === 0 && <div style={emptyStyle}>{filter.archived === '2' ? '回收站没有符合条件的任务。' : filter.archived ? '归档箱没有符合条件的任务。'
       : Object.values(filter).some(Boolean) ? '没有符合筛选条件的任务。'
         : COPY.emptyTasks}</div>}
     {!filter.archived && view === 'board' && !error && <TaskBoardScroll>{(!loading || items.length > 0) && <div className="task-board">
       {[...TASK_LANES].sort((a, b) => Number(b.id === 'attention') - Number(a.id === 'attention')).map(({ id, label }) => <section key={id} className="task-column" data-task-column={id} aria-labelledby={`tasks-${id}`}>
         <h2 id={`tasks-${id}`} className="task-column-title">{label}<span>{laneCounts[id] ?? grouped[id].length}</span></h2>
         {grouped[id].length === 0 && <p className="task-column-empty">{(laneCounts[id] ?? 0) > 0 ? '此页暂无，继续加载可看到' : '暂无任务'}</p>}
-        {grouped[id].map((task) => <TaskCard key={task.task_id} task={task} selected={task.task_id === selectedTaskId} compact={Boolean(selectedTaskId)}
+        {grouped[id].map((task) => <TaskCard key={task.task_id} task={task} actions={quick?.(task)} selected={task.task_id === selectedTaskId} compact={Boolean(selectedTaskId)}
           expanded={expandedTaskId === task.task_id} onExpand={() => setExpandedTaskId((selected) => selected === task.task_id ? null : task.task_id)}
           steps={expandedTaskId === task.task_id && expandedRunId &&
             <CardSteps key={expandedRunId} snapshot={boardSteps} openBranches={openBranches} />}
@@ -313,11 +321,11 @@ export function TaskListScreen({ api, onSelectTask, selectedTaskId, reloadVersio
             : onSelectTask(task.task_id, trigger)} />)}
       </section>)}
     </div>}</TaskBoardScroll>}
-    {items.length > 0 && (filter.archived || view === 'list') && <TaskTable tasks={items} archived={Boolean(filter.archived)} selectedTaskId={selectedTaskId} onSelect={(task,...args)=>onSelectTask(task.task_id,...args)} />}
-    {items.length > 0 && flowMode && <TaskFlowOverview api={api} tasks={items} onOpenTask={onSelectTask}
+    {items.length > 0 && (filter.archived || view === 'list') && <TaskTable trash={filter.archived==='2'} actions={quick} tasks={items} archived={Boolean(filter.archived)} selectedTaskId={selectedTaskId} onSelect={(task,...args)=>onSelectTask(task.task_id,...args)} />}
+    {items.length > 0 && flowMode && <TaskFlowOverview api={api} tasks={items} actions={quick} onOpenTask={onSelectTask}
       reloadVersion={reload} reworkEnabled={reworkEnabled} refreshing={loading} failed={error} hasMore={Boolean(nextCursor)} laneCounts={laneCounts} scopeLabel={scopeLabel} />}
     {items.length > 0 && !filter.archived && view === 'queue' &&
-      <TaskFlowView reworkEnabled={reworkEnabled} api={api} tasks={items} onOpenTask={onSelectTask} reloadVersion={reload} queue />}
+      <TaskFlowView actions={quick} reworkEnabled={reworkEnabled} api={api} tasks={items} onOpenTask={onSelectTask} reloadVersion={reload} queue />}
     {nextCursor && !error && <div style={{ display: 'flex', justifyContent: 'center' }}>
       <button type="button" disabled={loading} onClick={() => setVisiblePages(n=>flowMode ? Math.max(n,Math.ceil(items.length/20))+1 : n+1)} style={buttonStyle}>加载更多</button>
     </div>}
@@ -339,13 +347,13 @@ function dateBounds(period: string, from: string, to: string): Pick<ListTasksPar
   return { updated_from: start.toISOString(), updated_before: end.toISOString() }
 }
 
-export function TaskTable({ tasks, archived, selectedTaskId, onSelect, keyForTask, originLabel, actions, readOnly }: {
-  tasks: TaskSummary[]; archived: boolean; selectedTaskId?: string | null
+export function TaskTable({ tasks, archived, trash, filedAt, selectedTaskId, onSelect, keyForTask, originLabel, actions, readOnly }: {
+  tasks: TaskSummary[]; archived: boolean; trash?:boolean; filedAt?:(task:TaskSummary)=>string|undefined; selectedTaskId?: string | null
   onSelect:(task:TaskSummary,trigger:HTMLButtonElement,runId?:string,action?:TaskNextAction)=>void
   keyForTask?:(task:TaskSummary)=>string; originLabel?:(task:TaskSummary)=>string; actions?:(task:TaskSummary)=>ReactNode; readOnly?:(task:TaskSummary)=>boolean
 }) {
-  return <div className="task-table-scroll"><table className="task-table" aria-label={archived ? '归档任务' : '任务列表'}>
-    <thead><tr><th scope="col">任务</th><th scope="col">下一步</th><th scope="col">状态</th><th scope="col">关注事项</th><th scope="col">运行</th><th scope="col">{archived ? '归档时间' : '更新时间'}</th></tr></thead>
+  return <div className="task-table-scroll"><table className="task-table" aria-label={trash ? '回收站任务' : archived ? '归档任务' : '任务列表'}>
+    <thead><tr><th scope="col">任务</th><th scope="col">下一步</th><th scope="col">状态</th><th scope="col">关注事项</th><th scope="col">运行</th><th scope="col">{trash ? '删除时间' : archived ? '归档时间' : '更新时间'}</th></tr></thead>
     <tbody>{tasks.map((task) => <tr key={keyForTask?.(task)??task.task_id} data-orchestra-motion="row" data-selected={selectedTaskId === task.task_id || undefined}>
       <td data-label="任务"><button className="task-link" type="button" onClick={(event) => onSelect(task, event.currentTarget)}>{task.title || '未命名任务'}</button>
         {originLabel&&<small>{originLabel(task)}</small>}<small>{taskOriginLabel(task)} · {taskAutonomyLabel(task)}</small></td>
@@ -359,7 +367,7 @@ export function TaskTable({ tasks, archived, selectedTaskId, onSelect, keyForTas
         <small><TaskWaitAndHeartbeat task={task} /></small>
         <small><TaskRisk level={task.max_side_effect_level} /></small>
       </td><td data-label="运行次数">{task.run_count} 次</td>
-      <td data-label={archived ? '归档时间' : '更新时间'}>{archived && task.archived_at ? new Date(task.archived_at).toLocaleString() : formatDate(task.updated_at)}</td>
+      <td data-label={trash ? '删除时间' : archived ? '归档时间' : '更新时间'}>{formatDate(archived ? filedAt?.(task) ?? task.controls?.deleted_at ?? task.archived_at ?? task.updated_at : task.updated_at)}</td>
     </tr>)}</tbody>
   </table></div>
 }

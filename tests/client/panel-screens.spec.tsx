@@ -171,7 +171,7 @@ describe('任务列表页', () => {
     expect(view.container.contains(card)).toBe(true)
     expect(card.getAttribute('aria-expanded')).toBe('true')
     const tab = (label: string) => Array.from(inspector.querySelectorAll('button')).find((button) => button.textContent === label)!
-    await view.click(tab('完整运行'))
+    await view.click(tab('步骤'))
     await view.flush()
     expect(inspector.textContent).toContain('核对清单')
     await view.click(tab('结果'))

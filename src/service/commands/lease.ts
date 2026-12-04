@@ -61,6 +61,9 @@ export type AcquireLeaseResult = {
 export function acquireLease(tx: Tx, secret: string, params: AcquireLeaseParams): AcquireLeaseResult {
   assertReworkExecutionAllowed(tx,params.nodeRunId)
   const row = loadNodeRun(tx, params.nodeRunId)
+  if (tx.get('SELECT 1 FROM runs r JOIN tasks t USING(task_id) WHERE r.run_id=? AND t.operator_paused_at IS NOT NULL', [row.run_id])) {
+    throw new OrchError('RESOLUTION_NOT_AVAILABLE', '任务已暂停，步骤继续排队', { reason: 'operator_paused' })
+  }
   // 租约是进入执行链的唯一入口：链已断的节点不许再派发执行，
   // 否则执行器会继续往坏账本上追加事件，把断链事实洗掉（评审 P1-1 的执行侧旁路）。
   if (chainBreakOf(secret, readChain(tx, params.nodeRunId))) {

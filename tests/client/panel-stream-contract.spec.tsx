@@ -132,6 +132,8 @@ it('Q-16 丢失已提交响应后按原 operation_id 读取 applied，面板刷�
   try {
     await waitFor(view, () => view.text().includes('样本任务'))
     await view.click(button(view, '样本任务'))
+    await waitFor(view, () => view.findAll('button').some(b=>b.textContent==='任务资料'))
+    await view.click(button(view, '任务资料'))
     await waitFor(view, () => view.text().includes('归档任务'))
     await view.click(button(view, '归档任务'))
     await view.click(button(view, '确认归档'))

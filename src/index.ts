@@ -31,6 +31,7 @@ export { createIntakeControl, type IntakeOptions } from './service/trial-access.
 import { bindTrialHost, trialAllowsMemoryApply, type TrialOptions } from './service/trial-circles.ts'
 export type { TrialOptions, TrialScope } from './service/trial-circles.ts'
 import { startRun } from './service/commands/start-run.ts'
+import { controlTask } from './service/commands/task-control.ts'
 import { setTaskArchive } from './service/commands/task-archive.ts'
 import { createTaskTriggerHost } from './service/task-triggers.ts'
 import { createTriggerDispatchPump, type ResolveTriggerNodeSpecs } from './service/task-trigger-dispatch.ts'
@@ -695,6 +696,10 @@ export function createOrchestra(opts: OrchestraOptions & { db?: Db }, proof?: sy
       startedBy: opts.phase === 'S6' ? b.startedBy : undefined,
       now: b.now,
     }),
+    controlTask: (body, actor, now) => {
+      requireCapability(opts.phase, 'panel')
+      return controlTask(db, body, actor, now)
+    },
     setTaskArchive: (body, actor, now) => {
       requireCapability(opts.phase, 'panel')
       return setTaskArchive(db, body, actor, now)

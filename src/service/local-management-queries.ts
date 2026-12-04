@@ -14,8 +14,12 @@ import type { ReadCtx } from './queries/read-tx.ts'
 export type IndexedTask = { task_id: string; title: string; lane: TaskLane; archived: number; sort_at: string; sort_weight: number; current_run_id: string | null }
 export type IndexedTaskRow = IndexedTask & { origin: TaskLedgerOrigin }
 export type IndexedDecision = Omit<GlobalDecisionRow, 'origin' | 'workflow_approval' | 'confirm_required' | 'summary_truncated' | 'host_stop_confirmed'> & { workflow_approval: number; confirm_required: number; summary_truncated: number }
-export const TASK_SELECT = `SELECT o.task_id,t.title,o.lane,o.archived,o.sort_at,o.sort_weight,t.current_run_id
-  FROM task_attention_order o JOIN tasks t USING(task_id)`
+export function taskIndexSelect(withTrash = false) {
+  const folder = withTrash ? 'CASE WHEN t.deleted_at IS NOT NULL THEN 2 ELSE o.archived END' : 'o.archived'
+  return `SELECT o.task_id,t.title,o.lane,${folder} AS archived,o.sort_at,o.sort_weight,t.current_run_id
+    FROM task_attention_order o JOIN tasks t USING(task_id)`
+}
+const TASK_SELECT = taskIndexSelect()
 // Only the human-facing subject is projected. Do not leak raw payloads or action tokens into the cross-ledger list.
 export const DECISION_COLUMNS = `d.decision_id,d.run_id,r.task_id,t.title,d.kind,d.status,d.created_at,
   substr(${subject},1,500) AS target_summary, COALESCE(length(${subject})>500,0) AS summary_truncated,
@@ -84,7 +88,8 @@ function historicalRevision(ctx:ReadCtx,select:string,where:Clause,id:string,fie
 }
 
 export type ReadPlan = {
-  query:string; archived:boolean; limit:number; overview:boolean; tasks:boolean; decisions:boolean; effects:boolean;
+  query:string; archived:boolean | 2; limit:number; overview:boolean; tasks:boolean; decisions:boolean; effects:boolean;
+  historyFolders?:readonly import('./local-history-task-folders.ts').HistoryTaskFolder[]
   records?:RecordKind; recordAfter?:PageKey; taskAfter?:PageKey; decisionAfter?:PageKey; effectAfter?:PageKey
 }
 export type LedgerPage = {
@@ -158,19 +163,34 @@ function decisionAfter(ledger: string, key: PageKey, priorityColumn: string, tim
     priority, priority, key[1], key[1], ...tie.args)
 }
 
+function folderFilter(plan:ReadPlan) {
+  const folder=Number(plan.archived), moved=plan.historyFolders
+  if(!moved?.length)return clause('o.archived=?',folder)
+  const assigned=moved.filter(row=>row.folder===folder).map(row=>row.task_id)
+  return clause('(o.archived=? AND o.task_id NOT IN (SELECT value FROM json_each(?))) OR o.task_id IN (SELECT value FROM json_each(?))',
+    folder,JSON.stringify(moved.map(row=>row.task_id)),JSON.stringify(assigned))
+}
+
 function indexedLedgerLists(ctx:ReadCtx,origin:TaskLedgerOrigin,scope:string|undefined,plan:ReadPlan,result:LedgerPage) {
   const search=plan.query?indexedSearch(ctx,plan.query,scope):undefined
   const membership=(name:string)=>[
     ...(scope?[clause(name+'.source_scope=?',scope)]:[]),
     ...(search?[clause(`${name}.task_id IN (${search.sql})`,...search.args)]:[])
   ]
-  const taskParts=[clause('o.archived=?',Number(plan.archived)),...membership('o')]
+  const taskParts=[folderFilter(plan),...membership('o')]
   const scopeOnly=scope?[clause('source_scope=?',scope)]:[]
   const taskCountWhere=and(search?taskParts:[clause('archived=?',Number(plan.archived)),...scopeOnly])
   const counts=ctx.tx.all<{lane:TaskLane;n:number;revision:number}>((search?
     'SELECT o.lane,COUNT(*) AS n,MAX(o.revision) AS revision FROM management_task_versions o':
     'SELECT lane,SUM(n) AS n,MAX(revision) AS revision FROM management_task_totals')+taskCountWhere.sql+' GROUP BY lane',taskCountWhere.args)
   for(const row of counts)result.counts[row.lane]=row.n
+  if(!search && plan.historyFolders?.length) {
+    // Start with indexed lane totals and adjust only the immutable rows moved by this operator.
+    const changes=ctx.tx.all<{lane:TaskLane;delta:number}>(`SELECT o.lane,SUM((json_extract(f.value,'$.folder')=?)-(o.archived=?)) delta
+      FROM json_each(?) f CROSS JOIN management_task_versions o ON o.task_id=json_extract(f.value,'$.task_id') GROUP BY o.lane`,
+      [Number(plan.archived),Number(plan.archived),JSON.stringify(plan.historyFolders)])
+    for(const change of changes)result.counts[change.lane]+=change.delta
+  }
   if(plan.tasks&&counts.length)result.taskRevision=sha256Hex(canonicalJson(counts.sort((a,b)=>lanes.indexOf(a.lane)-lanes.indexOf(b.lane))))
   result.tasks = readTaskPage(ctx, origin, plan, result.counts, taskParts,
     'SELECT o.task_id,o.title,o.lane,o.archived,o.sort_at,o.sort_weight,o.current_run_id FROM management_task_versions o')
@@ -212,7 +232,7 @@ export function collectLedgerPage(db:Db,ctx:ReadCtx,origin:TaskLedgerOrigin,scop
     return result
   }
   const ledger=origin.ledger_id
-  const memoKey=(kind:string)=>JSON.stringify([kind,scope,plan.query,plan.archived])
+  const memoKey=(kind:string)=>JSON.stringify([kind,scope,plan.query,plan.archived,plan.historyFolders?.reduce((max,row)=>Math.max(max,row.revision),0)])
   if(plan.effects){
     const parts=[...filters(plan.query,scope,'t.task_id'),clause(UNVERIFIED_EFFECT_OCCURRED)]
     const all=and(parts), select='SELECT '+effectColumns+effectFrom
@@ -241,7 +261,7 @@ export function collectLedgerPage(db:Db,ctx:ReadCtx,origin:TaskLedgerOrigin,scop
   const searchApprovals = Boolean(plan.query && plan.decisions && !plan.tasks)
   if(matches && !matches.length && !searchApprovals)return result
   const member=(id:string)=>matches?[clause(id+' IN ('+matches.map(()=>'?').join(',')+')',...matches)]:filters(plan.query,scope,id)
-  const taskParts=[clause('o.archived=?',Number(plan.archived)),...member('o.task_id')]
+  const taskParts=[folderFilter(plan),...member('o.task_id')]
   const allTasks=and(taskParts)
   const counts=memo(memoKey('legacy-lanes'),()=>ctx.tx.all<{lane:TaskLane;n:number;revision:number}>(`SELECT o.lane,COUNT(*) AS n,0 AS revision
     FROM task_attention_order o ${plan.query&&!matches?'JOIN tasks t USING(task_id)':''}

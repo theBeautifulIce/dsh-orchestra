@@ -6,8 +6,12 @@ import { Context, Service } from '@deepseek-ai/cordis'
 import { expect, it, vi } from 'vitest'
 import type { serveDshOrchestra } from '../../src/index.ts'
 import { applySteps, defaultMigrationsDir, loadSteps } from '../../src/infra/db/migrate.ts'
+import { appendNodeRunEvent } from '../../src/infra/db/ledger.ts'
 import { bumpEpoch } from '../../src/infra/db/open.ts'
 import { openDb, withTx } from '../../src/infra/sqlite/driver.ts'
+import { fileHistoryTask } from '../../src/service/local-history-task-folders.ts'
+import { uuidv7 } from '../../src/core/ids.ts'
+import { scanLegacyCutover } from '../../src/service/engine-v2-legacy-inventory.ts'
 import { prepareProfileCutover } from '../../src/service/engine-v2-cutover.ts'
 import { installLocalDshHost, localDshHostConfig } from '../../src/service/local-dsh-host.ts'
 import { claimLocalProfileLedgerStartup, localProfileAuthority, localProfileLedgerName } from '../../src/service/local-profile-authority.ts'
@@ -270,6 +274,58 @@ it('全局审批分页使用各旧账本的密钥核实停止，缺证或签名�
     expect([first!, missing!, wrong!].map(item => bytes(item.file))).toEqual(before)
     expect(test.serve).not.toHaveBeenCalled()
   } finally { await test.plugin.dispose(); rmSync(directory, { recursive: true, force: true }) }
+})
+
+it('封存任务按来源整理，列表计数与游标反映移动，旧账本内容保持可核对',async()=>{
+  const directory=mkdtempSync(join(tmpdir(),'orch-history-folders-'))
+  const workspace={id:'alpha',path:join(directory,'alpha'),sessionIds:['A']}
+  const original=seedLegacy(directory,workspace,'A')
+  seedAdditionalTasks(original.file,4)
+  const finish=openDb(original.file)
+  try {
+    withTx(finish,tx=>{
+      for(const node of tx.all<{node_run_id:string}>('SELECT node_run_id FROM node_runs'))
+        appendNodeRunEvent(tx,deriveLedgerSecret(master,original.identity),node.node_run_id,'done',{status:'done'})
+    })
+    finish.raw.exec("UPDATE node_runs SET status='done',side_effect_policy='pure'; UPDATE runs SET status='succeeded'; UPDATE tasks SET status='succeeded'; PRAGMA wal_checkpoint(TRUNCATE)")
+  } finally {finish.raw.close()}
+  const test=await hostFixture(directory,[workspace])
+  const authority=localProfileAuthority(test.profileDir,human), secret=deriveLedgerSecret(master,authority.identity)
+  const file=join(directory,localProfileLedgerName(authority))
+  try {
+    expect(scanLegacyCutover(directory,test.registry,human,master,true).blockers).toEqual([])
+    const cutover=await prepareProfileCutover({directory,authority,master,registry:test.registry,lock:async()=>async()=>{}})
+    bumpEpoch(file,tx=>claimLocalProfileLedgerStartup(tx,authority,secret))
+    const db=openDb(file),legacy=openDb(original.file,{readonly:true})
+    try {
+      applySteps(db,loadSteps(defaultMigrationsDir()))
+      await cutover.initialize(db,()=>{})
+      const hash=bytes(original.file)
+      const read=async(query='')=>(await (await test.request('/v1/local-task-center?view=tasks&limit=1'+query)).json()).data
+      const first=await read(),a=first.items[0],b=(await read('&cursor='+encodeURIComponent(first.next_cursor))).items[0]
+      expect(first.total).toBe(4)
+      expect(a).toMatchObject({origin:{read_only:true},filing:{folder:0,revision:0}})
+      const move=(id:string,folder:0|1|2,expected_revision:number)=>fileHistoryTask(db,authority,secret,legacy,original.identity,workspace.id,
+        {task_id:id,folder,expected_revision,operation_id:uuidv7()},now).revision
+      const av=move(a.task_id,1,0)
+      const page=await read()
+      expect(page.total).toBe(3)
+      const bv=move(b.task_id,1,0)
+      move(a.task_id,0,av)
+      const invalid=await test.request('/v1/local-task-center?view=tasks&limit=1&cursor='+encodeURIComponent(page.next_cursor))
+      expect(await invalid.json()).toMatchObject({ok:false,error:{code:'CURSOR_EXPIRED'}})
+      const trash=move(b.task_id,2,bv)
+      expect((await read('&archived=1')).total).toBe(0)
+      expect((await read('&archived=2')).items[0]).toMatchObject({task_id:b.task_id,filing:{folder:2,revision:trash}})
+      expect(()=>move(b.task_id,0,trash)).toThrow()
+      move(b.task_id,1,trash)
+      expect((await read('&archived=1&workspace=alpha')).total).toBe(1)
+      expect((await read('&archived=1&workspace=other')).total).toBe(0)
+      expect((await read('&archived=1&query='+encodeURIComponent(b.task.title))).total).toBe(1)
+      expect(()=>move('missing',1,0)).toThrow()
+      expect(bytes(original.file)).toBe(hash)
+    } finally {legacy.raw.close();db.raw.close()}
+  } finally {await test.plugin.dispose();rmSync(directory,{recursive:true,force:true})}
 })
 
 it('cold V2 reads verify published profile authority without attaching any source or writer', async () => {

@@ -1,3 +1,5 @@
+import { historyFolderRevision,readHistoryFolders } from './local-history-task-folders.ts'
+import { hasTaskControls } from './queries/tasks.ts'
 import {readOperatorPage} from './queries/operator-records.ts'
 import type { LocatedRecord, RecordKind } from '../core/operator-records.ts'
 import type { createLegacyQueryCache, QueryMemo } from './local-legacy-query-cache.ts'
@@ -17,10 +19,10 @@ import { MEMORY_RECOVERY_COLUMN, ordinaryDecisionHostStopConfirmed } from './dec
 import type { OrdinaryRecoveryCard } from './decision/ordinary-recovery.ts'
 
 import { collectLedgerPage, type LedgerPage, compareKeys, taskKey, decisionKey, effectKey, lanes,
-  decisionRow, TASK_SELECT, DECISION_COLUMNS, DECISION_FROM, type IndexedTask, type IndexedTaskRow, type IndexedDecision,
+  decisionRow, taskIndexSelect, DECISION_COLUMNS, DECISION_FROM, type IndexedTask, type IndexedTaskRow, type IndexedDecision,
   type PageKey, type PageKind } from './local-management-queries.ts'
 
-export type LocalIndexParams = { records?:RecordKind; query?: string; workspace?: string; archived?: boolean; cursor?: string; decisionCursor?: string; limit?: number; view?: GlobalTaskView; viewOnly?: boolean }
+export type LocalIndexParams = { records?:RecordKind; query?: string; workspace?: string; archived?: boolean | 2; cursor?: string; decisionCursor?: string; limit?: number; view?: GlobalTaskView; viewOnly?: boolean }
 export type { IndexedTask, IndexedTaskRow } from './local-management-queries.ts'
 
 const SCAN_BUDGET_MS = 15000
@@ -32,7 +34,7 @@ export function normalizeIndexParams(params: LocalIndexParams) {
   const limit = params.limit ?? 20
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 20 || (params.query?.length ?? 0) > 1024 || (params.workspace?.length ?? 0) > 256)
     throw new OrchError('PAYLOAD_SCHEMA_INVALID', '任务索引筛选或分页大小无效')
-  return { query: folded(params.query ?? ''), workspace: params.workspace ?? '', archived: Boolean(params.archived), limit }
+  return { query: folded(params.query ?? ''), workspace: params.workspace ?? '', archived: params.archived === 2 ? 2 as const : Boolean(params.archived), limit }
 }
 
 type Cursor = {revision:string; after:PageKey}
@@ -86,6 +88,8 @@ export async function scanLocalTaskProjection(directory:string,registry:LocalReg
   const activeProfile=Boolean(activation)
   const observed:{origin:LedgerOrigin;state:TaskLedgerOrigin['source_state']}[]=[]
   const unavailable=new Set<string>(),profileKeys=new Set<string>()
+  const library=profile&&activeProfile&&!plan.records&&!plan.effects&&(plan.tasks||plan.overview)
+    ? withAuthorizedProfileReader(directory,profile,master,(_db,ctx)=>readHistoryFolders(ctx.tx,filter.workspace)) : undefined
   let profileRead=false, pending=0
   const counts:Record<TaskLane,number>={running:0,attention:0,upcoming:0,finished:0}
   const tasks:IndexedTaskRow[]=[],decisions:GlobalDecisionRow[]=[],effects:GlobalEffectRow[]=[]
@@ -119,6 +123,9 @@ export async function scanLocalTaskProjection(directory:string,registry:LocalReg
     effects.push(...part.effects);effects.sort((a,b)=>compareKeys('effect',effectKey(a),effectKey(b)))
     if(effects.length>plan.limit)effects.length=plan.limit
   }
+  const fileable = new Set(activation?.backups.map(b=>b.ledger_id))
+  for(const id of activation?.settlementIds??[])fileable.delete(id)
+  for(const item of activation?.archives??[])if(item.code==='SOURCE_UNAUTHORIZED')fileable.delete(item.ledger_id)
   let i=0
   for(const id of [...ids].sort()){
     check()
@@ -128,13 +135,19 @@ export async function scanLocalTaskProjection(directory:string,registry:LocalReg
         const snapshot=(memo?:QueryMemo)=>withReadTxOnReader(db,ctx=>{
           const {origin,state}=authorizeLedger(db,id,master,registry,human,legacy.get(id))
           const ref={...publicOrigin(origin,state),...(activeProfile&&!activation?.settlementIds?.includes(id)&&{read_only:true})}
-          const part=!filter.workspace||filter.workspace===origin.workspaceId ? collectLedgerPage(db,ctx,ref,undefined,plan,memo) : undefined
+          const moved=fileable.has(id)?library?.folders.get(id):undefined
+          const part=!filter.workspace||filter.workspace===origin.workspaceId ? collectLedgerPage(db,ctx,ref,undefined,
+            moved?{...plan,historyFolders:[...moved.values()]}:plan,memo) : undefined
           return {origin,state,ref,part}
         })
         return cache?cache.read(db.file,snapshot,()=>localIndexChanged(params)):snapshot()
       })
       observed.push({origin:read.origin,state:read.state})
-      if(read.part)merge(read.ref,read.part)
+      if(read.part){
+        if(plan.tasks && library?.folders.has(id) && fileable.has(id))
+          checks.task.push([id,[...library.folders.get(id)!.values()].reduce((max,row)=>Math.max(max,row.revision),0)])
+        merge(read.ref,read.part)
+      }
     }catch(error){
       if(error instanceof OrchError&&['CURSOR_EXPIRED','RANGE_TOO_LARGE'].includes(error.code))throw error
       if(!(error instanceof OrchError&&error.code==='FORBIDDEN'&&activation?.archives?.some(n=>n.ledger_id===id&&n.code==='SOURCE_UNAUTHORIZED')))unavailable.add(id)
@@ -180,6 +193,8 @@ export async function scanLocalTaskProjection(directory:string,registry:LocalReg
   const assertCurrent=()=>{
     check()
     if(profile&&profileActivationPresent(directory,profile,master)!==activeProfile)localIndexChanged(params)
+    if(library?.supported&&profile&&withAuthorizedProfileReader(directory,profile,master,(_db,ctx)=>
+      historyFolderRevision(ctx.tx,filter.workspace))!==library.revision)localIndexChanged(params)
     for(const {origin,state} of observed)if(sourceState(origin,registry,human)!==state)localIndexChanged(params)
   }
   const unavailableIds=[...unavailable].sort()
@@ -192,7 +207,7 @@ export async function scanLocalTaskProjection(directory:string,registry:LocalReg
     plan.tasks?continuation('task',tasks,taskCursor,taskKey):null
   const nextDecision=plan.decisions?continuation('decision',decisions,decisionCursor,decisionKey):null
   assertCurrent()
-  return { ...(params.records&&{records:records.slice(0,filter.limit)}),now,legacy,profileKeys,activeProfile,activation,assertCurrent,checkBudget:check,lane_counts:counts,
+  return { ...(params.records&&{records:records.slice(0,filter.limit)}),now,legacy,profileKeys,activeProfile,activation,library,fileable,assertCurrent,checkBudget:check,lane_counts:counts,
     total:Object.values(counts).reduce((a,b)=>a+b,0),pending_decisions:pending,
     workspaces:registry.list().map(w=>({id:w.id,label:w.path.split(/[\\/]/).filter(Boolean).at(-1)??w.id})),
     ledger_count:observed.length-profileKeys.size+Number(profileRead),unavailable_ledgers:unavailable.size,
@@ -204,7 +219,8 @@ export async function scanLocalTaskProjection(directory:string,registry:LocalReg
  * details. A disappeared/reordered row must not advance an offset past it. */
 export function assertIndexedTaskRows(ctx: ReadCtx, rows: readonly IndexedTaskRow[], origin: TaskLedgerOrigin, params: LocalIndexParams) {
   if (!rows.length) return
-  const actual = ctx.tx.all<IndexedTask>(TASK_SELECT + ` WHERE o.task_id IN (${rows.map(()=>'?').join(',')})`, rows.map(row=>row.task_id))
+  const select = taskIndexSelect(hasTaskControls(ctx.tx))
+  const actual = ctx.tx.all<IndexedTask>(select + ` WHERE o.task_id IN (${rows.map(()=>'?').join(',')})`, rows.map(row=>row.task_id))
   const byId = new Map(actual.map(t=>[t.task_id,t]))
   for (const expected of rows) {
     const row = byId.get(expected.task_id)

@@ -6,6 +6,7 @@ import type { TaskTriggerCreate, TaskTriggerView } from '../../src/core/task-tri
 import { uuidv7 } from '../../src/core/ids.ts'
 import { serveOrchestra } from '../../src/index.ts'
 import { withTx } from '../../src/infra/sqlite/driver.ts'
+import { controlTask } from '../../src/service/commands/task-control.ts'
 import { closeRun } from '../../src/service/commands/run-close.ts'
 import { createTaskTriggerHost, nextDailyFire } from '../../src/service/task-triggers.ts'
 import type { ResolveTriggerNodeSpecs } from '../../src/service/task-trigger-dispatch.ts'
@@ -137,6 +138,28 @@ it('同一任务累积真实运行，重启幂等且不并行启动第二次', a
     await service?.close()
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+it('已取消的上次运行不阻止暂停规则，暂停期间的事件不会在继续后补发', async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'task-hold-trigger-'))
+  const service=await boot(dir)
+  try {
+    publish(service)
+    const {db,catalog,commands}=service.orchestra
+    const triggers=createTaskTriggerHost(db,catalog)
+    const rule=triggers.create({kind:'event',title:'收到事件',workflow_id:workflowId,workflow_version:'1',event_type:'sample.ready',operation_id:uuidv7()},'tester',NOW)
+    const emit=(event_id:string)=>triggers.emit({event_id,event_type:'sample.ready'},'tester',NOW)
+    const first=emit('first').items[0]!.run_id!
+    commands.cancelRun({runId:first,cancelResult:'unknown',graceMs:100,now:NOW})
+    expect(db.raw.prepare('SELECT status,cancel_requested_at FROM runs WHERE run_id=?').get(first)).toMatchObject({status:'cancelled',cancel_requested_at:NOW})
+    const input={task_id:rule.task_id,expected_run_id:first,expected_archived_at:null}
+    controlTask(db,{...input,action:'pause',expected_revision:0,operation_id:uuidv7()},'tester',NOW)
+    expect(emit('during').items).toEqual([])
+    controlTask(db,{...input,action:'resume',expected_revision:1,operation_id:uuidv7()},'tester',DUE)
+    expect(emit('during')).toEqual({items:[],replayed:true})
+    // Continuing restores admission to the normal trigger checks. The cancelled run has unverified effects.
+    expect(emit('after').items[0]).toMatchObject({status:'skipped',reason:'unresolved_effects',task_id:rule.task_id})
+  } finally {await service.close();rmSync(dir,{recursive:true,force:true})}
 })
 
 it('生产宿主在重启时扫描到期定时，按可信节点规格派发进入等待', async () => {

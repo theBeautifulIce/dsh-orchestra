@@ -3,6 +3,11 @@ import { applySteps, defaultMigrationsDir, loadSteps } from '../../src/infra/db/
 import { openDb, withTx, type Db, type Tx } from '../../src/infra/sqlite/driver.ts'
 import { registerRunArtifactInTx } from '../../src/service/artifact-store.ts'
 import { getTaskSummarySnapshot, listTaskSummaries, getWorkspaceOverview } from '../../src/service/queries/tasks.ts'
+import { uuidv7 } from '../../src/core/ids.ts'
+import { controlTask } from '../../src/service/commands/task-control.ts'
+import { setTaskArchive } from '../../src/service/commands/task-archive.ts'
+import { acquireLease } from '../../src/service/commands/lease.ts'
+import { localPreflightDenialEligibility } from '../../src/service/local-execution-resources.ts'
 import { applyCancel } from '../../src/service/commands/cancel.ts'
 import { listNodes } from '../../src/service/queries/nodes.ts'
 import { TEST_CLOCK } from '../fixtures/clock.ts'
@@ -11,6 +16,51 @@ const at = '2026-11-18T00:00:00.000Z'
 const later = '2026-11-18T00:10:00.000Z'
 const now = Date.parse(later)
 const closers: Db[] = []
+
+it('暂停后子运行保留队列；重复回执、恢复和独立的系统暂停各自生效', () => {
+  const db=database()
+  withTx(db,tx=>{
+    node(tx,'parent','root','waiting')
+    tx.run("INSERT INTO runs(run_id,task_id,parent_run_id,parent_node_run_id,status,created_at,updated_at) VALUES('child','task','root','parent','running',?,?)",[at,at])
+    node(tx,'queued-child','child','queued')
+  })
+  const pause = {task_id:'task',action:'pause' as const,expected_revision:0,expected_run_id:'root',expected_archived_at:null,operation_id:uuidv7()}
+  expect(controlTask(db,pause,'human',at)).toEqual(controlTask(db,pause,'human',later))
+  const claim = ()=>withTx(db,tx=>acquireLease(tx,'secret',{nodeRunId:'queued-child',ownerEpoch:1,leaseTtlMs:10000,now:later}))
+  const preflight=()=>localPreflightDenialEligibility(db,'child','queued-child',1,0)
+  expect(preflight()).toEqual({kind:'moved',status:'queued'})
+  expect(claim).toThrow(expect.objectContaining({details:{reason:'operator_paused'}}))
+  expect(db.raw.prepare("SELECT status,action_generation FROM node_runs WHERE node_run_id='queued-child'").get()).toEqual({status:'queued',action_generation:0})
+  expect(()=>controlTask(db,{...pause,action:'resume',operation_id:uuidv7()},'human',later)).toThrow(expect.objectContaining({code:'STALE_GENERATION'}))
+  db.raw.prepare("UPDATE runs SET status='paused' WHERE run_id='root'").run()
+  controlTask(db,{...pause,action:'resume',expected_revision:1,operation_id:uuidv7()},'human',later)
+  expect(db.raw.prepare("SELECT status FROM runs WHERE run_id='root'").get()?.status).toBe('paused')
+  expect(preflight()).toEqual({kind:'eligible'})
+  expect(claim()).toMatchObject({actionGeneration:1})
+})
+
+it('回收站保留执行历史，与归档分开计数，恢复后仍在归档箱',()=>{
+  const db=database()
+  const change = (action:'trash'|'recover',revision:number,archive:string|null)=>controlTask(db,{
+    task_id:'task',action,expected_revision:revision,expected_run_id:'root',expected_archived_at:archive,operation_id:uuidv7(),
+  },'human',later)
+  expect(()=>change('trash',0,null)).toThrow(expect.objectContaining({code:'RESOLUTION_NOT_AVAILABLE'}))
+  db.raw.prepare("UPDATE runs SET status='succeeded' WHERE run_id='root'").run()
+  change('trash',0,null)
+  expect(listTaskSummaries(db).items).toHaveLength(0)
+  expect(listTaskSummaries(db,{archived:true}).items).toHaveLength(0)
+  expect(listTaskSummaries(db,{trash:true}).items).toMatchObject([{task_id:'task',controls:{deleted_at:later,revision:1}}])
+  expect(db.raw.prepare('SELECT archived FROM management_task_versions WHERE task_id=?').get('task')).toEqual({archived:2})
+  const restore={task_id:'task',archived:false,expected_archived_at:later,operation_id:uuidv7()}
+  expect(()=>setTaskArchive(db,restore,'human',later)).toThrow(expect.objectContaining({code:'RESOLUTION_NOT_AVAILABLE'}))
+  change('recover',1,later)
+  expect(listTaskSummaries(db,{trash:true}).items).toHaveLength(0)
+  expect(listTaskSummaries(db,{archived:true}).items).toHaveLength(1)
+  setTaskArchive(db,restore,'human',later)
+  expect(listTaskSummaries(db).items).toHaveLength(1)
+  expect(db.raw.prepare('SELECT run_id,status FROM runs').all()).toEqual([{run_id:'root',status:'succeeded'}])
+})
+
 afterEach(() => { for (const db of closers.splice(0)) db.raw.close() })
 function database() {
   const db = openDb(':memory:'); closers.push(db)

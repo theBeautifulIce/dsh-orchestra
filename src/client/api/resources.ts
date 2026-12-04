@@ -11,7 +11,7 @@ import type {
 export type Page<T> = { items: T[]; next_cursor: string | null }
 export type ListTasksParams = {
   limit?: number; cursor?: string; status?: string; query?: string; attention?: string; lane?: TaskLane
-  trigger_kind?: TaskOrigin | 'unknown'; archived?: '1'; updated_from?: string; updated_before?: string; flow?: '1'
+  trigger_kind?: TaskOrigin | 'unknown'; archived?: '1' | '2'; updated_from?: string; updated_before?: string; flow?: '1'
 }
 export type ListDecisionsParams = { query?: string; run_id?: string; status?: string; inbox?: 'human'; limit?: number; cursor?: string }
 export type ListWorkflowsParams = { limit?: number; cursor?: string; status?: string; scope?: string; query?: string; published?: 1; owner_task_id?: string }

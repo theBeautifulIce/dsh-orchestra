@@ -42,6 +42,13 @@ export function createTaskCommands(client: ApiClient) {
         source_run_id: runId, reason, request_key: operationId, operation_id: operationId,
       })
     },
+    async control(task: import('./types.ts').TaskSummary, action: import('../../core/task-controls.ts').TaskControlAction, operationId: string) {
+      if (!task.controls) throw new Error('当前服务不支持此操作')
+      return postWithOperationReceipt(client, '/v1/tasks/control', 'task.' + action, {
+        task_id: task.task_id, action, expected_run_id: task.current_run_id, expected_revision: task.controls.revision,
+        expected_archived_at: task.archived_at, operation_id: operationId,
+      })
+    },
     async setArchived(taskId: string, archived: boolean, expectedArchivedAt: string | null) {
       await postWithOperationReceipt(client, '/v1/tasks/archive', archived ? 'task.archive' : 'task.restore', {
         task_id: taskId, archived, expected_archived_at: expectedArchivedAt, operation_id: newOperationId(),

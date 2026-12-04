@@ -9,6 +9,8 @@ import {
   createTriggerDispatchPump,
   type ResolveTriggerNodeSpecs,
 } from '../../src/service/task-trigger-dispatch.ts'
+import { OrchError } from '../../src/core/errors.ts'
+import { controlTask } from '../../src/service/commands/task-control.ts'
 import { listTriggerExecutionStates } from '../../src/service/task-triggers.ts'
 
 const SECRET = 'trigger-readiness-secret'
@@ -141,6 +143,34 @@ it('宿主装配解析器后，触发从"已发生"推进到"已派发"，运行
     await service?.close()
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+it('解析中的权限请求在暂停后失败时，原步骤仍可继续',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'task-pause-resolver-'))
+  const service=await boot(dir)
+  try {
+    publish(service)
+    const rule=await createRule(service,'project.hold')
+    const fired=await request(service,'/event',{event_id:'hold-one',event_type:'project.hold'})
+    const runId=(await fired.json()).data.items[0].run_id
+    const pending=Promise.withResolvers<Record<string,never>>()
+    const resolving=Promise.withResolvers<void>()
+    const errors:unknown[]=[]
+    const db=service.orchestra.db
+    const pump=createTriggerDispatchPump(db,()=>{resolving.resolve();return pending.promise},async()=>{throw Error('unexpected dispatch')},
+      error=>errors.push(error),undefined,{secret:SECRET})
+    try {
+      pump.tick()
+      await resolving.promise
+      controlTask(db,{task_id:rule.task_id,action:'pause',expected_run_id:runId,expected_revision:0,expected_archived_at:null,operation_id:uuidv7()},'tester',NOW)
+      pending.reject(new OrchError('TOOL_NOT_ALLOWED','权限发生变化'))
+      await new Promise<void>(resolve=>setImmediate(resolve))
+      expect(errors).toEqual([])
+      expect(db.raw.prepare('SELECT status FROM node_runs WHERE run_id=?').all(runId)).toEqual([{status:'queued'}])
+      controlTask(db,{task_id:rule.task_id,action:'resume',expected_run_id:runId,expected_revision:1,expected_archived_at:null,operation_id:uuidv7()},'tester',NOW)
+      expect(db.raw.prepare('SELECT status FROM runs WHERE run_id=?').get(runId)?.status).toBe('running')
+    } finally {await pump.close()}
+  } finally {await service.close();rmSync(dir,{recursive:true,force:true})}
 })
 
 it('解析器解析不出规格时，原因落在就绪态里，不被静默吞掉', async () => {

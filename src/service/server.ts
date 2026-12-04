@@ -6,6 +6,7 @@ import { timingSafeEqual } from 'node:crypto'
 import { OrchError, failEnvelope, okEnvelope, toOrchError } from '../core/errors.ts'
 import { sha256Hex } from '../core/canonical.ts'
 import { TASK_LANES, TASK_ORIGINS, type TaskLane, type TaskOrigin } from '../core/task-workspace.ts'
+import type { TaskControlInput, controlTask } from './commands/task-control.ts'
 import type { SetTaskArchive } from './commands/task-archive.ts'
 import { taskTriggerCreateSchema, taskTriggerEnabledSchema, taskTriggerEventSchema, type TaskTriggerHost } from './task-triggers.ts'
 import { type Logger, nullLogger } from '../infra/logger.ts'
@@ -42,7 +43,7 @@ import {
   acknowledgeDecisionSchema, cancelRunSchema, cancelSchema, compensateSettleSchema, compensateStartSchema, confirmStartSchema, createRunSchema, dispatchSchema, effectResolveSchema,
   ledgerEventSchema, leaseSchema, memoryInspectSchema, memoryRecoverySchema, memoryStartSchema, parseBody, recoveryResolveSchema,
   renewSchema, reportSchema, resolveDecisionSchema, runNodeSchema, startRunSchema, waitEventSchema, workflowLoadSchema,
-  taskReserveSchema, taskArchiveSchema, workflowCreateCommandSchema, workflowOpenDraftCommandSchema, workflowUpdateCommandSchema, workflowPublishCommandSchema,
+  taskReserveSchema, taskArchiveSchema, taskControlSchema, workflowCreateCommandSchema, workflowOpenDraftCommandSchema, workflowUpdateCommandSchema, workflowPublishCommandSchema,
   workflowTestSchema, workflowGenerateSchema, workflowStatusSchema,
 } from './schemas.ts'
 import type { ApplyResult } from '../core/report.ts'
@@ -200,6 +201,7 @@ export type NodeCommands = {
     startedBy?: string
     now: string
   }) => StartRunResult
+  controlTask?: (input: TaskControlInput, actor: string, now: string) => ReturnType<typeof controlTask>
   setTaskArchive?: (body: SetTaskArchive, actor: string, now: string) => { task_id: string; archived_at: string | null }
   // 裁决收口：批准人、confirm_required 与 revision 都由服务层判
   acknowledgeDecision: (body: Parameters<typeof acknowledgeDecision>[1]) => ReturnType<typeof acknowledgeDecision>
@@ -723,7 +725,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
         const before = taskDateParam(url, 'updated_before')
         if ((lane && !TASK_LANES.some((item) => item.id === lane))
           || (trigger && trigger !== 'unknown' && !(TASK_ORIGINS as readonly string[]).includes(trigger))
-          || (archive !== undefined && archive !== '0' && archive !== '1') || (from && before && from >= before)) {
+          || (archive !== undefined && archive !== '0' && archive !== '1' && archive !== '2') || (from && before && from >= before)) {
           throw new OrchError('PAYLOAD_SCHEMA_INVALID', '任务筛选值无效')
         }
         const result = deps.queries.listTaskSummaries({
@@ -734,7 +736,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
           query: stringParam(url, 'query', 200),
           attention: attentionRaw as Attention | undefined,
           lane: lane as TaskLane | undefined, trigger_kind: trigger as TaskOrigin | 'unknown' | undefined,
-          archived: archive === '1', updated_from: from, updated_before: before,
+          archived: archive === '1' || archive === '2', ...(archive === '2' && {trash:true}), updated_from: from, updated_before: before,
           ...(url.searchParams.get('flow') === '1' ? { flow: true } : {}),
           now: Date.parse(requestNow),
         })
@@ -745,6 +747,13 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
         const limit = Math.min(intParam(url, 'limit', 50), 200)
         sendJson(res, 200, okEnvelope(deps.asOfSeq(), { items: deps.listTasks(limit) }))
       }
+      return
+    }
+    if (req.method === 'POST' && url.pathname === '/v1/tasks/control' && deps.commands?.controlTask) {
+      const operator = human().id
+      const body = parseBody(taskControlSchema, await requestBody(), '任务快捷操作')
+      const result = await runWrite(() => deps.commands!.controlTask!(body, operator, requestNow))
+      sendJson(res, 200, okEnvelope(deps.asOfSeq(), result))
       return
     }
     if (req.method === 'POST' && url.pathname === '/v1/tasks/archive' && deps.commands?.setTaskArchive) {

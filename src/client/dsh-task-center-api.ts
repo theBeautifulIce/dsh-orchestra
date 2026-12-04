@@ -3,7 +3,7 @@ import { taskDetailRead } from './api/task-detail-read.ts'
 import type { TaskLedgerOrigin } from '../core/local-task-center.ts'
 import type { PanelReceiptLocation } from '../core/receipt-location.ts'
 export const localPanelBase='http://orchestra.invalid/'
-export function createCenterFetcher(scope:'task-center'|'task-manage'='task-center',ledgerId?:string,source?:{workspaceId:string;sessionId:string}):FetchLike{
+export function createCenterFetcher(scope:'task-center'|'task-manage'|'task-library'='task-center',ledgerId?:string,source?:{workspaceId:string;sessionId:string}):FetchLike{
  return async(input,init)=>{
   const req=new Request(input,init),url=new URL(req.url)
   if(url.origin!==new URL(localPanelBase).origin||!(url.pathname==='/health'||url.pathname.startsWith('/v1/'))||!['GET','POST'].includes(req.method))throw new TypeError('Invalid Orchestra task request')

@@ -99,11 +99,15 @@ export function createTriggerDispatchPump(
       )
       SELECT r.run_id, r.task_id, r.workflow_id, CAST(r.workflow_version AS TEXT) AS workflow_version, c.source
       FROM candidates c JOIN runs r ON r.run_id = c.run_id
-      WHERE r.status = 'running' AND r.run_id > ?
+      WHERE r.status = 'running' AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.task_id=r.task_id AND t.operator_paused_at IS NOT NULL) AND r.run_id > ?
         AND r.cancel_requested_at IS NULL AND r.workflow_id IS NOT NULL AND r.workflow_version IS NOT NULL
         AND EXISTS (SELECT 1 FROM node_runs n WHERE n.run_id = r.run_id AND n.status = 'queued')
       ORDER BY r.run_id LIMIT 8
     `).all(resolve ? 1 : 0, resolvePlan ? 1 : 0, options?.resolveManual ? 1 : 0, after) as (TriggerRunReady & { source: 'trigger' | 'plan' | 'manual' })[]
+  }
+
+  function stillDispatchable(runId:string) {
+    return Boolean(db.raw.prepare("SELECT 1 FROM runs r JOIN tasks t USING(task_id) WHERE r.run_id=? AND r.status='running' AND r.cancel_requested_at IS NULL AND t.operator_paused_at IS NULL").get(runId))
   }
 
   async function resolveBounded(run: TriggerRunReady, resolveSpecs: ResolveTriggerNodeSpecs) {
@@ -147,15 +151,15 @@ export function createTriggerDispatchPump(
         const work = resolveBounded(run, resolver).then(async (specs) => {
           if (shutdown.signal.aborted) return
           // Recheck before either dispatch or diagnostics: a pause/cancel is not a resolver failure.
-          if (!db.raw.prepare("SELECT 1 FROM runs WHERE run_id = ? AND status = 'running' AND cancel_requested_at IS NULL").get(run.run_id)) return
+          if (!stillDispatchable(run.run_id)) return
           // 解析不出规格不是"没事发生"：原因要落到就绪态里，不能被静默吞掉
           if (!specs || Object.keys(specs).length === 0) { markFailed('resolver_returned_no_specs'); return }
           await dispatch(run, specs, source === 'plan' ? {
             signal: shutdown.signal, ticks, now: clock, resolve: () => resolveBounded(run, resolver),
           } : undefined)
-          if (!shutdown.signal.aborted) markDispatched()
+          if (!shutdown.signal.aborted && !db.raw.prepare('SELECT 1 FROM tasks WHERE task_id=? AND operator_paused_at IS NOT NULL').get(run.task_id)) markDispatched()
         }).catch((error: unknown) => {
-          if (shutdown.signal.aborted) return
+          if (shutdown.signal.aborted || !stillDispatchable(run.run_id)) return
           markFailed(resolveFailureReason(error),error)
           onError(error)
           // 权限阻断要落成用户可见状态：节点收失败、运行收失败，任务进待处理车道

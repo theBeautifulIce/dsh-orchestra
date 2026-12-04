@@ -243,16 +243,16 @@ export function createRunInTx(
       if(effectiveScope)assertLocalBoundSource(tx,'task',taskIdValue,effectiveScope)
       const bound = tx.run(
         "UPDATE tasks SET status = 'running', display_status = NULL, current_run_id = ?, updated_at = ?, revision = revision + 1 "
-        + 'WHERE task_id = ? AND archived_at IS NULL',
+        + 'WHERE task_id = ? AND archived_at IS NULL AND operator_paused_at IS NULL',
         [runIdValue, p.now, taskIdValue],
       )
-      if (bound.changes !== 1) throw new OrchError('STALE_GENERATION', '触发任务已归档或不存在')
+      if (bound.changes !== 1) throw new OrchError('STALE_GENERATION', '触发任务已暂停、已归档或不存在')
     } else if (p.taskId !== undefined) {
       if(effectiveScope)assertLocalBoundSource(tx,'task',taskIdValue,effectiveScope)
       // 预留任务行已存在：绑定 run，不新建任务。CAS 带 status/current_run_id 谓词，一个预留只能被消费一次
       const bound = tx.run(
         "UPDATE tasks SET title = ?, workflow_id = ?, workflow_version = ?, status = 'running', autonomy = ?, trigger_kind = COALESCE(?, trigger_kind), escalations_json = ?, current_run_id = ?, updated_at = ? "
-        + "WHERE task_id = ? AND status = 'reserved' AND current_run_id IS NULL",
+        + "WHERE task_id = ? AND status = 'reserved' AND current_run_id IS NULL AND archived_at IS NULL AND operator_paused_at IS NULL",
         [p.taskTitle, workflowId, version, autonomy, p.triggerKind ?? null, JSON.stringify(escalations), runIdValue, p.now, taskIdValue],
       )
       if (bound.changes !== 1) {

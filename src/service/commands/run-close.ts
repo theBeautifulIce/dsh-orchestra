@@ -10,9 +10,9 @@ import { finishSubworkflowChild, nodeRunChainIsIntact } from './subworkflow.ts'
 import { parallelToleratesMember, refreshWorkflowParallelGroups } from '../workflow-parallel.ts'
 import { closeTerminalOrdinaryRecoveryCards, hasUnfinishedOrdinaryAbandon } from '../decision/ordinary-recovery.ts'
 
-export type RunTerminal = 'succeeded' | 'succeeded_with_unverified' | 'failed' | 'failed_with_unverified' | 'orphaned' | 'cancelled'
-
-export const RUN_TERMINAL: readonly RunTerminal[] = ['succeeded', 'succeeded_with_unverified', 'failed', 'failed_with_unverified', 'orphaned', 'cancelled']
+import { terminalRunStatuses as RUN_TERMINAL } from '../../core/task-controls.ts'
+export { RUN_TERMINAL }
+export type RunTerminal = (typeof RUN_TERMINAL)[number]
 
 export function isRunTerminal(status: string): status is RunTerminal {
   return RUN_TERMINAL.some(terminal => terminal === status)

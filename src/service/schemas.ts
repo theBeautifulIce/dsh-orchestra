@@ -220,6 +220,12 @@ export const taskArchiveSchema = z.strictObject({
   operation_id: z.string().regex(UUID_V7_RE),
 })
 
+export const taskControlSchema = z.strictObject({
+  task_id: identifier, action: z.enum(['pause','resume','trash','recover']),
+  expected_run_id: identifier.nullable(), expected_revision: z.number().int().nonnegative(),
+  expected_archived_at: z.iso.datetime().nullable(), operation_id: z.string().regex(UUID_V7_RE),
+})
+
 export const RESOLUTIONS = [
   'approved', 'rejected', 'expired', 'confirm_applied', 'confirm_not_applied',
   'confirm_started', 'confirm_started_attested', 'confirm_not_started', 'continue_tracking', 'continue_wait',

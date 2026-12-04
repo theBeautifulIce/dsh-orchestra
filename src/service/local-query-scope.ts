@@ -42,7 +42,7 @@ export function profileRunPredicate(scope:string,target:keyof typeof runExpressi
  * or arbitrary model payload. The only run-less task events exposed here are
  * service-generated reservation/archival facts, with a real bound task. */
 export function profileEventPredicate(scope:string):string {
-  return '('+profileRunPredicate(scope,'event')+` OR (events.run_id IS NULL AND events.type IN ('task.reserved','task.archived','task.restored')
+  return '('+profileRunPredicate(scope,'event')+` OR (events.run_id IS NULL AND events.type IN ('task.reserved','task.archived','task.restored','task.paused','task.resumed','task.deleted','task.recovered')
     AND EXISTS(SELECT 1 FROM local_task_sources lts WHERE lts.source_scope=? AND lts.task_id=
       CASE WHEN json_valid(events.payload_redacted) THEN json_extract(events.payload_redacted,'$.task_id') END)))`
 }

@@ -118,7 +118,7 @@ export function createLocalTaskCenterRead(options: Options) {
           const page = await index.page(master ?? '', {
             query: target.searchParams.get('query') ?? undefined,
             workspace: target.searchParams.get('workspace') ?? undefined,
-            archived: target.searchParams.get('archived') === '1',
+            archived: target.searchParams.get('archived') === '2' ? 2 : target.searchParams.get('archived') === '1',
             cursor: target.searchParams.get('cursor') ?? undefined,
             decisionCursor: target.searchParams.get('decision_cursor') ?? undefined,
             records,limit, view, viewOnly: target.searchParams.get('projection') === 'view',

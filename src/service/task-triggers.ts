@@ -221,14 +221,14 @@ export function createTaskTriggerHost(db: Db, catalog: WorkflowCatalog, options?
           return { items, replayed: true }
         }
         tx.run('INSERT INTO task_trigger_events (event_id,event_type,received_at,received_by) VALUES (?,?,?,?)', [input.event_id, input.event_type, now, actor])
-        const matched = tx.all<TriggerRow>(RULE_SELECT + " WHERE a.kind = 'event' AND a.enabled = 1 AND a.event_type = ? ORDER BY a.trigger_id", [input.event_type])
+        const matched = tx.all<TriggerRow>(RULE_SELECT + " WHERE a.kind = 'event' AND a.enabled = 1 AND t.operator_paused_at IS NULL AND t.deleted_at IS NULL AND a.event_type = ? ORDER BY a.trigger_id", [input.event_type])
         const items = matched.map((row) => fire(tx, catalog, row, input.event_id, now, now, input.event_id, executorReady()))
         return { items, replayed: false }
       })
     },
     tick(now: string, onError: (error: unknown) => void) {
       const due = db.raw.prepare(
-        "SELECT trigger_id FROM task_triggers WHERE kind = 'scheduled' AND enabled = 1 AND next_fire_at <= ? ORDER BY next_fire_at,trigger_id LIMIT ?",
+        "SELECT trigger_id FROM task_triggers JOIN tasks USING(task_id) WHERE operator_paused_at IS NULL AND deleted_at IS NULL AND kind = 'scheduled' AND enabled = 1 AND next_fire_at <= ? ORDER BY next_fire_at,trigger_id LIMIT ?",
       ).all(now, MAX_RULES) as { trigger_id: string }[]
       let advanced = 0
       for (const row of due) {

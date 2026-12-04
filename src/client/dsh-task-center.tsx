@@ -3,11 +3,13 @@ import { centerClient, createCenterFetcher, localPanelBase, resolveCenterOrigin 
 import { taskDetailRead } from './api/task-detail-read.ts'
 import { EffectEvidenceReview } from './panel/effect-evidence-review.tsx'
 import { ApiError, createApiClient } from './api/client.ts'
+import { createTaskCommands } from './api/task-commands.ts'
 import { createResourcesApi } from './api/resources.ts'
 import type { GlobalTaskPage, GlobalTaskRow, TaskLedgerOrigin, GlobalDecisionRow, GlobalEffectRow } from '../core/local-task-center.ts'
 import { canManageGlobalDecision, hasReadableTaskIndex, isGlobalTaskView, type GlobalTaskView } from '../core/local-task-center.ts'
 import type { PanelReceiptLocation } from '../core/receipt-location.ts'
 import type { TaskSummary, TaskNextAction } from './api/types.ts'
+import { TaskFolders } from './panel/task-folders.tsx'
 import { GlobalTaskViews } from './panel/global-task-views.tsx'
 import { FlowInlineDetail } from './panel/flow-inline-detail.tsx'
 import { LegacyArchive } from './panel/legacy-archive.tsx'
@@ -100,7 +102,7 @@ function ManageTarget({target,backLabel,onBack,onRead,clientCommands}:{target:Ta
 }
 type ResourceSource={id:string;label:string;fetcher:FetchLike}
 export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,clientCommands,receiptNavigation}:{sourceFetcher?:FetchLike;resourceSources?:ResourceSource[];initialLocation?:PanelReceiptLocation;clientCommands?:ClientCommandReservations;receiptNavigation?:import('./dsh-panel-navigation.ts').ReceiptNavigationControl}){
- const client=useMemo(()=>centerClient(),[]),api=useMemo(()=>createResourcesApi(client),[client]);const [page,setPage]=useState<GlobalTaskPage>(EMPTY),[query,setQuery]=useState(''),[search,setSearch]=useState(''),[workspace,setWorkspace]=useState(''),[archived,setArchived]=useState(false),[cursor,setCursor]=useState<string>(),[decisionCursor,setDecisionCursor]=useState<string>(),[route,setRoute]=useState<GlobalTaskView>('tasks'),[pending,setPending]=useState(true),[error,setError]=useState(''),[version,setVersion]=useState(0),[readTarget,setReadTarget]=useState<Target>(),[manage,setManage]=useState<Target>(),[receiptError,setReceiptError]=useState(''),[pageNotice,setPageNotice]=useState('')
+ const client=useMemo(()=>centerClient(),[]),api=useMemo(()=>createResourcesApi(client),[client]);const [page,setPage]=useState<GlobalTaskPage>(EMPTY),[query,setQuery]=useState(''),[search,setSearch]=useState(''),[workspace,setWorkspace]=useState(''),[archived,setArchived]=useState<boolean | 2>(false),[cursor,setCursor]=useState<string>(),[decisionCursor,setDecisionCursor]=useState<string>(),[route,setRoute]=useState<GlobalTaskView>('tasks'),[pending,setPending]=useState(true),[error,setError]=useState(''),[version,setVersion]=useState(0),[readTarget,setReadTarget]=useState<Target>(),[manage,setManage]=useState<Target>(),[receiptError,setReceiptError]=useState(''),[pageNotice,setPageNotice]=useState('')
  const [approvalTab,setApprovalTab]=useState<ApprovalTab>('pending')
  const [resultTab,setResultTab]=useState<'results'|'deliveries'>('results')
  const records=route==='results'?resultTab:route==='decisions'&&approvalTab!=='pending'?approvalTab:undefined
@@ -118,11 +120,17 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
  useEffect(()=>{setPage(old=>({...EMPTY,workspaces:old.workspaces}));setError('')},[search,workspace,archived,cursor,decisionCursor,route])
  const apis=useRef(new Map<string,ReturnType<typeof createResourcesApi>>())
  const apiFor=(id:string)=>{let a=apis.current.get(id);if(!a){a=createResourcesApi(centerClient(id));apis.current.set(id,a)}return a}
+ const commandsByLedger=useRef(new Map<string,ReturnType<typeof createTaskCommands>>())
+ function commandsFor(id:string) {
+  let commands=commandsByLedger.current.get(id)
+  if(!commands){commands=createTaskCommands(createApiClient(localPanelBase,createCenterFetcher('task-manage',id)));commandsByLedger.current.set(id,commands)}
+  return commands
+ }
  // Only the visible list owns the active cursor. Pause global scans while a
  // detail/management surface is open; resume the current list on return.
  useEffect(()=>{if(manage||sourceRoute||readTarget||showArchive)return;let live=true;let timer:ReturnType<typeof setTimeout>|undefined;const abort=new AbortController()
   async function load(){setPending(true);let failed=false
-   const params = route === 'overview' ? {view:route} : {view:route,projection:'view',records,query:search||undefined,workspace:workspace||undefined,archived:route==='tasks'&&archived?'1':undefined,cursor:route==='decisions'&&!records?undefined:cursor,decision_cursor:route==='decisions'&&!records?decisionCursor:undefined}
+   const params = route === 'overview' ? {view:route} : {view:route,projection:'view',records,query:search||undefined,workspace:workspace||undefined,archived:route==='tasks'&&archived?(archived===2?'2':'1'):undefined,cursor:route==='decisions'&&!records?undefined:cursor,decision_cursor:route==='decisions'&&!records?decisionCursor:undefined}
    try{const r=await client.get<GlobalTaskPage>('/v1/local-task-center',params,abort.signal);if(live){setPage(r.data);setError('');setVersion(n=>n+1)}}
    catch(e){failed=true;if(live){setPage(EMPTY);if(e instanceof ApiError&&(e.code==='CURSOR_EXPIRED'||e.code==='CURSOR_FILTER_MISMATCH')&&(cursor||decisionCursor)){setPageNotice('列表已变化，已返回第一页。');setCursor(undefined);setDecisionCursor(undefined);setError('')}else setError(e instanceof Error?e.message:'全局索引读取失败')}}
    finally{if(live){setPending(false);if(!cursor&&!decisionCursor)timer=setTimeout(load,failed?10000:4000)}}}
@@ -152,7 +160,7 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
  function dismissReceipt() { receiptRequest.current?.abort(); receiptNavigation?.dismiss(); setReceiptError('') }
  function read(target:Target) { dismissReceipt(); setManage(undefined); setReadTarget(target) }
  function beginManage(target:Target) { dismissReceipt(); setReadTarget(undefined); setManage(target) }
- function open(row:GlobalTaskRow,runId?:string,action?:TaskNextAction){const target={origin:row.origin,taskId:row.task_id,runId,decisionId:action?.kind==='decision'?action.decision_id??undefined:undefined,action};if(action&&action.kind!=='progress'&&canManageRow(row.origin))beginManage(target);else read(target)}
+ function open(row:GlobalTaskRow,runId?:string,action?:TaskNextAction){const target={origin:row.origin,taskId:row.task_id,runId,decisionId:action?.kind==='decision'?action.decision_id??undefined:undefined,action};if(canManageRow(row.origin)&&((route==='tasks'&&row.task.controls)||(action&&action.kind!=='progress')))beginManage(target);else read(target)}
  function decisionTarget(row:GlobalDecisionRow):Target {
   return {origin:row.origin,taskId:row.task_id,runId:row.run_id,decisionId:row.decision_id}
  }
@@ -201,7 +209,7 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
  <header className="local-center-header"><div><p className="local-center-eyebrow">ORCHESTRA · 全局工作台</p><h1 data-orchestra-motion="title">{route==='results'?'结果管理':route==='tasks'?'我的任务':route==='effects'?'操作核验':'统一审批中心'}</h1><p>{route==='results'?'按工作区查找交付文件、查看正文或下载原件。':route==='decisions'?'按审批人和工具分配记录追溯每一次决定。':route==='effects'?'核对各工作区尚未确认的外部操作。每项按原任务的授权和证据办理。':'在任意会话通过 /orc 交办，在这里统一查看全部获授权工作区的任务与审批。'}</p></div>{sourceFetcher&&<button className="center-action" type="button" onClick={()=>openSource('tasks')}>新建任务 / 来源工具</button>}</header>
  {route==='results'&&<RecordTabs values={resultTabs} current={resultTab} onChange={changeRecordTab}/>}
  {route==='decisions'&&<RecordTabs values={approvalTabs} current={approvalTab} onChange={changeRecordTab}/>}
- <div className="local-center-tools"><form onSubmit={e=>{e.preventDefault();setCursor(undefined);setDecisionCursor(undefined);setPageNotice('');setSearch(query.trim())}}><input aria-label={records?'搜索记录':route==='decisions'?'搜索审批事项':'搜索全部任务'} placeholder={route==='decisions'?(records?'事项、工具、模型或编号':'事项、任务或编号'):records?'名称、任务或编号':'任务名称或编号'} maxLength={256} value={query} onChange={e=>setQuery(e.target.value)}/><button className="center-action" type="submit">搜索</button></form><select aria-label="工作区筛选" value={workspace} onChange={e=>{setWorkspace(e.target.value);setCursor(undefined);setDecisionCursor(undefined);setPageNotice('')}}><option value="">全部工作区</option>{page.workspaces.map(w=><option key={w.id} value={w.id}>{w.label}</option>)}</select>{route==='tasks'&&<label><input type="checkbox" checked={archived} onChange={e=>{setArchived(e.target.checked);setCursor(undefined);setDecisionCursor(undefined);setPageNotice('')}}/> 已归档任务</label>}<button className="center-action" type="button" onClick={()=>{setCursor(undefined);setDecisionCursor(undefined);setPageNotice('');setRefreshNonce(n=>n+1)}}>刷新</button></div>
+ <div className="local-center-tools"><form onSubmit={e=>{e.preventDefault();setCursor(undefined);setDecisionCursor(undefined);setPageNotice('');setSearch(query.trim())}}><input aria-label={records?'搜索记录':route==='decisions'?'搜索审批事项':'搜索全部任务'} placeholder={route==='decisions'?(records?'事项、工具、模型或编号':'事项、任务或编号'):records?'名称、任务或编号':'任务名称或编号'} maxLength={256} value={query} onChange={e=>setQuery(e.target.value)}/><button className="center-action" type="submit">搜索</button></form><select aria-label="工作区筛选" value={workspace} onChange={e=>{setWorkspace(e.target.value);setCursor(undefined);setDecisionCursor(undefined);setPageNotice('')}}><option value="">全部工作区</option>{page.workspaces.map(w=><option key={w.id} value={w.id}>{w.label}</option>)}</select>{route==='tasks'&&<TaskFolders current={archived===2?'trash':archived?'archive':'active'} onChange={folder=>{setArchived(folder==='trash'?2:folder==='archive');setCursor(undefined);setDecisionCursor(undefined);setPageNotice('')}}/>}<button className="center-action" type="button" onClick={()=>{setCursor(undefined);setDecisionCursor(undefined);setPageNotice('');setRefreshNonce(n=>n+1)}}>刷新</button></div>
  {confirmedIndex && <p className="local-center-source-summary"><span>{page.workspaces.length} 个可见工作区{!records&&route!=='effects'&&` · ${page.pending_decisions} 项待审批`}</span><time dateTime={page.captured_at}>更新于 {formatTaskDate(page.captured_at)}</time></p>}
  {(engineNotice||archiveAvailable)&&<div className="flow-monitor-warning" data-orchestra-motion="notice">
   {engineNotice&&<span role="status">{engineNotice}</span>}
@@ -209,7 +217,7 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
  </div>}{pageNotice&&<p role="status">{pageNotice}</p>}{receiptError&&<p role="alert" data-orchestra-motion="notice">{receiptError}</p>}{error&&<p role="alert" data-orchestra-motion="notice">{error} · 本次索引未能确认，刷新后再办理。</p>}{coverageNotice}
  {pending&&!page.captured_at?<p role="status" data-orchestra-loading="true">正在读取任务索引…</p>:!confirmedIndex?null:records?(page.records?<RecordList key={JSON.stringify([records,search,workspace,cursor])} kind={records} items={page.records}
     identify={row=>JSON.stringify([row.origin.ledger_id,row.id])} origin={row=>originLabel(row.origin)} apiFor={row=>apiFor(row.origin.ledger_id)}
-    onOpen={row=>read({origin:row.origin,taskId:row.task_id,runId:row.run_id,decisionId:row.decision_id,nodeRunId:row.node_run_id??undefined,result:route==='results'})}/>:<p role="status">当前服务未提供记录索引。</p>):route==='tasks'?<GlobalTaskViews api={api} page={page} archived={archived} refreshing={pending} version={version} apiFor={apiFor} label={originLabel} canManage={canManageRow} onOpen={open} onManage={(row,runId)=>beginManage({origin:row.origin,taskId:row.task_id,runId})}/>:route==='effects'?<div className="local-center-approvals">
+    onOpen={row=>read({origin:row.origin,taskId:row.task_id,runId:row.run_id,decisionId:row.decision_id,nodeRunId:row.node_run_id??undefined,result:route==='results'})}/>:<p role="status">当前服务未提供记录索引。</p>):route==='tasks'?<GlobalTaskViews api={api} page={page} archived={archived} refreshing={pending} version={version} apiFor={apiFor} label={originLabel} canManage={canManageRow} commandsFor={commandsFor} onChanged={message=>{setPageNotice(message);setRefreshNonce(n=>n+1)}} onOpen={open} onManage={(row,runId)=>beginManage({origin:row.origin,taskId:row.task_id,runId})}/>:route==='effects'?<div className="local-center-approvals">
    {page.effects?.map(row=><GlobalEffectCard key={JSON.stringify([row.origin.ledger_id,row.node_run_id])}
      row={row} label={originLabel(row.origin)} manageable={canManageRow(row.origin)}
      onRead={()=>read({origin:row.origin,taskId:row.task_id,runId:row.run_id})} onResolved={()=>{setCursor(undefined);setRefreshNonce(n=>n+1)}} />)}
