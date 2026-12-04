@@ -71,7 +71,7 @@ export function ActivityList({ api, runId, taskId, reloadVersion, onSnapshot, co
     {!loading && !failed && items.length === 0 && <p style={muted}>当前没有活动记录。</p>}
     {items.length > 0 && <ol style={timeline}>{items.map((event) => <li key={event.seq} data-orchestra-motion="row" style={row}>
       <div><strong>{activityTitle(event.type)}</strong>
-        {!compact && <EventDetails entries={[
+        {!compact && <EventDetails disclosure entries={[
           ...event.details ?? [], { label: '事件类型', value: event.type }, { label: '账本位置', value: String(event.seq) },
           ...[event.run_id, event.node_run_id, event.decision_id].flatMap((value, index) =>
             value ? [{ label: ['运行 ID', '步骤 ID', '审批 ID'][index]!, value }] : []),

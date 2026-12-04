@@ -235,7 +235,7 @@ describe('任务工作台与排期详情', () => {
     } finally { view.unmount() }
   })
 
-  it('单步只有一处摘要，主动展开后加载该次尝试的日志与证据', async () => {
+  it('单步只有一处摘要，直接显示该次尝试的日志与证据', async () => {
     const node = nodeRunView({ node_id: 'review', node_run_id: 'review-2', title: '核对记忆', attempt: 2 })
     const opened: string[] = []
     const view = await renderPanel(<TaskRunSteps nodes={[node]} renderEvidence={(step) => {
@@ -245,10 +245,7 @@ describe('任务工作台与排期详情', () => {
     try {
       expect(view.findAll('button.task-flow-step')).toHaveLength(0)
       expect(view.findAll('.task-step-head h4').map((title) => title.textContent)).toEqual(['核对记忆'])
-      expect(view.text()).not.toContain('日志夹具')
-      expect(opened).toEqual([])
-      await view.click(view.findAll('.task-step-more summary')[0]!)
-      await view.flush()
+      expect(view.container.querySelector('.task-step-more')?.textContent).not.toContain('日志夹具')
       expect(view.text()).toContain('日志夹具')
       expect(opened).toEqual(['review-2'])
     } finally { view.unmount() }
@@ -304,7 +301,8 @@ describe('任务工作台与排期详情', () => {
     expect(service.calls.find((call) => call.path === '/v1/workflows/versions/get')?.params.get('version')).toBe('2')
     expect(view.text()).toContain('1.811 秒')
     expect(view.findAll('.task-flow-step')).toHaveLength(2)
-    expect(view.text()).not.toContain('过期尝试已失败')
+    expect(view.container.querySelector('.task-step-head')?.textContent).not.toContain('过期尝试已失败')
+    expect(view.container.querySelector('.task-attempt-choice select')?.textContent).toContain('过期尝试已失败')
     const stepPanel = () => view.container.querySelector('.task-step-inspector')?.textContent ?? ''
     expect(stepPanel()).toContain('读取候选')
     expect(stepPanel()).toContain('实际执行模型')

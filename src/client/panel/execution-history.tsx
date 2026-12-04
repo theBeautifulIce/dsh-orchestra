@@ -21,7 +21,7 @@ function Fields({ entries }: { entries: Details }) {
   </dl>
 }
 
-export function EventDetails({ entries = [], technical = false }: {entries?:Details; technical?:boolean}) {
+export function EventDetails({ entries = [], technical = false, disclosure=false }: {entries?:Details; technical?:boolean; disclosure?:boolean}) {
   const facts:Details=[], diagnostic:Details=[]
   for (const entry of entries) {
     const {label,value}=entry
@@ -33,7 +33,7 @@ export function EventDetails({ entries = [], technical = false }: {entries?:Deta
     else diagnostic.push(entry)
   }
   return <>{facts.length>0&&<Fields entries={facts}/>}
-    {technical&&diagnostic.length>0&&<Fields entries={diagnostic}/>}</>
+    {diagnostic.length>0&&(technical?<Fields entries={diagnostic}/>:disclosure?<details><summary>核对账本编号</summary><Fields entries={diagnostic}/></details>:null)}</>
 }
 
 const timeOfDay=new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'})

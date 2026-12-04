@@ -135,6 +135,8 @@ it('shows ten-way fan-out in the global projection, then the exact pinned graph 
     await view.flush()
     const detail = mainFlow.querySelector('[aria-label="单任务流程详情"]')!
     expect(detail).not.toBeNull()
+    expect(detail.querySelector('[aria-label="选择执行步骤"]')).not.toBeNull()
+    await view.click([...detail.querySelectorAll('button')].find(b=>b.textContent==='步骤表')!)
     expect(detail.querySelectorAll('tbody tr')).toHaveLength(14)
     for(const name of names) expect(detail.textContent).toContain(name)
     expect(detail.textContent).toContain('汇总审核')
