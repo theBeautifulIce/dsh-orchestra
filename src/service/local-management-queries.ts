@@ -174,7 +174,11 @@ function indexedLedgerLists(ctx:ReadCtx,origin:TaskLedgerOrigin,scope:string|und
   if(plan.tasks&&counts.length)result.taskRevision=sha256Hex(canonicalJson(counts.sort((a,b)=>lanes.indexOf(a.lane)-lanes.indexOf(b.lane))))
   result.tasks = readTaskPage(ctx, origin, plan, result.counts, taskParts,
     'SELECT o.task_id,o.title,o.lane,o.archived,o.sort_at,o.sort_weight,o.current_run_id FROM management_task_versions o')
-  const approvalParts=membership('v'),countWhere=and(search?approvalParts:scopeOnly)
+  const approvalParts = search && plan.decisions && !plan.tasks
+    ? [...scopeOnly, clause(`v.task_id IN (${search.sql}) OR instr(lower(v.decision_id),?) OR instr(lower(json_extract(v.body,'$[0]')),?)
+        OR instr(lower(json_extract(v.body,'$[6]')),?)`, ...search.args,plan.query,plan.query,plan.query)]
+    : membership('v')
+  const countWhere=and(search?approvalParts:scopeOnly)
   const count=ctx.tx.get<{n:number;revision:number|null}>((search?
     'SELECT COUNT(*) AS n,MAX(v.revision) AS revision FROM management_decision_versions v':
     'SELECT COALESCE(SUM(n),0) AS n,MAX(revision) AS revision FROM management_decision_totals')+countWhere.sql,countWhere.args)!
@@ -234,7 +238,8 @@ export function collectLedgerPage(db:Db,ctx:ReadCtx,origin:TaskLedgerOrigin,scop
     const found=ctx.tx.all<{task_id:string}>('SELECT t.task_id FROM tasks t'+where.sql+' LIMIT 65',where.args)
     return found.length<=64?found.map(row=>row.task_id):undefined
   }):undefined
-  if(matches && !matches.length)return result
+  const searchApprovals = Boolean(plan.query && plan.decisions && !plan.tasks)
+  if(matches && !matches.length && !searchApprovals)return result
   const member=(id:string)=>matches?[clause(id+' IN ('+matches.map(()=>'?').join(',')+')',...matches)]:filters(plan.query,scope,id)
   const taskParts=[clause('o.archived=?',Number(plan.archived)),...member('o.task_id')]
   const allTasks=and(taskParts)
@@ -245,13 +250,18 @@ export function collectLedgerPage(db:Db,ctx:ReadCtx,origin:TaskLedgerOrigin,scop
   if(plan.tasks && counts.length) result.taskRevision=memo(memoKey('legacy-task-revision'),()=>historicalRevision(ctx,TASK_SELECT,allTasks,'task_id',taskFields))
   result.tasks = readTaskPage(ctx, origin, plan, result.counts, taskParts, TASK_SELECT)
 
-  const decParts=member('r.task_id'), allDec=and(decParts)
-  const dec=memo(memoKey('legacy-pending'),()=>ctx.tx.get<{n:number;revision:number|null}>(`SELECT COUNT(*) AS n,0 AS revision
-    FROM human_decision_inbox h JOIN decisions d ON d.decision_id=h.decision_id JOIN runs r ON r.run_id=d.run_id ${plan.query&&!matches?'JOIN tasks t USING(task_id)':''}
+  const decParts=searchApprovals
+    ? [...filters('',scope,'r.task_id'),clause(`instr(${foldedColumn('t.title')},?) OR instr(${foldedColumn('t.task_id')},?)
+        OR instr(lower(d.decision_id),?) OR instr(lower(d.run_id),?) OR instr(lower(substr(${subject},1,500)),?)`,
+        plan.query,plan.query,plan.query,plan.query,plan.query)]
+    : member('r.task_id')
+  const allDec=and(decParts)
+  const dec=memo(memoKey(searchApprovals?'legacy-pending-subject':'legacy-pending'),()=>ctx.tx.get<{n:number;revision:number|null}>(`SELECT COUNT(*) AS n,0 AS revision
+    FROM human_decision_inbox h JOIN decisions d ON d.decision_id=h.decision_id JOIN runs r ON r.run_id=d.run_id ${searchApprovals||plan.query&&!matches?'JOIN tasks t USING(task_id)':''}
     ${allDec.sql}`,allDec.args)!)
   result.pending=dec.n
   if(plan.decisions && dec.n){
-    result.decisionRevision=memo(memoKey('legacy-decision-revision'),()=>historicalRevision(ctx,DECISION_SELECT,allDec,'decision_id',decisionFields))
+    result.decisionRevision=memo(memoKey(searchApprovals?'legacy-decision-subject-revision':'legacy-decision-revision'),()=>historicalRevision(ctx,DECISION_SELECT,allDec,'decision_id',decisionFields))
     if (plan.decisionAfter) decParts.push(decisionAfter(ledger, plan.decisionAfter, '('+prioritySql+')', 'd.created_at', 'd.decision_id'))
     const page=and(decParts)
     result.decisions=ctx.tx.all<IndexedDecision>(DECISION_SELECT+page.sql+' ORDER BY '+prioritySql+' DESC,d.created_at,d.decision_id LIMIT ?',

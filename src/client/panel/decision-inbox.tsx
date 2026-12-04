@@ -1,3 +1,4 @@
+import { ApprovalRegister } from './approval-register.tsx'
 import { ReworkPanel } from './rework-panel.tsx'
 import type { ReworkApi } from '../api/rework.ts'
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -69,6 +70,8 @@ export function DecisionInbox({ api, commands, rework, reworkPlannerEnabled, rel
   const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState(false)
   const [retry, setRetry] = useState(0)
+  const [draft, setDraft] = useState('')
+  const [search, setSearch] = useState('')
   const [decisionView, setDecisionView] = useState<keyof typeof DECISION_VIEWS>('inbox')
   const history = decisionView === 'history'
   const lastReload = useRef(reloadVersion)
@@ -92,7 +95,7 @@ export function DecisionInbox({ api, commands, rework, reworkPlannerEnabled, rel
     setFailed(false)
     const query = decisionId
       ? api.getDecision(decisionId).then((result) => ({ ...result, data: { items: [result.data], next_cursor: null } }))
-      : api.listDecisions({ limit: 50, cursor,
+      : api.listDecisions({ limit: 50, cursor, query: search || undefined,
         inbox: decisionView === 'inbox' ? 'human' : undefined,
         status: decisionView === 'history' ? 'resolved' : undefined,
       })
@@ -107,7 +110,7 @@ export function DecisionInbox({ api, commands, rework, reworkPlannerEnabled, rel
       if (current) setLoading(false)
     })
     return () => { current = false }
-  }, [api, cursor, retry, decisionView, reloadVersion, onSnapshot, decisionId])
+  }, [api, cursor, retry, decisionView, reloadVersion, onSnapshot, decisionId, search])
 
   function refresh() { setCursor(undefined); setRetry((value) => value + 1) }
 
@@ -187,6 +190,33 @@ export function DecisionInbox({ api, commands, rework, reworkPlannerEnabled, rel
     refresh()
   }
 
+  const renderCard = (decision: DecisionView) => <DecisionCard
+      key={decision.decision_id}
+      decision={decision}
+      commands={history || failed || loading || !canWrite ? undefined : commands}
+      onManage={!history&&!failed&&!loading&&onManageDecision ? ()=>onManageDecision(decision) : undefined}
+      developerView={developerView}
+      busy={busy}
+      notice={cardNotices[decision.decision_id]}
+      onAcknowledge={() => { void acknowledgeDecision(decision) }}
+      onResolve={(resolution, label, selectedNodeId, evidenceId) => { void resolveDecision({
+        decisionId: decision.decision_id, revision: decision.current_revision, resolution,
+        ...(decision.content_hash ? { contentHash: decision.content_hash } : {}),
+        ...(selectedNodeId ? { selectedNodeId } : {}),
+        ...(evidenceId ? { evidenceId } : {}),
+        ...(resolution === 'confirm_started_attested' ? { attestationId: `att_${newOperationId()}` } : {}),
+      }, label) }}
+      confirmation={!history && pending?.input.decisionId === decision.decision_id
+        && pending.input.revision === decision.current_revision && pending.input.contentHash === (decision.content_hash ?? undefined)
+        && decision.status !== 'resolved' && <div role="group" aria-label="再次确认这条决定" className="ops-decision-confirmation">
+          <strong>确认{pending.label}？</strong>
+          <button type="button" disabled={!canWrite || failed || loading || !commands || busy} style={buttonStyle} onClick={() => {
+            void resolveDecision(pending.input, pending.label)
+          }}>确认处理</button>
+          <button type="button" style={buttonStyle} onClick={() => setPending(null)}>取消</button>
+        </div>}
+    />
+
   return <section aria-labelledby="decision-inbox-title" className="ops-page ops-decisions-page">
     <style>{REVIEW_LAYOUT_CSS}</style>
     <header className="ops-page-header">
@@ -219,42 +249,31 @@ export function DecisionInbox({ api, commands, rework, reworkPlannerEnabled, rel
       </label>
     </div>
     </div>
+    {!decisionId && <form className="ops-actions" onSubmit={e => {
+      e.preventDefault()
+      if (draft.trim() !== search) { setItems([]); setCursor(undefined); setNextCursor(null); setSelected([]); setPending(null); setSearch(draft.trim()) }
+    }}><input className="ops-field" aria-label="搜索审批事项" placeholder="事项、任务或编号" maxLength={256} value={draft} onChange={e => setDraft(e.target.value)}/>
+      <button className="ops-button" type="submit">搜索</button></form>}
     {notice && <p role={notice.tone === 'error' ? 'alert' : 'status'} style={notice.tone === 'error' ? errorTextStyle : mutedStyle}>{notice.text}</p>}
     {failed && <div role="alert" data-orchestra-motion="notice" style={errorStyle}><span>{COPY.queryFailed}</span><button type="button" onClick={refresh} style={buttonStyle}>{COPY.retry}</button></div>}
     {loading && <p role="status" data-orchestra-loading="true" style={mutedStyle}>正在读取决定事项…</p>}
     {!loading && !failed && items.length === 0 && <p className="ops-surface ops-empty">{scopeLabel}{history
       ? '还没有已处理的决定。' : COPY.emptyDecisions}{scopeLabel && !history && ' 可从任务所在会话的审批通知打开对应待办。'}</p>}
-    <div className="ops-decision-grid" data-focused={decisionId ? 'true' : undefined}>
-    {sorted.map((decision) => <DecisionCard
-      key={decision.decision_id}
-      decision={decision}
-      commands={history || failed || loading || !canWrite ? undefined : commands}
-      focused={!!decisionId}
-      onManage={!history&&!failed&&!loading&&onManageDecision ? ()=>onManageDecision(decision) : undefined}
-      developerView={developerView}
-      selected={selected.includes(decision.decision_id)}
-      busy={busy}
-      notice={cardNotices[decision.decision_id]}
-      onToggle={() => toggleSelected(decision.decision_id)}
-      onAcknowledge={() => { void acknowledgeDecision(decision) }}
-      onResolve={(resolution, label, selectedNodeId, evidenceId) => { void resolveDecision({
-        decisionId: decision.decision_id, revision: decision.current_revision, resolution,
-        ...(decision.content_hash ? { contentHash: decision.content_hash } : {}),
-        ...(selectedNodeId ? { selectedNodeId } : {}),
-        ...(evidenceId ? { evidenceId } : {}),
-        ...(resolution === 'confirm_started_attested' ? { attestationId: `att_${newOperationId()}` } : {}),
-      }, label) }}
-      confirmation={!history && pending?.input.decisionId === decision.decision_id
-        && pending.input.revision === decision.current_revision && pending.input.contentHash === (decision.content_hash ?? undefined)
-        && decision.status !== 'resolved' && <div role="group" aria-label="再次确认这条决定" className="ops-decision-confirmation">
-          <strong>确认{pending.label}？</strong>
-          <button type="button" disabled={!canWrite || failed || loading || !commands || busy} style={buttonStyle} onClick={() => {
-            void resolveDecision(pending.input, pending.label)
-          }}>确认处理</button>
-          <button type="button" style={buttonStyle} onClick={() => setPending(null)}>取消</button>
-        </div>}
-    />)}
-    </div>
+    {decisionId ? <div className="ops-decision-grid" data-focused="true">{sorted.map(renderCard)}</div> :
+      <ApprovalRegister rows={sorted} label="审批事项" identify={d => d.decision_id} empty={null}
+        onDismiss={() => setPending(null)}
+        summarize={d => {
+          const description = describeDecision(d)
+          const memory = readMemoryApprovalCard(d.payload)
+          return { title: memory?.title || description.summary, context: [description.title,d.task_title,d.step_title].filter(Boolean).join(' · '),
+            status: d.approver?.startsWith('agent:') && d.status !== 'resolved' ? '由授权核验主体处理' : operatorStatus(d.status),
+            at:d.created_at, note:d.confirm_required ? '需二次确认' : undefined }
+        }}
+        prefix={d => !history && !failed && canWrite && commands && d.status !== 'resolved' && !d.approver?.startsWith('agent:') && !readMemoryApprovalCard(d.payload)
+          ? <label><input type="checkbox" aria-label="选择这条决定" checked={selected.includes(d.decision_id)} disabled={busy || loading}
+              onChange={() => toggleSelected(d.decision_id)}/></label> : null}
+        detail={d => <><label style={toggleStyle}><input type="checkbox" checked={developerView}
+          onChange={e=>setDeveloperView(e.target.checked)}/>显示技术编号</label>{renderCard(d)}</>}/>}
     {nextCursor && !failed && <button type="button" disabled={loading} onClick={() => setCursor(nextCursor)} style={buttonStyle}>加载更多</button>}
   </section>
 }
@@ -305,12 +324,9 @@ function DecisionCard(props: {
   decision: DecisionView
   commands?: DecisionCommandsApi
   developerView: boolean
-  focused?: boolean
   onManage?: ()=>void
-  selected: boolean
   busy: boolean
   notice?: Notice
-  onToggle: () => void
   onAcknowledge: () => void
   onResolve: (resolution: string, label: string, selectedNodeId?: string, evidenceId?: string) => void
   confirmation?: ReactNode
@@ -402,16 +418,6 @@ function DecisionCard(props: {
     {!agentOnly && decision.status !== 'resolved' && <div className="ops-decision-handling">
       <h3 className="ops-decision-handling-title">处理方式与结果</h3>
       {props.commands&&<div className="ops-actions">
-      {!props.focused&&<label style={toggleStyle}>
-        <input
-          type="checkbox"
-          aria-label="选择这条决定"
-          checked={props.selected}
-          onChange={props.onToggle}
-          disabled={props.busy}
-        />
-        选择这条决定
-      </label>}
       <button type="button" className="ops-button" onClick={props.onAcknowledge} disabled={!props.commands || props.busy}>接手</button>
       <span className="ops-meta">接手仅标记由你处理，不会批准或启动任务。</span>
       </div>}

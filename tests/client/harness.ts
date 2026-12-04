@@ -79,6 +79,13 @@ export async function renderPanel(node: ReactNode): Promise<PanelView> {
   }
 }
 
+export async function openApprovalDetail(view: PanelView, title = '') {
+  await view.flush()
+  const row = view.findAll('.approval-row-open').find(el => el.textContent?.includes(title))
+  if (!row) throw new Error('找不到审批行 ' + title)
+  await view.click(row)
+}
+
 export function taskSummary(over: Partial<TaskSummary> = {}): TaskSummary {
   return {
     task_id: 't1',

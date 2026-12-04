@@ -826,6 +826,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
         run_id: stringParam(url, 'run_id', 256),
         status: stringParam(url, 'status', 64),
         humanInbox: inbox === 'human',
+        query: stringParam(url, 'query', 256),
         limit: Math.min(intParam(url, 'limit', 50), 100),
         cursor: stringParam(url, 'cursor', 4096),
         now: Date.parse(requestNow),

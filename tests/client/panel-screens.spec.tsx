@@ -24,6 +24,7 @@ import {
   type FakeQuery,
   type FakeReply,
   type FakeService,
+  openApprovalDetail,
 } from './harness.ts'
 
 const noop = () => {}
@@ -328,6 +329,7 @@ describe('等你决定页', () => {
   it('真实数据把说明、可选处理和需要的证据显示出来', async () => {
     const { api } = apiFrom(() => ({ ok: true, data: page([decisionView()]) }))
     const view = await renderPanel(<DecisionInbox api={api} />)
+    await openApprovalDetail(view)
     await view.flush()
     expect(view.text()).toContain('执行前确认')
     expect(view.text()).toContain('待处理')

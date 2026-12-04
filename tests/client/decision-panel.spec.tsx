@@ -7,7 +7,7 @@ import { createResourcesApi } from '../../src/client/api/resources.ts'
 import { DecisionInbox, sortDecisions } from '../../src/client/panel/decision-inbox.tsx'
 import { PanelShell } from '../../src/client/panel/shell.tsx'
 import { UnverifiedEffects, VERIFY_BANNER } from '../../src/client/panel/unverified-effects.tsx'
-import { createFakeService, decisionView, effectView, page, renderPanel, type FakeQuery, type FakeReply } from './harness.ts'
+import { createFakeService, decisionView, effectView, page, openApprovalDetail, renderPanel, type FakeQuery, type FakeReply } from './harness.ts'
 
 type RecordedPost = { path: string; body: Record<string, unknown> }
 
@@ -38,6 +38,7 @@ describe('待你决定屏的排序', () => {
       ? { ok: true, data: { decisionId: item.decision_id, revision: 4 } }
       : { ok: true, data: page([item]) })
     const view = await renderPanel(<DecisionInbox api={api} commands={commands} />)
+    await openApprovalDetail(view)
     expect(view.text()).toContain('r-original')
     expect(view.text()).toContain('第 2 次')
     await view.click(view.findAll('button').find(button => button.textContent === label)!)
@@ -52,6 +53,7 @@ describe('待你决定屏的排序', () => {
     const { api } = panelService(() => ({ ok: true, data: page([decisionView({ kind: 'report_contradicted',
       expires_at: '2026-11-21T00:00:00.000Z', expiry_effect: 'auto_resolve', allowed_resolutions: [] })]) }))
     const view = await renderPanel(<DecisionInbox api={api} />)
+    await openApprovalDetail(view)
     expect(view.text()).toContain('仅由人工处理，系统不会自动结束本项')
     expect(view.text()).not.toContain('按已记录的规则自动处理')
     view.unmount()
@@ -67,7 +69,7 @@ describe('待你决定屏的排序', () => {
     const { api } = panelService(() => ({ ok: true, data: page(items) }))
     const view = await renderPanel(<DecisionInbox api={api} />)
     await view.flush()
-    expect(view.findAll('article h2').map((node) => node.textContent)).toEqual(['人工核验', '执行前确认', '结果复核'])
+    expect(view.findAll('.approval-subject small').map((node) => node.textContent?.split(' · ')[0])).toEqual(['人工核验', '执行前确认', '结果复核'])
   })
 
   it('服务端没给 priority 时先显示等待较久的，界面上不显示编造的优先级', async () => {
@@ -81,7 +83,7 @@ describe('待你决定屏的排序', () => {
     const view = await renderPanel(<DecisionInbox api={api} />)
     await view.flush()
     expect(view.text()).not.toContain('优先级')
-    expect(view.findAll('article h2').map((node) => node.textContent)).toEqual(['人工核验', '执行前确认'])
+    expect(view.findAll('.approval-subject small').map((node) => node.textContent?.split(' · ')[0])).toEqual(['人工核验', '执行前确认'])
   })
 })
 
@@ -94,6 +96,7 @@ describe('待你决定屏的处理说明', () => {
       expires_at: null,
     })]) }))
     const view = await renderPanel(<DecisionInbox api={api} />)
+    await openApprovalDetail(view)
     await view.flush()
     const text = view.text()
     expect(text).toContain('处理原因')
@@ -113,6 +116,7 @@ describe('待你决定屏的处理说明', () => {
       execution_observation: { reason: 'action_timeout', timeout_ms: 120_000, observed_running: true, has_tool_call: true } })
     const { api, commands, posts } = panelService(() => ({ ok: true, data: page([item]) }))
     const view = await renderPanel(<DecisionInbox api={api} commands={commands} />)
+    await openApprovalDetail(view)
     try {
       expect(view.text()).toContain('执行超时，等待处理')
       expect(view.text()).toContain('120 秒执行时限')
@@ -133,6 +137,7 @@ describe('待你决定屏的处理说明', () => {
     const { api, commands } = panelService(() => ({ ok: true, data: page([decisionView({ kind: 'startup_unknown',
       target_summary: null, required_evidence: [], allowed_resolutions: ['abandon'] })]) }))
     const view = await renderPanel(<DecisionInbox api={api} commands={commands} />)
+    await openApprovalDetail(view)
     try {
       expect(view.text()).toContain('现有记录还不能确认这一步是否已启动')
       expect(view.text()).toContain('无法核实时不要勾选')
@@ -154,6 +159,7 @@ describe('待你决定屏的处理说明', () => {
       projection_missing: ['allowed_resolutions'],
     })]) }))
     const view = await renderPanel(<DecisionInbox api={api} />)
+    await openApprovalDetail(view)
     try {
       const text = view.text()
       expect(text).toContain('待确认事项')
@@ -185,11 +191,15 @@ describe('待你决定屏的交互', () => {
       expect(view.text()).not.toContain('普通自主决定')
       await view.click(view.findAll('button').find((button) => button.textContent === '全部进行中')!)
       expect(view.text()).toContain('普通自主决定')
-      expect(view.findAll('button').some((button) => button.textContent === '批准执行')).toBe(true)
+      await openApprovalDetail(view, '普通自主决定')
+      expect(view.findAll('dialog button').some((button) => button.textContent === '批准执行')).toBe(true)
+      await view.click(view.findAll('dialog button').find(b => b.textContent === '关闭')!)
       const auditCard = view.findAll('article').find((element) => element.textContent?.includes('审计专属决定'))!
       expect(auditCard.textContent).toContain('由授权核验主体处理')
       expect(auditCard.textContent).not.toContain('等你处理')
-      expect(auditCard.querySelector('button')).toBeNull()
+      await openApprovalDetail(view, '审计专属决定')
+      expect(view.findAll('dialog .ops-decision-handling button')).toHaveLength(0)
+      await view.click(view.findAll('dialog button').find(b => b.textContent === '关闭')!)
       await view.click(view.findAll('button').find((button) => button.textContent === '已处理')!)
       expect(view.text()).not.toContain('普通自主决定')
     } finally { view.unmount() }
@@ -235,6 +245,7 @@ describe('待你决定屏的交互', () => {
       return { ok: false, error: { code: 'NOT_FOUND', message: '没有这条接口', retryable: false } }
     })
     const view = await renderPanel(<DecisionInbox api={api} commands={commands} />)
+    await openApprovalDetail(view, '执行前确认')
     await view.flush()
     const resolveButton = view.findAll('article button').find((button) => button.textContent === '继续执行'
       && button.closest('article')?.textContent?.includes('执行前确认'))
@@ -266,6 +277,7 @@ describe('待你决定屏的交互', () => {
     const render = (connected: boolean, snapshotStale: boolean) => <PanelShell activeRoute="decisions" onNavigate={() => {}}
       serviceConnected={connected} snapshotStale={snapshotStale}><DecisionInbox api={api} commands={commands} /></PanelShell>
     const view = await renderPanel(render(true, false))
+    await openApprovalDetail(view)
     const find = (label: string) => view.findAll('button').find((button) => button.textContent === label) as HTMLButtonElement
     await view.click(find('批准执行'))
     expect(posts).toHaveLength(1)
@@ -299,6 +311,7 @@ describe('待你决定屏的交互', () => {
       projection_missing: ['allowed_resolutions', 'priority'],
     })]) }))
     const view = await renderPanel(<DecisionInbox api={api} />)
+    await openApprovalDetail(view)
     await view.flush()
     expect(view.text()).toContain('当前记录缺少：处理选项、优先级')
     expect(view.text()).not.toContain('allowed_resolutions')
@@ -325,6 +338,7 @@ describe('决定命令的错误提示', () => {
         return { ok: false, error: { code: item.code, message: '服务端拒绝了', retryable: false } }
       })
       const view = await renderPanel(<DecisionInbox api={api} commands={commands} />)
+      await openApprovalDetail(view)
       await view.flush()
       const button = view.findAll('button').find((candidate) => candidate.textContent === '接手')
       expect(button).toBeDefined()
@@ -340,6 +354,7 @@ describe('决定命令的错误提示', () => {
       ? { ok: true, data: page([decisionView()]) }
       : { ok: false, error: { code: 'FUTURE_ERROR', message: '{"private_parameter":"test-secret"}', retryable: false } })
     const view = await renderPanel(<DecisionInbox api={api} commands={commands} />)
+    await openApprovalDetail(view)
     try {
       await view.click(view.findAll('button').find((button) => button.textContent === '接手')!)
       expect(view.text()).toContain('现有记录未能说明具体原因')
@@ -356,6 +371,7 @@ describe('决定命令的错误提示', () => {
       return { ok: false, error: { code: 'NOT_FOUND', message: '没有回执', retryable: false } }
     })
     const view = await renderPanel(<DecisionInbox api={api} commands={commands} />)
+    await openApprovalDetail(view)
     await view.flush()
     const button = view.findAll('button').find((candidate) => candidate.textContent === '接手')
     await view.click(button!)
@@ -410,6 +426,7 @@ describe('开发者视图', () => {
   it('决定屏默认不显示 node_run_id，开发者视图才显示', async () => {
     const { api } = panelService(() => ({ ok: true, data: page([decisionView()]) }))
     const view = await renderPanel(<DecisionInbox api={api} />)
+    await openApprovalDetail(view)
     await view.flush()
     expect(view.text()).not.toContain('nr1')
     const toggle = view.findAll('input[aria-label="开发者视图"]')[0]
@@ -430,6 +447,7 @@ describe('决定命令客户端', () => {
       return { ok: true, data: { decisionId: item.decision_id, revision: 5 } }
     })
     const view = await renderPanel(<DecisionInbox api={api} commands={commands} />)
+    await openApprovalDetail(view)
     const button = (label: string) => view.findAll('button').find(candidate => candidate.textContent === label) as HTMLButtonElement | undefined
     const checkbox = view.findAll('input[type=checkbox]').find(input => input.parentElement?.textContent?.includes('我已核对本次执行'))
     expect(button('按系统凭据确认已启动')).toBeUndefined()
@@ -455,6 +473,7 @@ describe('决定命令客户端', () => {
       ? { ok: true, data: { decisionId: restored.decision_id, revision: 2 } }
       : { ok: true, data: page([restored, terminal]) })
     const view = await renderPanel(<DecisionInbox api={api} commands={commands} />)
+    await openApprovalDetail(view)
     const buttons = view.findAll('button').filter(button => button.textContent === '恢复跟踪')
     expect(buttons).toHaveLength(1)
     await view.click(buttons[0]!)
@@ -469,9 +488,12 @@ describe('决定命令客户端', () => {
       available_effect_evidence: { not_applied: 'proof' }, available_recovery_outcomes: { confirm_not_applied: 'failed' } })
     const { api, commands } = panelService(() => ({ ok: true, data: page([retry, failed]) }))
     const view = await renderPanel(<DecisionInbox api={api} commands={commands} />)
-    const labels = view.findAll('button').map(button => button.textContent)
-    expect(labels).toContain('确认未启动并发起新尝试')
-    expect(labels).toContain('确认外部操作未发生并将此步骤记为失败')
+    for (const row of view.findAll('.approval-row-open')) {
+      await view.click(row)
+      const label = row.textContent?.includes('人工核验') ? '确认外部操作未发生并将此步骤记为失败' : '确认未启动并发起新尝试'
+      expect(view.findAll('dialog button').map(button => button.textContent)).toContain(label)
+      await view.click(view.findAll('dialog button').find(button => button.textContent === '关闭')!)
+    }
     view.unmount()
   })
 
@@ -490,6 +512,7 @@ describe('决定命令客户端', () => {
       return { ok: false, error: { code: 'NOT_FOUND', message: '没有这条接口', retryable: false } }
     })
     const view = await renderPanel(<DecisionInbox api={api} commands={commands} />)
+    await openApprovalDetail(view)
     await view.flush()
     const button = view.findAll('button').find((candidate) => candidate.textContent === '接手')
     expect(button).toBeDefined()

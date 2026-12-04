@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { ApprovalRegister } from './approval-register.tsx'
 import type { ApiClient } from '../api/client.ts'
 import type { ResourcesApi } from '../api/resources.ts'
 import type { OperatorRecord, RecordKind, RecordPage } from '../../core/operator-records.ts'
@@ -27,6 +28,29 @@ export function RecordList<T extends OperatorRecord>({kind,items,identify,origin
   onOpen:(row:T,button:HTMLButtonElement)=>void
 }){
   const [chosen,setChosen]=useState('')
+  if (kind !== 'results' && kind !== 'deliveries') {
+    return <ApprovalRegister label={labels[kind]} rows={items} identify={identify}
+      empty={<p className="ops-meta">{empty[kind]}</p>}
+      summarize={row => {
+        const entry = (label: string) => row.details.find(item => item.label === label)?.value
+        const title = kind === 'human' ? entry('审批事项') : kind === 'tools' ? entry('所属步骤') : row.title
+        return { title: title || row.title, context: [row.task_title, origin?.(row)].filter(Boolean).join(' · '),
+          status: kind === 'human' ? operatorStatus(row.status) : kind === 'tools' && entry('可用工具数')
+            ? entry('可用工具数') + ' 项工具' : row.status, at: row.at }
+      }}
+      detail={(row, _close, opener) => {
+        const technical = ['调用 ID', '执行会话', '参数 SHA-256', '派发代次', '修订']
+        const fields = [{label:'所属任务',value:row.task_title}, ...(origin ? [{label:'来源',value:origin(row)}] : []),
+          {label:'时间',value:formatTaskDate(row.at)}, {label:'状态',value:kind === 'human' ? operatorStatus(row.status) : row.status},
+          ...row.details.filter(entry => !technical.includes(entry.label))]
+        const ids = [{label:'记录编号',value:row.id},{label:'运行编号',value:row.run_id},
+          ...(row.node_run_id ? [{label:'步骤执行编号',value:row.node_run_id}] : []), ...row.details.filter(entry => technical.includes(entry.label))]
+        return <><dl className="approval-details">{fields.map((d,i) => <div key={i}><dt>{d.label}</dt><dd>{d.value}</dd></div>)}</dl>
+          <details className="record-trace"><summary>核对原始记录</summary><dl className="approval-details">{ids.map(d => <div key={d.label}><dt>{d.label}</dt><dd>{d.value}</dd></div>)}</dl></details>
+          <div className="record-actions"><button type="button" className="ops-button" onClick={() => onOpen(row,opener)}>{kind==='human'?'查看审批事项':'查看所属运行'}</button></div>
+        </>
+      }}/>
+  }
   return <section className="record-list" aria-label={labels[kind]}><style>{recordCss}</style>
     {!items.length&&<p className="ops-meta">{empty[kind]}</p>}
     {items.map(row=>{
@@ -36,13 +60,13 @@ export function RecordList<T extends OperatorRecord>({kind,items,identify,origin
       return <article key={key} className="record-item">
         <div><strong>{row.title}</strong>
           <p>{row.task_title}{origin&&' · '+origin(row)} · <time dateTime={row.at}>{formatTaskDate(row.at)}</time></p></div>
-        <span className="record-status">{row.artifact?.expired?'原件已过期':row.status==='registered'?'已登记':(kind==='tools'||kind==='brain'||kind==='host')?row.status:operatorStatus(row.status)}</span>
+        <span className="record-status">{row.artifact?.expired?'原件已过期':row.status==='registered'?'已登记':operatorStatus(row.status)}</span>
         {details.length>0&&<dl>{details.map((entry,i)=><div key={String(i)+entry.label}><dt>{entry.label}</dt><dd>{entry.label==='验收依据'?operatorReason(entry.value):entry.value}</dd></div>)}</dl>}
         <details className="record-trace"><summary>核对原始记录</summary><dl>
           {[{label:'记录编号',value:row.id},{label:'运行编号',value:row.run_id},...(row.node_run_id?[{label:'步骤执行编号',value:row.node_run_id}]:[]),...diagnostic].map(d=><div key={d.label}><dt>{d.label}</dt><dd>{d.value}</dd></div>)}
         </dl></details>
         <div className="record-actions">{row.artifact&&<button type="button" className="ops-button" aria-expanded={active} onClick={()=>setChosen(active?'':key)}>{active?'收起成果':'查看成果'}</button>}
-          <button type="button" className="ops-button" onClick={e=>onOpen(row,e.currentTarget)}>{kind==='human'?'查看审批事项':'查看所属运行'}</button></div>
+          <button type="button" className="ops-button" onClick={e=>onOpen(row,e.currentTarget)}>查看所属运行</button></div>
         {active&&row.artifact&&<div className="record-preview"><ArtifactContent api={apiFor(row)} artifact={row.artifact} autoPreview/></div>}
       </article>
     })}
@@ -62,7 +86,7 @@ export function SourceRecordList({client,api,kind,onOpen}:{client:ApiClient;api:
   },[client,kind,search,cursor,retry,key])
   const current=read?.owner===client&&read.key===key?read:undefined
   return <><form className="record-actions" onSubmit={e=>{e.preventDefault();setSearch(query.trim());setCursor(undefined)}}>
-    <input className="ops-field" aria-label="搜索记录" value={query} onChange={e=>setQuery(e.target.value)} placeholder="名称、任务或编号"/><button className="ops-button">搜索</button></form>
+    <input className="ops-field" aria-label="搜索记录" value={query} onChange={e=>setQuery(e.target.value)} maxLength={256} placeholder={kind==='results'||kind==='deliveries'?'名称、任务或编号':'事项、工具、模型或编号'}/><button className="ops-button">搜索</button></form>
     {current?.error?<p role="alert">记录读取失败。<button type="button" onClick={()=>setRetry(n=>n+1)}>重试</button></p>:current?.page?
       <RecordList key={key} kind={kind} items={current.page.items} identify={r=>r.id} apiFor={()=>api} onOpen={onOpen}/>:<p role="status">正在读取记录…</p>}
     {current?.page?.next_cursor&&<button type="button" className="ops-button" onClick={()=>setCursor(current.page!.next_cursor!)}>下一页</button>}

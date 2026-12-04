@@ -71,7 +71,7 @@ export async function scanLocalTaskProjection(directory:string,registry:LocalReg
   }
   check()
   const baseFilter={query:filter.query,workspace:filter.workspace,limit:filter.limit}
-  const filters={task:digest({...baseFilter,archived:filter.archived}),decision:digest(baseFilter),effect:digest(filter),record:digest({...filter,kind:params.records??null})}
+  const filters={task:digest({...baseFilter,archived:filter.archived}),decision:digest(params.view==='decisions'&&filter.query?{...baseFilter,subjects:true}:baseFilter),effect:digest(filter),record:digest({...filter,kind:params.records??null})}
   const effectView=params.view==='effects',overview=params.view==='overview'
   const recordCursor=params.records?readCursor(params.cursor,'record',filters.record,now):undefined
   const taskCursor=effectView||params.records?undefined:readCursor(params.cursor,'task',filters.task,now)

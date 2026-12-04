@@ -52,6 +52,38 @@ it('keeps a result search within its category and clears it when entering approv
   }
 })
 
+it('opens only the selected approval in a resizable drawer and restores the second page and focus', async () => {
+  const requests: URLSearchParams[] = []
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const path = new URL(String(input),'http://test').searchParams.get('path')!
+    const params = new URL(path,'http://local').searchParams
+    requests.push(params)
+    const onSecond = params.has('cursor')
+    return response({...result(params), next_cursor:onSecond?null:'more',records:Array.from({length:3},(_,i)=>({
+      origin,id:(onSecond?'second':'first')+i,run_id:'r1',node_run_id:'step',task_id:'t1',at:'2026-12-04T00:00:00Z',
+      title:'工具分配',task_title:'审阅公开文件',status:'已记录',details:[
+        {label:'所属步骤',value:'步骤 '+i},{label:'可用工具数',value:'72'},{label:'可用工具',value:'仅详情显示的长工具 '+i}]
+    }))})
+  }))
+  const panel=await renderPanel(<DshTaskCenter/>)
+  const button=(s:string)=>panel.findAll('button').find(b=>b.textContent===s)!
+  try {
+    await panel.click(button('审批中心')); await panel.click(button('工具分配')); await panel.flush()
+    await panel.click(button('下一页')); await panel.flush()
+    const opener=panel.findAll('.approval-row-open')[1]! as HTMLButtonElement
+    expect(panel.text()).not.toContain('仅详情显示的长工具')
+    opener.focus(); await panel.click(opener)
+    const drawer=panel.container.querySelector('dialog[open]')!
+    expect(drawer.textContent).toContain('仅详情显示的长工具 1')
+    expect(drawer.textContent).not.toContain('仅详情显示的长工具 0')
+    await panel.click(button('展开宽度')); expect(drawer.getAttribute('data-wide')).toBe('true')
+    await act(async()=>{drawer.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))})
+    expect(panel.container.querySelector('dialog')).toBeNull()
+    expect(document.activeElement).toBe(opener)
+    expect(requests.at(-1)?.get('cursor')).toBe('more')
+  } finally {panel.unmount();vi.unstubAllGlobals()}
+})
+
 it('returns to first page once after a real cursor expiration and keeps the notice visible',async()=>{
  const calls:URLSearchParams[]=[]
  vi.stubGlobal('fetch',vi.fn(async(input:RequestInfo|URL)=>{const u=new URL(String(input),'http://dsh.test');const p=new URL(u.searchParams.get('path')!,'http://local').searchParams;calls.push(p);if(p.has('cursor'))return Response.json({ok:false,schema_version:1,as_of_seq:0,error:{code:'CURSOR_EXPIRED',message:'changed',retryable:false}},{status:410});return response(result(p))}))
@@ -77,7 +109,7 @@ it('已核实停止的审批显示结果待核验，未核实的审批保留超�
   await view.flush()
   await view.click(view.findAll('nav[aria-label="主菜单"] button').find(b => b.textContent === '审批中心')!)
   await view.flush()
-  const [verified, unverified] = view.findAll('.local-center-approval')
+  const [verified, unverified] = view.findAll('.approval-row')
   expect(verified?.textContent).toContain('执行已停止，结果待核验')
   expect(verified?.textContent).toContain('本次执行已经停止，最终结果仍待核验。')
   expect(verified?.textContent).not.toContain('查看完整事项')
@@ -146,7 +178,7 @@ it('opens the full approval on the read port across runtime loss and recovery', 
   await view.flush()
   expect(button('办理审批')).toBeDefined()
   state='blocked'
-  await view.click(button('查看事项')!)
+  await view.click(view.findAll('.approval-row-open')[0]!)
   await view.flush()
   expect(view.text()).toContain(full)
   expect(button('办理此审批')).toBeUndefined()
@@ -174,7 +206,7 @@ it('opens the full approval on the read port across runtime loss and recovery', 
   expect(button('返回全部任务')).toBeUndefined()
   await view.click(button('返回审批中心')!)
   await view.flush()
-  expect(button('查看事项')).toBeDefined()
+  expect(view.findAll('.approval-row-open')).toHaveLength(1)
   expect(button('办理审批')).toBeUndefined()
   // A staging notice can mask the engine state while the existing legacy writer drains.
   management=true

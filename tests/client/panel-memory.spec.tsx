@@ -9,7 +9,7 @@ import type { MemoryBatchView, MemoryItemView } from '../../src/client/api/types
 import { PanelApp } from '../../src/client/panel/app.tsx'
 import { DecisionInbox } from '../../src/client/panel/decision-inbox.tsx'
 import { MemoryPanel, memoryCopy } from '../../src/client/panel/memory-panel.tsx'
-import { createFakeService, decisionView, deferred, page, renderPanel, type FakeQuery, type FakeReply } from './harness.ts'
+import { createFakeService, decisionView, deferred, page, openApprovalDetail, renderPanel, type FakeQuery, type FakeReply } from './harness.ts'
 
 type RecordedPost = { path: string; body: Record<string, unknown> }
 
@@ -523,6 +523,7 @@ describe('记忆审批卡', () => {
       return { ok: false, error: { code: 'NOT_FOUND', message: '没有这条接口', retryable: false } }
     })
     const view = await renderPanel(<DecisionInbox api={api} commands={commands} />)
+    await openApprovalDetail(view)
     await view.flush()
     const text = view.text()
     expect(text).toContain('这几条要写进记忆，你看看')
@@ -553,8 +554,9 @@ describe('记忆审批卡', () => {
       return { ok: false, error: { code: 'NOT_FOUND', message: '没有这条接口', retryable: false } }
     })
     const view = await renderPanel(<DecisionInbox api={api} />)
+    await openApprovalDetail(view)
     await view.flush()
-    const card = view.findAll('article')[0]!
+    const card = view.findAll('dialog article')[0]!
     for (const reason of ['这次反复提到，值得记下。', '任务还在进行，下次再记。']) {
       expect(card.textContent?.split(reason)).toHaveLength(2)
     }
@@ -577,6 +579,7 @@ describe('记忆审批卡', () => {
       return { ok: false, error: { code: 'NOT_FOUND', message: '没有这条接口', retryable: false } }
     })
     const view = await renderPanel(<DecisionInbox api={api} commands={commands} />)
+    await openApprovalDetail(view)
     await view.flush()
     const approve = view.findAll('button').find((button) => button.textContent === '按这个方案写入')
     const decline = view.findAll('button').find((button) => button.textContent === '这次不写')
@@ -603,6 +606,7 @@ describe('记忆审批卡', () => {
       return { ok: false, error: { code: 'NOT_FOUND', message: '没有这条接口', retryable: false } }
     })
     const view = await renderPanel(<DecisionInbox api={api} commands={commands} />)
+    await openApprovalDetail(view)
     await view.flush()
     const approve = view.findAll('button').find((button) => button.textContent === '按这个方案写入')
     expect(approve).toBeDefined()
@@ -633,6 +637,7 @@ describe('记忆审批卡', () => {
       return { ok: false, error: { code: 'NOT_FOUND', message: '没有这条接口', retryable: false } }
     })
     const view = await renderPanel(<DecisionInbox api={api} commands={commands} />)
+    await openApprovalDetail(view)
     await view.flush()
     const decline = view.findAll('button').find((button) => button.textContent === '这次不写')
     expect(decline).toBeDefined()

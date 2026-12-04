@@ -38,7 +38,7 @@ export function localTaskRead(db:Db,target:URL,human:string,secret:string,localS
  case '/v1/artifacts':{const r=listRunArtifacts(db,required('run_id'),now,{cursor:opt('cursor'),fileName:opt('file_name')});return okEnvelope(r.as_of_seq,{items:r.items,next_cursor:r.next_cursor,has_more:r.has_more})}
  case '/v1/artifacts/get':return item(getArtifactSnapshot(db,required('artifact_id'),now))
  case '/v1/artifacts/content':{const m=p.get('mode');if(m!=='preview'&&m!=='download')throw new OrchError('PAYLOAD_SCHEMA_INVALID','成果读取方式无效');return item(getArtifactContent(db,required('run_id'),required('artifact_id'),m,now))}
- case '/v1/decisions':{const r=listDecisions(db,{run_id:required('run_id'),status:opt('status'),limit:limit(),cursor:opt('cursor'),humanInbox:p.get('inbox')==='human',localSourceScope,ledgerSecret:secret});return okEnvelope(r.as_of_seq,{items:r.items,next_cursor:r.next_cursor})}
+ case '/v1/decisions':{const r=listDecisions(db,{run_id:required('run_id'),query:opt('query'),status:opt('status'),limit:limit(),cursor:opt('cursor'),humanInbox:p.get('inbox')==='human',localSourceScope,ledgerSecret:secret});return okEnvelope(r.as_of_seq,{items:r.items,next_cursor:r.next_cursor})}
  case '/v1/decisions/get':return item(getDecisionSnapshot(db,required('decision_id'),now,false,undefined,secret))
  case '/v1/rework':{const r=createReworkHost(db,secret,{humanOnly:true}).list(human,required('run_id'));return okEnvelope(r.as_of_seq,{items:r.items})}
  default:throw new OrchError('NOT_FOUND','此操作需要活动来源的管理入口')

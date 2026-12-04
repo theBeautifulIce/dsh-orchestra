@@ -1,4 +1,5 @@
 import { profileQueryScope, profileRunPredicate, profileCursorFilter } from '../local-query-scope.ts'
+import { subject } from './decision-subject.ts'
 import { OrchError } from '../../core/errors.ts'
 import { DECISION_PRIORITY_RANK, priorityRank } from '../../core/decision-priority.ts'
 import type { Db } from '../../infra/sqlite/driver.ts'
@@ -62,6 +63,7 @@ type DecisionRow = Record<string, unknown> & DecisionChoiceContext & {
 }
 
 export type ListDecisionParams = {
+  query?: string
   localSourceScope?:string
   run_id?: string
   status?: string
@@ -193,7 +195,9 @@ export function listDecisions(db: Db, params: ListDecisionParams = {}): {
   const limit = params.limit ?? 50
   if (!Number.isInteger(limit) || limit < 1) throw new OrchError('PAYLOAD_SCHEMA_INVALID', 'limit 要是正整数', { limit })
   if (limit > DECISIONS_LIMIT_MAX) throw new OrchError('RANGE_TOO_LARGE', '一次最多要 ' + String(DECISIONS_LIMIT_MAX) + ' 条', { limit })
-  const baseFilter = { run_id: params.run_id ?? null, status: params.status ?? null,
+  const query = params.query?.trim() ?? ''
+  if (query.length > 256) throw new OrchError('PAYLOAD_SCHEMA_INVALID', '审批搜索词过长')
+  const baseFilter = { ...(query && {query}), run_id: params.run_id ?? null, status: params.status ?? null,
     ...(params.humanInbox ? { inbox: 'human' } : {}) }
   const now = params.now ?? Date.now()
   return withReadTx(db, (ctx) => {
@@ -212,6 +216,12 @@ export function listDecisions(db: Db, params: ListDecisionParams = {}): {
     if (filter.status) { where.push('status = ?'); values.push(filter.status) }
     else {
       where.push(ACTIVE_DECISIONS)
+    }
+    if (query) {
+      where.push(`(instr(lower(d.decision_id),lower(?)) OR instr(lower(d.run_id),lower(?)) OR instr(lower(${subject}),lower(?))
+        OR d.run_id IN (SELECT r.run_id FROM runs r JOIN tasks t ON t.task_id=r.task_id
+          WHERE instr(lower(t.task_id),lower(?)) OR instr(lower(t.title),lower(?))))`)
+      values.push(query,query,query,query,query)
     }
     if (params.humanInbox) {
       where.push('EXISTS (SELECT 1 FROM human_decision_inbox WHERE decision_id = d.decision_id)')

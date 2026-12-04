@@ -84,9 +84,12 @@ export function readOperatorPage(ctx:ReadCtx,kind:RecordKind,access:Access,query
   }
   if(query){
     const fields=['t.title','q.label','q.id','r.task_id','r.run_id']
-    if(kind==='brain'||kind==='host')fields.push("json_extract(q.payload,'$.tool')")
-    if(kind==='human')fields.push("json_extract(q.payload,'$.subject')")
-    if(kind==='tools')fields.push("json_extract(q.payload,'$.tools')")
+    if(kind==='brain'||kind==='host')fields.push("json_extract(q.payload,'$.tool')","json_extract(q.payload,'$.model.model')",
+      "json_extract(q.payload,'$.model.provider')","json_extract(q.payload,'$.call_id')",
+      "CASE json_extract(q.payload,'$.decision') WHEN 'allow' THEN '允许本次只读调用' WHEN 'deny' THEN '拒绝' WHEN 'ask' THEN '转人工审核' END")
+    if(kind==='human')fields.push("json_extract(q.payload,'$.subject')","json_extract(q.payload,'$.actor')","json_extract(q.payload,'$.resolution')")
+    if(kind!=='results'&&kind!=='deliveries')fields.push('q.node_run_id')
+    if(kind==='tools')fields.push("json_extract(q.payload,'$.tools')","json_extract(q.payload,'$.fixed_tools')","json_extract(q.payload,'$.denied')")
     const tests=fields.map(f=>`instr(lower(${f}),lower(?))`)
     args.push(...fields.map(()=>query))
     if(kind==='results'||kind==='deliveries'){tests.push(titleCandidates(kind));args.push(query,query,query)}
