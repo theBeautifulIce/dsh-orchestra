@@ -1,7 +1,9 @@
 import { z } from 'zod'
 import { OrchError } from '../core/errors.ts'
 import type { Db } from '../infra/sqlite/driver.ts'
-import { withTx } from '../infra/sqlite/driver.ts'
+import { makeTx, withTx } from '../infra/sqlite/driver.ts'
+import { hasTaskControls } from './queries/tasks.ts'
+import { taskIndexSelect } from './local-management-queries.ts'
 import { UUID_V7_RE } from './commands/idempotency.ts'
 import { requireProfileActivation } from './engine-v2-cutover.ts'
 import type { LocalProfileAuthority } from './local-profile-authority.ts'
@@ -41,7 +43,8 @@ export function fileHistoryTask(profile:Db, authority:LocalProfileAuthority, sec
       || !history.readonly || history.epoch!==stamp.epoch || history.raw.prepare('SELECT COALESCE(MAX(seq),0) AS seq FROM events').get()?.seq!==stamp.as_of_seq) {
       throw new OrchError('FORBIDDEN','无法核对这份封存账本')
     }
-    const original=history.raw.prepare('SELECT archived FROM task_attention_order WHERE task_id=?').get(input.task_id)
+    const source=makeTx(history.raw)
+    const original=source.get<{archived:number}>('SELECT archived FROM ('+taskIndexSelect(hasTaskControls(source))+') WHERE task_id=?',[input.task_id])
     if(!original)throw new OrchError('NOT_FOUND','在此来源没有找到这项任务')
     const last=tx.get<HistoryTaskFolder & {operation_id:string}>(
       'SELECT * FROM local_history_task_folders WHERE ledger_id=? AND task_id=?',[ledgerId,input.task_id])

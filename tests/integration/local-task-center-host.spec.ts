@@ -280,14 +280,14 @@ it('封存任务按来源整理，列表计数与游标反映移动，旧账本�
   const directory=mkdtempSync(join(tmpdir(),'orch-history-folders-'))
   const workspace={id:'alpha',path:join(directory,'alpha'),sessionIds:['A']}
   const original=seedLegacy(directory,workspace,'A')
-  seedAdditionalTasks(original.file,4)
+  seedAdditionalTasks(original.file,5)
   const finish=openDb(original.file)
   try {
     withTx(finish,tx=>{
       for(const node of tx.all<{node_run_id:string}>('SELECT node_run_id FROM node_runs'))
         appendNodeRunEvent(tx,deriveLedgerSecret(master,original.identity),node.node_run_id,'done',{status:'done'})
     })
-    finish.raw.exec("UPDATE node_runs SET status='done',side_effect_policy='pure'; UPDATE runs SET status='succeeded'; UPDATE tasks SET status='succeeded'; PRAGMA wal_checkpoint(TRUNCATE)")
+    finish.raw.exec("UPDATE node_runs SET status='done',side_effect_policy='pure'; UPDATE runs SET status='succeeded'; UPDATE tasks SET status='succeeded'; UPDATE tasks SET archived_at='2026-12-01',deleted_at='2026-12-02' WHERE title='running 5'; PRAGMA wal_checkpoint(TRUNCATE)")
   } finally {finish.raw.close()}
   const test=await hostFixture(directory,[workspace])
   const authority=localProfileAuthority(test.profileDir,human), secret=deriveLedgerSecret(master,authority.identity)
@@ -316,12 +316,17 @@ it('封存任务按来源整理，列表计数与游标反映移动，旧账本�
       expect(await invalid.json()).toMatchObject({ok:false,error:{code:'CURSOR_EXPIRED'}})
       const trash=move(b.task_id,2,bv)
       expect((await read('&archived=1')).total).toBe(0)
-      expect((await read('&archived=2')).items[0]).toMatchObject({task_id:b.task_id,filing:{folder:2,revision:trash}})
+      expect((await read('&archived=2&query='+encodeURIComponent(b.task.title))).items[0]).toMatchObject({task_id:b.task_id,filing:{folder:2,revision:trash}})
       expect(()=>move(b.task_id,0,trash)).toThrow()
       move(b.task_id,1,trash)
       expect((await read('&archived=1&workspace=alpha')).total).toBe(1)
       expect((await read('&archived=1&workspace=other')).total).toBe(0)
       expect((await read('&archived=1&query='+encodeURIComponent(b.task.title))).total).toBe(1)
+      const removed=(await read('&archived=2')).items[0]
+      expect(removed).toMatchObject({task:{title:'running 5'},filing:{folder:2,revision:0,changed_at:'2026-12-02'}})
+      expect(()=>move(removed.task_id,0,0)).toThrow()
+      move(removed.task_id,1,0)
+      expect((await read('&archived=2')).total).toBe(0)
       expect(()=>move('missing',1,0)).toThrow()
       expect(bytes(original.file)).toBe(hash)
     } finally {legacy.raw.close();db.raw.close()}
