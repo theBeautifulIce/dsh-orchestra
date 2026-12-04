@@ -5,6 +5,7 @@ export function RouteIcon({ route }: { route: PanelRoute }) {
   const paths = {
     overview: <><rect x="3" y="3" width="7" height="7" rx="1.5" /><rect x="14" y="3" width="7" height="7" rx="1.5" /><rect x="3" y="14" width="7" height="7" rx="1.5" /><rect x="14" y="14" width="7" height="7" rx="1.5" /></>,
     tasks: <><rect x="4" y="4" width="16" height="17" rx="2" /><path d="M9 3h6v3H9zM8 11l1 1 2-2m3 1h3M8 16l1 1 2-2m3 1h3" /></>,
+    results: <><path d="M3 6h6l2 2h10v11H3z"/><path d="m8 13 2 2 5-5"/></>,
     decisions: <><path d="M12 3 4 6v5c0 5 8 10 8 10s8-5 8-10V6l-8-3Z" /><path d="m8.5 11.5 2.5 2.5 4.5-5" /></>,
     effects: <><circle cx="10.5" cy="10.5" r="7" /><path d="m16 16 5 5m-13-10 2 2 4-4" /></>,
     workflows: <><rect x="3" y="3" width="6" height="6" rx="1.5" /><rect x="15" y="15" width="6" height="6" rx="1.5" /><path d="M9 6h6a3 3 0 0 1 3 3v6M6 9v6a3 3 0 0 0 3 3h6" /></>,

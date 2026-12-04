@@ -25,7 +25,7 @@ Orchestra is a task management and workflow orchestration plugin for DeepSeek Ha
 
 **Conversations are where work happens. Tasks are what you manage.** This distinction matters whether an assignment needs one agent or several.
 
-[Download v0.1.2](https://github.com/theBeautifulIce/dsh-orchestra/releases/tag/v0.1.2) · [Quick start](#quick-start) · [Task coordination](#how-a-task-organizes-collaboration) · [Recorded evidence](#real-desktop-runs-and-evidence) · [Usage](#work-from-your-conversation) · [Issues](https://github.com/theBeautifulIce/dsh-orchestra/issues/new)
+[Download v0.1.3](https://github.com/theBeautifulIce/dsh-orchestra/releases/tag/v0.1.3) · [Quick start](#quick-start) · [Task coordination](#how-a-task-organizes-collaboration) · [Recorded evidence](#real-desktop-runs-and-evidence) · [Usage](#work-from-your-conversation) · [Issues](https://github.com/theBeautifulIce/dsh-orchestra/issues/new)
 
 ### See v0.1.0 on DSH Desktop
 
@@ -112,11 +112,11 @@ The 1120-B Markdown files can be opened directly. S6 links point to committed ac
 
 ### Choose a build and install it
 
-**For a new installation, use the stable `v0.1.2` release.** Download the plugin and `SHA256SUMS.txt` from the same release and verify the archive before installation. The companion updater is version `1.1.1`.
+**For a new installation, use the stable `v0.1.3` release.** Download the plugin and `SHA256SUMS.txt` from the same release and verify the archive before installation. The companion updater is version `1.1.1`.
 
 | Build | How to get it |
 | --- | --- |
-| Stable `v0.1.2` | Download the [plugin archive](https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.1.2/dsh-orchestra-0.1.2.tgz) and [SHA256SUMS.txt](https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.1.2/SHA256SUMS.txt). The updater is on the [same release page](https://github.com/theBeautifulIce/dsh-orchestra/releases/tag/v0.1.2). |
+| Stable `v0.1.3` | Download the [plugin archive](https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.1.3/dsh-orchestra-0.1.3.tgz) and [SHA256SUMS.txt](https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.1.3/SHA256SUMS.txt). The updater is on the [same release page](https://github.com/theBeautifulIce/dsh-orchestra/releases/tag/v0.1.3). |
 | Current `main` | Build from source using the [commands below](#development-and-validation), or install a package supplied with its matching commit and SHA-256. |
 | Earlier prereleases | Find your installed tag in the [release history](https://github.com/theBeautifulIce/dsh-orchestra/releases). Quit Desktop before updating and keep the previous archive and a plugin data backup for recovery. |
 
@@ -136,7 +136,7 @@ Set `$DshDesktopCommand` to the command inside your actual Desktop installation.
 If you already have a verified `.tgz`, you can install it manually. The following command uses the Desktop CLI selected above. Replace the package path with its actual absolute path and set `$env:DSH_HOME` if your Desktop uses a custom data directory:
 
 ```powershell
-$OrchestraPackage = 'D:\packages\dsh-orchestra-0.1.2.tgz'
+$OrchestraPackage = 'D:\packages\dsh-orchestra-0.1.3.tgz'
 & $DshDesktopCommand plugin --profile desktop add $OrchestraPackage
 if ($LASTEXITCODE -ne 0) { throw 'Orchestra installation failed. Check the command output.' }
 ```

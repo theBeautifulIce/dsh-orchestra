@@ -10,6 +10,7 @@ import { createTaskTriggerCommands } from '../api/task-trigger-commands.ts'
 import { createWorkflowCommandsApi } from '../api/workflow-commands.ts'
 import type { EventStream, StreamStatus } from '../api/sse.ts'
 import { PanelShell, type PanelRoute } from './shell.tsx'
+import { RecordTabs, SourceRecordList, approvalTabs, resultTabs, type ApprovalTab } from './operator-records.tsx'
 import { DecisionInbox } from './decision-inbox.tsx'
 import { ActivityScreen } from './activity-screen.tsx'
 import { CollaborationScreen } from './collaboration-screen.tsx'
@@ -95,6 +96,8 @@ export function PanelApp(props: PanelAppProps) {
   const taskCommands = useMemo(() => createTaskCommands(client), [client])
   const triggerCommands = useMemo(() => createTaskTriggerCommands(client), [client])
   const writableTriggers = props.taskTriggersEnabled === true ? triggerCommands : undefined
+  const [approvalTab,setApprovalTab]=useState<ApprovalTab>('pending')
+  const [resultTab,setResultTab]=useState<'results'|'deliveries'>('results')
   const [route, setRoute] = useState<PanelRoute>(props.initialLocation?.kind === 'decision' ? 'decisions' : props.initialRoute ?? 'tasks')
   const [taskId, setTaskId] = useState<string | null>(props.initialLocation?.kind === 'task' ? props.initialLocation.taskId : props.initialLocation?.kind === 'decision' ? null : props.initialTaskId ?? null)
   const [taskRunId, setTaskRunId] = useState<string | undefined>(props.initialLocation?.kind === 'task' ? props.initialLocation.runId : undefined)
@@ -246,9 +249,14 @@ export function PanelApp(props: PanelAppProps) {
           <TaskTriggerManager api={api} commands={writableTriggers} onChanged={() => setReloadVersion((version) => version + 1)} />} onSelectTask={openTask}
       reloadVersion={reloadVersion} onSnapshot={onSnapshot} />
     </div>
+  } else if (route === 'results') {
+    screen=<section className="ops-surface"><h2>结果管理</h2><RecordTabs values={resultTabs} current={resultTab} onChange={setResultTab}/>
+      <SourceRecordList key={resultTab} client={client} api={api} kind={resultTab} onOpen={(row,button)=>openTask(row.task_id,button,row.run_id)}/></section>
   } else if (route === 'decisions') {
-    screen = <DecisionInbox key={decisionId ?? 'all'} decisionId={decisionId} scopeLabel={props.scopeLabel} onShowAll={() => props.focusOnly ? props.onExitFocus?.() : setDecisionId(undefined)}
-      rework={rework} reworkPlannerEnabled={props.reworkPlannerEnabled} api={api} commands={decisionCommands} reloadVersion={reloadVersion} onSnapshot={onSnapshot} />
+    screen = <>{!decisionId&&<RecordTabs values={approvalTabs} current={approvalTab} onChange={setApprovalTab}/>}
+      {!decisionId&&approvalTab!=='pending'?<SourceRecordList key={approvalTab} client={client} api={api} kind={approvalTab}
+        onOpen={(row,button)=>row.decision_id?openDecision(row.decision_id):openTask(row.task_id,button,row.run_id)}/>:<DecisionInbox key={decisionId ?? 'all'} decisionId={decisionId} scopeLabel={props.scopeLabel} onShowAll={() => props.focusOnly ? props.onExitFocus?.() : setDecisionId(undefined)}
+      rework={rework} reworkPlannerEnabled={props.reworkPlannerEnabled} api={api} commands={decisionCommands} reloadVersion={reloadVersion} onSnapshot={onSnapshot} />}</>
   } else if (route === 'effects') {
     screen = <UnverifiedEffects api={api} client={client} reloadVersion={reloadVersion} onSnapshot={onSnapshot} onOpenDecision={openDecision} />
   } else if (route === 'activity') {

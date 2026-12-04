@@ -1,3 +1,4 @@
+import { isRecordKind } from '../core/operator-records.ts'
 import { OrchError, failEnvelope, okEnvelope } from '../core/errors.ts'
 import { isGlobalTaskView, type GlobalTaskPage, type TaskLedgerOrigin } from '../core/local-task-center.ts'
 import { artifactReceiptLocation, type ArtifactReceiptLocation } from '../core/receipt-location.ts'
@@ -112,13 +113,15 @@ export function createLocalTaskCenterRead(options: Options) {
           if (!Number.isSafeInteger(limit) || limit < 1 || limit > 20) throw new OrchError('PAYLOAD_SCHEMA_INVALID', '分页大小无效')
           const view = target.searchParams.get('view') ?? undefined
           if (view !== undefined && !isGlobalTaskView(view)) throw new OrchError('PAYLOAD_SCHEMA_INVALID', '任务索引视图无效')
+          const records = target.searchParams.get('records') ?? (view==='results'?'results':undefined)
+          if(records!==undefined && (!isRecordKind(records) || (view==='results' ? !['results','deliveries'].includes(records) : view!=='decisions'||['results','deliveries'].includes(records)))) throw new OrchError('PAYLOAD_SCHEMA_INVALID','记录类别与视图不匹配')
           const page = await index.page(master ?? '', {
             query: target.searchParams.get('query') ?? undefined,
             workspace: target.searchParams.get('workspace') ?? undefined,
             archived: target.searchParams.get('archived') === '1',
             cursor: target.searchParams.get('cursor') ?? undefined,
             decisionCursor: target.searchParams.get('decision_cursor') ?? undefined,
-            limit, view, viewOnly: target.searchParams.get('projection') === 'view',
+            records,limit, view, viewOnly: target.searchParams.get('projection') === 'view',
           }, AbortSignal.any([signal, request.signal]))
           check(request)
           const unpublished = !page.legacy_archive_available && profile && profileLedgerPresent(directory, profile)

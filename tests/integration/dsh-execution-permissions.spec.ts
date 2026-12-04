@@ -23,7 +23,7 @@ type Around = (exec: ToolExecution, next: () => Promise<ToolExecutionResult>) =>
 function fixture(mode: ExecutionPermissionMode, review: unknown = { decision: 'allow', effect: 'read', reason: '任务要求读取公开资讯。' },
   requirementsContract?: RequirementsContract, rework?: Options['rework'],
   publicationTargets?: NonNullable<Options['publicationTargets']>,
-  reviewOptions?: Pick<Options, 'resolveNativeReviewModel' | 'onNativeReview'>) {
+  reviewOptions?: Pick<Options, 'resolveNativeReviewModel' | 'onNativeReview' | 'onToolScope'>) {
   const route = { provider: 'p', model: 'm' }
   const live = new Map<string, unknown>()
   const presetWrites: string[] = []
@@ -45,6 +45,7 @@ function fixture(mode: ExecutionPermissionMode, review: unknown = { decision: 'a
   let authorized = true
   let childSession: { id: string } | undefined
   let agent!: Agent
+  let observe: ((step:object,next:()=>Promise<{kind:string}>)=>Promise<{kind:string}>)|undefined
   let pre!: Pre
   let around!: Around
   let resultEvent!: (exec: ToolExecution, result: ToolExecutionResult) => void
@@ -81,6 +82,7 @@ function fixture(mode: ExecutionPermissionMode, review: unknown = { decision: 'a
         append: (type: string, data: unknown) => appendSessionEvent(session, type, data) }
       childSession = session
       const ctx = { get, tools: toolRegistry, on(name: string, fn: any) {
+        if (name === 'agent/pre-step' && reviewOptions?.onToolScope) observe = fn
         if (name === 'tools/pre-execute') pre = fn
         if (name === 'tools/execute') around = fn
         if (name === 'tools/result') resultEvent = fn
@@ -145,7 +147,8 @@ function fixture(mode: ExecutionPermissionMode, review: unknown = { decision: 'a
     markIdle()
     idle.resolve()
   }
-  return { host, start, tools, pending, nativeReviews, reviewRoutes, presetWrites, restrict, events, prompts, call, listSkills,concludeTurn,
+  return { host, start, tools, pending,
+    step: () => observe!({agent,signal:new AbortController().signal},async()=>({kind:'enter'})), nativeReviews, reviewRoutes, presetWrites, restrict, events, prompts, call, listSkills,concludeTurn,
     enablePublicSkill: () => { publicSkill = true },
     hasLocalTool: (name: string) => local.has(name),
     schemas: () => toolRegistry.schemas(),
@@ -816,5 +819,27 @@ it('同批有后续工具时，最终报告不提前收口且普通JSON完成仍
     f.finish()
     await f.host.bridge.whenIdle({executorAgentId:spawned.agentId,timeoutMs:1000})
     expect(f.prompts).toHaveLength(1)
+  }finally{await f.host.close()}
+})
+
+it('records the effective child tool list once per change, without converting a failure or a revoked source into a grant', async()=>{
+  const record=vi.fn<NonNullable<Options['onToolScope']>>()
+  const f=fixture('brain',undefined,undefined,undefined,undefined,{onToolScope:record})
+  try{
+    await f.start()
+    record.mockImplementationOnce(()=>{throw Error('observation unavailable')})
+    expect(await f.step()).toEqual({kind:'enter'})
+    await f.step(); await f.step()
+    expect(record).toHaveBeenCalledTimes(2)
+    expect(record.mock.calls[1]![0]).toMatchObject({mode:'brain',node_run_id:'node',attempt:1,tools:expect.arrayContaining(['read'])})
+    const names=record.mock.calls[1]![0].tools
+    expect(names).not.toContain('orchestra_development')
+    f.tools.delete('read')
+    await f.step()
+    expect(record.mock.calls.at(-1)![0].tools).not.toContain('read')
+    f.revokeSource()
+    const count=record.mock.calls.length
+    await f.step()
+    expect(record).toHaveBeenCalledTimes(count)
   }finally{await f.host.close()}
 })

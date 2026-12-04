@@ -718,8 +718,8 @@ export function resolveModelAssignment(tx: Tx, db: Db, row: NodeRunRow, routing:
 function recordModel(tx: Tx, secret: string, row: ReturnType<typeof loadNodeRun>, assignment: ModelAssignment,
   state: 'selected' | 'confirmed' | 'rejected', type = `executor.model_${state}`): void {
   const payload = { ...assignment, state, attempt: row.attempt, action_generation: row.action_generation }
-  appendNodeRunEvent(tx, secret, row.node_run_id, type, payload)
-  appendEvent(tx, { type, runId: row.run_id, nodeRunId: row.node_run_id, payload: { state } })
+  const entry = appendNodeRunEvent(tx, secret, row.node_run_id, type, payload)
+  appendEvent(tx, { type, runId: row.run_id, nodeRunId: row.node_run_id, payload: { state, node_event_seq: entry.seq } })
 }
 
 // 建 Agent 成功、lifecycle 尚未建立就失败：不能把宿主会话留成孤儿。

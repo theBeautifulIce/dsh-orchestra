@@ -30,6 +30,7 @@ const compact = (params: Record<string, string | number | undefined>) => params
 /** Typed read-only API surface used by the panel; transport and envelope handling stay in ApiClient. */
 export function createResourcesApi(client: ApiClient) {
   return {
+    reader: {get:client.get},
     getReworkTopology: (run_id: string) => client.get<import('./rework.ts').RunTopology>('/v1/rework/topology', { run_id }),
     listRework: (run_id?: string, signal?: AbortSignal) => client.get<{ items: import('./rework.ts').ReworkItem[] }>('/v1/rework', { run_id }, signal),
     getRework: (request_id: string) => client.get<{ item: import('./rework.ts').ReworkDetail }>('/v1/rework/get', { request_id }),
@@ -86,8 +87,8 @@ export function createResourcesApi(client: ApiClient) {
     listActivity: (params: { run_id?: string; task_id?: string; before_seq?: number; limit?: number; filter?: 'all' | 'attention' } = {}): Promise<ApiResult<{ items: ActivityItem[]; next_before_seq: number | null }>> =>
       client.get('/v1/activity', compact(params)),
     listExecutionHistory: (params: { run_id?: string; task_id?: string; node_run_id?: string; before?: number; limit?: number;
-      filter?: 'all' | 'attention' | 'tool' | 'report' | 'model' }): Promise<ApiResult<{ items: ExecutionEntry[]; next_before: number | null }>> =>
-      client.get('/v1/execution-history', compact(params)),
+      filter?: 'all' | 'attention' | 'tool' | 'report' | 'model' }, signal?: AbortSignal): Promise<ApiResult<{ items: ExecutionEntry[]; next_before: number | null }>> =>
+      client.get('/v1/execution-history', compact(params), signal),
     listWorkflows: (params: ListWorkflowsParams = {}): Promise<ApiResult<Page<WorkflowListItem>>> =>
       client.get('/v1/workflows', compact(params)),
     getWorkflow: (workflow_id: string): Promise<ApiResult<WorkflowView>> =>

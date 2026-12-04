@@ -1,3 +1,5 @@
+import {readOperatorPage} from './queries/operator-records.ts'
+import type { LocatedRecord, RecordKind } from '../core/operator-records.ts'
 import type { createLegacyQueryCache, QueryMemo } from './local-legacy-query-cache.ts'
 import { localProfileActivation,profileActivationPresent,profilePublicOrigin,profileReadSources,withAuthorizedProfileReader } from './local-profile-reads.ts'
 import { withLegacyTaskLedger } from './engine-v2-cutover.ts'
@@ -18,7 +20,7 @@ import { collectLedgerPage, type LedgerPage, compareKeys, taskKey, decisionKey, 
   decisionRow, TASK_SELECT, DECISION_COLUMNS, DECISION_FROM, type IndexedTask, type IndexedTaskRow, type IndexedDecision,
   type PageKey, type PageKind } from './local-management-queries.ts'
 
-export type LocalIndexParams = { query?: string; workspace?: string; archived?: boolean; cursor?: string; decisionCursor?: string; limit?: number; view?: GlobalTaskView; viewOnly?: boolean }
+export type LocalIndexParams = { records?:RecordKind; query?: string; workspace?: string; archived?: boolean; cursor?: string; decisionCursor?: string; limit?: number; view?: GlobalTaskView; viewOnly?: boolean }
 export type { IndexedTask, IndexedTaskRow } from './local-management-queries.ts'
 
 const SCAN_BUDGET_MS = 15000
@@ -69,12 +71,13 @@ export async function scanLocalTaskProjection(directory:string,registry:LocalReg
   }
   check()
   const baseFilter={query:filter.query,workspace:filter.workspace,limit:filter.limit}
-  const filters={task:digest({...baseFilter,archived:filter.archived}),decision:digest(baseFilter),effect:digest(filter)}
+  const filters={task:digest({...baseFilter,archived:filter.archived}),decision:digest(baseFilter),effect:digest(filter),record:digest({...filter,kind:params.records??null})}
   const effectView=params.view==='effects',overview=params.view==='overview'
-  const taskCursor=effectView?undefined:readCursor(params.cursor,'task',filters.task,now)
+  const recordCursor=params.records?readCursor(params.cursor,'record',filters.record,now):undefined
+  const taskCursor=effectView||params.records?undefined:readCursor(params.cursor,'task',filters.task,now)
   const decisionCursor=readCursor(params.decisionCursor,'decision',filters.decision,now)
   const effectCursor=effectView?readCursor(params.cursor,'effect',filters.effect,now):undefined
-  const plan={...filter,limit:filter.limit+1,overview,effects:effectView,
+  const plan={...filter,records:params.records,recordAfter:recordCursor?.after,limit:filter.limit+1,overview,effects:effectView,
     tasks:!effectView&&!overview&&(params.view!=='decisions'||Boolean(taskCursor)),
     decisions:!effectView&&!overview&&(!params.viewOnly||params.view==='decisions'||Boolean(decisionCursor)),
     taskAfter:taskCursor?.after,decisionAfter:decisionCursor?.after,effectAfter:effectCursor?.after}
@@ -86,8 +89,17 @@ export async function scanLocalTaskProjection(directory:string,registry:LocalReg
   let profileRead=false, pending=0
   const counts:Record<TaskLane,number>={running:0,attention:0,upcoming:0,finished:0}
   const tasks:IndexedTaskRow[]=[],decisions:GlobalDecisionRow[]=[],effects:GlobalEffectRow[]=[]
-  const checks:Record<PageKind,unknown[][]>={task:[],decision:[],effect:[]}
+  const records:LocatedRecord[]=[]
+  const recordKey=(row:LocatedRecord):PageKey=>[row.at,row.origin.ledger_id,row.id]
+  const checks:Record<PageKind,unknown[][]>={task:[],decision:[],effect:[],record:[]}
   function merge(origin:TaskLedgerOrigin,part:LedgerPage) {
+    if(part.records){
+      checks.record.push([origin])
+      records.push(...part.records)
+      records.sort((a,b)=>compareKeys('record',recordKey(a),recordKey(b)))
+      if(records.length>plan.limit)records.length=plan.limit
+      return
+    }
     for(const lane of lanes)counts[lane]+=part.counts[lane]
     pending+=part.pending
     if(part.taskRevision)checks.task.push([origin,part.taskRevision])
@@ -134,16 +146,31 @@ export async function scanLocalTaskProjection(directory:string,registry:LocalReg
       const read=withAuthorizedProfileReader(directory,profile,master,(db,ctx)=>{
         const sources=profileReadSources(ctx,profile,registry)
         const pages:{ref:TaskLedgerOrigin;part:LedgerPage}[]=[]
+        const recordSources=new Map<string,string>(),refs=new Map<string,TaskLedgerOrigin>()
         for(const [id,{origin,state}] of sources){
           if(ids.has(id))throw new OrchError('FORBIDDEN','新旧账本索引身份冲突')
           if(filter.workspace&&filter.workspace!==origin.workspaceId)continue
           const ref=profilePublicOrigin(profile,origin,state)
+          if(plan.records){recordSources.set(origin.identity,ref.ledger_id);refs.set(ref.ledger_id,ref);continue}
           pages.push({ref,part:collectLedgerPage(db,ctx,ref,origin.identity,plan)})
         }
-        return {sources,pages}
+        const located:LocatedRecord[]=[]
+        if(plan.records){
+          const after=plan.recordAfter
+          const entries=readOperatorPage(ctx,plan.records,{sources:recordSources},plan.query,plan.limit,
+            after?{at:String(after[0]),origin:String(after[1]),id:String(after[2])}:undefined)
+          for(const entry of entries)located.push({...entry.record,origin:refs.get(entry.origin)!})
+        }
+        return {sources,pages,located,refs}
       })
       for(const [id,entry] of read.sources){profileKeys.add(id);observed.push(entry)}
       for(const page of read.pages)merge(page.ref,page.part)
+      if(plan.records){
+        for(const ref of read.refs.values())checks.record.push([ref])
+        records.push(...read.located)
+        records.sort((a,b)=>compareKeys('record',recordKey(a),recordKey(b)))
+        if(records.length>plan.limit)records.length=plan.limit
+      }
       profileRead=true
     }catch(error){
       if(error instanceof OrchError&&['FORBIDDEN','RANGE_TOO_LARGE'].includes(error.code))throw error
@@ -161,11 +188,11 @@ export async function scanLocalTaskProjection(directory:string,registry:LocalReg
     if(cursor&&revision!==cursor.revision)localIndexChanged(params)
     return rows.length>filter.limit?encode(kind,filters[kind],revision,key(rows[filter.limit-1]!),now):null
   }
-  const next=effectView?continuation('effect',effects,effectCursor,effectKey):
+  const next=params.records?continuation('record',records,recordCursor,recordKey):effectView?continuation('effect',effects,effectCursor,effectKey):
     plan.tasks?continuation('task',tasks,taskCursor,taskKey):null
   const nextDecision=plan.decisions?continuation('decision',decisions,decisionCursor,decisionKey):null
   assertCurrent()
-  return { now,legacy,profileKeys,activeProfile,activation,assertCurrent,checkBudget:check,lane_counts:counts,
+  return { ...(params.records&&{records:records.slice(0,filter.limit)}),now,legacy,profileKeys,activeProfile,activation,assertCurrent,checkBudget:check,lane_counts:counts,
     total:Object.values(counts).reduce((a,b)=>a+b,0),pending_decisions:pending,
     workspaces:registry.list().map(w=>({id:w.id,label:w.path.split(/[\\/]/).filter(Boolean).at(-1)??w.id})),
     ledger_count:observed.length-profileKeys.size+Number(profileRead),unavailable_ledgers:unavailable.size,

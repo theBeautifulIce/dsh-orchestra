@@ -32,7 +32,7 @@ it('一次显示一页；用账本游标返回更早记录，返回页首维持�
   try {
     await view.flush()
     expect(rows()).toHaveLength(5)
-    expect(view.findAll('details[open]')).toHaveLength(0)
+    expect(view.text()).not.toContain('账本位置')
     expect(view.text()).toContain('最近记录的执行异常')
     expect(view.text()).toContain('工具调用结束（退出码 8）')
     for (const call of calls) expect(call.searchParams.get('task_id')).toBe('task-a')
@@ -51,12 +51,13 @@ it('一次显示一页；用账本游标返回更早记录，返回页首维持�
     expect(view.text()).not.toContain('技术备注 6')
     expect(calls.at(-1)?.searchParams.get('before_seq')).toBe('6')
     expect(document.activeElement?.getAttribute('role')).toBe('status')
-    const opened = view.findAll('details')[0] as HTMLDetailsElement
-    await act(async () => { opened.open = true; opened.dispatchEvent(new Event('toggle')) })
+    const diagnostics = view.findAll('input[type=checkbox]')[0] as HTMLInputElement
+    await view.click(diagnostics)
+    expect(view.text()).toContain('账本位置')
     latest = 12
     await view.rerender(<TaskEventTimeline scope={{ taskId: 'task-a' }} api={api} reloadVersion={2} />)
     expect(view.text()).toContain('第 2 页 · 2 条')
-    expect(view.findAll('details[open]')).toEqual([opened])
+    expect(diagnostics.checked).toBe(true)
     expect(calls).toHaveLength(3)
     await click('较新一页')
     await view.flush()
@@ -66,7 +67,7 @@ it('一次显示一页；用账本游标返回更早记录，返回页首维持�
     await click('刷新到最新')
     await view.flush()
     expect(view.text()).toContain('技术备注 12')
-    expect(view.findAll('details[open]')).toHaveLength(0)
+    expect(view.text()).not.toContain('账本位置')
     await click('查看执行异常')
     await view.flush()
     expect(rows()).toHaveLength(1)
@@ -76,7 +77,7 @@ it('一次显示一页；用账本游标返回更早记录，返回页首维持�
   } finally { view.unmount() }
 })
 
-it('首次浏览头页会自动读取新事件并保留已有记录的展开状态', async () => {
+it('首次浏览头页会自动读取新事件并保留整页技术编号显示选项', async () => {
   let sequences = [10, 9]
   const api = createResourcesApi(createApiClient('http://panel.test', async (input) =>
     Response.json({ ok: true, schema_version: 1, as_of_seq: sequences[0], data: new URL(String(input)).pathname === '/v1/activity'
@@ -84,14 +85,16 @@ it('首次浏览头页会自动读取新事件并保留已有记录的展开状�
   const view = await renderPanel(<TaskEventTimeline scope={{ taskId: 'task-a' }} api={api} reloadVersion={0} />)
   try {
     await view.flush()
-    const opened = view.findAll('details')[0] as HTMLDetailsElement
-    await act(async () => { opened.open = true; opened.dispatchEvent(new Event('toggle')) })
+    const diagnostics = view.findAll('input[type=checkbox]')[0] as HTMLInputElement
+    await view.click(diagnostics)
+    expect(view.text()).toContain('账本位置')
     sequences = [11, 10, 9]
     await view.rerender(<TaskEventTimeline scope={{ taskId: 'task-a' }} api={api} reloadVersion={1} />)
     await view.flush()
     expect(view.text()).toContain('技术备注 11')
-    expect(view.findAll('details[open]')).toHaveLength(1)
-    expect(view.findAll('details[open]')[0]?.textContent).toContain('技术备注 10')
+    expect(diagnostics.checked).toBe(true)
+    expect(view.text()).toContain('账本位置')
+    expect(view.text()).toContain('技术备注 10')
   } finally { view.unmount() }
 })
 

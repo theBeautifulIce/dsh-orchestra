@@ -13,7 +13,7 @@ type Note = {
   created_at: string
 }
 
-type RunNotesProps = { client: ApiClient; runId: string; reloadVersion: number }
+type RunNotesProps = { client: Pick<ApiClient,'get'>&Partial<Pick<ApiClient,'post'>>; runId: string; reloadVersion: number; readOnly?: boolean }
 
 export function RunNotes(props: RunNotesProps) {
   const [scope, setScope] = useState({ client: props.client, runId: props.runId, epoch: 0 })
@@ -24,7 +24,7 @@ export function RunNotes(props: RunNotesProps) {
   return <RunNotesBody key={scope.epoch} {...props} />
 }
 
-function RunNotesBody({ client, runId, reloadVersion }: RunNotesProps) {
+function RunNotesBody({ client, runId, reloadVersion, readOnly }: RunNotesProps) {
   const [items, setItems] = useState<Note[]>()
   const [body, setBody] = useState('')
   const [revision, setRevision] = useState(0)
@@ -32,7 +32,7 @@ function RunNotesBody({ client, runId, reloadVersion }: RunNotesProps) {
   const [saveError, setSaveError] = useState('')
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
-  const writable = usePanelCommandsEnabled()
+  const writable = usePanelCommandsEnabled() && !readOnly && !!client.post
   const submitting = useRef(false)
   const inputId = useId()
   const helpId = inputId + '-help'
@@ -59,7 +59,7 @@ function RunNotesBody({ client, runId, reloadVersion }: RunNotesProps) {
     setSaved(false)
     setSaveError('')
     try {
-      await client.post('/v1/run-notes', { run_id: runId, body: text, operation_id: id })
+      await client.post!('/v1/run-notes', { run_id: runId, body: text, operation_id: id })
       pending.current = undefined
       setBody('')
       setSaved(true)
@@ -86,9 +86,9 @@ function RunNotesBody({ client, runId, reloadVersion }: RunNotesProps) {
           <time dateTime={note.created_at}>{new Date(note.created_at).toLocaleString()}</time></p>
         <p className="ops-run-note-text">{note.body}</p>
       </li>)}
-    </ul> : !loadError && (items ? <p className="ops-run-notes-empty">本次运行暂无共同可见的便条。可以添加需要协作者参考的信息。</p>
+    </ul> : !loadError && (items ? <p className="ops-run-notes-empty">本次运行暂无共同可见的便条。仅写给主脑或下游步骤的内容由对应接收方读取。</p>
       : <p role="status" className="ops-run-notes-empty">正在读取运行便条…</p>)}
-    <form className="ops-run-notes-form" onSubmit={(event) => { void submit(event) }}>
+    {!readOnly && <form className="ops-run-notes-form" onSubmit={(event) => { void submit(event) }}>
       <label htmlFor={inputId}>添加运行便条</label>
       <textarea id={inputId} className="ops-field" value={body} maxLength={1000} rows={4} disabled={saving || !writable}
         placeholder="例如：资料位置、已核对的事实、需要留意的事项"
@@ -103,7 +103,7 @@ function RunNotesBody({ client, runId, reloadVersion }: RunNotesProps) {
       {digits > 500 && <p role="alert" data-orchestra-motion="notice">便条最多 500 字，请缩短后再添加。</p>}
       {saveError && <p role="alert" data-orchestra-motion="notice" className="ops-run-notes-error">{saveError}。原内容已保留；相同内容重试将沿用原操作编号。</p>}
       {saved && <p role="status" className="ops-run-notes-success" data-orchestra-motion="notice">便条已添加。</p>}
-    </form>
+    </form>}
   </section>
 }
 

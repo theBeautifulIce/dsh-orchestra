@@ -5,19 +5,19 @@ import { PanelCommandButton, usePanelCommandsEnabled } from './shell.tsx'
 import { THEMED_COLOR as COLOR, FONT_PX } from './tokens.ts'
 const kinds = {request:'求助',finding:'发现',handoff:'交接',blocker:'问题上报'}
 const states = {pending:'待回应',recorded:'已记录',reported:'待主脑关注',answered:'已回应',expired:'等待超时',unavailable:'对方不可用',withdrawn:'已撤回',acknowledged:'操作人已知悉'}
-export function RunCoordination(props:{client:ApiClient;runId:string;reloadVersion:number}) {
+export function RunCoordination(props:{client:Pick<ApiClient,'get'>&Partial<Pick<ApiClient,'post'>>;runId:string;reloadVersion:number;readOnly?:boolean}) {
   const [scope,setScope]=useState({client:props.client,runId:props.runId,epoch:0})
   if(scope.client!==props.client||scope.runId!==props.runId){setScope({client:props.client,runId:props.runId,epoch:scope.epoch+1});return null}
   return <CoordinationBody key={scope.epoch} {...props}/>
 }
-function CoordinationBody({client,runId,reloadVersion}:{client:ApiClient;runId:string;reloadVersion:number}) {
+function CoordinationBody({client,runId,reloadVersion,readOnly}:{client:Pick<ApiClient,'get'>&Partial<Pick<ApiClient,'post'>>;runId:string;reloadVersion:number;readOnly?:boolean}) {
   const [items,setItems]=useState<CoordinationItem[]>()
   const [refresh,setRefresh]=useState(0)
   const [error,setError]=useState(false)
   const [writeError,setWriteError]=useState('')
   const [busy,setBusy]=useState<string>()
   const current=useRef(true), inFlight=useRef(false)
-  const writable=usePanelCommandsEnabled()
+  const writable=usePanelCommandsEnabled()&&!readOnly&&!!client.post
   useEffect(()=>{current.current=true;return()=>{current.current=false}},[])
   useEffect(()=>{
     let active=true
@@ -32,7 +32,7 @@ function CoordinationBody({client,runId,reloadVersion}:{client:ApiClient;runId:s
     if(!writable||inFlight.current)return
     inFlight.current=true;setBusy(row.id);setWriteError('')
     try {
-      await client.post('/v1/run-coordination?run_id='+encodeURIComponent(runId),{id:row.id,revision:row.revision})
+      await client.post!('/v1/run-coordination?run_id='+encodeURIComponent(runId),{id:row.id,revision:row.revision})
       if(current.current)setRefresh(value=>value+1)
     } catch {if(current.current){setWriteError('暂未确认知悉结果，请刷新后重试。');setRefresh(value=>value+1)}}
     finally{inFlight.current=false;if(current.current)setBusy(undefined)}
@@ -51,7 +51,7 @@ function CoordinationBody({client,runId,reloadVersion}:{client:ApiClient;runId:s
       {row.reply&&<p className="coord-text"><strong>回应：</strong>{row.reply}</p>}
       {row.reason&&<p className="coord-meta">{row.reason}</p>}
       {row.state==='pending'&&<p className="coord-meta">最晚回应：{new Date(row.expires_ms).toLocaleTimeString()}；不影响原任务推进。</p>}
-      {pending.includes(row)&&<div className="coord-head"><span>知悉只记录你已查看，不代表问题已解决。</span><PanelCommandButton disabled={!!busy||error} onClick={()=>void acknowledge(row)}>{busy===row.id?'正在记录…':'标记已知悉'}</PanelCommandButton></div>}
+      {!readOnly&&pending.includes(row)&&<div className="coord-head"><span>知悉只记录你已查看，不代表问题已解决。</span><PanelCommandButton disabled={!!busy||error} onClick={()=>void acknowledge(row)}>{busy===row.id?'正在记录…':'标记已知悉'}</PanelCommandButton></div>}
     </li>)}</ul>}
   </section>
 }

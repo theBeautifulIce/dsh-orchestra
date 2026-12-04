@@ -16,7 +16,7 @@ const LABELS: Readonly<Record<string, string>> = {
   'task.trigger_fired': '触发任务运行', 'task.trigger_skipped': '跳过这次触发',
   'effect.resolved': '核实外部操作', 'memory.apply.outcome_unknown': '记忆写入结果待核对',
   'executor.model_selected': '选定执行模型', 'executor.model_confirmed': '宿主确认执行模型', 'executor.model_rejected': '宿主未确认指定模型',
-  'executor.model_used': '记录实际执行模型', 'approval.native_review': '原生工具审核回执',
+  'executor.model_used': '记录实际执行模型', 'approval.native_review': '原生工具审核回执', 'executor.tool_scope':'记录步骤可用工具',
   'model_routing.updated': '更新模型分配',
   'collaboration.finding_reported': '提交核验发现',
   'collaboration.proposed': '请求独立核验',

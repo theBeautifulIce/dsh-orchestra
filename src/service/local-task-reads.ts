@@ -6,15 +6,27 @@ import { getTaskSummarySnapshot } from './queries/tasks.ts'
 import { getRun, listRuns } from './queries/runs.ts'
 import { listNodes, getNodeSnapshot } from './queries/nodes.ts'
 import { listRunArtifacts, getArtifactContent, getArtifactSnapshot } from './queries/artifacts.ts'
+import { createRunNotes } from './run-notes.ts'
+import { createHumanRunCoordination } from './run-coordination.ts'
+import { listExecutionHistory } from './queries/execution-history.ts'
+import { listEventHistory } from './queries/list_events.ts'
 import { listDecisions, getDecisionSnapshot } from './queries/decisions.ts'
 import { createReworkHost } from './rework-coordinator.ts'
-export const LOCAL_TASK_READS=new Set(['/v1/tasks/get','/v1/runs','/v1/runs/get','/v1/node-runs','/v1/node-runs/get','/v1/artifacts','/v1/artifacts/get','/v1/artifacts/content','/v1/decisions','/v1/decisions/get','/v1/rework'])
+export const LOCAL_TASK_READS=new Set(['/v1/run-notes','/v1/run-coordination','/v1/activity','/v1/execution-history','/v1/tasks/get','/v1/runs','/v1/runs/get','/v1/node-runs','/v1/node-runs/get','/v1/artifacts','/v1/artifacts/get','/v1/artifacts/content','/v1/decisions','/v1/decisions/get','/v1/rework'])
 export function localTaskRead(db:Db,target:URL,human:string,secret:string,localSourceScope?:string){
  if(localSourceScope)authorizeLocalProfileHttp({db,assertCurrent:()=>{}},localSourceScope,'GET',target)
  const p=target.searchParams,required=(key:string)=>{const v=p.get(key);if(!v||v.length>256)throw new OrchError('PAYLOAD_SCHEMA_INVALID',`缺少 ${key}`);return v},opt=(key:string)=>p.get(key)??undefined,limit=()=>{const n=Number(p.get('limit')??50);if(!Number.isSafeInteger(n)||n<1||n>100)throw new OrchError('PAYLOAD_SCHEMA_INVALID','分页大小无效');return n},now=Date.now()
  const item=<T>(x:{item:T;as_of_seq:number})=>okEnvelope(x.as_of_seq,x.item)
  switch(target.pathname){
+ case '/v1/run-notes':
+ case '/v1/run-coordination':{
+   const reader=target.pathname==='/v1/run-notes'?createRunNotes(db,secret):createHumanRunCoordination(db,secret)
+   const {as_of_seq,...data}=reader.listHuman(required('run_id'),human)
+   return okEnvelope(as_of_seq,data)
+ }
  case '/v1/tasks/get':return item(getTaskSummarySnapshot(db,required('task_id'),now,human))
+ case '/v1/execution-history':{const r=listExecutionHistory(db,{taskId:opt('task_id'),runId:opt('run_id'),nodeId:opt('node_run_id'),before:p.has('before')?Number(p.get('before')):undefined,limit:limit(),filter:opt('filter')});return okEnvelope(r.as_of_seq,r)}
+ case '/v1/activity':{const r=listEventHistory(db,{localSourceScope,taskId:opt('task_id'),runId:opt('run_id'),beforeSeq:p.has('before_seq')?Number(p.get('before_seq')):undefined,limit:limit(),filter:opt('filter')});return okEnvelope(r.as_of_seq,r)}
  case '/v1/runs':{const r=listRuns(db,{task_id:required('task_id'),limit:limit(),cursor:opt('cursor'),localSourceScope});return okEnvelope(r.as_of_seq,{items:r.items,next_cursor:r.next_cursor})}
  case '/v1/runs/get':{const r=getRun(db,required('run_id'),{includeAcceptanceArtifactIds:true});return okEnvelope(r.as_of_seq,r)}
  case '/v1/node-runs':{

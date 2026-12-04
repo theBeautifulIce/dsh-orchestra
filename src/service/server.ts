@@ -24,6 +24,7 @@ import { decodeCursor, encodeCursor, makeCursor } from './queries/cursor.ts'
 import { ATTENTION_ORDER, type Attention } from './queries/attention.ts'
 import type { ListTaskParams, TaskSummary, WorkspaceOverview } from './queries/tasks.ts'
 import type { listEventHistory } from './queries/list_events.ts'
+import type { listSourceRecords } from './queries/operator-records.ts'
 import type { listExecutionHistory } from './queries/execution-history.ts'
 import type { RunSummary } from './queries/runs.ts'
 import type { NodeRunView } from './queries/nodes.ts'
@@ -120,6 +121,7 @@ export type ServerDeps = {
 export type ServerQueries = {
   listEvents: (fromSeq: number, limit: number, localSourceScope?: string) => { rows: unknown[]; as_of_seq: number }
   listEventHistory: (params: Parameters<typeof listEventHistory>[1]) => ReturnType<typeof listEventHistory>
+  listSourceRecords?: (params: Parameters<typeof listSourceRecords>[1]) => ReturnType<typeof listSourceRecords>
   listExecutionHistory: (params: Parameters<typeof listExecutionHistory>[1]) => ReturnType<typeof listExecutionHistory>
   listTaskSummaries: (params: ListTaskParams) =>
     { items: TaskSummary[]; next_cursor: string | null; lane_counts?: Partial<Record<string, number>>; as_of_seq: number }
@@ -897,6 +899,12 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
         now: Date.parse(requestNow),
       })
       sendJson(res, 200, okEnvelope(result.as_of_seq, { items: result.items, next_cursor: result.next_cursor }))
+      return
+    }
+    if (req.method==='GET' && url.pathname==='/v1/management-records' && deps.queries?.listSourceRecords) {
+      const {as_of_seq,...data}=deps.queries.listSourceRecords({...scopeFields,kind:stringParam(url,'kind',24)??'results',query:stringParam(url,'query',256),
+        cursor:stringParam(url,'cursor',4096),limit:intParam(url,'limit',20)})
+      sendJson(res,200,okEnvelope(as_of_seq,data))
       return
     }
     if (req.method === 'GET' && url.pathname === '/v1/execution-history' && deps.queries) {

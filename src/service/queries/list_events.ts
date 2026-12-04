@@ -47,7 +47,20 @@ export function listEventHistory(db: Db, opts: { localSourceScope?:string; befor
       + 'CASE WHEN LENGTH(payload_redacted) <= 512000 THEN payload_redacted END AS payload_redacted FROM events WHERE '
       + conditions.join(' AND ') + ' ORDER BY seq DESC LIMIT ?', [...params, limit + 1])
     const items = rows.slice(0, limit).map(({ payload_redacted, attention: flagged, ...row }) => {
-      const details = describeEvent(row.type, payload_redacted)
+      let displayPayload = payload_redacted
+      if ((row.type.startsWith('executor.model_')||row.type==='executor.tool_scope') && row.node_run_id && row.run_id) {
+        // New events point to their exact step sequence. Old ledgers can only
+        // be joined when there is exactly one equal-stage event on that step.
+        let position:unknown
+        try { position=JSON.parse(payload_redacted??'{}')?.node_event_seq } catch { /* Legacy public receipt. */ }
+        const exact = typeof position==='number' && Number.isSafeInteger(position) && position>0
+        const matches = (exact || position===undefined) ? tx.all<{payload:string}>(`SELECT e.payload
+          FROM node_run_events e JOIN node_runs n USING(node_run_id)
+          WHERE e.node_run_id=? AND n.run_id=? AND e.type=? AND length(e.payload)<=512000
+          ${exact?'AND e.seq=?':''} LIMIT 2`, [row.node_run_id,row.run_id,row.type,...(exact?[position]:[])]) : []
+        if (matches.length===1) displayPayload=matches[0]!.payload
+      }
+      const details = describeEvent(row.type, displayPayload)
       if (flagged !== undefined && row.type === 'run.terminal' && payload_redacted) {
         try {
           const outcome = JSON.parse(payload_redacted)?.outcome

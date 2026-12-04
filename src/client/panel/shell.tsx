@@ -14,6 +14,7 @@ import { EndfieldWordmark } from './endfield-wordmark.tsx'
 export const PANEL_ROUTES = [
   { id: 'overview', label: '总览' },
   { id: 'tasks', label: '任务' },
+  { id: 'results', label: '结果管理' },
   { id: 'decisions', label: '审批中心' },
   { id: 'effects', label: '操作核验' },
   { id: 'workflows', label: 'Workflow 管理' },
@@ -25,7 +26,7 @@ export const PANEL_ROUTES = [
 
 export type PanelRoute = (typeof PANEL_ROUTES)[number]['id']
 const NAV_GROUPS: readonly { label: string; routes: readonly PanelRoute[] }[] = [
-  { label: '工作空间', routes: ['overview', 'tasks'] },
+  { label: '工作空间', routes: ['overview', 'tasks', 'results'] },
   { label: '处理与核验', routes: ['decisions', 'effects'] },
   { label: '资源与记录', routes: ['workflows', 'activity', 'collaboration', 'memory'] },
   { label: '偏好与服务', routes: ['settings'] },

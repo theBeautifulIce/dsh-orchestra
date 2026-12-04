@@ -16,6 +16,11 @@ export function decideNativeReview(effect: NativeToolEffect, verdict: NativeRevi
   return {decision:'ask',reason_code:'brain_review_uncertain'}
 }
 export const NATIVE_REVIEW_TIMEOUT_MS = 30_000
+export const TOOL_SCOPE_EVENT = 'executor.tool_scope' as const
+export type ToolScopeReceipt = {
+  node_run_id:string; attempt:number; action_generation:number; executor_session_id:string; mode:ExecutionPermissionMode;
+  tools:string[]; tool_count:number; fixed_tools:string[]; denied:string[]
+}
 export const NATIVE_REVIEW_EVENT = 'approval.native_review' as const
 export type NativeReviewReceipt = {
   node_run_id: string; attempt: number; action_generation: number; executor_session_id: string;

@@ -1,3 +1,6 @@
+import {safePayload,subject} from './queries/decision-subject.ts'
+import type { LocatedRecord, RecordKind } from '../core/operator-records.ts'
+import { readOperatorRecords } from './queries/operator-records.ts'
 import type { QueryMemo } from './local-legacy-query-cache.ts'
 import type { GlobalDecisionRow, GlobalEffectRow, TaskLedgerOrigin } from '../core/local-task-center.ts'
 import type { TaskLane } from '../core/task-workspace.ts'
@@ -14,8 +17,6 @@ export type IndexedDecision = Omit<GlobalDecisionRow, 'origin' | 'workflow_appro
 export const TASK_SELECT = `SELECT o.task_id,t.title,o.lane,o.archived,o.sort_at,o.sort_weight,t.current_run_id
   FROM task_attention_order o JOIN tasks t USING(task_id)`
 // Only the human-facing subject is projected. Do not leak raw payloads or action tokens into the cross-ledger list.
-const safePayload = "CASE WHEN json_valid(d.payload_json) THEN d.payload_json ELSE '{}' END"
-const subject = `COALESCE(${['target_summary','title','summary'].map(k=>`CASE WHEN json_type(${safePayload}, '$.${k}')='text' AND length(trim(json_extract(${safePayload}, '$.${k}')))>0 THEN json_extract(${safePayload}, '$.${k}') END`).join(',')})`
 export const DECISION_COLUMNS = `d.decision_id,d.run_id,r.task_id,t.title,d.kind,d.status,d.created_at,
   substr(${subject},1,500) AS target_summary, COALESCE(length(${subject})>500,0) AS summary_truncated,
   CASE WHEN d.kind='pre_execution' AND d.approver='human' AND json_extract(${safePayload}, '$.node_type')='approval'
@@ -29,7 +30,7 @@ export const decisionRow = (d: IndexedDecision, origin: TaskLedgerOrigin): Globa
   summary_truncated: d.summary_truncated === 1, origin,
 })
 
-export type PageKind = 'task' | 'decision' | 'effect'
+export type PageKind = 'task' | 'decision' | 'effect' | 'record'
 export type PageKey = (string | number)[]
 export const lanes: TaskLane[] = ['running', 'attention', 'upcoming', 'finished']
 export const taskKey = (t: IndexedTaskRow): PageKey => [lanes.indexOf(t.lane), -t.sort_weight, t.sort_at, t.origin.ledger_id, t.task_id]
@@ -40,7 +41,7 @@ export function compareKeys(kind: PageKind, a: PageKey, b: PageKey) {
     const x=a[i]!, y=b[i]!
     if (x === y) continue
     const order=typeof x==='number' && typeof y==='number' ? x-y : Buffer.compare(Buffer.from(String(x)),Buffer.from(String(y)))
-    return (kind==='task' && i===2 || kind==='effect' && i===0) ? -order : order
+    return (kind==='task' && i===2 || (kind==='effect'||kind==='record') && i===0) ? -order : order
   }
   return 0
 }
@@ -84,10 +85,10 @@ function historicalRevision(ctx:ReadCtx,select:string,where:Clause,id:string,fie
 
 export type ReadPlan = {
   query:string; archived:boolean; limit:number; overview:boolean; tasks:boolean; decisions:boolean; effects:boolean;
-  taskAfter?:PageKey; decisionAfter?:PageKey; effectAfter?:PageKey
+  records?:RecordKind; recordAfter?:PageKey; taskAfter?:PageKey; decisionAfter?:PageKey; effectAfter?:PageKey
 }
 export type LedgerPage = {
-  tasks:IndexedTaskRow[]; decisions:GlobalDecisionRow[]; effects:GlobalEffectRow[];
+  records?:LocatedRecord[]; tasks:IndexedTaskRow[]; decisions:GlobalDecisionRow[]; effects:GlobalEffectRow[];
   counts:Record<TaskLane,number>; pending:number; effectCount:number;
   taskRevision:string; decisionRevision:string; effectRevision:string
 }
@@ -200,6 +201,12 @@ export function collectLedgerPage(db:Db,ctx:ReadCtx,origin:TaskLedgerOrigin,scop
   registerReadFunctions(db)
   const result:LedgerPage={tasks:[],decisions:[],effects:[],counts:{running:0,attention:0,upcoming:0,finished:0},
     pending:0,effectCount:0,taskRevision:'',decisionRevision:'',effectRevision:''}
+  if (plan.records) {
+    const after=plan.recordAfter
+    result.records=readOperatorRecords(ctx,plan.records,scope,origin.ledger_id,plan.query,plan.limit,
+      after?{at:String(after[0]),origin:String(after[1]),id:String(after[2])}:undefined).map(row=>({...row,origin}))
+    return result
+  }
   const ledger=origin.ledger_id
   const memoKey=(kind:string)=>JSON.stringify([kind,scope,plan.query,plan.archived])
   if(plan.effects){

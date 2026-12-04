@@ -23,7 +23,7 @@ import { COORDINATION_TOOL, COORDINATION_TOOL_DESCRIPTION, COORDINATION_GUIDE, c
 import { finalPublicationReport, finalPublicationReceipt, finalPublicationStep, solePublicationCall, type FinalPublicationReport } from './completion-receipt.ts'
 import { publicationProgress, reworkToolPresentation, type PublicationTargets } from './publication-progress.ts'
 import { privateNoteCaptureMaterial, type createDshPrivateNotes } from './dsh-private-notes.ts'
-import { decideNativeReview, NATIVE_REVIEW_TIMEOUT_MS, NATIVE_REVIEW_REASON_LABELS, type ExecutionPermissionMode, type NativeReviewReceipt } from '../core/execution-permissions.ts'
+import { decideNativeReview, NATIVE_REVIEW_TIMEOUT_MS, NATIVE_REVIEW_REASON_LABELS, type ExecutionPermissionMode, type NativeReviewReceipt, type ToolScopeReceipt } from '../core/execution-permissions.ts'
 import { taskAccess } from '../core/task-access.ts'
 import { canonicalJson, sha256Hex } from '../core/canonical.ts'
 import { ORCHESTRA_COMMUNICATION_GUIDE } from '../core/communication.ts'
@@ -548,6 +548,7 @@ export function createDshExecutor(options: {
   /** Same configured planner route; no fallback on an explicit resolver failure. */
   resolveNativeReviewModel?: (parent: DshAgent, signal: AbortSignal) => PinnedModel | undefined | Promise<PinnedModel | undefined>
   /** Trusted synchronous receipt sink. Absence/failure cannot authorize a tool. */
+  onToolScope?: (receipt: ToolScopeReceipt) => void
   onNativeReview?: (receipt: NativeReviewReceipt) => void
   onNativeApprovalPending?: (input: { nodeRunId: string; executorSessionId: string; callId: string; tool: string; mode: 'brain' | 'user'; requiresHuman: true }) => (() => void) | void
 }) {
@@ -821,6 +822,27 @@ export function createDshExecutor(options: {
             }
             ctx.on('tools/change',refresh)
             refresh()
+          }
+          if (options.onToolScope && typeof ctx.tools.schemas==='function' && params.actionGeneration!==undefined) {
+            let previous:string|undefined
+            ctx.on('agent/pre-step',async (step,next)=>{
+              const result=await next()
+              if(result.kind!=='enter' || step.agent!==agent || !child?.sent || child.retiring || step.signal.aborted) return result
+              // Re-read the effective child registry after local registrations and the inherited mask.
+              // A visibility snapshot confers no permission to execute a call.
+              try {
+                if(options.parentForNode(params.nodeRunId)!==parent)return result
+                const names=[...new Set(ctx.tools.schemas(agent).map(tool=>tool.name).filter(name=>!denial(name)))].sort()
+                const signature=JSON.stringify(names)
+                if(signature!==previous){
+                  options.onToolScope!({node_run_id:params.nodeRunId,attempt:params.attempt,action_generation:params.actionGeneration!,
+                    executor_session_id:agent.session.id,mode:permissionMode!,tools:names.slice(0,512),tool_count:names.length,
+                    fixed_tools:allowed.slice(0,512),denied:Array.isArray(policy.deny)?policy.deny.filter((name):name is string=>typeof name==='string').slice(0,512):[]})
+                  previous=signature
+                }
+              }catch{ /* Retry the observation on the next model step. All execution guards still apply. */ }
+              return result
+            })
           }
           ctx.tools.guard((execution) => {
             if (execution.agent !== agent) return '执行节点不能将当前工具授权转交给其他会话。'

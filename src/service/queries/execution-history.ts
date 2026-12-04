@@ -11,6 +11,8 @@ const TITLES: Record<string, string> = {
   lease_lost: '执行租约失效', deadline_rearmed: '更新执行时限', tool_started: '工具调用开始',
   tool_finished: '工具调用结束', report_applied: '执行报告已入账', report_rejected: '执行报告被拒绝',
   report_replayed: '记录执行报告重放',
+  lease_acquired:'取得执行租约', 'executor.agent_stopped':'执行会话已结束', 'recovery.host_stopped':'宿主已确认停止',
+  'artifact.published_for_attempt':'此步骤已交付成果', 'executor.tool_scope':'记录本次步骤可用工具',
   'report.stale': '忽略过期报告', 'report.contradicted': '检测到报告冲突',
   'bridge.step': '智能体执行步骤', 'bridge.turn': '智能体提交报告', 'bridge.tool.call': '智能体请求调用工具',
   'bridge.tool.start': '宿主开始调用工具', 'bridge.tool.result': '宿主返回工具结果',
@@ -21,6 +23,8 @@ const TITLES: Record<string, string> = {
 
 const attention = `(e.type IN ('verify_human','lease_lost','report_rejected','report.contradicted','executor.model_rejected')
   OR CASE WHEN e.type='approval.native_review' AND LENGTH(e.payload)<=512000 AND json_valid(e.payload) THEN json_extract(e.payload,'$.decision') IN ('deny','ask') ELSE 0 END
+  OR CASE WHEN e.type='bridge.tool.result' AND LENGTH(e.payload)<=512000 AND json_valid(e.payload)
+    THEN json_type(e.payload,'$.payload.succeeded')='false' ELSE 0 END
   OR CASE WHEN e.type IN ('status_changed','tool_finished') AND LENGTH(e.payload) <= 512000 AND json_valid(e.payload) THEN
     (e.type = 'status_changed' AND json_extract(e.payload, '$.to') IN
       ('blocked_pre','blocked_post','indeterminate_side_effect','startup_unknown','paused_bridge_missing','failed','timeout','orphaned','failed_with_unverified','abandoned_unverified'))
@@ -29,7 +33,7 @@ const attention = `(e.type IN ('verify_human','lease_lost','report_rejected','re
 const filters: Readonly<Record<string, string>> = {
   all: '1',
   attention,
-  tool: "(e.type IN ('tool_started','tool_finished','approval.native_review') OR e.type GLOB 'bridge.tool.*')",
+  tool: "(e.type IN ('tool_started','tool_finished','approval.native_review','executor.tool_scope') OR e.type GLOB 'bridge.tool.*')",
   report: "(e.type IN ('report_applied','report_rejected','report_replayed','bridge.turn') OR e.type GLOB 'report.*')",
   model: "e.type GLOB 'executor.model_*'",
 }
@@ -69,9 +73,29 @@ export function describeEvent(type: string, payload: string | null): Detail[] {
     tool: body.tool, timeoutMs: body.timeoutMs, callId: body.callId, status: report.status } : body
   const details: Detail[] = []
   for (const [key, label] of Object.entries(FIELDS)) add(details, label, fields[key])
+  if(type==='executor.tool_scope'){
+    const modes:Record<string,string>={full:'默认执行',inherit:'继承来源',brain:'主脑审核',user:'人工审核'}
+    add(details,'权限模式',modes[String(body.mode)])
+    add(details,'可用工具数',body.tool_count)
+    for(const [key,label] of [['tools','可用工具'],['fixed_tools','固定命令'],['denied','流程禁用工具']] as const){
+      const names=body[key]
+      if(Array.isArray(names)&&names.every(name=>typeof name==='string')) {
+        details.push({label,value:names.length?names.slice(0,512).join('、'):'无'})
+      }
+    }
+    if(Array.isArray(body.tools)&&Number(body.tool_count)>body.tools.length)add(details,'名单范围',`记录前 ${body.tools.length} 个工具名称`)
+  }
+  if(type==='decision.resolved'){
+    const actors:Record<string,string>={human:'人工',agent:'核验代理',system:'系统'}
+    add(details,'处理主体',actors[String(body.actorKind)]);add(details,'处理人',body.resolvedBy)
+  }
+  if(type==='run.note_created'){
+    const scopes:Record<string,string>={run:'本次运行共同可见',downstream:'下游步骤',brain:'任务主脑'}
+    add(details,'便条接收方',scopes[String(body.scope)])
+  }
   if (type === NATIVE_REVIEW_EVENT) {
-    const actor=body.actor==='brain'?'主脑':body.actor==='host'?'宿主':'执行策略'
-    const decision=body.decision==='allow'?'允许本次只读调用':body.decision==='deny'?'拒绝':'待人工审核（非批准）'
+    const actor=body.actor==='brain'?'主脑':body.actor==='host'?'宿主':body.actor==='policy'?'执行策略':'未记录'
+    const decision=body.decision==='allow'?'允许本次只读调用':body.decision==='deny'?'拒绝':body.decision==='ask'?'转人工审核':'未记录结论'
     const model=object(body.model)
     add(details,'审核主体',actor);add(details,'审核结论',decision)
     const code=body.reason_code
@@ -80,14 +104,30 @@ export function describeEvent(type: string, payload: string | null): Detail[] {
     add(details,'审核模型提供方',model.provider);add(details,'审核模型',model.model);add(details,'思考设置',model.reasoning_effort)
     if(model.completed===false)add(details,'模型状态','未取得完整裁决')
   }
+  if (type.startsWith('executor.model_')) {
+    const observed = object(body.usage)
+    add(details, '提供方', type==='executor.model_used' ? observed.provider ?? body.provider : body.provider)
+    const label = type==='executor.model_selected' ? '选定模型' : type==='executor.model_confirmed' ? '宿主确认模型' : type==='executor.model_rejected' ? '请求模型' : '实际模型'
+    // A requested route alone does not prove what an executor actually used.
+    add(details, label, type==='executor.model_used' ? observed.model : body.model)
+    add(details, '思考设置', observed.reasoning_effort ?? body.reasoning_effort)
+  }
+  if (type === 'bridge.tool.result' || type === 'bridge.tool.start' || type === 'bridge.tool.call') {
+    add(details,'调用 ID',body.call_id)
+    if (typeof body.succeeded==='boolean') add(details,'工具结果',body.succeeded?'成功':'失败')
+    if (typeof body.started==='boolean') add(details,'实际启动',body.started?'是':'否')
+    add(details,'结果摘要校验值',body.result_hash)
+  }
+  if (type === 'artifact.published_for_attempt') {
+    add(details,'成果名称',body.title ?? body.file_name)
+    add(details,'文件大小（字节）',body.size_bytes)
+  }
   if (type === 'report_replayed') add(details, '报告序号', body.report_seq)
   if ((type === 'bridge.tool.start' || type === 'bridge.tool.result') && body.tool === 'orchestra_assist') {
     add(details, '复核批次', body.summary)
   }
   if (type === 'executor.model_used') {
     const usage = object(body.usage)
-    add(details, '提供方', usage.provider)
-    add(details, '实际模型', usage.model)
     const metering = readModelUse(usage)?.metering
     if (metering?.settlement_incomplete) add(details, '用量范围', '仅含结束前模型已报告的用量')
     add(details, '输入（未缓存）Token', metering?.tokens.uncached_input_tokens ?? '不可用')

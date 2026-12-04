@@ -82,7 +82,7 @@ export function createLocalTaskIndex(directory: string, registry: LocalRegistry,
     assertCurrent()
     const order = new Map(page.map((row,i)=>[JSON.stringify([row.origin.ledger_id,row.task_id]),i]))
     items.sort((a,b)=>(order.get(JSON.stringify([a.origin.ledger_id,a.task_id]))??0)-(order.get(JSON.stringify([b.origin.ledger_id,b.task_id]))??0))
-    return { ...summary, ...(params.view === 'decisions' ? { next_cursor: null } : {}), items,
+    return { ...summary, ...(params.view === 'decisions' && !params.records ? { next_cursor: null } : {}), items,
       decisions: decisions.map(row => stopped.has(row) ? { ...row, host_stop_confirmed: true } : row),
       legacy_archive_available: activeProfile, captured_at: new Date(now).toISOString() }
   }}

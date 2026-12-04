@@ -18,6 +18,7 @@ const attentionOptions = [
 ] as const
 const executionOptions = [...attentionOptions, ['tool', '工具调用'], ['report', '执行报告'], ['model', '模型派发']] as const
 const progressTitles: Record<string, string> = {
+  'run.note_created':'已发送运行便条','run.note_evicted':'便条已移出收件箱','run.coordination':'更新步骤间协作',
   'decision.acknowledged': '已查看审批', 'decision.blocked': '审批暂无法推进',
   'rework.plan_proposed': '已提出返工方案', 'rework.plan_approved': '已批准返工方案',
   'rework.authorization_deferred': '返工授权延后', 'rework.recovery_blocked': '返工恢复受阻',
@@ -87,7 +88,7 @@ function Timeline({ api, scope, reloadVersion }: Props) {
   const [source, setSource] = useState<Source>('activity')
   const [filter, setFilter] = useState<Filter>('all')
   const [trail, setTrail] = useState<{ headVersion?: number; cursors: number[] }>({ cursors: [] })
-  const [expanded, setExpanded] = useState<ReadonlySet<number>>(new Set())
+  const [technical,setTechnical]=useState(false)
   const [refresh, setRefresh] = useState(0)
   const [retry, setRetry] = useState(0)
   const [page, setPage] = useState<Page>()
@@ -111,11 +112,11 @@ function Timeline({ api, scope, reloadVersion }: Props) {
       return
     }
     const reqScope = { run_id: runId, task_id: taskId, limit: pageSize }
-    const load = source === 'activity'
+    const load = Promise.resolve().then(()=>source === 'activity'
       ? api.listActivity({ ...reqScope, before_seq: before, filter: filter === 'attention' ? filter : 'all' }).then(({ data }) =>
         ({ events: requireFilter(data.items, filter).map(ledgerEvent), next: data.next_before_seq }))
       : api.listExecutionHistory({ ...reqScope, before, filter }).then(({ data }) =>
-        ({ events: requireFilter(data.items, filter).map(executionEvent), next: data.next_before }))
+        ({ events: requireFilter(data.items, filter).map(executionEvent), next: data.next_before })))
     void load.then((result) => {
       if (!active) return
       const loaded = { key: requestKey, ...result }
@@ -128,7 +129,7 @@ function Timeline({ api, scope, reloadVersion }: Props) {
   useEffect(() => {
     if (source !== 'activity') return
     let active = true
-    void api.listExecutionHistory({ run_id: runId, task_id: taskId, limit: 1, filter: 'attention' }).then(({ data }) => {
+    void Promise.resolve().then(()=>api.listExecutionHistory({ run_id: runId, task_id: taskId, limit: 1, filter: 'attention' })).then(({ data }) => {
       if (active) {
         const newest = data.items[0]
         setLatestAttention({ key: attentionKey, event: newest?.attention === true ? executionEvent(newest) : undefined })
@@ -145,7 +146,7 @@ function Timeline({ api, scope, reloadVersion }: Props) {
   function reset() {
     head.current = undefined
     setTrail({ cursors: [] })
-    setExpanded(new Set())
+    setTechnical(false)
     setRefresh((value) => value + 1)
   }
   function show(nextSource: Source, nextFilter: Filter) {
@@ -154,16 +155,6 @@ function Timeline({ api, scope, reloadVersion }: Props) {
     setFilter(nextFilter)
     reset()
   }
-  function toggle(id: number, open: boolean) {
-    setExpanded((previous) => {
-      if (previous.has(id) === open) return previous
-      const next = new Set(previous)
-      if (open) next.add(id)
-      else next.delete(id)
-      return next
-    })
-  }
-
   return <section className="ops-surface" aria-labelledby={heading} style={surface}>
     <header style={header}>
       <div>
@@ -179,6 +170,7 @@ function Timeline({ api, scope, reloadVersion }: Props) {
         <button type="button" className={source === 'execution' ? 'ops-button ops-button--primary' : 'ops-button'}
           aria-pressed={source === 'execution'} onClick={() => show('execution', 'all')}>执行明细</button>
       </div>
+      <label><input type="checkbox" checked={technical} onChange={e=>setTechnical(e.target.checked)}/> 显示技术编号</label>
       <label style={toolbar}>筛选
         <select className="ops-field" value={filter} onChange={(event) => show(source, event.target.value as Filter)}>
           {(source === 'activity' ? attentionOptions : executionOptions).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
@@ -199,18 +191,11 @@ function Timeline({ api, scope, reloadVersion }: Props) {
     </p>}
     {!!current?.events.length && <ol role="list" style={list}>
       {current.events.map((event) => <li key={event.id} style={row}>
-        <details open={expanded.has(event.id)} onToggle={(change) => toggle(event.id, change.currentTarget.open)}>
-          <summary style={summary}>
-            <span style={eventHeader}>
-              <span style={eventTitle}>
-                <strong>{event.title}</strong>
-                {event.attention && <span style={badge}>需留意</span>}
-              </span>
-              <time className="ops-meta" dateTime={event.time} style={timestamp}>{eventTime(event.time)}</time>
-            </span>
-          </summary>
-          <EventDetails entries={[{ label: '事件类型', value: event.type }, { label: '账本位置', value: String(event.id) }, ...event.details]} />
-        </details>
+        <div style={eventHeader}><span style={eventTitle}><strong>{event.title}</strong>
+          {event.attention&&<span style={badge}>需留意</span>}</span>
+          <time className="ops-meta" dateTime={event.time} style={timestamp}>{eventTime(event.time)}</time>
+        </div>
+        <EventDetails technical={technical} entries={[...event.details,{label:'事件类型',value:event.type},{label:'账本位置',value:String(event.id)}]}/>
       </li>)}
     </ol>}
     {(cursors.length > 0 || current?.next != null) && <nav aria-label="事件分页" style={toolbar}>
@@ -229,7 +214,6 @@ const toolbar = { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap
 const notice = { ...header, background: COLOR.sidebar, border: `1px solid ${COLOR.line}`, borderInlineStart: `3px solid ${COLOR.warning}`, borderRadius: 6, padding: 8 }
 const list = { display: 'grid', listStyle: 'none', padding: 0, margin: 0, border: `1px solid ${COLOR.line}`, borderRadius: 8 } as const
 const row = { display: 'grid', minWidth: 0, gap: 4, padding: '8px 11px', borderBottom: `1px solid ${COLOR.line}`, overflowWrap: 'anywhere' } as const
-const summary = { cursor: 'pointer', paddingBlock: 3 }
 const eventHeader = { display: 'inline-flex', width: 'calc(100% - 20px)', verticalAlign: 'middle', justifyContent: 'space-between',
   alignItems: 'baseline', flexWrap: 'wrap', gap: '3px 8px' } as const
 const eventTitle = { display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', gap: '3px 7px' } as const

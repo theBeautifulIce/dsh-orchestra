@@ -75,6 +75,7 @@ import { getWorkflowSnapshot, getWorkflowVersionSnapshot, listWorkflowSummaries 
 import { listUnverifiedEffects } from './service/queries/effects.ts'
 import { getMemoryItem, listMemoryBatches } from './service/queries/memory-batches.ts'
 import { listEvents as listEventPage, listEventHistory } from './service/queries/list_events.ts'
+import { listSourceRecords } from './service/queries/operator-records.ts'
 import { listExecutionHistory } from './service/queries/execution-history.ts'
 import { getOperationSnapshot } from './service/queries/get_operation.ts'
 import { inTx } from './infra/db/tx.ts'
@@ -94,7 +95,7 @@ import { createDshExecutor, createDshPlanningCallback } from './executor/dsh-hos
 import { createDshPrivateNotes } from './executor/dsh-private-notes.ts'
 import { createDshTaskRequirements } from './executor/dsh-task-requirements.ts'
 import { readNativeExecutionPolicy } from './service/native-execution-policy.ts'
-import { recordNativeReview } from './service/native-review-receipt.ts'
+import { recordNativeReview, recordToolScope } from './service/native-review-receipt.ts'
 import { createCollaborationHost, type CollaborationHost } from './service/collaboration.ts'
 import { createRunNotes, type RunNotes } from './service/run-notes.ts'
 import { callDshCollaboration } from './service/dsh-collaboration.ts'
@@ -160,6 +161,11 @@ export async function serveDshOrchestra(options: Omit<Parameters<typeof serveOrc
     resolveNativeReviewModel(parent,signal) {
       const selected=reviewModel
       return selected===undefined ? parent.model.current() : typeof selected==='function' ? selected(parent,signal) : selected
+    },
+    onToolScope(receipt) {
+      if(!plannerDb)throw new OrchError('SERVICE_UNAVAILABLE','工具范围账本尚未就绪')
+      if(serviceOptions.localExecutionResources)resourcesForNode(receipt.node_run_id)
+      recordToolScope(plannerDb,serviceOptions.secret,receipt)
     },
     onNativeReview(receipt) {
       if(!plannerDb)throw new OrchError('SERVICE_UNAVAILABLE','主脑审核账本尚未就绪')
@@ -1117,6 +1123,7 @@ export async function serveOrchestra(opts: OrchestraOptions & {
       queries: {
         listEvents: (fromSeq, limit, localSourceScope) => listEventPage(orchestra.db, { fromSeq, limit,localSourceScope }),
         listEventHistory: (params) => listEventHistory(orchestra.db, params),
+        listSourceRecords: params=>listSourceRecords(orchestra.db,params),
         listExecutionHistory: (params) => listExecutionHistory(orchestra.db, params),
         listTaskSummaries: (params) => listTaskSummaries(orchestra.db, params, isWaitingForExecution),
         getTaskSummary: (taskId, now, actor) => getTaskSummarySnapshot(orchestra.db, taskId, now, actor),

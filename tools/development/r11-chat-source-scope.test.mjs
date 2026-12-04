@@ -56,7 +56,7 @@ test('082 migration preserves original receipt, fails closed until proven single
  const db=ledger(t,81);
  withTx(db,tx=>{plan(tx,'old');tx.run("INSERT INTO chat_task_receipts(message_key,request_key,input_hash,plan_id,reported_key) VALUES('msg-old','req-old','hash-old','p-old','delivered:terminal:succeeded')");launch(tx,'old')});
  const old=db.raw.prepare('SELECT * FROM chat_task_receipts').get();
- assert.deepEqual(applySteps(db,steps),[82,83,84,85,86,87,88]);assert.deepEqual(applySteps(db,steps),[]);
+ assert.deepEqual(applySteps(db,steps),[82,83,84,85,86,87,88,89]);assert.deepEqual(applySteps(db,steps),[]);
  assert.equal(chatRun(db,actor,A,'r-old'),undefined);assert.throws(()=>findChatPlan(db,origin(A,'old')),error('OPERATION_ID_CONFLICT'));
  withTx(db,tx=>bindProvenLegacyChatScopes(tx,A));withTx(db,tx=>bindProvenLegacyChatScopes(tx,A));
  const {source_scope,...after}=db.raw.prepare('SELECT * FROM chat_task_receipts').get();assert.deepEqual(after,{...old});assert.equal(source_scope,A);
