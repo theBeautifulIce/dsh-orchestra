@@ -17,13 +17,14 @@ function fixture(){
   const db=openDb(':memory:');done.push(()=>db.raw.close())
   applySteps(db,loadSteps(defaultMigrationsDir()))
   const workspaces=[...spaces]
-  const options:RoleChatSnapshot['options']={[a]:{tools:['read']},[b]:{tools:['read']}}
+  const options:RoleChatSnapshot['options']={[a]:{tools:['fixture_lookup']},[b]:{tools:['fixture_lookup']}}
+  const localTools:NonNullable<RoleChatSnapshot['localTools']>=[]
   const models=['fixture/reviewer']
   let time=1,reply:unknown
   const dispatch=createRoleChat(()=>time)
   const ctx:Parameters<typeof dispatch>[1]={
     db,verify:vi.fn(async()=>{}),models:async()=>models,
-    snapshot:tx=>({...roleConfigDirectory(tx,workspaces),options}),
+    snapshot:tx=>({...roleConfigDirectory(tx,workspaces),options,localTools}),
     complete:vi.fn(async(_data,check)=>{check();return reply}),
     workload:vi.fn(()=>({active:2,waiting:1,queued:3,completed:4})),
   }
@@ -34,7 +35,7 @@ function fixture(){
   const adopt=(r:RoleChatResult,fields=r.changes.map(c=>c.field))=>dispatch({action:'role-chat-apply',draft_id:r.draft_id,revision:r.revision,fields},ctx)
   const dir=()=>roleConfigDirectory(makeTx(db.raw),workspaces).roles
   const save=(role_id:string,base:number,definition:FixedRole)=>withTx(db,tx=>mutateRole(tx,{action:'save',role_id,base,definition},new Set(workspaces.map(w=>roleProjectKey(w.id,w.path))),new Set()))
-  return {db,ctx,dispatch,ask,adopt,dir,save,options,models,workspaces,expire(){time+=31*60*1000}}
+  return {db,ctx,dispatch,ask,adopt,dir,save,options,localTools,models,workspaces,expire(){time+=31*60*1000}}
 }
 it('creates a source-free private draft, revises the same review, then accepts required and optional fields separately with retry receipts',async()=>{
   const f=fixture()
@@ -88,13 +89,15 @@ it('rejects unknown fields, model configuration, masked global capability grants
   f.save(id,0,{...defaultRole,name:'审查员',brief:'核验交付',overrides:{[a]:{tools:[]},[b]:{tools:[]}}})
   for(const [field,val] of [['overrides',{}],['model','bad:model'],['tools',['unregistered']],['template.max_results',20]] as const)
     await expect(f.ask(draft(item(field,val)),id)).rejects.toThrow()
-  const edit=await f.ask(draft(item('tools',['read'])),id)
+  for(const opts of Object.values(f.options))opts.tools!.push('read')
+  await expect(f.ask(draft(item('tools',['read'])),id)).rejects.toThrow('未授权')
+  const edit=await f.ask(draft(item('tools',['fixture_lookup'])),id)
   f.options[b]={tools:[]}
   await expect(f.adopt(edit)).rejects.toThrow('未授权')
   expect(f.dir()[0]?.version).toBe(1)
-  const projectEdit=await f.ask(draft(item('tools',['read'])),id,a)
+  const projectEdit=await f.ask(draft(item('tools',['fixture_lookup'])),id,a)
   await f.adopt(projectEdit)
-  expect(f.dir()[0]?.definition.overrides[a]?.tools).toEqual(['read'])
+  expect(f.dir()[0]?.definition.overrides[a]?.tools).toEqual(['fixture_lookup'])
 })
 it('refuses stale versions, cross-target continuations, expired drafts, newly hidden scope and a replaced owner during model output', async()=>{
   const f=fixture(),id=uuidv7(),role={...defaultRole,name:'审查员',brief:'核验',projects:[a,b]}
@@ -130,4 +133,32 @@ it('applies concurrent identical approvals once and rejects a late model turn if
   await f.adopt(edit);pending.resolve()
   await expect(slow).rejects.toThrow('草稿已更新')
   expect(f.dir()[0]?.version).toBe(2)
+})
+
+it('全局新角色按真实本机业务名称创建，未配对也可出草稿和采纳；独立端不能借用本机清单',async()=>{
+  const f=fixture()
+  f.localTools.push({id:'orchestra_public_read',label:'AI HOT · 公开资讯'},{id:'bili_search',label:'B 站 · 搜索视频'})
+  const tools=f.localTools.map(t=>t.id)
+  const proposal=draft(item('name','AI 热点调查员'),item('brief','查找当天热点并汇总日报'),item('tools',tools))
+  const first=await f.ask(proposal)
+  expect(vi.mocked(f.ctx.complete).mock.calls[0]?.[0]).toMatchObject({scope:{kind:'global'},local_tools:f.localTools})
+  expect(first.changes).toContainEqual(expect.objectContaining({field:'projects',after:[]}))
+  expect(f.dir()).toEqual([])
+  const applied=await f.adopt(first)
+  expect(f.dir()[0]?.definition).toMatchObject({tools,projects:[],plugins:[],skills:[]})
+  await expect(f.ask(draft(item('endpoint','independent')),applied.role_id)).rejects.toThrow('未授权')
+  await expect(f.ask(draft(item('skills',['aihot'])),applied.role_id)).rejects.toThrow('未授权')
+})
+it('采纳时本机工具被卸载、模型推理中清单变化，以及错误的工具 ID 均被拒绝',async()=>{
+  const f=fixture()
+  f.localTools.push({id:'bili_hot',label:'B 站热门'})
+  const proposal=draft(item('name','调查员'),item('brief','查今日热点'),item('tools',['bili_hot']))
+  const first=await f.ask(proposal)
+  f.localTools.length=0
+  await expect(f.adopt(first)).rejects.toThrow('未授权')
+  await expect(f.ask(proposal)).rejects.toThrow('未授权')
+  f.localTools.push({id:'bili_hot',label:'B 站热门'})
+  f.ctx.complete=vi.fn(async()=>{f.localTools.length=0;return proposal})
+  await expect(f.ask(proposal)).rejects.toThrow('项目授权已变化')
+  expect(f.dir()).toEqual([])
 })

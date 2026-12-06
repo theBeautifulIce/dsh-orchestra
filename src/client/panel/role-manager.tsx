@@ -32,16 +32,17 @@ function ListField({label,values,change}:{label:string;values:string[];change:(v
 }
 export function RoleManager({openTask}:{openTask:(origin:TaskLedgerOrigin,task:string,run:string)=>void}){
   const client=useMemo(()=>centerClient(),[]),writer=useMemo(()=>createApiClient(localPanelBase,createCenterFetcher('role-manager')),[])
-  const [choices,setChoices]=useState<{models:{id:string;label:string}[];projects:Record<string,Partial<Record<'tools'|'plugins'|'skills'|'mcp',string[]>>>}>()
+  const [choices,setChoices]=useState<{models:{id:string;label:string}[];projects:Record<string,Partial<Record<'tools'|'plugins'|'skills'|'mcp',string[]>>>;scope_project?:string|null;local_tools?:{id:string;label:string}[]}>()
   const choicesRead=useRef<AbortController|undefined>(undefined)
   async function loadChoices(){
     choicesRead.current?.abort();const cancel=new AbortController();choicesRead.current=cancel
-    try{const result=await roleRead(()=>writer.get<NonNullable<typeof choices>>('/v1/local-role-options',undefined,cancel.signal),client,cancel.signal)
+    try{const result=await roleRead(()=>writer.get<NonNullable<typeof choices>>('/v1/local-role-options',project?{project}:undefined,cancel.signal),client,cancel.signal)
       if(!cancel.signal.aborted){setChoices(result.data);setError('')}
     }catch(e){if(!cancel.signal.aborted)setError(e instanceof Error?e.message:'配置目录暂不可用')}
   }
   const [data,setData]=useState<Directory>(),[error,setError]=useState(''),[busy,setBusy]=useState(false)
   const [id,setId]=useState(''),[draft,setDraft]=useState<FixedRole>(),[base,setBase]=useState(0),[project,setProject]=useState(''),[preview,setPreview]=useState<RoleCardGrade>()
+  useEffect(()=>{if(choicesRead.current)void loadChoices()},[project])
   const [assistant,setAssistant]=useState<{role:string|null;project:string|null}>()
   const [source,setSource]=useState(''),[image,setImage]=useState<string|null>(null),[position,setPosition]=useState(50)
   const [artBase,setArtBase]=useState(0),[fullArtReady,setFullArtReady]=useState(true)
@@ -96,6 +97,18 @@ export function RoleManager({openTask}:{openTask:(origin:TaskLedgerOrigin,task:s
   function set<K extends keyof FixedRole>(key:K,value:FixedRole[K]){setDraft(old=>old&&({...old,[key]:value}))}
   const override = project ? draft?.overrides[project] : undefined
   const settings = draft && { ...draft, ...override, template: { ...draft.template, ...override?.template } }
+  function capabilityChoices(key:'tools'|'skills'|'plugins'|'mcp') {
+    if (!choices || !draft || !settings || (choices.scope_project ?? '') !== project) return []
+    const projects = project ? [project] : draft.projects.length ? draft.projects : Object.keys(choices.projects)
+    const options = new Map<string,string>()
+    for (const id of choices.projects[projects[0] ?? '']?.[key] ?? []) {
+      if (projects.every(p => choices.projects[p]?.[key]?.includes(id))) options.set(id,id)
+    }
+    if (key === 'tools' && settings.endpoint === 'local') {
+      for (const tool of choices.local_tools ?? []) options.set(tool.id,tool.label)
+    }
+    return [...options]
+  }
   function templateRule<K extends keyof EffectiveRole['template']>(key: K, value: EffectiveRole['template'][K]) {
     if (!draft) return
     if (!project) { set('template', { ...draft.template, [key]: value }); return }
@@ -148,7 +161,7 @@ export function RoleManager({openTask}:{openTask:(origin:TaskLedgerOrigin,task:s
       <label>表达规范<textarea value={settings.template.expression} maxLength={1200} onChange={e=>templateRule('expression',e.target.value)}/></label>
       <label><span><input type="checkbox" checked={settings.template.require_attachment} onChange={e=>templateRule('require_attachment',e.target.checked)}/> 必须引用正式附件</span></label>{label('template')}</div>
       <div className="wide"><button type="button" onClick={()=>void loadChoices()}>查看可选模型与业务能力</button>{project&&<details><summary>配对项目编号</summary><code>{project}</code></details>}</div>
-      {(['tools','skills','plugins','mcp'] as const).map(k=><div key={id+project+k+JSON.stringify(settings[k])}><ListField label={names[k]!} values={settings[k]} change={v=>setting(k,v)}/>{choices&&<select aria-label={'添加'+names[k]} value="" onChange={e=>{if(e.target.value&&!settings[k].includes(e.target.value))setting(k,[...settings[k],e.target.value])}}><option value="">从已配置的能力中添加</option>{[...new Set((project?[choices.projects[project]]:Object.values(choices.projects)).flatMap(p=>p?.[k]??[]))].map(t=><option key={t}>{t}</option>)}</select>}{label(k)}</div>)}
+      {(['tools','skills','plugins','mcp'] as const).map(k=><div key={id+project+k+JSON.stringify(settings[k])}><ListField label={names[k]!} values={settings[k]} change={v=>setting(k,v)}/>{choices&&<select aria-label={'添加'+names[k]} value="" onChange={e=>{if(e.target.value&&!settings[k].includes(e.target.value))setting(k,[...settings[k],e.target.value])}}><option value="">从已配置的能力中添加</option>{capabilityChoices(k).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select>}{label(k)}</div>)}
       <div><label>默认模型<input value={settings.model??''} list="role-models" placeholder="沿用任务模型路由" onChange={e=>setting('model',e.target.value||null)}/></label>{label('model')}<datalist id="role-models">{choices?.models.map(m=><option key={m.id} value={m.id}>{m.label}</option>)}</datalist></div>
       <div><label>项目记忆<select value={settings.memory} onChange={e=>setting('memory',e.target.value as EffectiveRole['memory'])}><option value="off">关闭</option><option value="project">仅查询原项目</option></select></label>{label('memory')}</div>
       <div><label>执行环境<select value={settings.endpoint} onChange={e=>setting('endpoint',e.target.value as EffectiveRole['endpoint'])}><option value="local">本机 DSH</option><option value="independent">独立执行端</option></select></label>{label('endpoint')}</div>

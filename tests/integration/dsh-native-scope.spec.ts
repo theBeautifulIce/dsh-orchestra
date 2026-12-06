@@ -10,15 +10,19 @@ import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import { createDshExecutor } from '../../src/executor/dsh-host.ts'
 import { dshCapabilitySnapshot, hasAihotReadCapability, inheritDshComposition } from '../../src/executor/dsh-execution-capabilities.ts'
+import { defaultRole } from '../../src/core/fixed-role.ts'
+import { discoverLocalRoleTools } from '../../src/executor/fixed-role-tools.ts'
 import { PUBLIC_READ_TOOL } from '../../src/executor/public-read.ts'
 import type { ExecutionPermissionMode } from '../../src/core/execution-permissions.ts'
 
 type Agent = AgentHandle['agent']
 const route = { provider: 'fixture', model: 'fixture' }
 
-it.each(['full', 'inherit', 'brain', 'user'] as const)('真实DSH registry/skill/scope 与执行pipeline：%s模式继承、审批、撤权和取消', async (mode: ExecutionPermissionMode) => {
+it.each(['full', 'inherit', 'brain', 'user', 'local-role'] as const)('真实DSH registry/skill/scope 与执行pipeline：%s模式继承、审批、撤权和取消', async variant => {
+  const mode:ExecutionPermissionMode=variant==='local-role'?'inherit':variant
+  const role=variant==='local-role'?{...defaultRole,name:'AI 热点调查员',role_id:'r',version:1,project:'p',digest:'a'.repeat(64),task_id:'t',run_id:'run',tools:['bili_hot',PUBLIC_READ_TOOL]}:undefined
   const ctx = new Context()
-  ctx.provide('systemPrompt', { tools() {} })
+  ctx.provide('systemPrompt', { tools() {}, section() {} })
   const tools = ctx.plugin(ToolsService, {})
   const skills = ctx.plugin(SkillRegistry, {})
   await tools.await(); await skills.await()
@@ -66,14 +70,17 @@ it.each(['full', 'inherit', 'brain', 'user'] as const)('真实DSH registry/skill
   parent.ctx.tools.register({ name: 'skill', description: '读取技能', parameters: { type: 'object', properties: {} },
     output: { schema: { type: 'string' }, render: () => [] }, execute: async () => 'skill' })
   const skillRegistration = parent.ctx.skills.register({ name: 'aihot', description: '读取AI资讯', source: 'runtime', content: '只读取公开资讯。' })
+  // Source-only registrations are never exported by the profile-wide role editor.
+  expect(await discoverLocalRoleTools(runtime,new AbortController().signal)).toEqual([])
   const fetch = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) =>
     new Response('今日科技新闻', { headers: { 'content-type': 'text/plain; charset=utf-8' } }))
   vi.stubGlobal('fetch', fetch)
   const nativeReviews = vi.fn<NonNullable<Parameters<typeof createDshExecutor>[0]['onNativeReview']>>()
   const host = createDshExecutor({ context: runtime, parentForNode: () => authorized ? parent as unknown as Agent : undefined,
     models: [{ ...route, ref: 'fixture/fixture', capacity: 'routine' }], recommend: () => ({ complexity: 'routine', reason: 'test' }),
-    executionPermissionMode: () => mode, onNativeReview: nativeReviews, nativeToolPolicyForNode: () => ({ sideEffectPolicy: 'pure' }) })
+    executionPermissionMode: () => mode, onNativeReview: nativeReviews, nativeToolPolicyForNode: () => ({ sideEffectPolicy: 'pure', role }) })
   try {
+    if(role)await host.roleExecution!({role,node_run_id:'node',attempt:1,action_generation:1},[])
     const spawned = await host.bridge.spawn({ nodeRunId: 'node', attempt: 1, actionGeneration: 1, input: {}, outputSchema: {},
       toolPolicy: { allow: [] }, inheritHistory: false, modelRef: 'fixture/fixture' })
     const child = live.get(spawned.agentId)!
@@ -133,6 +140,7 @@ it.each(['full', 'inherit', 'brain', 'user'] as const)('真实DSH registry/skill
     expect(fetch.mock.calls[0]?.[0]).toBe('https://aihot.news/api/v1/agent/latest')
     expect(approval).toHaveBeenCalledTimes(mode === 'user' ? 2 : 0)
     skillRegistration()
+    if(role)await expect(host.roleExecution!({role,node_run_id:'node',attempt:1,action_generation:1},[])).rejects.toThrow('AI HOT')
     expect((await execute(PUBLIC_READ_TOOL, { action: 'aihot_latest' })).isError).toBe(true)
     expect(fetch).toHaveBeenCalledOnce()
     authorized = false
@@ -200,6 +208,13 @@ it('真实AgentPresetRegistry继承原组合插件、全局工具和同cwd技能
   try {
     expect(await runtime.agentPresets.mount(parent.ctx, 'fixture')).toEqual({ id: 'fixture' })
     parent.ctx.tools.register(read('bili_search'))
+    const ids=async()=>(await discoverLocalRoleTools(runtime,new AbortController().signal)).map(tool=>tool.id)
+    expect(await ids()).toEqual(['bili_hot'])
+    expect((await discoverLocalRoleTools(runtime,new AbortController().signal,cwd)).map(t=>t.id)).toEqual([PUBLIC_READ_TOOL,'bili_hot'])
+    const failedPreset=vi.spyOn(runtime.agentPresets,'acquireScope').mockRejectedValueOnce(new Error('preset unavailable'))
+    try { expect(await ids()).toEqual([]) } finally { failedPreset.mockRestore() }
+    const userSkill=runtime.skills.register({...definition,source:'user-agents'})
+    try { expect(await ids()).toEqual([PUBLIC_READ_TOOL,'bili_hot']) } finally { userSkill() }
     parent.ctx.skills.register({ name: 'source-only', description: '来源临时技能', source: 'runtime', content: '来源独有。' })
     inheritDshComposition(child.ctx, child, parent)
     expect(runtime.agentPresets.composedPreset(child.ctx)).toBe('fixture')

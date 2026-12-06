@@ -5,6 +5,8 @@ import { expect, it, vi } from 'vitest'
 import { createDshExecutor } from '../../src/executor/dsh-host.ts'
 import { dshCapabilitySnapshot, nativeToolConstraint } from '../../src/executor/dsh-execution-capabilities.ts'
 import { PUBLIC_READ_TOOL } from '../../src/executor/public-read.ts'
+import { defaultRole } from '../../src/core/fixed-role.ts'
+import type { BoundRole } from '../../src/executor/fixed-role-runtime.ts'
 import type { ExecutionPermissionMode } from '../../src/core/execution-permissions.ts'
 import type { RequirementsContract } from '../../src/core/task-requirements.ts'
 import { withTx } from '../../src/infra/sqlite/driver.ts'
@@ -23,7 +25,7 @@ type Around = (exec: ToolExecution, next: () => Promise<ToolExecutionResult>) =>
 function fixture(mode: ExecutionPermissionMode, review: unknown = { decision: 'allow', effect: 'read', reason: '任务要求读取公开资讯。' },
   requirementsContract?: RequirementsContract, rework?: Options['rework'],
   publicationTargets?: NonNullable<Options['publicationTargets']>,
-  reviewOptions?: Pick<Options, 'resolveNativeReviewModel' | 'onNativeReview' | 'onToolScope'>) {
+  reviewOptions?: Pick<Options, 'resolveNativeReviewModel' | 'onNativeReview' | 'onToolScope'>, role?:BoundRole) {
   const route = { provider: 'p', model: 'm' }
   const live = new Map<string, unknown>()
   const presetWrites: string[] = []
@@ -119,7 +121,7 @@ function fixture(mode: ExecutionPermissionMode, review: unknown = { decision: 'a
     models: [{ ...route, ref: 'p/m', capacity: 'routine' }], recommend: () => ({ complexity: 'routine', reason: 'test' }),
     executionPermissionMode: () => mode, onNativeApprovalPending: pending, rework, publicationTargets,
     onNativeReview: nativeReviews, ...reviewOptions,
-    nativeToolPolicyForNode: () => ({ sideEffectPolicy: 'pure', ...(requirementsContract ? { requirementsContract } : {}) }),
+    nativeToolPolicyForNode: () => ({ sideEffectPolicy: 'pure', role, ...(requirementsContract ? { requirementsContract } : {}) }),
   })
   let childSessionId = ''
   function appendSessionEvent(session: { id: string }, type: string, data: any) {
@@ -728,6 +730,16 @@ it('禁止工作区读取时派发不发现目录技能，普通任务仍可用�
   } finally {
     await Promise.all([restricted.host.close(), normal.host.close()])
   }
+})
+
+it('禁止工作区读取时，固定角色的 AI HOT 派发前检查也不能扫描原目录技能', async () => {
+  const role={...defaultRole,name:'调查员',role_id:'r',version:1,project:'p',digest:'a'.repeat(64),task_id:'t',run_id:'run',tools:[PUBLIC_READ_TOOL]}
+  const f=fixture('inherit', undefined, {version:1,start_policy:'immediate',sources:[{message_id:'m',text:'不读取工作区'}],
+    constraints:[{id:'read',kind:'no_workspace_read',source_message_id:'m',quote:'不读取工作区'}]},undefined,undefined,undefined,role)
+  try {
+    await expect(f.host.roleExecution!({role,node_run_id:'node',attempt:1,action_generation:1},[])).rejects.toThrow('不允许查找')
+    expect(f.listSkills).not.toHaveBeenCalled()
+  } finally { await f.host.close() }
 })
 
 it.each(['full', 'inherit', 'user', 'brain'] as const)('offline/read boundary also blocks the actual native execution hook in %s mode', async mode => {

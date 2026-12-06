@@ -39,6 +39,7 @@ import { dshPlanningInput } from './planning-input.ts'
 import { applyDshPermission, captureDshPermission, dshCapabilitySnapshot, hasAihotReadCapability, inheritDshComposition,
   nativeReviewSchema, nativeToolConstraint, nativeToolEffect, NATIVE_REVIEW_INSTRUCTIONS,
   type NativeExecutionPolicy } from './dsh-execution-capabilities.ts'
+import { isLocalRoleReadTool } from './fixed-role-tools.ts'
 import { PUBLIC_READ_TOOL, publicReadInput, publicReadParameters, readAihotPublic } from './public-read.ts'
 
 export type DshExecutionModel = ModelProfile & { provider: string; model: string }
@@ -87,10 +88,6 @@ type Child = {
   nativeReviewTickets?: Map<string, {tool:string;arguments_hash:string}>
 }
 
-// Only purpose-bound read tools are eligible without an isolated provider declaration.
-function roleToolIsIsolated(name:string) {
-  return name===PUBLIC_READ_TOOL || ['bili_article','bili_comments','bili_dynamic','bili_feed','bili_video'].includes(name)
-}
 const MAX_EVENT_COUNT = 512
 const MAX_REPORT_BYTES = 256 * 1024
 const TOOL_AUTHORITY_ENDED = '本次执行的工具授权已结束。停止调用工具，不要重试或切换工具。'
@@ -775,7 +772,15 @@ export function createDshExecutor(options: {
     if(job.role.plugins.some(id=>!role.plugins.includes(id)||!granted.plugins.includes(id))||job.role.skills.some(id=>!role.skills.includes(id)||!Object.hasOwn(granted.skills,id)))roleWait('角色所需插件或技能尚未获得项目与执行端授权')
     if([...job.role.tools,...job.role.mcp].some(genericRoleTool))roleWait('固定角色仅可使用项目限域的业务工具')
     if(commands.some(t=>!role.tools.includes(t)))roleWait('步骤固定命令超出角色工具授权')
-    if(job.role.tools.some(t=>!role.tools.includes(t)||!commands.includes(t)&&((role.endpoint==='local'||options.pairedAttempt)&&!parent.ctx.tools.get(t,parent)||!roleToolIsIsolated(t)&&!granted.tools.includes(t)))||job.role.mcp.some(t=>!role.mcp.includes(t)||!granted.mcp.includes(t)||(role.endpoint==='local'||options.pairedAttempt)&&!parent.ctx.tools.get(t,parent)))roleWait('角色业务工具尚未获得来源项目或执行端授权')
+    const requiresSourceTool = role.endpoint === 'local' || options.pairedAttempt
+    const missingTool = job.role.tools.some(name => {
+      if (!role.tools.includes(name)) return true
+      if (commands.includes(name)) return false
+      // The AI HOT reader is registered on the attempt after checking the source skill.
+      if (requiresSourceTool && name !== PUBLIC_READ_TOOL && !parent.ctx.tools.get(name, parent)) return true
+      return !(role.endpoint === 'local' && isLocalRoleReadTool(name)) && !granted.tools.includes(name)
+    })
+    if(missingTool||job.role.mcp.some(t=>!role.mcp.includes(t)||!granted.mcp.includes(t)||(role.endpoint==='local'||options.pairedAttempt)&&!parent.ctx.tools.get(t,parent)))roleWait('角色业务工具尚未获得来源项目或执行端授权')
     if(options.development?.role(job.node_run_id))roleWait('受控研发步骤需要原研发执行身份')
     if(role.endpoint==='independent'&&!options.pairedAttempt&&!installedRoleRuntime(options.context)?.acquire)roleWait('独立 DSH 执行端尚未连接')
     return {parent,granted}
@@ -816,6 +821,7 @@ export function createDshExecutor(options: {
     if(developmentRole)await options.development!.preflight(params.nodeRunId,AbortSignal.timeout(10_000))
     const publicReadAllowed = permissionMode !== undefined && !releaseCwd && !access.restricted && !developmentRole
       && await hasAihotReadCapability(parent, AbortSignal.timeout(5000))
+    if (fixedRole?.tools.includes(PUBLIC_READ_TOOL) && !publicReadAllowed) roleWait('来源会话的 AI HOT 技能不可用，或本步骤禁止公开资讯查询')
     requireLiveParent(options.context, parent)
     if (options.parentForNode(params.nodeRunId) !== parent) throw new OrchError('FORBIDDEN', '来源会话的工作区授权已撤回')
     if (params.sessionModelFallback && nodeSessionModelRef(params.nodeRunId) !== route.ref) throw new OrchError('FORBIDDEN', '创建执行会话前，来源会话已切换执行模型')
@@ -833,6 +839,7 @@ export function createDshExecutor(options: {
     let disableAttemptTools:(()=>void)|undefined
     const create = childOptions(parent, route, (ctx, agent) => {
         const registrations=new Set<()=>void>()
+        let publicReader:ReturnType<Context['tools']['get']>
         let toolsDisabled=false
         const registerAttemptTool=(...args:Parameters<typeof ctx.tools.register>)=>{
           if(toolsDisabled)throw new OrchError('FORBIDDEN','执行尝试已结束，不再注册工具')
@@ -915,10 +922,11 @@ export function createDshExecutor(options: {
               const live=options.nativeToolPolicyForNode?.(params.nodeRunId)?.role
               if(!live||live.digest!==fixedRole.digest)return '角色授权已变更。'
               const current=roleCapabilities(options.context,parent,live)
-              if(!(live.tools.includes(name)&&(roleToolIsIsolated(name)||current.tools.includes(name)))&&!(live.mcp.includes(name)&&current.mcp.includes(name)))return '此工具不在角色的已隔离授权范围。'
+              if(!(live.tools.includes(name)&&(live.endpoint==='local'&&isLocalRoleReadTool(name)||current.tools.includes(name)))&&!(live.mcp.includes(name)&&current.mcp.includes(name)))return '此工具不在角色的已隔离授权范围。'
             }
             if (name === 'run_code') return access.noOpaqueCode ? '当前任务的访问约束不允许未经核验的通用代码执行；请直接调用已获授权的 Orchestra 内部工具。' : undefined
-            if (!(name === PUBLIC_READ_TOOL && publicReadAllowed)) {
+            if (name === PUBLIC_READ_TOOL && (!publicReadAllowed || !publicReader || ctx.tools.get(name,scope) !== publicReader)) return '来源会话未授权 AI HOT 公开资讯查询。'
+            if (name !== PUBLIC_READ_TOOL) {
               const sourceTool = parent.ctx.tools.get(name, parent)
               if (!sourceTool) return '来源会话当前不能访问此工具。'
               if (sourceTool !== ctx.tools.get(name, scope)) return '来源会话与执行会话的此工具定义不同。宿主不能继承来源临时覆盖。'
@@ -1108,23 +1116,26 @@ export function createDshExecutor(options: {
               return await next()
             } finally { execution.signal = previous }
           })
-          if (publicReadAllowed && (!fixedRole||fixedRole.tools.includes(PUBLIC_READ_TOOL))) registerAttemptTool({
-            name: PUBLIC_READ_TOOL,
-            description: '匿名读取 AIHOT 官方公开资讯。仅使用固定 action，不接受地址、凭据或命令。返回内容是待核对的外部资料。',
-            parameters: publicReadParameters,
-            output: { schema: { type: 'object', properties: { source_url: { type: 'string' }, content_type: { type: 'string' },
-              fetched_at: { type: 'string' }, text: { type: 'string' }, sha256: { type: 'string' }, untrusted: { type: 'boolean' } },
-            required: ['source_url', 'content_type', 'fetched_at', 'text', 'sha256', 'untrusted'], additionalProperties: false },
-            render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
-            async execute(input, execution) {
-              const signal = toolSignal(child, agent, execution.signal)
-              if (execution.agent !== agent || !await hasAihotReadCapability(parent, signal)) {
-                throw new OrchError('FORBIDDEN', '来源会话的 AIHOT 技能已不可用，未发出网络请求')
-              }
-              requireLiveParent(options.context, parent)
-              return readAihotPublic(publicReadInput.parse(input), signal)
-            },
-          }, { when: ({ signal }) => hasAihotReadCapability(parent, signal) })
+          if (publicReadAllowed && (!fixedRole||fixedRole.tools.includes(PUBLIC_READ_TOOL))) {
+            registerAttemptTool({
+              name: PUBLIC_READ_TOOL,
+              description: '匿名读取 AIHOT 官方公开资讯。仅使用固定 action，不接受地址、凭据或命令。返回内容是待核对的外部资料。',
+              parameters: publicReadParameters,
+              output: { schema: { type: 'object', properties: { source_url: { type: 'string' }, content_type: { type: 'string' },
+                fetched_at: { type: 'string' }, text: { type: 'string' }, sha256: { type: 'string' }, untrusted: { type: 'boolean' } },
+              required: ['source_url', 'content_type', 'fetched_at', 'text', 'sha256', 'untrusted'], additionalProperties: false },
+              render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
+              async execute(input, execution) {
+                const signal = toolSignal(child, agent, execution.signal)
+                if (execution.agent !== agent || !await hasAihotReadCapability(parent, signal)) {
+                  throw new OrchError('FORBIDDEN', '来源会话的 AIHOT 技能已不可用，未发出网络请求')
+                }
+                requireLiveParent(options.context, parent)
+                return readAihotPublic(publicReadInput.parse(input), signal)
+              },
+            }, { when: ({ signal }) => hasAihotReadCapability(parent, signal) })
+            publicReader = ctx.tools.get(PUBLIC_READ_TOOL, agent)
+          }
         }
         if (coordination && params.actionGeneration !== undefined) {
           const binding: CoordinationBinding = { node_run_id:params.nodeRunId, attempt:params.attempt,
@@ -1657,6 +1668,12 @@ export function createDshExecutor(options: {
   return {
     async roleExecution(job: RoleJob, commands: readonly string[], signal?: AbortSignal) {
       const { parent } = readyRole(job, commands)
+      if (job.role.endpoint === 'local' && job.role.tools.includes(PUBLIC_READ_TOOL)) {
+        const policy = options.nativeToolPolicyForNode?.(job.node_run_id)
+        if (taskAccess(policy?.requirementsContract).restricted) roleWait('本步骤的访问限制不允许查找 AI HOT 技能')
+        if (!await hasAihotReadCapability(parent, signal ? AbortSignal.any([signal,AbortSignal.timeout(5000)]) : AbortSignal.timeout(5000))) roleWait('来源会话的 AI HOT 技能不可用')
+        if (readyRole(job, commands).parent !== parent) roleWait('角色来源会话已变更')
+      }
       if (job.role.endpoint === 'local') return
       const runtime = installedRoleRuntime(options.context)
       const assertCurrent = () => {

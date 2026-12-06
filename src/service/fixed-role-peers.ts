@@ -8,7 +8,7 @@ import { canonicalJson } from '../core/canonical.ts'
 import { OrchError } from '../core/errors.ts'
 import { createDshExecutor } from '../executor/dsh-host.ts'
 import { startRolePeer,connectRolePeer } from '../executor/fixed-role-peer.ts'
-import { roleWait,type RoleRuntime,type RoleJob } from '../executor/fixed-role-runtime.ts'
+import { genericRoleTool,roleWait,type RoleRuntime,type RoleJob } from '../executor/fixed-role-runtime.ts'
 import type { NativeExecutionPolicy } from '../executor/dsh-execution-capabilities.ts'
 
 type Agent=AgentHandle['agent']
@@ -54,7 +54,7 @@ export function mountRolePeers(ctx:Context,profile:string,lookup:(id:string)=>Ag
     const registered=settings().projects
     return Object.fromEntries(keys.map(key=>{
       const c=registered[key]?.capabilities??empty
-      return [key,{tools:c.tools,plugins:c.plugins,skills:Object.keys(c.skills),mcp:c.mcp}]
+      return [key,{tools:c.tools.filter(t=>!genericRoleTool(t)),plugins:c.plugins,skills:Object.keys(c.skills),mcp:c.mcp.filter(t=>!genericRoleTool(t))}]
     }))
   }
   let worker:z.infer<typeof schema>['worker']

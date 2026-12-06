@@ -58,6 +58,7 @@ import { generateRoleSuggestion } from './fixed-role-suggestions.ts'
 import { startAutoRoleSuggestions } from './fixed-role-auto-suggestions.ts'
 import type { ReadCtx } from './queries/read-tx.ts'
 import { withReadTx } from './queries/read-tx.ts'
+import { discoverLocalRoleTools, type LocalRoleTool } from '../executor/fixed-role-tools.ts'
 import { createRoleChat, roleChatInstructions } from './fixed-role-chat.ts'
 import { mutateRole, roleConfigDirectory, roleDirectory, roleMutation, roleProjectKey } from './fixed-roles.ts'
 import { profilePublicOrigin, profileReadSources, profileLedgerPresent } from './local-profile-reads.ts'
@@ -1022,7 +1023,9 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
       const managedEngine=profileEngine
       if(scope==='role-manager'||target.pathname==='/v1/local-roles'||target.pathname==='/v1/local-role-options'){
         const optionsRead=request.method==='GET'&&target.pathname==='/v1/local-role-options'
-        if(scope!=='role-manager'||(!optionsRead&&(request.method!=='POST'||target.pathname!=='/v1/local-roles'))||request.headers.get('x-orchestra-request')!=='1'||target.search||workspaceId||sessionId||query.has('ledgerId'))return failure(403,'FORBIDDEN','角色管理需要全局操作人身份')
+        const optionProject = optionsRead ? target.searchParams.get('project') : null
+        const scopedOptions = optionsRead && /^\?project=[a-f0-9]{64}$/u.test(target.search)
+        if(scope!=='role-manager'||(!optionsRead&&(request.method!=='POST'||target.pathname!=='/v1/local-roles'))||request.headers.get('x-orchestra-request')!=='1'||target.search&&!scopedOptions||workspaceId||sessionId||query.has('ledgerId'))return failure(403,'FORBIDDEN','角色管理需要全局操作人身份')
         try{
           const raw=optionsRead?undefined:await request.json()
           if(!optionsRead)await ensureProfile()
@@ -1030,10 +1033,18 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
           const engine=profileEngine,db=engine.service.orchestra.db
           const verifyMaster=()=>verifyRoleOwner(engine,request.signal)
           await verifyMaster()
+          const workspaceFor = (project:string|null) => {
+            if (project === null) return undefined
+            const match=host.workspaceRegistry.list().find(w=>roleProjectKey(w.id,w.path)===project)
+            if (!match) throw new OrchError('NOT_FOUND','所选项目已不可见')
+            return match.path
+          }
           if(optionsRead){
-            const models=await host.sessionController.modelCatalog();await verifyMaster()
+            const [models,localTools]=await Promise.all([host.sessionController.modelCatalog(),discoverLocalRoleTools(host,request.signal,workspaceFor(optionProject))])
+            await verifyMaster()
+            workspaceFor(optionProject)
             const projects=roleOptionsFor(host.workspaceRegistry.list().map(w=>roleProjectKey(w.id,w.path)))
-            return Response.json(okEnvelope(0,{models:localModelsFor(models,undefined).map(m=>({id:m.ref,label:m.name})),projects}),{headers:{'cache-control':'no-store'}})
+            return Response.json(okEnvelope(0,{models:localModelsFor(models,undefined).map(m=>({id:m.ref,label:m.name})),projects,local_tools:localTools,scope_project:optionProject}),{headers:{'cache-control':'no-store'}})
           }
           if(raw?.action==='role-chat'||raw?.action==='role-chat-apply'){
             const owner=authority
@@ -1042,13 +1053,15 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
             let chat=roleChats.get(engine)
             if(!chat){chat=createRoleChat();roleChats.set(engine,chat)}
             let chatCatalog:NativeModelCatalog|undefined
+            let localTools:LocalRoleTool[] = []
             const result=await chat(raw,{
               db,verify,
+              refreshOptions:async project=>{localTools=await discoverLocalRoleTools(host,signal,workspaceFor(project))},
               snapshot:tx=>{
                 assertRoleOwner(engine,signal)
                 requireProfileActivation(tx,owner,engine.secret)
                 const {roles,projects}=roleConfigDirectory(tx,host.workspaceRegistry.list())
-                return {roles,projects,options:roleOptionsFor(projects.map(p=>p.id))}
+                return {roles,projects,options:roleOptionsFor(projects.map(p=>p.id)),localTools}
               },
               workload:(id,project)=>withReadTx(db,ctx=>{
                 assertRoleOwner(engine,signal);requireProfileActivation(ctx.tx,owner,engine.secret)
