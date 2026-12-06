@@ -20,12 +20,21 @@ def read_json(path):
     return json.loads(path.read_text(encoding='utf-8-sig'))
 
 def save_json(path, value):
-    tmp = path.with_suffix('.new')
-    with tmp.open('w', encoding='utf-8') as handle:
-        json.dump(value, handle, ensure_ascii=False, indent=2)
-        handle.flush()
-        os.fsync(handle.fileno())
-    tmp.replace(path)
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix='.orchestra-write-', mode='w', encoding='utf-8', delete=False) as handle:
+        tmp=Path(handle.name)
+        try:
+            json.dump(value, handle, ensure_ascii=False, indent=2)
+            handle.flush()
+            os.fsync(handle.fileno())
+        except BaseException:
+            handle.close()
+            tmp.unlink(missing_ok=True)
+            raise
+    try:
+        if path.exists(): shutil.copymode(path,tmp)
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 def digest(path):
     sha = hashlib.sha256()
@@ -522,7 +531,7 @@ def linked_check(profile,name,candidate):
 
 def check_install(profile,name,files):
     base=(profile/'node_modules'/name).resolve(strict=True)
-    require(base.is_relative_to((profile/'node_modules').resolve()),'安装后仍然指向外部开发目录')
+    require(base.is_relative_to((profile/'node_modules').resolve()),f'{name} 安装后仍然指向外部开发目录')
     actual={p.relative_to(base).as_posix() for p in base.rglob('*') if p.is_file() and 'node_modules' not in p.relative_to(base).parts}
     require(actual==set(files),f'{name} 的已装文件清单与发布包不同')
     for file,data in files.items():
@@ -550,8 +559,10 @@ def update(args):
     roots={'orchestra':Path(args.orchestra_data or home/'orchestra'/'personal').resolve(),
            'immunity':Path(args.memory_data or home/'storages'/'dsh-memory-plugin').resolve()}
     distinct([('profile',profile),('事务',state),*roots.items()])
+    links=[]
     for k,n in PLUGINS.items():
         source=linked_check(profile,n,files[k])
+        if source: links.append(n)
         print(n,json.loads(files[k]['package.json'])['version'],'当前源码链接',source or '无')
     if args.action=='plan': return
     dsh=dsh_path(args.dsh)
@@ -560,16 +571,17 @@ def update(args):
         if active.exists():
             last=state/read_json(active)['operation']/'receipt.json'
             require(read_json(last)['status'] in ('rolled-back','installed'),'有中断的事务，请先 rollback')
-        uid=uuid.uuid4().hex;work=safe_path(state/uid);work.mkdir()
         packages={k:persist_archive(p,state,k) for k,p in arcs.items()}
-        if all(durable_reference(before.get('dependencies',{}).get(n),profile,packages[k]) for k,n in PLUGINS.items()):
+        if not links and all(durable_reference(before.get('dependencies',{}).get(n),profile,packages[k]) for k,n in PLUGINS.items()):
             for k,n in PLUGINS.items(): check_install(profile,n,files[k])
             print('两个插件已是目标版本。');return
+        uid=uuid.uuid4().hex;work=safe_path(state/uid);work.mkdir()
         saved=work/'before-install';saved.mkdir()
         modules=profile/'node_modules'
         with profile_lock(profile):
             require(host_ready(profile)==before,'原配置已变化，请重新预检')
-            for k,n in PLUGINS.items(): linked_check(profile,n,files[k])
+            checked_links=[n for k,n in PLUGINS.items() if linked_check(profile,n,files[k])]
+            require(checked_links==links,'插件源码链接已变化，请重新预检')
             for n in META:
                 if (profile/n).exists(): clone_file(profile/n,saved/n)
             data={k:dict(path=str(p),before=snapshot_data(p,work/'data-before'/k)) for k,p in roots.items()}
@@ -587,13 +599,21 @@ def update(args):
                 record['profileTouched']=True;save_json(work/'receipt.json',record)
                 if exists(modules): modules.rename(saved/'node_modules')
             with (work/'install.log').open('wb') as log:
-                result=subprocess.run(['node',str(Path(__file__).with_name('pair-install.mjs')),str(dsh),*map(str,packages.values())],
+                result=subprocess.run(['node',str(Path(__file__).with_name('pair-install.mjs')),str(dsh),*map(str,packages.values()),*links],
                     env={**os.environ,'DSH_HOME':str(home)},stdout=log,stderr=subprocess.STDOUT)
             require(result.returncode==0,'DSH 安装命令失败：'+str(work/'install.log'))
             with profile_lock(profile):
                 after=host_ready(profile)
                 require(external_config(before)==external_config(after) and direct_others(profile)==record['otherPackages'],'其他插件配置或内容发生变化')
                 verify_external(work,record['external'])
+                # pnpm remove/add can re-register a previously disabled plugin or move its bundle.
+                prior_bundles=before['dsh']['profile']['bundles']
+                live_bundles=after['dsh']['profile']['bundles']
+                wanted=[*prior_bundles,*(n for n in live_bundles if n in PLUGINS.values() and n not in before.get('dependencies',{}) and n not in prior_bundles)]
+                if live_bundles!=wanted:
+                    after['dsh']['profile']['bundles']=wanted
+                    save_json(profile/'package.json',after)
+                    require(host_ready(profile)==after,'插件启用顺序未能保存')
                 for k,n in PLUGINS.items():
                     check_install(profile,n,files[k])
                     require(durable_reference(after['dependencies'].get(n),profile,packages[k]),'安装包引用无效')

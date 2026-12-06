@@ -26,6 +26,29 @@ class PairUpgrade(unittest.TestCase):
             self.assertEqual(pair.read_json(work/'receipt.json')['status'],'rolled-back')
             self.assertEqual(pair.read_json(profile/'package.json'),manifest)
 
+    def test_official_cli_retires_only_verified_links_before_adding_packages(self):
+        runner=Path(__file__).resolve().parents[1]/'pair-install.mjs'
+        with tempfile.TemporaryDirectory() as root:
+            cli=Path(root)/'fake.cjs'
+            log=Path(root)/'calls'
+            cli.write_text("const fs=require('node:fs');const a=process.argv.slice(2);"
+                           "fs.appendFileSync(process.env.PAIR_CLI_LOG,JSON.stringify(a)+'\\n');"
+                           "if(a.includes('remove')&&process.env.PAIR_REJECT_REMOVE==='1')process.exit(17);",encoding='utf8')
+            def invoke(names,reject=False):
+                log.unlink(missing_ok=True)
+                env={**os.environ,'PAIR_CLI_LOG':str(log),'PAIR_REJECT_REMOVE':str(int(reject))}
+                status=subprocess.run(['node',runner,cli,'orchestra.tgz','memory.tgz',*names],env=env,capture_output=True)
+                calls=[json.loads(s) for s in log.read_text().splitlines()] if log.exists() else []
+                return status.returncode,calls
+            head=['plugin','--profile','desktop']
+            rm=[*head,'remove','dsh-memory-plugin','--config.ignore-scripts=true']
+            add=[*head,'add','orchestra.tgz','memory.tgz']
+            self.assertEqual(invoke([]),(0,[add]))
+            self.assertEqual(invoke(['dsh-memory-plugin']),(0,[rm,add]))
+            self.assertEqual(invoke(['dsh-memory-plugin'],True),(17,[rm]))
+            code,calls=invoke(['unrelated-plugin'])
+            self.assertNotEqual(code,0);self.assertEqual(calls,[])
+
     def test_other_changed_runtime_file_is_checked(self):
         with tempfile.TemporaryDirectory() as root:
             base=Path(root);repo=base/'source';pkg=repo/'packages'/'fixture';profile=base/'profile'
