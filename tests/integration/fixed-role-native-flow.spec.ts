@@ -18,6 +18,7 @@ import { uuidv7 } from '../../src/core/ids.ts'
 import { roleProjectKey } from '../../src/service/fixed-roles.ts'
 import { createExecutionPermissionSettings } from '../../src/service/execution-permission-settings.ts'
 import { installLocalDshHost, localDshHostConfig } from '../../src/service/local-dsh-host.ts'
+import { listNodes } from '../../src/service/queries/nodes.ts'
 
 type Agent = AgentHandle['agent']
 type Message = Parameters<Agent['followup']>[0]
@@ -314,6 +315,8 @@ it.each([
       expect(db.prepare('SELECT status FROM node_runs WHERE run_id=?').get(start.run_id)?.status).toBe('queued')
       expect(db.prepare('SELECT COUNT(*) AS n FROM artifacts WHERE run_id=?').get(start.run_id)?.n).toBe(0)
       expect(executionParents).toEqual([])
+      expect(listNodes(service!.orchestra.db,start.run_id).items.find(n=>n.node_type==='agent')?.assignee)
+        .toEqual({kind:'role',stage:'planned',name,version:1,endpoint:'independent'})
       expect(db.prepare('SELECT COUNT(*) n FROM events WHERE run_id=? AND type=?').get(start.run_id, TOOL_SCOPE_EVENT)?.n).toBe(0)
       expect((await (await request('task-center', '/v1/local-roles')).json()).data.roles[0]).toMatchObject({ completed: 0, waiting: 1, waits: [] })
       const detail = await (await request('task-center', '/v1/local-roles?role=' + roleId)).json()
@@ -337,6 +340,8 @@ it.each([
       return
     }
     await expect.poll(() => { const status = db.prepare('SELECT status FROM runs WHERE run_id=?').get(start.run_id)?.status; return status === 'succeeded' ? status : { status, errors, waits: db.prepare('SELECT reason FROM fixed_role_waits').all(), chain: db.prepare('SELECT type,payload FROM node_run_events ORDER BY seq DESC LIMIT 2').all() } }, { timeout: 6500 }).toBe('succeeded')
+    expect(listNodes(service!.orchestra.db,start.run_id).items.find(n=>n.node_type==='agent')?.assignee)
+      .toEqual({kind:'role',stage:'observed',name,version:1,endpoint:paired?'independent':'local'})
     expect(executorPrompts).toHaveLength(correctDraft ? 2 : 1)
     if (paired) {
       expect(executorPrompts[0]).toContain('独立端现场核验细则')

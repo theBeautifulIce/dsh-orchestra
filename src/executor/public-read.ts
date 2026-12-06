@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { OrchError } from '../core/errors.ts'
+import { AI_HOT_ROLE_TOOL } from '../core/role-options.ts'
 
-export const PUBLIC_READ_TOOL = 'orchestra_public_read'
+export const PUBLIC_READ_TOOL = AI_HOT_ROLE_TOOL
 const endpoints = {
   aihot_latest: 'https://aihot.news/api/v1/agent/latest',
   aihot_hot: 'https://aihot.news/api/v1/agent/hot',

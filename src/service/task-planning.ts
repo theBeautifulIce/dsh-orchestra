@@ -1,4 +1,4 @@
-import { pinRoles, roleCandidates } from './fixed-roles.ts'
+import { assertRolesAcceptNewRun, pinRoles, roleCandidates } from './fixed-roles.ts'
 import { roleBindingSchema } from '../core/fixed-role.ts'
 import { PLANNING_EVIDENCE_EVENT, beginPlanningEvidence, inPlanningPhase, withPlanningEvidence } from '../core/planning-evidence.ts'
 import { createExplicitFormPreparation, assertLegacyFormSources, frozenLegacyFormSource, storedExplicitFormSources, type FormSource } from '../core/explicit-form-intake.ts'
@@ -1418,6 +1418,7 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
           assertLocalBoundSource(tx,'plan',planId,scope)
           if(scope)assertLocalBoundSource(tx,'task',ownerTaskId,scope)
           assertDraftActive(tx, { plan_id: planId, content_hash: contentHash }, actor)
+          assertRolesAcceptNewRun(tx,proposal.steps)
           const result = startTrustedTaskLocalRun(tx, catalog, {
             taskId: ownerTaskId, workflowId: proposal.workflow_id, workflowVersion: proposal.workflow_version,
             taskTitle: proposal.title, autonomy: 'supervised', triggerKind: 'manual', operationId: row.launch_operation_id,
@@ -1442,6 +1443,7 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
         scopeOf(chat?.origin.sourceScope)
         assertLocalBoundSource(tx,'plan',planId,scope)
         assertDraftActive(tx, { plan_id: planId, content_hash: contentHash }, actor)
+        assertRolesAcceptNewRun(tx,proposal.steps)
         const result = createRunInTx(tx, catalog, params)
         for (const material of brief.materials ?? []) bindMaterials(tx, materialGrant(actor, material.draft),
           [material], result.run_id, Date.parse(now))

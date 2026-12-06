@@ -7,7 +7,9 @@ import { RoleCardFace } from './role-holo-card.tsx'
 export type RoleDirectory = ReturnType<typeof roleDirectory>
 export type RoleEntry = RoleDirectory['roles'][number]
 
-function RoleSummary({ role, workspace, onOpen,client,art }: {role:RoleEntry;workspace?:string;onOpen:()=>void;client?:ApiClient;art:Map<string,string|null>}) {
+function RoleSummary({ role, workspace, onOpen,onToggle,busy,client,art }: {
+  role:RoleEntry;workspace?:string;onOpen:()=>void;onToggle?:()=>void;busy?:boolean;client?:ApiClient;art:Map<string,string|null>
+}) {
   const card=useRef<HTMLElement>(null)
   const key=role.id+'@'+role.art_revision
   const [loaded,setLoaded]=useState<{key:string;image:string|null}>()
@@ -24,7 +26,7 @@ function RoleSummary({ role, workspace, onOpen,client,art }: {role:RoleEntry;wor
     return ()=>{observer?.disconnect();controller.abort()}
   },[key,role,client,art])
   const { name, tags, brief, enabled } = role.definition
-  const state = role.active ? '执行中' : role.waiting ? '等待中' : role.queued ? '排队中' : enabled ? '就绪' : '已停用'
+  const state = !enabled ? '已停用' : role.active ? '执行中' : role.waiting ? '等待中' : role.queued ? '排队中' : '就绪'
   const review = role.first_review_30d
   const recent = review?.reviewed ? `${review.passed}/${review.reviewed}` : '—'
   const projectCompleted = workspace && (role.summary ? role.workspace_completed[workspace]??0 : new Set(role.tasks.filter(t => t.accepted && t.origin.workspace_id === workspace).map(t => t.task_id)).size)
@@ -42,6 +44,9 @@ function RoleSummary({ role, workspace, onOpen,client,art }: {role:RoleEntry;wor
         <div title={review?.unknown ? `另有 ${review.unknown} 项尚无可核验的首审结论` : '近 30 天首验通过步骤数 / 有可核验首审结论的步骤数'}><dt>30 天首验通过</dt><dd>{recent}</dd></div>
       </dl>
       {workspace && <small className="role-project-total">本项目完成 {projectCompleted}</small>}
+      {onToggle&&<button type="button" className="role-summary-toggle" disabled={busy}
+        aria-label={(enabled?'停用':'启用')+'角色「'+name+'」'}
+        onClick={onToggle}>{enabled?'停用':'启用'}</button>}
     </div>
   </article>
 }
@@ -57,9 +62,11 @@ interface OverviewProps {
   onTier: (value: string) => void
   onRole: (role: RoleEntry) => void
   onAssistant: () => void
+  onToggle?: (role:RoleEntry) => void
+  busy?: boolean
 }
 
-export function RoleOverview({ directory, query, project, tier, onQuery, onProject, onTier, onRole, onAssistant,client }: OverviewProps) {
+export function RoleOverview({ directory, query, project, tier, onQuery, onProject, onTier, onRole, onAssistant,onToggle,busy,client }: OverviewProps) {
   const cache=useRef<{directory:RoleDirectory;art:Map<string,string|null>}>({directory,art:new Map()})
   if(cache.current.directory!==directory)cache.current={directory,art:new Map()}
   const search = query.trim().toLowerCase()
@@ -77,7 +84,8 @@ export function RoleOverview({ directory, query, project, tier, onQuery, onProje
         <option value="">全部履历</option>{['R', 'SR', 'SSR', 'UR'].map(grade => <option key={grade}>{grade}</option>)}</select></label>
       <button type="button" className="role-open-assistant" onClick={onAssistant}>让主脑配置</button>
     </div>
-    {roles.length ? <div className="role-grid">{roles.map(r => <RoleSummary key={r.id} role={r} client={client} art={cache.current.art} workspace={workspace} onOpen={() => onRole(r)} />)}</div>
+    {roles.length ? <div className="role-grid">{roles.map(r => <RoleSummary key={r.id} role={r} client={client} art={cache.current.art}
+      workspace={workspace} onOpen={() => onRole(r)} onToggle={onToggle&&(()=>onToggle(r))} busy={busy}/>)}</div>
       : <p className="role-list-empty">{directory.roles.length ? '没有符合筛选条件的角色。' : '还没有固定角色。可以新增角色，或让主脑根据你的描述创建。'}</p>}
   </>
 }

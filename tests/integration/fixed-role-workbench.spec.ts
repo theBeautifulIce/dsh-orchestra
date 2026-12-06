@@ -15,7 +15,7 @@ import { bumpEpoch } from '../../src/infra/db/open.ts'
 import { makeTx, openDb, withTx, type Tx } from '../../src/infra/sqlite/driver.ts'
 import { prepareProfileCutover } from '../../src/service/engine-v2-cutover.ts'
 import { generateRoleSuggestion } from '../../src/service/fixed-role-suggestions.ts'
-import { mutateRole, proposeRole, roleDirectory, roleProjectKey } from '../../src/service/fixed-roles.ts'
+import { assertRolesAcceptNewRun, liveRoleScope, mutateRole, pinRoles, proposeRole, resolveRole, roleCandidates, roleDirectory, roleProjectKey } from '../../src/service/fixed-roles.ts'
 import { installLocalDshHost, localDshHostConfig } from '../../src/service/local-dsh-host.ts'
 import { claimLocalProfileLedgerStartup, localProfileAuthority, localProfileLedgerName } from '../../src/service/local-profile-authority.ts'
 import { profilePublicOrigin, profileReadSources } from '../../src/service/local-profile-reads.ts'
@@ -60,6 +60,38 @@ async function setup() {
     async close() { db.raw.close(); await cutover.release(); rmSync(directory, { recursive: true, force: true }) }
   }
 }
+
+it('removes a role from new assignments and old unstarted drafts while retaining running bindings and contributions',async()=>{
+  const f=await setup(),id=uuidv7(),node='review'
+  try{
+    f.change({action:'save',role_id:id,base:0,definition:{...roleDefinition,tools:['bili_hot'],projects:f.projects}})
+    const tx=makeTx(f.db.raw)
+    const steps=pinRoles(tx,f.alpha,[{node_id:node,fixed_role_id:id,fixed_role_version:1}] as
+      {node_id:string;fixed_role_id:string;fixed_role_version:number;role_binding?:import('../../src/core/fixed-role.ts').RoleBinding}[],[{id:node,type:'agent'}])
+    const binding=steps[0]!.role_binding!
+    withTx(f.db,t=>originalTask(t,f.alpha,'existing',[{node,role:id,status:'done',reported:true,assessment:'passed'}]))
+    expect(roleCandidates(tx,f.alpha)).toMatchObject([{role_id:id,version:1}])
+    expect(()=>withTx(f.db,t=>mutateRole(t,{action:'set-enabled',role_id:id,base:1,enabled:false},
+      new Set(),new Set()))).toThrow('角色不可见')
+    expect(f.change({action:'set-enabled',role_id:id,base:1,enabled:false})).toBe(2)
+    expect(roleCandidates(tx,f.alpha)).toEqual([])
+    expect(()=>assertRolesAcceptNewRun(tx,steps)).toThrow('重新准备任务')
+    expect(liveRoleScope(tx,resolveRole(tx,binding,f.alpha))?.tools).toEqual(['bili_hot'])
+    expect(f.change({action:'set-enabled',role_id:id,base:2,enabled:true})).toBe(3)
+    expect(()=>assertRolesAcceptNewRun(tx,steps)).not.toThrow()
+    expect(f.change({action:'delete',role_id:id,base:3})).toBe(4)
+    expect(f.change({action:'delete',role_id:id,base:3})).toBe(4)
+    expect(f.view().roles).toEqual([])
+    expect(roleCandidates(tx,f.alpha)).toEqual([])
+    expect(()=>assertRolesAcceptNewRun(tx,steps)).toThrow('重新准备任务')
+    expect(()=>f.change({action:'set-enabled',role_id:id,base:4,enabled:true})).toThrow('已删除')
+    expect(()=>f.change({action:'save',role_id:id,base:4,definition:roleDefinition})).toThrow('已删除')
+    expect(resolveRole(tx,binding,f.alpha)).toMatchObject({name:'审阅员',version:1,tools:['bili_hot']})
+    expect(tx.get('SELECT role_id,role_version FROM fixed_role_contributions')).toEqual({role_id:id,role_version:1})
+    expect(tx.all("SELECT type FROM events WHERE type IN ('role.deleted','role.status_changed') ORDER BY seq").map(row=>row.type))
+      .toEqual(['role.status_changed','role.status_changed','role.deleted'])
+  }finally{await f.close()}
+})
 
 type Step = { node: string; role: string; status: string; reported?: boolean; roleVersion?: number; assessment?: 'passed' | 'failed' }
 function originalTask(tx: Tx, scope: string, id: string, steps: Step[], status = 'succeeded') {

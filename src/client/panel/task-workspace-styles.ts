@@ -328,6 +328,8 @@ export const TASK_RUN_STEPS_CSS = `
 .task-step-head { justify-content:space-between; gap:5px 12px; }
 .task-step-head span { padding:2px 8px; border:1px solid currentColor; border-radius:12px; font-size:${FONT_PX.helper}px; }
 .task-step-model { padding:8px 11px; border:1px solid ${COLOR.line}; border-radius:7px; background:${COLOR.sidebar}; }
+.task-step-assignee { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 9px; padding:8px 11px; border-inline-start:3px solid ${COLOR.link}; border-radius:4px; background:${COLOR.sidebar}; min-width:0; overflow-wrap:anywhere; }
+.task-step-assignee :is(span,small) { font-size:${FONT_PX.helper}px; color:${COLOR.inkMuted}; }
 .task-step-model summary { font-size:${FONT_PX.menu}px; padding-block:2px; }
 .task-run-grid:has(.execution-chain li:nth-child(6)) .task-step-inspector { max-block-size:min(68vh,720px); overflow:auto; overscroll-behavior:contain; scrollbar-gutter:stable; }
 @container task-run-steps (max-width: 640px) {

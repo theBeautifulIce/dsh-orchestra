@@ -8,11 +8,13 @@ import { markLedgerChanged, type Tx } from '../infra/sqlite/driver.ts'
 import type { ReadTx } from './queries/read-tx.ts'
 import { localWorkflowWorkspace } from './local-workflow-directory.ts'
 import { isProfileLedger } from './local-profile-authority.ts'
+import { appendEvent } from '../infra/db/ledger.ts'
 
 export const roleProjectKey=(id:string,path:string)=>sha256Hex(canonicalJson([id,path]))
 const hash=(v:unknown)=>sha256Hex(canonicalJson(v))
-type Row={role_id:string;version:number;digest:string;definition:string}
-const currentSQL='SELECT v.* FROM fixed_roles r JOIN fixed_role_versions v ON v.role_id=r.role_id AND v.version=r.revision'
+type Row={role_id:string;version:number;digest:string;definition:string;deleted_at?:string|null}
+const currentSQL='SELECT v.*,r.deleted_at FROM fixed_roles r JOIN fixed_role_versions v ON v.role_id=r.role_id AND v.version=r.revision'
+const listedSQL=currentSQL+' WHERE r.deleted_at IS NULL'
 function decode(row:Row) {
   const definition=roleDefinitionSchema.parse(JSON.parse(row.definition))
   if(hash(definition)!==row.digest)throw new OrchError('CONFIRMATION_MISMATCH','角色版本指纹不一致')
@@ -24,7 +26,7 @@ function visibleDefinition(role:FixedRole,projects:Set<string>):FixedRole {
 function canManage(role:FixedRole,projects:Set<string>){return !role.projects.length||role.projects.some(p=>projects.has(p))}
 function inProject(role:FixedRole,project:string){return !role.projects.length || role.projects.includes(project)}
 export function assertRoleVisible(tx:ReadTx,id:string,workspaces:readonly {id:string;path:string}[]){
-  const row=tx.get<Row>(currentSQL+' WHERE r.role_id=?',[id])
+  const row=tx.get<Row>(listedSQL+' AND r.role_id=?',[id])
   if(!row||!canManage(decode(row),new Set(workspaces.map(w=>roleProjectKey(w.id,w.path)))))throw new OrchError('NOT_FOUND','角色不可见')
 }
 export function roleCandidates(tx:ReadTx,scope?:string) {
@@ -32,7 +34,7 @@ export function roleCandidates(tx:ReadTx,scope?:string) {
   const ws=localWorkflowWorkspace(tx,scope)
   if(!ws)return []
   const project=roleProjectKey(ws.workspace_id,ws.workspace_path)
-  return tx.all<Row>(currentSQL+' ORDER BY r.role_id').flatMap(row=>{
+  return tx.all<Row>(listedSQL+' ORDER BY r.role_id').flatMap(row=>{
     const role=decode(row)
     const current=effectiveRole(role,project)
     return role.enabled&&inProject(role,project)?[{role_id:row.role_id,version:row.version,name:role.name,brief:role.brief,tags:role.tags,tools:current.tools,plugins:current.plugins,skills:current.skills,mcp:current.mcp,endpoint:current.endpoint}]:[]
@@ -47,13 +49,28 @@ export function pinRoles<T extends {node_id:string;fixed_role_id?:string;fixed_r
     const ws=localWorkflowWorkspace(tx,scope)
     if(!ws)throw new OrchError('FORBIDDEN','无法核验分配角色的原项目')
     const project=roleProjectKey(ws.workspace_id,ws.workspace_path)
-    const row=tx.get<Row>(currentSQL+' WHERE r.role_id=? AND r.revision=?',[step.fixed_role_id,step.fixed_role_version])
+    const row=tx.get<Row>(listedSQL+' AND r.role_id=? AND r.revision=?',[step.fixed_role_id,step.fixed_role_version])
     if(!row)throw new OrchError('WORKFLOW_REVISION_CONFLICT','角色在规划期间发生变更，请重新规划')
     const role=decode(row)
     if(!role.enabled||!inProject(role,project))throw new OrchError('FORBIDDEN','角色不接受当前项目的新任务')
     return {...step,role_binding:{role_id:row.role_id,version:row.version,project,digest:row.digest,name:role.name},
       ...(effectiveRole(role,project).model && {preferred_model_ref:effectiveRole(role,project).model!})}
   })
+}
+
+/** A draft cannot start a new run after one of its roles stops taking work.
+ * Existing start receipts and the attempts they authorized keep their pinned definitions. */
+export function assertRolesAcceptNewRun(tx:ReadTx,steps:readonly {role_binding?:RoleBinding}[]) {
+  const checked=new Set<string>()
+  for(const {role_binding:binding} of steps){
+    if(!binding)continue
+    const key=canonicalJson([binding.role_id,binding.project])
+    if(checked.has(key))continue
+    checked.add(key)
+    const row=tx.get<Row>(listedSQL+' AND r.role_id=?',[binding.role_id])
+    const role=row&&decode(row)
+    if(!role?.enabled||!inProject(role,binding.project))throw new OrchError('WORKFLOW_REVISION_CONFLICT','分配的角色已停用、删除或不再适用，请重新准备任务',{role_id:binding.role_id})
+  }
 }
 export function resolveRole(tx:Pick<ReadTx,'get'>,binding:RoleBinding,scope:string) {
   const ws=localWorkflowWorkspace(tx,scope)
@@ -82,25 +99,30 @@ const art=z.strictObject({action:z.literal('art'),role_id:z.uuid(),base:revision
   image:z.string().max(900000).regex(/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/u).nullable()})
 const votes=z.strictObject({action:z.enum(['accept','undo','dismiss']),proposal_id:z.uuid(),fields:z.array(z.string().max(100)).min(1).max(40)})
 const autoSuggest=z.strictObject({action:z.literal('auto-suggest'),role_id:z.uuid(),base:revision,enabled:z.boolean()})
-export const roleMutation=z.discriminatedUnion('action',[save,art,votes,autoSuggest])
-function saveRole(tx:Tx,id:string,base:number,definition:FixedRole,projects:Set<string>) {
-  if([...definition.projects,...Object.keys(definition.overrides)].some(id=>!projects.has(id)))throw new OrchError('FORBIDDEN','项目范围已变更，请刷新角色配置')
-  const row=tx.get<Row>(currentSQL+' WHERE r.role_id=?',[id])
-  if(row){
-    const old=decode(row)
-    if(!canManage(old,projects))throw new OrchError('NOT_FOUND','角色不可见')
-    const retained=old.projects.filter(p=>!projects.has(p))
-    if(retained.length&&!definition.projects.length)throw new OrchError('FORBIDDEN','角色含有当前不可管理的项目，无法修改为全部项目')
-    definition={...definition,projects:[...new Set([...definition.projects,...retained])],overrides:{...Object.fromEntries(Object.entries(old.overrides).filter(([p])=>!projects.has(p))),...definition.overrides}}
-  }
+const setEnabled=z.strictObject({action:z.literal('set-enabled'),role_id:z.uuid(),base:revision,enabled:z.boolean()})
+const remove=z.strictObject({action:z.literal('delete'),role_id:z.uuid(),base:revision})
+export const roleMutation=z.discriminatedUnion('action',[save,art,votes,autoSuggest,setEnabled,remove])
+function writeRoleVersion(tx:Tx,id:string,base:number,definition:FixedRole,row?:Row,force=false) {
   const digest=hash(definition)
-  if(row?.digest===digest && (row.version===base || row.version===base+1))return row.version
+  if(!force&&row?.digest===digest && (row.version===base || row.version===base+1))return row.version
   if((row?.version??0)!==base)throw new OrchError('WORKFLOW_REVISION_CONFLICT','角色已被修改，请刷新后核对')
   if(row)tx.run('UPDATE fixed_roles SET revision=? WHERE role_id=? AND revision=?',[base+1,id,base])
   else tx.run('INSERT INTO fixed_roles(role_id,revision) VALUES (?,1)',[id])
   tx.run('INSERT INTO fixed_role_versions VALUES(?,?,?,?,?)',[id,base+1,canonicalJson(definition),digest,new Date().toISOString()])
   markLedgerChanged(tx)
   return base+1
+}
+function saveRole(tx:Tx,id:string,base:number,definition:FixedRole,projects:Set<string>) {
+  if([...definition.projects,...Object.keys(definition.overrides)].some(id=>!projects.has(id)))throw new OrchError('FORBIDDEN','项目范围已变更，请刷新角色配置')
+  const row=tx.get<Row>(currentSQL+' WHERE r.role_id=?',[id])
+  if(row){
+    const old=decode(row)
+    if(row.deleted_at||!canManage(old,projects))throw new OrchError('NOT_FOUND','角色已删除或不可见')
+    const retained=old.projects.filter(p=>!projects.has(p))
+    if(retained.length&&!definition.projects.length)throw new OrchError('FORBIDDEN','角色含有当前不可管理的项目，无法修改为全部项目')
+    definition={...definition,projects:[...new Set([...definition.projects,...retained])],overrides:{...Object.fromEntries(Object.entries(old.overrides).filter(([p])=>!projects.has(p))),...definition.overrides}}
+  }
+  return writeRoleVersion(tx,id,base,definition,row)
 }
 type Change={field:string;before:unknown;after:unknown;reason:string;state:'pending'|'accepted'|'dismissed'|'undone';applied_version?:number;inherited?:boolean;current?:unknown;conflict?:boolean}
 const fieldKeys=Object.keys(roleDefinitionSchema.shape).flatMap(k=>k==='template'?['template.max_results','template.expression','template.require_attachment']:[k])
@@ -113,7 +135,7 @@ export function applyField(d:FixedRole,k:string,value:unknown) {
 export type RoleSuggestion={definition:FixedRole;reasons:Record<string,string>}
 export function proposeRole(tx:Tx,scope:string,taskId:string,roleId:string|null,base:number,proposal:RoleSuggestion,project?:string) {
   if(!tx.get('SELECT 1 FROM local_task_sources WHERE task_id=? AND source_scope=?',[taskId,scope]))throw new OrchError('FORBIDDEN','建议缺少已授权任务依据')
-  const prior=roleId?tx.get<Row>(currentSQL+' WHERE r.role_id=? AND r.revision=?',[roleId,base]):undefined
+  const prior=roleId?tx.get<Row>(listedSQL+' AND r.role_id=? AND r.revision=?',[roleId,base]):undefined
   if(roleId&&!prior)throw new OrchError('WORKFLOW_REVISION_CONFLICT','生成建议期间角色已更新')
   const next=roleDefinitionSchema.parse(proposal.definition)
   const original=prior?decode(prior):defaultRole
@@ -141,8 +163,26 @@ export function proposeRole(tx:Tx,scope:string,taskId:string,roleId:string|null,
 }
 export function mutateRole(tx:Tx,input:z.infer<typeof roleMutation>,projects:Set<string>,authorized:Set<string>) {
   if(input.action==='save')return saveRole(tx,input.role_id,input.base,input.definition,projects)
-  if(input.action==='auto-suggest'){
+  if(input.action==='set-enabled'||input.action==='delete'){
     const row=tx.get<Row>(currentSQL+' WHERE r.role_id=?',[input.role_id])
+    const role=row&&decode(row)
+    if(!row||!role||!canManage(role,projects))throw new OrchError('NOT_FOUND','角色不可见')
+    if(row.deleted_at){
+      if(input.action==='delete'&&row.version===input.base+1)return row.version
+      throw new OrchError('NOT_FOUND','角色已删除')
+    }
+    const deleting=input.action==='delete'
+    const enabled=input.action==='set-enabled'&&input.enabled
+    const version=writeRoleVersion(tx,row.role_id,input.base,{...role,enabled},row,deleting)
+    if(deleting){
+      tx.run('UPDATE fixed_roles SET deleted_at=? WHERE role_id=?',[new Date().toISOString(),row.role_id])
+      tx.run('DELETE FROM fixed_role_auto_preferences WHERE role_id=?',[row.role_id])
+    }
+    if(version!==row.version)appendEvent(tx,{type:deleting?'role.deleted':'role.status_changed',payload:{role_id:row.role_id,version,enabled}})
+    return version
+  }
+  if(input.action==='auto-suggest'){
+    const row=tx.get<Row>(listedSQL+' AND r.role_id=?',[input.role_id])
     if(!row||!canManage(decode(row),projects))throw new OrchError('NOT_FOUND','角色不可见')
     if(input.enabled){
       if(row.version!==input.base)throw new OrchError('WORKFLOW_REVISION_CONFLICT','角色已更新，请刷新后开启自动建议')
@@ -155,7 +195,7 @@ export function mutateRole(tx:Tx,input:z.infer<typeof roleMutation>,projects:Set
     return row.version
   }
   if(input.action==='art'){
-    const current=tx.get<Row>(currentSQL+' WHERE r.role_id=?',[input.role_id])
+    const current=tx.get<Row>(listedSQL+' AND r.role_id=?',[input.role_id])
     if(!current||!canManage(decode(current),projects))throw new OrchError('NOT_FOUND','角色不可见')
     if(!tx.run('UPDATE fixed_roles SET thumbnail=CASE WHEN ? IS NULL THEN NULL WHEN ? IS NOT NULL THEN ? WHEN art=? THEN thumbnail ELSE NULL END, art=?, art_position=?,framing=?,art_revision=art_revision+1 WHERE role_id=? AND art_revision=?',[input.image,input.thumbnail??null,input.thumbnail??null,input.image,input.image,input.position,input.framing?JSON.stringify(input.framing):null,input.role_id,input.base]).changes)
       throw new OrchError('WORKFLOW_REVISION_CONFLICT','立绘已更新，请刷新')
@@ -168,7 +208,7 @@ export function mutateRole(tx:Tx,input:z.infer<typeof roleMutation>,projects:Set
   if(selected.length!==new Set(input.fields).size)throw new OrchError('PAYLOAD_SCHEMA_INVALID','建议字段无效')
   const id=p.role_id??input.proposal_id
   const row=tx.get<Row>(currentSQL+' WHERE r.role_id=?',[id])
-  if(row&&!canManage(decode(row),projects))throw new OrchError('NOT_FOUND','建议所属角色不可见')
+  if(row&&(row.deleted_at||!canManage(decode(row),projects)))throw new OrchError('NOT_FOUND','建议所属角色已删除或不可见')
   const current=row?decode(row):structuredClone(defaultRole)
   if(p.project&&!projects.has(p.project))throw new OrchError('NOT_FOUND','建议所属项目已不可见')
   const edited=p.project?{...current,...structuredClone(effectiveRole(current,p.project))}:current
@@ -219,7 +259,7 @@ const roleProjects=(workspaces:readonly {id:string;path:string}[])=>workspaces.m
 /** The assistant never needs artwork, task titles or evidence to edit a definition. */
 export function roleConfigDirectory(tx:ReadTx,workspaces:readonly {id:string;path:string}[]){
   const projects=roleProjects(workspaces),keys=new Set(projects.map(p=>p.id))
-  const roles=tx.all<Row>(currentSQL+' ORDER BY r.role_id').flatMap(row=>{
+  const roles=tx.all<Row>(listedSQL+' ORDER BY r.role_id').flatMap(row=>{
     const role=decode(row)
     return canManage(role,keys)?[{id:row.role_id,version:row.version,definition:visibleDefinition(role,keys),partialMembership:role.projects.some(p=>!keys.has(p))}]:[]
   })
@@ -301,7 +341,7 @@ export function roleDirectory(tx:ReadTx,sources:Map<string,TaskLedgerOrigin>,wor
     AND (project IS NULL OR project IN (SELECT value FROM json_each(?))) ORDER BY created_at DESC,proposal_id ${summary?'LIMIT 21 OFFSET ?':''}`,
     [visible,...(focus&&focus!=='new'?[focus,focus]:[]),JSON.stringify([...projectKeys]),...(summary?[proposalOffset]:[])])
   return {compact:summary,proposal_next:summary&&suggestions.length>20?proposalOffset+20:null,evidenceTasks,projects:roleProjects(workspaces),
-    roles:tx.all<Row & {art:string|null;has_art:number;art_position:number;art_revision:number;framing:string|null}>(currentSQL.replace('v.*',`v.*,${includeArt?'r.art':'NULL AS art'},(r.art IS NOT NULL) has_art,r.art_position,r.art_revision,r.framing`)+' ORDER BY r.role_id').filter(row=>canManage(decode(row),projectKeys)).map(row=>{
+    roles:tx.all<Row & {art:string|null;has_art:number;art_position:number;art_revision:number;framing:string|null}>(listedSQL.replace('v.*',`v.*,${includeArt?'r.art':'NULL AS art'},(r.art IS NOT NULL) has_art,r.art_position,r.art_revision,r.framing`)+' ORDER BY r.role_id').filter(row=>canManage(decode(row),projectKeys)).map(row=>{
       const tasks=(histories.get(row.role_id)??[]).map(({source_scope,...h})=>({...h,origin:sources.get(source_scope)!}))
       const totals:Record<string,number>=Object.create(null),entries=counts.get(row.role_id)??[]
       for(const c of entries){const ws=sources.get(c.source_scope)!.workspace_id;totals[ws]=(totals[ws]??0)+c.total}
@@ -315,12 +355,14 @@ export function roleDirectory(tx:ReadTx,sources:Map<string,TaskLedgerOrigin>,wor
       const queued=assigned.filter(a=>a.status==='queued'&&!a.wait_reason).length
       const waiting=assigned.filter(a=>a.wait_reason||['waiting','blocked_pre','blocked_post'].includes(a.status)).length
       const reviewsForRole = firstReviewCounts(reviewedRoles.get(row.role_id)??[], now)
-      const def=visibleDefinition(decode(row),projectKeys),compact=summary&&focus!==row.role_id
+      const stored=decode(row),def=visibleDefinition(stored,projectKeys),compact=summary&&focus!==row.role_id
       const reasons=compact?[]:assigned.flatMap(a=>a.wait_reason?[a.wait_reason]:[])
       const waits=summary?[...new Set(reasons)].slice(0,20):reasons
       const definition=compact?{...defaultRole,name:def.name,brief:def.brief,tags:def.tags,enabled:def.enabled,projects:def.projects}:def
-      return {summary,compact,workspace_completed:totals,has_art:Boolean(row.has_art),auto_suggest:autoEnabled.has(row.role_id),...reviewsForRole,active,queued,waiting,waits,id:row.role_id,version:row.version,definition,image:row.art,position:row.art_position,framing:row.framing?framing.parse(JSON.parse(row.framing)):null,art_revision:row.art_revision,tasks,completed,grade:roleGrade(completed)}
-    }),proposals:(summary?suggestions.slice(0,20):suggestions).filter(p=>{if(p.project&&!projectKeys.has(p.project))return false;const id=p.role_id??p.proposal_id;const row=tx.get<Row>(currentSQL+' WHERE r.role_id=?',[id]);return row?canManage(decode(row),projectKeys):!p.role_id}).map(p=>{
+      return {summary,compact,workspace_completed:totals,has_art:Boolean(row.has_art),auto_suggest:autoEnabled.has(row.role_id),
+        partial_membership:stored.projects.length!==def.projects.length,
+        ...reviewsForRole,active,queued,waiting,waits,id:row.role_id,version:row.version,definition,image:row.art,position:row.art_position,framing:row.framing?framing.parse(JSON.parse(row.framing)):null,art_revision:row.art_revision,tasks,completed,grade:roleGrade(completed)}
+    }),proposals:(summary?suggestions.slice(0,20):suggestions).filter(p=>{if(p.project&&!projectKeys.has(p.project))return false;const id=p.role_id??p.proposal_id;const row=tx.get<Row>(currentSQL+' WHERE r.role_id=?',[id]);return row?!row.deleted_at&&canManage(decode(row),projectKeys):!p.role_id}).map(p=>{
       const row=tx.get<Row>(currentSQL+' WHERE r.role_id=?',[p.role_id??p.proposal_id])
       const visibleRole=row?visibleDefinition(decode(row),projectKeys):defaultRole
       const current=fieldsOf(p.project?{...visibleRole,...effectiveRole(visibleRole,p.project)}:visibleRole)

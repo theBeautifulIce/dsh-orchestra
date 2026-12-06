@@ -58,7 +58,8 @@ import { generateRoleSuggestion } from './fixed-role-suggestions.ts'
 import { startAutoRoleSuggestions } from './fixed-role-auto-suggestions.ts'
 import type { ReadCtx } from './queries/read-tx.ts'
 import { withReadTx } from './queries/read-tx.ts'
-import { discoverLocalRoleTools, type LocalRoleTool } from '../executor/fixed-role-tools.ts'
+import { discoverLocalRoleOptions } from '../executor/fixed-role-tools.ts'
+import type { LocalRoleOptions, ProjectRoleOptions } from '../core/role-options.ts'
 import { createRoleChat, roleChatInstructions } from './fixed-role-chat.ts'
 import { mutateRole, roleConfigDirectory, roleDirectory, roleMutation, roleProjectKey } from './fixed-roles.ts'
 import { profilePublicOrigin, profileReadSources, profileLedgerPresent } from './local-profile-reads.ts'
@@ -998,7 +999,14 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
       }, 'Orchestra native chat preferences')
     })
     let projectRoleOptions:ReturnType<typeof mountRolePeers>|undefined
-    const roleOptionsFor=(keys:string[])=>projectRoleOptions?.(keys)??Object.fromEntries(keys.map(key=>[key,{}]))
+    const roleOptionsFor=(keys:string[]):{projects:Record<string,ProjectRoleOptions>;project_catalog_error?:string}=>{
+      const empty=()=>Object.fromEntries(keys.map(key=>[key,{}]))
+      try{return {projects:projectRoleOptions?.(keys)??empty()}}
+      catch(error){
+        if(!(error instanceof OrchError)||error.details.reason!=='fixed_role_wait')throw error
+        return {projects:empty(),project_catalog_error:error.message}
+      }
+    }
     if(nativeChat && typeof host.provide==='function'){
       installMemoryDelegation(host)
       if(profileDir)projectRoleOptions=mountRolePeers(host,profileDir,id=>{const a=host.agents.get(id as Agent['session']['id']);return a&&bindingFor(a)?a:undefined},async()=>({profiles:localModelsFor(await host.sessionController.modelCatalog(),undefined)}),stop.signal)
@@ -1040,11 +1048,11 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
             return match.path
           }
           if(optionsRead){
-            const [models,localTools]=await Promise.all([host.sessionController.modelCatalog(),discoverLocalRoleTools(host,request.signal,workspaceFor(optionProject))])
+            const [models,local]=await Promise.all([host.sessionController.modelCatalog(),discoverLocalRoleOptions(host,request.signal,workspaceFor(optionProject))])
             await verifyMaster()
             workspaceFor(optionProject)
-            const projects=roleOptionsFor(host.workspaceRegistry.list().map(w=>roleProjectKey(w.id,w.path)))
-            return Response.json(okEnvelope(0,{models:localModelsFor(models,undefined).map(m=>({id:m.ref,label:m.name})),projects,local_tools:localTools,scope_project:optionProject}),{headers:{'cache-control':'no-store'}})
+            const projectOptions=roleOptionsFor(host.workspaceRegistry.list().map(w=>roleProjectKey(w.id,w.path)))
+            return Response.json(okEnvelope(0,{models:localModelsFor(models,undefined).map(m=>({id:m.ref,label:m.name})),...projectOptions,local_tools:local.tools,local_skills:local.skills,scope_project:optionProject}),{headers:{'cache-control':'no-store'}})
           }
           if(raw?.action==='role-chat'||raw?.action==='role-chat-apply'){
             const owner=authority
@@ -1053,15 +1061,15 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
             let chat=roleChats.get(engine)
             if(!chat){chat=createRoleChat();roleChats.set(engine,chat)}
             let chatCatalog:NativeModelCatalog|undefined
-            let localTools:LocalRoleTool[] = []
+            let local:LocalRoleOptions = {tools:[],skills:[]}
             const result=await chat(raw,{
               db,verify,
-              refreshOptions:async project=>{localTools=await discoverLocalRoleTools(host,signal,workspaceFor(project))},
+              refreshOptions:async project=>{local=await discoverLocalRoleOptions(host,signal,workspaceFor(project))},
               snapshot:tx=>{
                 assertRoleOwner(engine,signal)
                 requireProfileActivation(tx,owner,engine.secret)
                 const {roles,projects}=roleConfigDirectory(tx,host.workspaceRegistry.list())
-                return {roles,projects,options:roleOptionsFor(projects.map(p=>p.id)),localTools}
+                return {roles,projects,options:roleOptionsFor(projects.map(p=>p.id)).projects,localTools:local.tools,localSkills:local.skills}
               },
               workload:(id,project)=>withReadTx(db,ctx=>{
                 assertRoleOwner(engine,signal);requireProfileActivation(ctx.tx,owner,engine.secret)
@@ -1088,6 +1096,8 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
           }
           const input=roleMutation.parse(raw)
           const result=withTx(db,tx=>{
+            assertRoleOwner(engine,request.signal)
+            requireProfileActivation(tx,authority,engine.secret)
             const allowed=profileReadSources({tx,as_of_seq:0},authority,host.workspaceRegistry)
             return mutateRole(tx,input,new Set(host.workspaceRegistry.list().map(w=>roleProjectKey(w.id,w.path))),new Set([...allowed.values()].map(s=>s.origin.identity)))
           })

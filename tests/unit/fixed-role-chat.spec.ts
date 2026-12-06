@@ -19,12 +19,13 @@ function fixture(){
   const workspaces=[...spaces]
   const options:RoleChatSnapshot['options']={[a]:{tools:['fixture_lookup']},[b]:{tools:['fixture_lookup']}}
   const localTools:NonNullable<RoleChatSnapshot['localTools']>=[]
+  const localSkills:NonNullable<RoleChatSnapshot['localSkills']>=[]
   const models=['fixture/reviewer']
   let time=1,reply:unknown
   const dispatch=createRoleChat(()=>time)
   const ctx:Parameters<typeof dispatch>[1]={
     db,verify:vi.fn(async()=>{}),models:async()=>models,
-    snapshot:tx=>({...roleConfigDirectory(tx,workspaces),options,localTools}),
+    snapshot:tx=>({...roleConfigDirectory(tx,workspaces),options,localTools,localSkills}),
     complete:vi.fn(async(_data,check)=>{check();return reply}),
     workload:vi.fn(()=>({active:2,waiting:1,queued:3,completed:4})),
   }
@@ -35,7 +36,7 @@ function fixture(){
   const adopt=(r:RoleChatResult,fields=r.changes.map(c=>c.field))=>dispatch({action:'role-chat-apply',draft_id:r.draft_id,revision:r.revision,fields},ctx)
   const dir=()=>roleConfigDirectory(makeTx(db.raw),workspaces).roles
   const save=(role_id:string,base:number,definition:FixedRole)=>withTx(db,tx=>mutateRole(tx,{action:'save',role_id,base,definition},new Set(workspaces.map(w=>roleProjectKey(w.id,w.path))),new Set()))
-  return {db,ctx,dispatch,ask,adopt,dir,save,options,localTools,models,workspaces,expire(){time+=31*60*1000}}
+  return {db,ctx,dispatch,ask,adopt,dir,save,options,localTools,localSkills,models,workspaces,expire(){time+=31*60*1000}}
 }
 it('creates a source-free private draft, revises the same review, then accepts required and optional fields separately with retry receipts',async()=>{
   const f=fixture()
@@ -148,6 +149,19 @@ it('全局新角色按真实本机业务名称创建，未配对也可出草稿�
   expect(f.dir()[0]?.definition).toMatchObject({tools,projects:[],plugins:[],skills:[]})
   await expect(f.ask(draft(item('endpoint','independent')),applied.role_id)).rejects.toThrow('未授权')
   await expect(f.ask(draft(item('skills',['aihot'])),applied.role_id)).rejects.toThrow('未授权')
+})
+
+it('adopts a visible local skill separately from tools and rechecks it when the user adopts',async()=>{
+  const f=fixture(),skill={id:'aihot',label:'AI HOT',source:'本机技能'}
+  f.localSkills.push(skill)
+  const proposal=draft(item('name','AI 热点调查员'),item('brief','查今日热点'),item('skills',['aihot']))
+  const first=await f.ask(proposal)
+  expect(vi.mocked(f.ctx.complete).mock.calls[0]?.[0]).toMatchObject({local_skills:[skill]})
+  f.localSkills.length=0
+  await expect(f.adopt(first)).rejects.toThrow('未授权')
+  f.localSkills.push(skill)
+  expect(await f.adopt(first)).toMatchObject({kind:'applied'})
+  expect(f.dir()[0]?.definition).toMatchObject({skills:['aihot'],tools:[],plugins:[]})
 })
 it('采纳时本机工具被卸载、模型推理中清单变化，以及错误的工具 ID 均被拒绝',async()=>{
   const f=fixture()

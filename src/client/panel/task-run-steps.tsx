@@ -182,6 +182,7 @@ function StepInspection({ step, steps, doc, titles, onOpenRun, onOpenResult, onO
   }
   const outgoing = [...downstream].map(name)
   const assignment = node?.model_assignment
+  const assignee = node?.assignee
   const model = assignment?.usage
   const metering = model?.metering
   const contract = step.definition?.raw.contract as { description?: unknown } | undefined
@@ -207,6 +208,11 @@ function StepInspection({ step, steps, doc, titles, onOpenRun, onOpenResult, onO
       {node && node.execution_count > 0 && ` · ${node.execution_count} 条工具执行记录`}
       {node && Boolean(node.projection_missing?.length) && ' · 部分信息暂不可用'}
     </p>
+    {assignee && <div className="task-step-assignee">
+      <span>{assignee.kind==='unknown' ? '执行者' : assignee.stage==='planned' ? '计划执行者' : assignee.stage==='assigned' ? '已分派给' : '本步执行者'}</span>
+      <strong>{assignee.kind==='role' ? assignee.name : assignee.kind==='default' ? '默认智能体' : '暂无可核验记录'}</strong>
+      {assignee.kind==='role' && <small>角色第 {assignee.version} 版 · {assignee.endpoint==='local'?'当前 DSH':'已配对的独立端'}</small>}
+    </div>}
     {(waiting || verifying || waitingReview || node?.hang_reason || heartbeat || decisions.length > 0) && <div className="task-step-attention" data-orchestra-motion="notice" data-tone={phase.tone}>
       {waiting && <p>{waiting}</p>}
       {verifying && <p>系统正在核验这一步的执行结果，核验结束后会更新步骤状态。已登记的产物可在运行的「结果」中查看。</p>}

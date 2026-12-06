@@ -41,7 +41,9 @@ function fixture(responses: Partial<RoleChatResult>[]) {
     tasks: [], completed: 0, active: 0, queued: 0})
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const query = new URL(String(input), 'http://localhost').searchParams
-    if (query.get('path') !== '/v1/local-roles') throw Error('意外的调用')
+    const target=new URL(query.get('path')!,'http://orchestra.invalid')
+    if(target.pathname==='/v1/local-role-options')return ok({models:[],projects:{},scope_project:target.searchParams.get('project'),local_tools:[],local_skills:[]})
+    if (target.pathname !== '/v1/local-roles') throw Error('意外的调用')
     if (init?.method !== 'POST') return ok({evidenceTasks:[], proposals:[],
       projects:[{id:a, label:'项目甲', workspace_id:'alpha'}, {id:b,label:'项目乙', workspace_id:'beta'}],
       roles:[row(existing, '核验员'), ...(secondRole ? [row(created,'补丁审查员')] : [])]})
@@ -115,7 +117,7 @@ it('answers a workload query, iterates on one project draft, and refreshes the e
     expect(f.requests.map(q => q.action)).toEqual(['role-chat','role-chat','role-chat'])
     await view.click(findButton(view,'采纳全部 2 项')); await view.flush()
     await view.click(findButton(view,'返回角色管理'))
-    expect(view.text()).toContain('编辑角色 · v2')
+    expect(view.findAll('.role-detail-caption')[0]?.textContent).toContain('第 2 版')
     expect(view.findAll('label').find(l => l.firstChild?.textContent==='当前配置')?.querySelector('select')?.value).toBe(a)
     expect(view.findAll('label').find(l => l.firstChild?.textContent==='最多结果数')?.querySelector('select')?.value).toBe('2')
   } finally {view.unmount()}

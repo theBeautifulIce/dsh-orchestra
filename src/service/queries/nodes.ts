@@ -7,6 +7,12 @@ import type { EffectVerdict } from '../../executor/tools.ts'
 import { dependencyReadiness, pinnedRunTopology, readRunBinding, runPredecessors } from '../run-readiness.ts'
 import { reworkBlocksNode } from '../rework-runtime.ts'
 import { flowDevelopmentFact, flowFocus, flowShowsBlockReason, type FlowStep } from '../../core/task-flow-summary.ts'
+import { isProfileLedger } from '../local-profile-authority.ts'
+import { localBoundSource } from '../local-task-authority.ts'
+import { readApprovedTaskPlanForRun } from '../task-planning.ts'
+import { resolvePinnedNodeId } from '../rework-extra-steps.ts'
+import { resolveRole } from '../fixed-roles.ts'
+import type { EffectiveRole } from '../../core/fixed-role.ts'
 
 export const NODE_TERMINAL = [
   'done', 'failed', 'timeout', 'abandoned_unverified', 'failed_with_unverified', 'orphaned', 'superseded',
@@ -82,7 +88,13 @@ export type NodeRunView = {
   updated_at: string
   active_decision_ids: string[]
   model_assignment?: ModelAssignment & { state: 'selected' | 'confirmed' | 'rejected' }
+  assignee?: NodeAssignee
 }
+
+type NodeAssignee =
+  | { kind:'role'; name:string; version:number; endpoint:EffectiveRole['endpoint']; stage:'planned'|'assigned'|'observed' }
+  | { kind:'default'; stage:'planned'|'assigned'|'observed' }
+  | { kind:'unknown' }
 
 type NodeRow = Record<string, unknown> & { node_run_id: string; status: string; run_id: string }
 
@@ -186,6 +198,40 @@ function modelAssignment(ctx: ReadCtx, row: NodeRow): NodeRunView['model_assignm
     ...(typeof payload.provider === 'string' && typeof payload.model === 'string' ? { provider: payload.provider, model: payload.model } : {}),
     ...(payload.reasoning_effort === null || validModelEffort(payload.reasoning_effort) ? { reasoning_effort: payload.reasoning_effort } : {}),
     ...(usage ? { usage } : {}), ...(Number.isSafeInteger(settingsRevision) && settingsRevision! > 0 ? { settings_revision: settingsRevision } : {}) }
+}
+
+/** Project assignment from the immutable approved plan, never the current role card or model prose. */
+function readNodeAssignees(tx:ReadTx,runId:string) {
+  const profile=isProfileLedger(tx)
+  let plan:ReturnType<typeof readApprovedTaskPlanForRun>=null
+  try{
+    if(profile)plan=readApprovedTaskPlanForRun(tx,runId)
+  }catch{
+    return (row:NodeRow):NodeAssignee|undefined=>row.node_type==='agent'?{kind:'unknown'}:undefined
+  }
+  const steps=new Map(plan?.proposal.steps.map(step=>[step.node_id,step.role_binding]))
+  const scope=plan&&localBoundSource(tx,'plan',plan.plan_id)
+  const roles=new Map<string,Pick<Extract<NodeAssignee,{kind:'role'}>,'name'|'version'|'endpoint'>>()
+  return (row:NodeRow,model?:NodeRunView['model_assignment']):NodeAssignee|undefined=>{
+    if(row.node_type!=='agent')return undefined
+    const stage=model?.usage&&model.usage.execution_started!==false?'observed'
+      :row.executor_session_id||model?.state==='confirmed'?'assigned':'planned'
+    try{
+      const nodeId=String(row.node_id)
+      const key=plan&&!steps.has(nodeId)?resolvePinnedNodeId(tx,row.node_run_id):nodeId
+      const binding=steps.get(key)
+      if(!binding)return plan||stage!=='planned'?{kind:'default',stage}:{kind:'unknown'}
+      if(!scope)return {kind:'unknown'}
+      const identity=JSON.stringify([binding.role_id,binding.version,binding.digest,binding.project])
+      let facts=roles.get(identity)
+      if(!facts){
+        const {name,version,endpoint}=resolveRole(tx,binding,scope)
+        facts={name,version,endpoint}
+        roles.set(identity,facts)
+      }
+      return {kind:'role',stage,...facts}
+    }catch{return {kind:'unknown'}}
+  }
 }
 
 function activeDecisions(ctx: ReadCtx, nodeRunId: string): string[] {
@@ -370,11 +416,16 @@ export function listNodes(db: Db, runId: string, limit = 100, isWaiting?: (nodeR
       [...values, limit + 1],
     )
     const page = rows.slice(0, limit)
-    const items = page.map((row) => ({
-      ...toNodeView(row, settling, activeDecisions(ctx, row.node_run_id), nodeExecutionIds(ctx, row.node_run_id, Number(row.attempt ?? 0)),
-        modelAssignment(ctx, row), nodes.get(String(row.node_id))),
-      ...executionState(row),
-    }))
+    const assignee=readNodeAssignees(ctx.tx,runId)
+    const items = page.map((row) => {
+      const model=modelAssignment(ctx,row)
+      const actor=assignee(row,model)
+      return {
+        ...toNodeView(row, settling, activeDecisions(ctx, row.node_run_id), nodeExecutionIds(ctx, row.node_run_id, Number(row.attempt ?? 0)),
+          model, nodes.get(String(row.node_id))),
+        ...executionState(row), ...(actor&&{assignee:actor}),
+      }
+    })
     const last = page[page.length - 1]
     const next_cursor = rows.length > limit && last
       ? encodeCursor(makeCursor('nodes', filter, `${Number(last.seq ?? 0)}\t${Number(last.attempt ?? 0)}`, String(last.node_run_id), ctx.as_of_seq, now))
@@ -388,11 +439,13 @@ export function getNodeSnapshot(db: Db, nodeRunId: string, isWaiting?: (nodeRunI
     const row = ctx.tx.get<NodeRow>(NODE_VIEW_SELECT + ' WHERE n.node_run_id = ?', [nodeRunId])
     if (!row) throw new OrchError('NOT_FOUND', '没找到这个执行节点', { node_run_id: nodeRunId })
     const { settling, nodes } = readRunNodeDisplay(ctx.tx, row.run_id)
+    const model=modelAssignment(ctx,row)
+    const actor=readNodeAssignees(ctx.tx,row.run_id)(row,model)
     return {
       item: {
         ...toNodeView(row, settling, activeDecisions(ctx, row.node_run_id), nodeExecutionIds(ctx, row.node_run_id, Number(row.attempt ?? 0)),
-          modelAssignment(ctx, row), nodes.get(String(row.node_id))),
-        ...readExecutionStates(ctx.tx, row.run_id, isWaiting)(row),
+          model, nodes.get(String(row.node_id))),
+        ...readExecutionStates(ctx.tx, row.run_id, isWaiting)(row), ...(actor&&{assignee:actor}),
       },
       as_of_seq: ctx.as_of_seq,
     }

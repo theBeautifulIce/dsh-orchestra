@@ -40,7 +40,13 @@ export function mountRolePeers(ctx:Context,profile:string,lookup:(id:string)=>Ag
   const tls=(files:z.infer<typeof cert>)=>({key:resource(files.key,32768),cert:resource(files.cert,131072),ca:resource(files.ca,131072)})
   const runtime:RoleRuntime={
     protocol:1,
-    capabilities:(_parent,role)=>settings().projects[role.project]?.capabilities??empty,
+    capabilities:(_parent,role)=>{
+      try{return settings().projects[role.project]?.capabilities??empty}
+      catch(error){
+        if(role.endpoint!=='local')throw error
+        return empty
+      }
+    },
     async acquire(_parent,job,live,cancel,source){
       const conf=settings().projects[job.role.project]?.peer
       if(!conf)roleWait('原项目尚未配对独立执行端')
@@ -54,7 +60,7 @@ export function mountRolePeers(ctx:Context,profile:string,lookup:(id:string)=>Ag
     const registered=settings().projects
     return Object.fromEntries(keys.map(key=>{
       const c=registered[key]?.capabilities??empty
-      return [key,{tools:c.tools.filter(t=>!genericRoleTool(t)),plugins:c.plugins,skills:Object.keys(c.skills),mcp:c.mcp.filter(t=>!genericRoleTool(t))}]
+      return [key,{paired:Boolean(registered[key]?.peer),tools:c.tools.filter(t=>!genericRoleTool(t)),plugins:c.plugins,skills:Object.keys(c.skills),mcp:c.mcp.filter(t=>!genericRoleTool(t))}]
     }))
   }
   let worker:z.infer<typeof schema>['worker']

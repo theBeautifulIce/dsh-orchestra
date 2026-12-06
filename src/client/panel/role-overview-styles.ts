@@ -47,6 +47,8 @@ export const ROLE_OVERVIEW_CSS = `
 [data-role-overview] .role-summary-stats dt {color:var(--role-muted);font-size:${FONT_PX.helper}px;line-height:1.4}
 [data-role-overview] .role-summary-stats dd {order:-1;margin:0;color:var(--role-ink);font:700 ${FONT_PX.section}px/1.35 var(--orchestra-font-mono,"IBM Plex Mono",Consolas,monospace);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 [data-role-overview] .role-project-total {color:var(--role-muted);margin-top:8px}
+[data-role-overview] .role-summary-toggle {align-self:flex-end;min-height:32px;margin-top:8px;padding:4px 10px;border:1px solid var(--role-outline);border-radius:6px;background:var(--role-paper);color:var(--role-action);font:inherit;font-size:${FONT_PX.menu}px}
+[data-role-overview] .role-summary-toggle:focus-visible {outline:2px solid var(--role-action);outline-offset:2px}
 [data-role-overview] .role-list-empty {padding:22px 0;color:var(--role-muted)}
 [data-orchestra-role-workbench] .role-banner {padding:0;border-radius:0}
 [data-orchestra-role-workbench] .role-banner .cover {aspect-ratio:2.75;height:auto;border-radius:0}

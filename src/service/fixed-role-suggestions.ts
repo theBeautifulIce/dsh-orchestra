@@ -22,7 +22,7 @@ export async function generateRoleSuggestion(db:Db,authority:LocalProfileAuthori
     const project=roleProjectKey(binding.origin.workspaceId,binding.origin.workspacePath)
     const outcomes=ctx.tx.all<{deliverable_key:string;outcome:string;reason:string|null}>('SELECT substr(deliverable_key,1,160) AS deliverable_key,outcome,substr(reason,1,240) AS reason FROM run_acceptance_results WHERE run_id=? ORDER BY deliverable_key LIMIT 20',[task.current_run_id])
     if(!outcomes.length)throw new OrchError('FORBIDDEN','任务尚无验收记录')
-    const row=input.role_id?ctx.tx.get<{definition:string}>('SELECT v.definition FROM fixed_role_versions v JOIN fixed_roles r ON r.role_id=v.role_id AND r.revision=v.version WHERE r.role_id=? AND r.revision=?',[input.role_id,input.base]):undefined
+    const row=input.role_id?ctx.tx.get<{definition:string}>('SELECT v.definition FROM fixed_role_versions v JOIN fixed_roles r ON r.role_id=v.role_id AND r.revision=v.version WHERE r.role_id=? AND r.revision=? AND r.deleted_at IS NULL',[input.role_id,input.base]):undefined
     if(input.role_id&&!row)throw new OrchError('WORKFLOW_REVISION_CONFLICT','角色版本已变化')
     const definition=row?roleDefinitionSchema.parse(JSON.parse(row.definition)):{...defaultRole,projects:[project]}
     if(input.project&&(!input.role_id||input.project!==project))throw new OrchError('FORBIDDEN','项目建议需使用原项目的任务依据')

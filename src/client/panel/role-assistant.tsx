@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ApiClient } from '../api/client.ts'
 import type { RoleChatResult } from '../../service/fixed-role-chat.ts'
+import { RoleToolGroups } from './role-choice-picker.tsx'
 
 export const roleFieldNames: Record<string, string> = {
   name: '名称', brief: '简介', tags: '标签', enabled: '接收新任务', projects: '适用项目',
-  overrides: '项目配置', instructions: '角色设定', tools: '工具', plugins: '插件', skills: '技能',
-  mcp: 'MCP 工具', model: '默认模型', memory: '项目记忆', endpoint: '执行环境',
+  overrides: '项目配置', instructions: '角色设定', tools: '工具', plugins: '执行端插件', skills: '技能',
+  mcp: 'MCP 工具', model: '默认模型', memory: '项目记忆查询', endpoint: '执行环境',
   'template.max_results': '最多结果数', 'template.expression': '表达规范',
   'template.require_attachment': '必须附正式文件',
 }
@@ -14,15 +15,16 @@ type Project = { id: string; label: string }
 type Target = { id: string; definition: { name: string; brief: string; projects: string[] } }
 type Message = { speaker: '你' | '主脑'; text: string }
 
-function display(field: string, value: unknown, projects: Project[]): string {
+function display(field: string, value: unknown, projects: Project[]) {
   if (value == null || value === '') return field === 'model' ? '沿用任务模型路由' : '未设置'
   if (typeof value === 'boolean') return value ? '开启' : '关闭'
   if (Array.isArray(value)) {
     if (!value.length) return field === 'projects' ? '所有项目' : '无'
+    if(field==='tools')return <RoleToolGroups ids={value.filter((id):id is string=>typeof id==='string')}/>
     return value.map(item => field === 'projects' ? projects.find(p => p.id === item)?.label ?? item : item).join('、')
   }
-  if (field === 'endpoint') return value === 'local' ? '本机 DSH' : '独立执行端'
-  if (field === 'memory') return value === 'off' ? '关闭' : '仅查询原项目'
+  if (field === 'endpoint') return value === 'local' ? '当前 DSH（本机）' : '已配对的独立端'
+  if (field === 'memory') return value === 'off' ? '关闭查询' : '允许查询任务所属项目'
   return typeof value === 'object' ? JSON.stringify(value, null, 2) : String(value)
 }
 

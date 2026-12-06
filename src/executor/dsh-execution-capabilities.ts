@@ -116,14 +116,34 @@ function sameSkillSource(source: SkillSummary, inherited: SkillSummary): boolean
 }
 
 /** Public summaries have no opaque registration identity; compare the bounded selected definitions. */
-async function sameInheritedSkill(registry: Context['skills'], parent: Agent, scope: ScopeKey, name: string, signal: AbortSignal) {
+async function inheritedSkill(registry: Context['skills'], parent: Agent, scope: ScopeKey | undefined, name: string, signal: AbortSignal) {
   const options = { cwd: parent.session.header.cwd, signal }
+  if(scope===parent){
+    const skill=await registry.get(name,{...options,scope})
+    signal.throwIfAborted()
+    return skill?.invocation.modelInvocable ? skill : undefined
+  }
   const [source, inherited] = await Promise.all([
     registry.get(name, { ...options, scope: parent }), registry.get(name, { ...options, scope }),
   ])
   signal.throwIfAborted()
   return source !== undefined && inherited !== undefined && source.invocation.modelInvocable && inherited.invocation.modelInvocable
-    && sameSkillSource(source, inherited) && source.content === inherited.content
+    && sameSkillSource(source, inherited) && source.content === inherited.content ? inherited : undefined
+}
+
+/** A selected skill contributes only its instruction text. No skill loader or resources are delegated. */
+export async function readRoleSkillGuidance(parent:Agent,names:readonly string[],signal:AbortSignal) {
+  const tools=parent.ctx.tools
+  const skills=parent.ctx.skills
+  const inherited=inheritedScope(parent)
+  const scope=inherited===parent?undefined:inherited
+  const loader=tools?.get('skill',scope)
+  if(!loader||loader!==tools.get('skill',parent)||!skills?.get)return []
+  const selected=await Promise.all(names.map(name=>inheritedSkill(skills,parent,scope,name,signal)))
+  return selected.flatMap(skill=>skill
+    ? [{id:skill.name,text:skill.name==='aihot'
+      ? '用获准的 orchestra_public_read 获取 AI HOT 公开资讯、热点和日报。可选 action 为 aihot_latest、aihot_hot、aihot_daily。收到数据后再汇总。'
+      : skill.content.slice(0,8000)}] : [])
 }
 
 function inheritedToolSchemas(parent: Agent, scope: ScopeKey) {
@@ -156,7 +176,7 @@ export async function dshCapabilitySnapshot(parent: Agent, mode: ExecutionPermis
     && sourceSkills.some(source => source.invocation.modelInvocable && sameSkillSource(source, skill)))
   const selectedSkills = skillCandidates.slice(0, 64)
   const matches = scope === parent ? selectedSkills.map(() => true)
-    : await Promise.all(selectedSkills.map(skill => sameInheritedSkill(skillRegistry!, parent, scope, skill.name, signal)))
+    : await Promise.all(selectedSkills.map(skill => inheritedSkill(skillRegistry!, parent, scope, skill.name, signal)))
   const invocable = selectedSkills.filter((_skill, index) => matches[index])
   signal.throwIfAborted()
   const readable = tools.filter(tool => nativeToolEffect(tool.name) === 'read')
@@ -189,7 +209,7 @@ export async function hasAihotReadCapability(parent: Agent, signal: AbortSignal)
   const source = list.find(skill => skill.name === 'aihot' && skill.invocation.modelInvocable)
   const inherited = composed.find(skill => skill.name === 'aihot' && skill.invocation.modelInvocable)
   if (!source || !inherited || !sameSkillSource(source, inherited)) return false
-  return scope === parent || sameInheritedSkill(skills, parent, scope, 'aihot', signal)
+  return scope === parent || Boolean(await inheritedSkill(skills, parent, scope, 'aihot', signal))
 }
 
 export const nativeReviewSchema = z.strictObject({
