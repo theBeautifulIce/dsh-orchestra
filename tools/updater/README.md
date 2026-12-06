@@ -184,6 +184,22 @@ node update-dsh-orchestra.mjs --package /srv/packages/dsh-orchestra.tgz --profil
 
 ## 同时升级 Orchestra 与 Immunity
 
-下载两个 Release 的 `.tgz`、校验文件和包含 `update-pair.py` 的更新器。Python 3.11 或以上、Node 和 Git 必须可用。先用 `plan` 核对 Desktop 配置里真实链接的插件与本地改动，再用同一组参数执行 `update`。这两个命令都接受 `--orchestra`、`--memory`、`--orchestra-sha256`、`--memory-sha256` 和 `--dsh`（Desktop 随附的 CLI）。自定义存储位置可通过 `--orchestra-data` 和 `--memory-data` 指定。自定义 DSH_HOME 可用 `--dsh-home` 指定。
+从 Orchestra 发布页下载 `dsh-orchestra-pair-updater-1.0.0.zip` 并解压，再从两个插件的发布页分别下载 `.tgz` 和 `SHA256SUMS.txt`。运行下面的命令前，将路径换成当前电脑的路径。Python 3.11 或以上、Node 和 Git 必须可用。先用 `plan` 核对 Desktop 配置里真实链接的插件与本地改动，再用同一组参数执行 `update`。这两个命令都接受 `--orchestra`、`--memory`、`--orchestra-sha256`、`--memory-sha256` 和 `--dsh`（Desktop 随附的 CLI）。自定义存储位置可通过 `--orchestra-data` 和 `--memory-data` 指定。自定义 DSH_HOME 可用 `--dsh-home` 指定。
+
+以 Windows PowerShell 为例，在解压的双插件更新器目录运行：
+
+```powershell
+$orc = (Resolve-Path '.\dsh-orchestra-0.2.0.tgz').Path
+$mem = (Resolve-Path '.\dsh-memory-plugin-0.6.0.tgz').Path
+$hostCli = 'D:\DSH\resources\runtime\cli\bin\dsh.cmd'
+$orcHash = '6380092f8385185dacaa5194d11930c696704024da9019da27bcaab2ce22b2b6'
+$memHash = '80248455a851c7ac7f6cc530b254e28e5ef86df4df43f0b919d78f768634d820'
+$pairArgs = @('--orchestra', $orc, '--orchestra-sha256', $orcHash, '--memory', $mem, '--memory-sha256', $memHash, '--dsh', $hostCli)
+python .\update-pair.py plan @pairArgs
+```
+
+确认预检显示预期的插件与源码路径，退出 Desktop 后运行 `python .\update-pair.py update @pairArgs`。这里的两个摘要对应 Orchestra 0.2.0 和 Immunity 0.6.0，安装其他版本须使用该版本公布的摘要。
+
+Windows 版会检查 Desktop 主进程已退出。在 macOS 和 Linux 上，请自行确认 Desktop 已完全退出后再安装或回退。本次桌面验收使用 Windows x64。
 
 安装会核对两份包的摘要、本地运行文件、其他插件以及升级后的每个文件。退出 Desktop 后执行安装，升级前的配置、依赖和两个插件的数据保存在 DSH_HOME 的 `orchestra-pair-updates` 目录。需要恢复最近一次升级时，退出 Desktop 后执行 `python update-pair.py rollback`。账本已升级并产生新记录时，`rollback --archive-new-ledger` 会完整保留新账本，再切回升级前的快照。
