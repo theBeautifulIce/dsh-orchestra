@@ -4,9 +4,11 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
 import { defaultRole, effectiveRole } from '../../src/core/fixed-role.ts'
 import { connectRolePeer, type PeerAddress } from '../../src/executor/fixed-role-peer.ts'
 import type { RoleJob } from '../../src/executor/fixed-role-runtime.ts'
+import { mountRolePeers } from '../../src/service/fixed-role-peers.ts'
 
 const project = 'c'.repeat(64)
 const job: RoleJob = {
@@ -17,6 +19,27 @@ const job: RoleJob = {
 const spawnParams = { nodeRunId: job.node_run_id, attempt: job.attempt, actionGeneration: job.action_generation,
   inheritHistory: false, input: {}, outputSchema: {}, toolPolicy: {} }
 type Actor = { sessionId: string; agentId: string; pid: number; tmp: string }
+
+it('keeps the host role catalog mounted when an optional worker certificate is missing',async()=>{
+  const profile=mkdtempSync(join(tmpdir(),'orchestra-unavailable-peer-'))
+  const signal=new AbortController()
+  const warnings=vi.spyOn(process,'emitWarning').mockImplementation(()=>{})
+  try{
+    const directory=join(profile,'orchestra')
+    mkdirSync(directory)
+    writeFileSync(join(directory,'role-peers.json'),JSON.stringify({
+      projects:{},worker:{host:'127.0.0.1',port:12345,
+        clientFingerprint:Array(32).fill('ab').join(':'),tls:{key:'missing.key',cert:'missing.crt',ca:'missing-ca.crt'}},
+    }))
+    const options=mountRolePeers(new Context(),profile,()=>undefined,async()=>({profiles:[]}),signal.signal)
+    expect(options([project])[project]).toMatchObject({paired:false,tools:[]})
+    await expect.poll(()=>warnings.mock.calls).toContainEqual([expect.stringContaining('独立端监听失败')])
+  }finally{
+    signal.abort()
+    warnings.mockRestore()
+    rmSync(profile,{recursive:true,force:true})
+  }
+})
 
 // The child uses the shipped TLS transport. Its small executor is deliberately
 // deterministic and writes receipts only after its own live authorization.

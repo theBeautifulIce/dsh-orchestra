@@ -101,9 +101,16 @@ export function mountRolePeers(ctx:Context,profile:string,lookup:(id:string)=>Ag
     session.addEventListener('abort',close,{once:true})
     try{await host.modelRouting.refresh?.(session);session.throwIfAborted();return host.transport}catch(e){await host.close();throw e}
   }
-  const listening=startRolePeer({...worker,tls:tls(worker.tls),open})
-  // A peer port is optional. Losing the endpoint never stops the profile reader/writer.
-  void listening.catch(error=>process.emitWarning('Orchestra 独立端监听失败：'+String(error)))
+  // Certificate loading can fail synchronously. The entire listener setup is
+  // optional and must settle separately from the host's task and role routes.
+  const workerOptions=worker
+  const listening=Promise.resolve().then(()=>{
+    signal.throwIfAborted()
+    return startRolePeer({...workerOptions,tls:tls(workerOptions.tls),open})
+  })
+  void listening.catch(()=>{
+    if(!signal.aborted)process.emitWarning('Orchestra 独立端监听失败。请核对配对证书和监听地址。')
+  })
   signal.addEventListener('abort',()=>void listening.then(s=>s.close()).catch(()=>{}),{once:true})
   return optionsFor
 }
