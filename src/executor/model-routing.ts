@@ -1,4 +1,6 @@
 import { OrchError } from '../core/errors.ts'
+import type { AttemptUsageDetails } from '../core/role-metrics.ts'
+import { readUsageDetails } from '../core/role-metrics-contract.ts'
 
 export const MODEL_COMPLEXITIES = ['routine', 'standard', 'advanced', 'complex', 'expert'] as const
 export type ModelComplexity = (typeof MODEL_COMPLEXITIES)[number]
@@ -46,9 +48,13 @@ export type ModelAttemptMetering = {
   tokens: ModelTokenUsage
   settlement_incomplete?: true
   context_compactions: { summaries: number; tool_result_prunes: number } | null
+  details?: AttemptUsageDetails
 }
 export type ModelUse = {
   provider: string; model: string; observed_request_headers: number; reasoning_effort?: string | null
+  /** A selected execution route is not proof it ran when only auxiliary calls occurred. */
+  execution_started?: false
+  auxiliary_request_count?: number
   metering?: ModelAttemptMetering
 }
 export type ModelAssignment = {
@@ -68,10 +74,11 @@ export function observedCount(value: unknown): number | null {
 
 function readAttemptMetering(value: unknown): ModelAttemptMetering | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
-  const { tokens, context_compactions, settlement_incomplete } = value as Partial<ModelAttemptMetering>
+  const { tokens, context_compactions, settlement_incomplete, details: rawDetails } = value as Partial<ModelAttemptMetering>
+  const details = readUsageDetails(rawDetails)
   const summaries = observedCount(context_compactions?.summaries)
   const prunes = observedCount(context_compactions?.tool_result_prunes)
-  return { ...(settlement_incomplete === true ? { settlement_incomplete } : {}), tokens: {
+  return { ...(settlement_incomplete === true ? { settlement_incomplete } : {}), ...(details ? { details } : {}), tokens: {
     uncached_input_tokens: observedCount(tokens?.uncached_input_tokens),
     output_tokens: observedCount(tokens?.output_tokens),
     cache_read_tokens: observedCount(tokens?.cache_read_tokens),
@@ -84,9 +91,20 @@ export function readModelUse(value: unknown): ModelUse | undefined {
   const use = value as Partial<ModelUse>
   if (typeof use.provider !== 'string' || !use.provider || use.provider.length > 128
     || typeof use.model !== 'string' || !use.model || use.model.length > 256
-    || !Number.isSafeInteger(use.observed_request_headers) || use.observed_request_headers! < 1) return undefined
+    || !Number.isSafeInteger(use.observed_request_headers) || use.observed_request_headers! < 0) return undefined
   const metering = readAttemptMetering(use.metering)
+  const auxiliary = observedCount(use.auxiliary_request_count)
+  const onlyAuxiliary = use.observed_request_headers === 0 && use.execution_started === false && auxiliary !== null && auxiliary > 0
+    && metering?.details?.auxiliary_call_count === auxiliary && metering.details.call_count === auxiliary
+    && metering.details.calls.length > 0
+    && Object.values(metering.tokens).every(value => value === null)
+    && metering.details.calls.every(call => call.kind === 'compaction' || call.kind === 'other')
+  // Preserve the original execution-receipt gate. Zero headers have one explicit,
+  // validated auxiliary-only variant; they can never confirm main execution.
+  if (use.observed_request_headers === 0 && !onlyAuxiliary || use.observed_request_headers! > 0 && use.execution_started === false) return undefined
+  if (use.auxiliary_request_count !== undefined && (auxiliary === null || metering?.details?.auxiliary_call_count !== auxiliary)) return undefined
   return { provider: use.provider, model: use.model, observed_request_headers: use.observed_request_headers!,
+    ...(onlyAuxiliary ? { execution_started: false as const } : {}), ...(auxiliary !== null ? { auxiliary_request_count: auxiliary } : {}),
     ...(metering ? { metering } : {}),
     ...(use.reasoning_effort === null || validModelEffort(use.reasoning_effort) ? { reasoning_effort: use.reasoning_effort } : {}) }
 }

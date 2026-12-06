@@ -17,8 +17,8 @@ const TITLES: Record<string, string> = {
   'bridge.step': '智能体执行步骤', 'bridge.turn': '智能体提交报告', 'bridge.tool.call': '智能体请求调用工具',
   'bridge.tool.start': '宿主开始调用工具', 'bridge.tool.result': '宿主返回工具结果',
   'executor.model_selected': '选择执行模型', 'executor.model_confirmed': '宿主确认模型',
-  'executor.model_used': '记录实际执行模型', 'executor.model_rejected': '模型选择未获确认',
-  [NATIVE_REVIEW_EVENT]: '原生工具审核回执',
+  'executor.model_used': '记录模型调用与用量', 'executor.model_rejected': '模型选择未获确认',
+  [NATIVE_REVIEW_EVENT]: '原生工具审核回执', 'approval.role_human':'独立角色人工裁决',
 }
 
 const attention = `(e.type IN ('verify_human','lease_lost','report_rejected','report.contradicted','executor.model_rejected')
@@ -93,6 +93,11 @@ export function describeEvent(type: string, payload: string | null): Detail[] {
     const scopes:Record<string,string>={run:'本次运行共同可见',downstream:'下游步骤',brain:'任务主脑'}
     add(details,'便条接收方',scopes[String(body.scope)])
   }
+  if(type==='approval.role_human'){
+    add(details,'审核主体','人工');add(details,'审核结论',body.decision==='allow'?'仅批准本次调用':'拒绝')
+    add(details,'工具',body.tool);add(details,'调用 ID',body.call_id);add(details,'参数 SHA-256',body.arguments_hash)
+    add(details,'来源会话',body.source_session_id);add(details,'执行会话',body.executor_session_id)
+  }
   if (type === NATIVE_REVIEW_EVENT) {
     const actor=body.actor==='brain'?'主脑':body.actor==='host'?'宿主':body.actor==='policy'?'执行策略':'未记录'
     const decision=body.decision==='allow'?'允许本次只读调用':body.decision==='deny'?'拒绝':body.decision==='ask'?'转人工审核':'未记录结论'
@@ -107,7 +112,9 @@ export function describeEvent(type: string, payload: string | null): Detail[] {
   if (type.startsWith('executor.model_')) {
     const observed = object(body.usage)
     add(details, '提供方', type==='executor.model_used' ? observed.provider ?? body.provider : body.provider)
-    const label = type==='executor.model_selected' ? '选定模型' : type==='executor.model_confirmed' ? '宿主确认模型' : type==='executor.model_rejected' ? '请求模型' : '实际模型'
+    const auxiliaryOnly = type === 'executor.model_used' && observed.execution_started === false
+    const label = type==='executor.model_selected' || auxiliaryOnly ? '选定模型' : type==='executor.model_confirmed' ? '宿主确认模型' : type==='executor.model_rejected' ? '请求模型' : '实际模型'
+    if (auxiliaryOnly) add(details, '调用范围', '执行模型尚未调用；仅记录辅助模型用量')
     // A requested route alone does not prove what an executor actually used.
     add(details, label, type==='executor.model_used' ? observed.model : body.model)
     add(details, '思考设置', observed.reasoning_effort ?? body.reasoning_effort)

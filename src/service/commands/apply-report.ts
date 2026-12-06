@@ -2,6 +2,9 @@ import { developmentCompletionAllowed, developmentHostReport, type DevBinding } 
 import { assertReworkExecutionAllowed } from '../rework-runtime.ts'
 import { resolvePinnedNodeId } from '../rework-extra-steps.ts'
 // src/service/commands/apply-report.ts —— applyReport 六步收口（规格 4.2 行 286-305）
+import { fixedRoleForNode } from '../fixed-role-attempt.ts'
+import { readRoleDelivery } from '../../core/fixed-role-report.ts'
+import { roleEvidenceIssue } from '../fixed-role-evidence.ts'
 import { OrchError } from '../../core/errors.ts'
 import { readExecutionCompletion } from '../../core/execution-completion.ts'
 import { canonicalJson, sha256Hex } from '../../core/canonical.ts'
@@ -726,6 +729,11 @@ function applyReportInternal(
   if (!canReportTransition(row.status, report.status)) {
     return rejectReport(tx, secret, { nodeRunId: params.nodeRunId, attempt: params.attempt, report, reportSeq, reason: 'illegal_transition', now: params.now })
   }
+  const fixedRole = fixedRoleForNode(tx,row.node_run_id)
+  if(fixedRole && (report.status==='done'||report.status==='failed' && (!observedPureFailure || !!(report.output && typeof report.output==='object' && 'delivery' in report.output)))) {
+    const reason=roleEvidenceIssue(tx,secret,row,fixedRole,report,params.now)
+    if(reason)return rejectReport(tx,secret,{nodeRunId:row.node_run_id,attempt:params.attempt,report,reportSeq,reason,now:params.now})
+  }
   let evidenceDigest: string | null = null
   let boundExecutionId: string | undefined
   // 失败/超时终态也要有可核对的服务端证据：证据必须与同 attempt 的工具痕迹与 tool_finished 对齐，
@@ -905,6 +913,12 @@ function applyReportInternal(
     executionIds: traceEntriesOf(report).map((entry) => entry.executionId),
     now: params.now,
   })
+  if(fixedRole && report.status==='done'){
+    const {summary,results}=readRoleDelivery(fixedRole,report)
+    tx.run(`INSERT INTO fixed_role_contributions(node_run_id,attempt,role_id,role_version,receipt_id,delivery)
+      VALUES(?,?,?,?,?,?) ON CONFLICT(node_run_id,attempt) DO NOTHING`,
+    [row.node_run_id,params.attempt,fixedRole.role_id,fixedRole.version,report.report_id,JSON.stringify({summary,results:results.map(item=>item.text)})])
+  }
   return { accepted: true, next_status: report.status, registry_state: 'applied' }
 }
 

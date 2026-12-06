@@ -34,7 +34,9 @@ function sourceRows(kind: RecordKind) {
         EXISTS(SELECT 1 FROM node_runs n WHERE n.node_run_id=d.node_run_id AND n.run_id=d.run_id AND n.node_type='approval'),
       'resolution',d.closed_reason,'actor',d.resolved_by,'actorKind',${resolutionActor},'decided_at',d.decided_at,'revision',d.revision) payload
     FROM decisions d WHERE d.approver='human' OR (d.approver='either' AND
-      (${resolutionActor}='human' OR EXISTS(SELECT 1 FROM human_decision_inbox h WHERE h.decision_id=d.decision_id)))`
+      (${resolutionActor}='human' OR EXISTS(SELECT 1 FROM human_decision_inbox h WHERE h.decision_id=d.decision_id)))
+    UNION ALL SELECT 'role-human-'||e.id,e.created_at,n.run_id,e.node_run_id,'role_human','resolved',NULL,NULL,NULL,e.payload
+    FROM node_run_events e JOIN node_runs n USING(node_run_id) WHERE e.type='approval.role_human' AND json_valid(e.payload)`
   const event=kind==='tools'?'executor.tool_scope':'approval.native_review'
   const actor=kind==='brain'?" AND json_extract(e.payload,'$.actor')='brain'":kind==='host'?" AND json_extract(e.payload,'$.actor') IN ('host','policy')":''
   return `SELECT cast(e.id as text) id,e.created_at at,n.run_id,e.node_run_id,n.node_id label,e.type status,
@@ -87,7 +89,7 @@ export function readOperatorPage(ctx:ReadCtx,kind:RecordKind,access:Access,query
     if(kind==='brain'||kind==='host')fields.push("json_extract(q.payload,'$.tool')","json_extract(q.payload,'$.model.model')",
       "json_extract(q.payload,'$.model.provider')","json_extract(q.payload,'$.call_id')",
       "CASE json_extract(q.payload,'$.decision') WHEN 'allow' THEN '允许本次只读调用' WHEN 'deny' THEN '拒绝' WHEN 'ask' THEN '转人工审核' END")
-    if(kind==='human')fields.push("json_extract(q.payload,'$.subject')","json_extract(q.payload,'$.actor')","json_extract(q.payload,'$.resolution')")
+    if(kind==='human')fields.push("json_extract(q.payload,'$.tool')","json_extract(q.payload,'$.call_id')","json_extract(q.payload,'$.subject')","json_extract(q.payload,'$.actor')","json_extract(q.payload,'$.resolution')")
     if(kind!=='results'&&kind!=='deliveries')fields.push('q.node_run_id')
     if(kind==='tools')fields.push("json_extract(q.payload,'$.tools')","json_extract(q.payload,'$.fixed_tools')","json_extract(q.payload,'$.denied')")
     const tests=fields.map(f=>`instr(lower(${f}),lower(?))`)
@@ -119,6 +121,11 @@ export function readOperatorPage(ctx:ReadCtx,kind:RecordKind,access:Access,query
       if(found?.reason)rec.details.push({label:'验收依据',value:found.reason})
     }else if(kind==='human'){
       const value=JSON.parse(row.payload!)
+      if(row.label==='role_human'){
+        rec.title='独立角色工具审批';rec.details=describeEvent('approval.role_human',row.payload)
+        rec.details.unshift({label:'审批事项',value:value.tool})
+        return rec
+      }
       rec.decision_id=row.id
       rec.title=describeDecision({kind:row.label??'',workflow_approval:value.workflow===1}).title
       if(value.subject)rec.details.push({label:'审批事项',value:value.subject})

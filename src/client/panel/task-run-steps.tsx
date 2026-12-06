@@ -195,7 +195,7 @@ function StepInspection({ step, steps, doc, titles, onOpenRun, onOpenResult, onO
   const decisions = node?.active_decision_ids ?? []
   const verifying = node?.status === 'verifying'
   const waitingReview = node?.status === 'blocked_post'
-  const modelLabel = model ? '实际执行模型' : assignment?.state === 'confirmed' ? '宿主确认模型'
+  const modelLabel = model?.execution_started === false ? '选定执行模型（尚未调用）' : model ? '实际执行模型' : assignment?.state === 'confirmed' ? '宿主确认模型'
     : assignment?.state === 'rejected' ? '模型未获宿主确认' : '拟用模型'
   const modelName = assignment && (model ? `${model.provider} / ${model.model}`
     : assignment.provider && assignment.model ? `${assignment.provider} / ${assignment.model}` : assignment.model_ref)
@@ -227,7 +227,8 @@ function StepInspection({ step, steps, doc, titles, onOpenRun, onOpenResult, onO
       {assignment && <p><strong>{modelLabel}</strong> · {modelName}</p>}
       <details><summary>模型用量与思考深度</summary>
         {assignment?.reasoning_effort !== undefined && <p>派发思考深度 · {assignment.reasoning_effort ?? '模型默认'}</p>}
-        {model?.reasoning_effort && <p>实际请求思考深度 · {model.reasoning_effort}</p>}
+        {model?.execution_started === false && <p>执行模型尚未调用；此回执仅记录上下文压缩等辅助模型用量。</p>}
+        {model?.reasoning_effort && model.execution_started !== false && <p>实际请求思考深度 · {model.reasoning_effort}</p>}
         <p>本次尝试模型用量（Token）{!metering && ' · 不可用'}</p>
         {metering && <dl className="task-step-metering">
           <div><dt>输入（未缓存）</dt><dd>{metering.tokens.uncached_input_tokens ?? '不可用'}</dd></div>
@@ -235,6 +236,7 @@ function StepInspection({ step, steps, doc, titles, onOpenRun, onOpenResult, onO
           <div><dt>缓存读取</dt><dd>{metering.tokens.cache_read_tokens ?? '不可用'}</dd></div>
           <div><dt>缓存写入</dt><dd>{metering.tokens.cache_write_tokens ?? '不可用'}</dd></div>
         </dl>}
+        {metering?.details && <p>含辅助调用的合计 · 输入 {metering.details.tokens.input_tokens ?? '未报告'} · 输出 {metering.details.tokens.output_tokens ?? '未报告'} · 思考 {metering.details.tokens.reasoning_output_tokens ?? '未报告'} Token</p>}
         {metering?.settlement_incomplete && <p>执行提前结束，仅显示模型已报告的用量。</p>}
         <p>上下文压缩{metering?.context_compactions
           ? <> · 摘要 {metering.context_compactions.summaries} 次 · 工具结果裁剪 {metering.context_compactions.tool_result_prunes} 次</>

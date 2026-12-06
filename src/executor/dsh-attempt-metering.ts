@@ -1,8 +1,10 @@
 import { observedCount, type ModelAttemptMetering } from './model-routing.ts'
+import { readDshCallMetering, type MeteringContext } from './dsh-call-metering.ts'
 
 type MeteringEvent = {
   type: string
   seq: number
+  time?: number
   data: unknown
   surfaceOp?: unknown
 }
@@ -84,6 +86,7 @@ function attemptCompactions(events: readonly MeteringEvent[], supported: boolean
 }
 
 /** Only a fresh, trusted DSH child session can contribute metering. */
-export function readDshAttemptMetering(events: readonly MeteringEvent[], compactionAvailable: boolean, incomplete = false): ModelAttemptMetering {
-  return { ...(incomplete ? { settlement_incomplete: true } : {}), tokens: attemptTokens(events, incomplete), context_compactions: attemptCompactions(events, compactionAvailable) }
+export function readDshAttemptMetering(events: readonly MeteringEvent[], compactionAvailable: boolean, incomplete = false, context?: MeteringContext): ModelAttemptMetering {
+  return { ...(incomplete ? { settlement_incomplete: true } : {}), tokens: attemptTokens(events, incomplete), context_compactions: attemptCompactions(events, compactionAvailable),
+    ...(context ? { details: readDshCallMetering(events, context) } : {}) }
 }

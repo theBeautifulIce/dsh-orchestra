@@ -17,6 +17,7 @@ export const PANEL_ROUTES = [
   { id: 'results', label: '结果管理' },
   { id: 'decisions', label: '审批中心' },
   { id: 'effects', label: '操作核验' },
+  { id: 'roles', label: '角色管理' },
   { id: 'workflows', label: 'Workflow 管理' },
   { id: 'activity', label: '事件日志' },
   { id: 'collaboration', label: '协作核验' },
@@ -28,7 +29,7 @@ export type PanelRoute = (typeof PANEL_ROUTES)[number]['id']
 const NAV_GROUPS: readonly { label: string; routes: readonly PanelRoute[] }[] = [
   { label: '工作空间', routes: ['overview', 'tasks', 'results'] },
   { label: '处理与核验', routes: ['decisions', 'effects'] },
-  { label: '资源与记录', routes: ['workflows', 'activity', 'collaboration', 'memory'] },
+  { label: '资源与记录', routes: ['roles','workflows', 'activity', 'collaboration', 'memory'] },
   { label: '偏好与服务', routes: ['settings'] },
 ]
 type SettingsSection = { id: string; label: string }
@@ -40,6 +41,7 @@ export type PanelShellProps = {
   protocolMismatch?: boolean
   snapshotStale?: boolean
   streamStatus?: StreamStatus
+  rolesEnabled?: boolean
   collaborationEnabled?: boolean
   settingsSections?: readonly SettingsSection[]
   children?: ReactNode
@@ -142,7 +144,7 @@ export function PanelShell(props: PanelShellProps) {
           <nav aria-label="主菜单" className="ops-main-menu">
             {NAV_GROUPS.map((group) => <div key={group.label} className="ops-nav-group" role="group" aria-label={group.label}>
               <div className="ops-nav-group-label" aria-hidden="true">{group.label}</div>
-              {PANEL_ROUTES.filter((route) => group.routes.includes(route.id) && (route.id !== 'collaboration' || props.collaborationEnabled)).map((route) => <button
+              {PANEL_ROUTES.filter((route) => group.routes.includes(route.id) && (route.id!=='roles'||props.rolesEnabled) && (route.id !== 'collaboration' || props.collaborationEnabled)).map((route) => <button
                 key={route.id}
                 type="button"
                 className="ops-nav-button"

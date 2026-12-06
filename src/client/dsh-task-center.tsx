@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { centerClient, createCenterFetcher, localPanelBase, resolveCenterOrigin } from './dsh-task-center-api.ts'
+import { RoleManager } from './panel/role-manager.tsx'
 import { taskDetailRead } from './api/task-detail-read.ts'
 import { EffectEvidenceReview } from './panel/effect-evidence-review.tsx'
 import { ApiError, createApiClient } from './api/client.ts'
@@ -103,6 +104,7 @@ function ManageTarget({target,backLabel,onBack,onRead,clientCommands}:{target:Ta
 type ResourceSource={id:string;label:string;fetcher:FetchLike}
 export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,clientCommands,receiptNavigation}:{sourceFetcher?:FetchLike;resourceSources?:ResourceSource[];initialLocation?:PanelReceiptLocation;clientCommands?:ClientCommandReservations;receiptNavigation?:import('./dsh-panel-navigation.ts').ReceiptNavigationControl}){
  const client=useMemo(()=>centerClient(),[]),api=useMemo(()=>createResourcesApi(client),[client]);const [page,setPage]=useState<GlobalTaskPage>(EMPTY),[query,setQuery]=useState(''),[search,setSearch]=useState(''),[workspace,setWorkspace]=useState(''),[archived,setArchived]=useState<boolean | 2>(false),[cursor,setCursor]=useState<string>(),[decisionCursor,setDecisionCursor]=useState<string>(),[route,setRoute]=useState<GlobalTaskView>('tasks'),[pending,setPending]=useState(true),[error,setError]=useState(''),[version,setVersion]=useState(0),[readTarget,setReadTarget]=useState<Target>(),[manage,setManage]=useState<Target>(),[receiptError,setReceiptError]=useState(''),[pageNotice,setPageNotice]=useState('')
+ const [showRoles,setShowRoles]=useState(false)
  const [approvalTab,setApprovalTab]=useState<ApprovalTab>('pending')
  const [resultTab,setResultTab]=useState<'results'|'deliveries'>('results')
  const records=route==='results'?resultTab:route==='decisions'&&approvalTab!=='pending'?approvalTab:undefined
@@ -128,16 +130,17 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
  }
  // Only the visible list owns the active cursor. Pause global scans while a
  // detail/management surface is open; resume the current list on return.
- useEffect(()=>{if(manage||sourceRoute||readTarget||showArchive)return;let live=true;let timer:ReturnType<typeof setTimeout>|undefined;const abort=new AbortController()
+ useEffect(()=>{if(showRoles||manage||sourceRoute||readTarget||showArchive)return;let live=true;let timer:ReturnType<typeof setTimeout>|undefined;const abort=new AbortController()
   async function load(){setPending(true);let failed=false
    const params = route === 'overview' ? {view:route} : {view:route,projection:'view',records,query:search||undefined,workspace:workspace||undefined,archived:route==='tasks'&&archived?(archived===2?'2':'1'):undefined,cursor:route==='decisions'&&!records?undefined:cursor,decision_cursor:route==='decisions'&&!records?decisionCursor:undefined}
    try{const r=await client.get<GlobalTaskPage>('/v1/local-task-center',params,abort.signal);if(live){setPage(r.data);setError('');setVersion(n=>n+1)}}
    catch(e){failed=true;if(live){setPage(EMPTY);if(e instanceof ApiError&&(e.code==='CURSOR_EXPIRED'||e.code==='CURSOR_FILTER_MISMATCH')&&(cursor||decisionCursor)){setPageNotice('列表已变化，已返回第一页。');setCursor(undefined);setDecisionCursor(undefined);setError('')}else setError(e instanceof Error?e.message:'全局索引读取失败')}}
    finally{if(live){setPending(false);if(!cursor&&!decisionCursor)timer=setTimeout(load,failed?10000:4000)}}}
   void load();return()=>{live=false;abort.abort();if(timer)clearTimeout(timer)}
- },[client,search,workspace,archived,cursor,decisionCursor,route,records,manage,sourceRoute,readTarget,refreshNonce,showArchive])
+ },[client,search,workspace,archived,cursor,decisionCursor,route,records,manage,sourceRoute,readTarget,refreshNonce,showArchive,showRoles])
  useEffect(()=>{
    if(!initialLocation)return
+   setShowRoles(false)
    const abort=new AbortController(); receiptRequest.current=abort
    setShowArchive(false);setManage(undefined);setReadTarget(undefined);setSourceRoute(undefined);setResourceRoute(undefined);setReceiptError('')
    void resolveCenterOrigin(initialLocation,abort.signal).then(origin=>{
@@ -164,7 +167,7 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
  function decisionTarget(row:GlobalDecisionRow):Target {
   return {origin:row.origin,taskId:row.task_id,runId:row.run_id,decisionId:row.decision_id}
  }
- const backLabel = route === 'results' ? '返回结果管理' : route === 'overview' ? '返回总览' : route === 'decisions' ? '返回审批中心' : route === 'effects' ? '返回操作核验' : '返回全部任务'
+ const backLabel = showRoles?'返回角色管理':route === 'results' ? '返回结果管理' : route === 'overview' ? '返回总览' : route === 'decisions' ? '返回审批中心' : route === 'effects' ? '返回操作核验' : '返回全部任务'
  function openSource(next: PanelRoute) {
    dismissReceipt()
    if (sourceFetcher) setSourceRoute({route:next, fetcher:sourceFetcher})
@@ -172,7 +175,9 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
    else setReceiptError('此来源工具需要活动会话；全局总览、任务及审批查询仍可使用。')
  }
  function navigate(next: PanelRoute) {
-   setReadTarget(undefined); setShowArchive(false);setResourceRoute(undefined)
+   setReadTarget(undefined); setShowArchive(false);setResourceRoute(undefined);setManage(undefined)
+   setShowRoles(next==='roles')
+   if(next==='roles'){dismissReceipt();setSourceRoute(undefined);return}
    if (!isGlobalTaskView(next)) { openSource(next); return }
    dismissReceipt()
    setSourceRoute(undefined)
@@ -189,7 +194,8 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
    navigate(next)
  }
  const back=()=>{dismissReceipt();setManage(undefined);setSourceRoute(undefined);setReadTarget(undefined);setCursor(undefined);setDecisionCursor(undefined)}
- if(resourceRoute&&!sourceFetcher)return <PanelShell activeRoute={resourceRoute} onNavigate={navigate} serviceConnected={confirmedIndex} streamStatus="polling">
+ if(showRoles&&!readTarget&&!manage)return <PanelShell rolesEnabled activeRoute="roles" onNavigate={navigate} serviceConnected={confirmedIndex}><RoleManager openTask={(origin,taskId,runId)=>read({origin,taskId,runId})}/></PanelShell>
+ if(resourceRoute&&!sourceFetcher)return <PanelShell rolesEnabled activeRoute={resourceRoute} onNavigate={navigate} serviceConnected={confirmedIndex} streamStatus="polling">
    <section className="ops-page"><h1>{resourceRoute==='memory'?'记忆管理':'Workflow 管理'}</h1>
      <label>来源会话 <select value={resourceSource?.id??''} onChange={e=>setChosenSource(e.target.value)}><option value="">选择工作区与会话</option>
        {resourceSources.map(s=><option key={s.id} value={s.id}>{s.label}</option>)}</select></label>
@@ -199,7 +205,7 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
    </section></PanelShell>
  if(manage)return <ManageTarget target={manage} backLabel={backLabel} onBack={back} onRead={()=>read(manage)} clientCommands={clientCommands}/>
  if(sourceRoute && sourceRoute.fetcher===sourceFetcher)return <div className="local-center-focus" data-orchestra-style={preferences.panelStyle}><style>{css}</style><style>{PANEL_THEME_CSS}</style><div className="local-center-back"><button type="button" onClick={back}>{backLabel}</button><span>来源工具 · 当前选定会话（仅此区域）</span></div><PanelHost baseUrl={localPanelBase} fetcher={sourceRoute.fetcher} key={sourceRoute.route} initialRoute={sourceRoute.route} onGlobalNavigate={navigate} scopeLabel="当前来源会话" workflowLaunchRequiresPlan clientCommands={clientCommands}/></div>
- return <PanelShell activeRoute={route} onNavigate={navigate} serviceConnected={confirmedIndex} snapshotStale={!!error || unreadableIndex} streamStatus="polling">
+ return <PanelShell rolesEnabled activeRoute={route} onNavigate={navigate} serviceConnected={confirmedIndex} snapshotStale={!!error || unreadableIndex} streamStatus="polling">
  <style>{TASK_WORKSPACE_CSS}</style><style>{css}</style>
  {showArchive?<LegacyArchive backLabel={backLabel} onClose={()=>{dismissReceipt();setShowArchive(false)}}/>:readTarget?<ReadTarget backLabel={backLabel} key={JSON.stringify([readTarget.origin.ledger_id,readTarget.taskId,readTarget.runId,readTarget.decisionId,readTarget.nodeRunId])} target={readTarget} onBack={()=>{dismissReceipt();setReadTarget(undefined)}} onManage={runId=>beginManage({...readTarget,runId:runId??readTarget.runId})}/>:route==='overview'?<GlobalOverview page={page} error={error} pending={pending} hasSource={!!sourceFetcher} onRetry={()=>setRefreshNonce(n=>n+1)} onNavigate={navigateFromOverview} onOpen={open} originLabel={originLabel}>
    {receiptError && <p role="alert">{receiptError}</p>}

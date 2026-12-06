@@ -1,3 +1,8 @@
+import { readRoleArt,readRoleHistory } from './fixed-role-details.ts'
+import { roleDirectory } from './fixed-roles.ts'
+import { roleMetrics } from './queries/role-metrics.ts'
+import { z } from 'zod'
+import { withAuthorizedProfileReader, profileReadSources } from './local-profile-reads.ts'
 import { isRecordKind } from '../core/operator-records.ts'
 import { OrchError, failEnvelope, okEnvelope } from '../core/errors.ts'
 import { isGlobalTaskView, type GlobalTaskPage, type TaskLedgerOrigin } from '../core/local-task-center.ts'
@@ -105,6 +110,51 @@ export function createLocalTaskCenterRead(options: Options) {
           // Discovery reports the read port, not an execution grant. It must
           // never resolve a Session, create credentials or start a writer.
           return json({ ok: true, scope: 'task-center', read_only: true, ...status })
+        }
+        if (request.method==='GET' && ['/v1/local-roles','/v1/local-role-art','/v1/local-role-history'].includes(target.pathname)) {
+          const master=await requireMaster()
+          if(!profile||!activated(master))throw new OrchError('SERVICE_UNAVAILABLE','角色目录等待统一任务账本就绪')
+          if(query.has('ledgerId')||query.has('workspaceId')||query.has('sessionId'))throw new OrchError('FORBIDDEN','角色目录只接受全局面板读取')
+          const result=withAuthorizedProfileReader(directory,profile,master,(_db,ctx)=>{
+            const sources=profileReadSources(ctx,profile,registry)
+            const origins=new Map([...sources].map(([key,v])=>[v.origin.identity,{ledger_id:key,workspace_id:v.origin.workspaceId,session_id:v.origin.sessionId,source_state:v.state}] as const))
+            const params=Object.fromEntries(target.searchParams)
+            if([...target.searchParams.keys()].some(k=>target.searchParams.getAll(k).length!==1))throw new OrchError('PAYLOAD_SCHEMA_INVALID','重复的角色查询参数')
+            if(target.pathname==='/v1/local-role-art'){
+              const p=z.strictObject({id:z.uuid(),revision:z.coerce.number().int().nonnegative(),size:z.enum(['thumb','full'])}).safeParse(params)
+              if(!p.success)throw new OrchError('PAYLOAD_SCHEMA_INVALID','立绘查询无效')
+              return readRoleArt(ctx.tx,p.data.id,p.data.revision,p.data.size==='thumb',registry.list())
+            }
+            if(target.pathname==='/v1/local-role-history'){
+              const p=z.strictObject({id:z.uuid(),workspace:z.string().min(1).max(256).optional(),offset:z.coerce.number().int().min(0).max(1000000).default(0)}).safeParse(params)
+              if(!p.success)throw new OrchError('PAYLOAD_SCHEMA_INVALID','角色历史查询无效')
+              return readRoleHistory(ctx.tx,p.data.id,origins,registry.list(),p.data.workspace,p.data.offset)
+            }
+            const p=z.strictObject({role:z.union([z.literal('new'),z.uuid()]).optional(),offset:z.coerce.number().int().min(0).max(1000000).default(0)}).safeParse(params)
+            if(!p.success||!p.data.role&&p.data.offset)throw new OrchError('FORBIDDEN','角色目录查询无效')
+            return roleDirectory(ctx.tx,origins,registry.list(),false,true,p.data.role,p.data.offset)
+          })
+          check(request)
+          return json(result)
+        }
+        if (request.method === 'GET' && target.pathname === '/v1/local-role-metrics') {
+          const master = await requireMaster()
+          if (!profile || !activated(master)) throw new OrchError('SERVICE_UNAVAILABLE', '角色统计等待统一任务账本就绪')
+          if (query.has('ledgerId') || query.has('workspaceId') || query.has('sessionId')) throw new OrchError('FORBIDDEN', '角色统计只接受全局面板读取')
+          const keys = ['role_id', 'project', 'task_id', 'offset', 'limit']
+          if ([...target.searchParams.keys()].some(k => !keys.includes(k) || target.searchParams.getAll(k).length !== 1)) throw new OrchError('PAYLOAD_SCHEMA_INVALID', '角色统计参数无效')
+          const parsed = z.object({ role_id: z.uuid(), project: z.string().regex(/^[a-f0-9]{64}$/u).optional(),
+            task_id: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/u).optional(),
+            offset: z.coerce.number().int().min(0).max(1000000).default(0), limit: z.coerce.number().int().min(1).max(20).default(20),
+          }).safeParse(Object.fromEntries(target.searchParams))
+          if (!parsed.success) throw new OrchError('PAYLOAD_SCHEMA_INVALID', '角色统计查询范围无效')
+          const result = withAuthorizedProfileReader(directory, profile, master, (_db, ctx, secret) => {
+            const sources = profileReadSources(ctx, profile, registry)
+            return roleMetrics(ctx, secret, new Map([...sources].map(([key, v]) => [v.origin.identity,
+              { ledger_id: key, workspace_id: v.origin.workspaceId, session_id: v.origin.sessionId, source_state: v.state }])), registry.list(), parsed.data)
+          })
+          check(request)
+          return json(result)
         }
         if (request.method === 'GET' && target.pathname === '/v1/local-task-center') {
           const master = await options.master()

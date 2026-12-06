@@ -1,3 +1,5 @@
+import { pinRoles, roleCandidates } from './fixed-roles.ts'
+import { roleBindingSchema } from '../core/fixed-role.ts'
 import { PLANNING_EVIDENCE_EVENT, beginPlanningEvidence, inPlanningPhase, withPlanningEvidence } from '../core/planning-evidence.ts'
 import { createExplicitFormPreparation, assertLegacyFormSources, frozenLegacyFormSource, storedExplicitFormSources, type FormSource } from '../core/explicit-form-intake.ts'
 import { readWorkspaceFileDirective } from '../core/workspace-file-directive.ts'
@@ -55,6 +57,7 @@ const claim = z.string().trim().min(1).max(500)
 const key = z.string().min(1).max(128)
 const goalIds = z.array(key).min(1).max(13)
 const stepSchema = z.strictObject({
+  fixed_role_reason:z.string().trim().min(1).max(160).optional(), fixed_role_id:z.uuid().optional(), fixed_role_version:z.number().int().positive().optional(), role_binding:roleBindingSchema.optional(),
   node_id: key,
   description: z.string().trim().min(1).max(8000),
   source_fragment_ids: z.array(key).max(100).optional(),
@@ -98,7 +101,7 @@ const proposalSchema = legacyProposalSchema.extend({
 // A separate, strict planner-facing IR. The service supplies prose, dependencies
 // and the condition representation; none may be injected through this schema.
 const sourceBoundProposalSchema = proposalSchema.omit({ steps:true, risks:true, engine_contract:true, risk_policy:true, planning_protocol:true }).extend({
-  steps:z.array(stepSchema.omit({description:true,depends_on:true,source_fragment_ids:true}).extend({
+  steps:z.array(stepSchema.omit({role_binding:true,description:true,depends_on:true,source_fragment_ids:true}).extend({
     source_fragment_ids:z.array(key).max(100),
     source_quotes:z.array(z.strictObject({fragment_id:key,quote:z.string().min(1).max(500)})).min(1).max(100).optional(),
   })).min(1).max(100),
@@ -900,7 +903,7 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
     return { row, view: viewOf(row, tx), as_of_seq }
   })
   /** 主脑提案：完整提案，或者显式的「没有可用候选」信号 */
-  const askPlanner = async (brief: PlanInput, workflows: WorkflowCandidate[], budget: PlanningTimeoutSnapshot, caller: AbortSignal, materials?:readonly PlanningMaterialInput[]): Promise<PlannerOutcome> => {
+  const askPlanner = async (brief: PlanInput, workflows: WorkflowCandidate[], budget: PlanningTimeoutSnapshot, caller: AbortSignal, materials?:readonly PlanningMaterialInput[], sourceScope?:string): Promise<PlannerOutcome> => {
     const planner = options?.propose
     if (!planner) throw new OrchError('VERDICT_UNSUPPORTED', 'DSH 宿主尚未装配主脑规划服务')
     const profiles = await planningProfiles?.() ?? []
@@ -909,7 +912,19 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
     const engine_v2=withReadTx(db,({tx})=>isProfileLedger(tx))
     const sourceFragments = engine_v2 && brief.requirements_contract ? planningSourceFragments(handoffPlanningSources(brief.requirements_contract)) : undefined
     if (engine_v2 && !sourceFragments?.length) throw new OrchError('PAYLOAD_SCHEMA_INVALID', '全局任务规划缺少可信原始需求')
-    const offered = structuredClone({ ...brief, workflows, ...(materials?.length&&{planning_materials:materials}), ...(engine_v2&&{engine_v2_contract:true as const}), ...(sourceFragments && {source_fragments:sourceFragments,source_spans:planningSourceSpans(sourceFragments)}), ...(development_roles && { development_roles }), ...(profiles.length > 0 ? { model_profiles: profiles } : {}),
+    const roles=withReadTx(db,({tx})=>roleCandidates(tx,sourceScope))
+    const contract = brief.requirements_contract
+    const command = contract?.handoff
+      ? contract.sources.find(source => source.message_id === contract.handoff!.command_message_id)
+      : contract?.sources.length === 1 ? contract.sources[0] : undefined
+    const nomination = engine_v2 && command ? /^\s*(?:\/orc\s+)?@角色「([^「」\r\n]{1,64})」(?=\s|[，,。]|$)/u.exec(command.text)?.[1] : undefined
+    const named = nomination ? roles.filter(role => role.name === nomination) : []
+    if (nomination && named.length !== 1) {
+      throw new OrchError('RESOLUTION_NOT_AVAILABLE', '点名角色在当前项目中不可用或存在同名角色：' + nomination)
+    }
+    const nominated = named[0]
+    const offered = structuredClone({ ...brief, workflows, ...(roles.length&&{fixed_roles:roles}),
+      ...(nominated && { requested_fixed_role: { role_id: nominated.role_id, version: nominated.version } }), ...(materials?.length&&{planning_materials:materials}), ...(engine_v2&&{engine_v2_contract:true as const}), ...(sourceFragments && {source_fragments:sourceFragments,source_spans:planningSourceSpans(sourceFragments)}), ...(development_roles && { development_roles }), ...(profiles.length > 0 ? { model_profiles: profiles } : {}),
       ...(tiers && { available_model_tiers: tiers }) })
     const candidate = await callPlanningStage(
       async (signal, onProgress) => {
@@ -925,6 +940,10 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
             const parsed = sourceBoundProposalSchema.safeParse(raw)
             if (!parsed.success) return {fields:parsed.error.issues.map(issue=>issue.path.join('.')).slice(0,12)}
             const {steps,open_conditions,...rest}=parsed.data
+            if (nominated && !steps.some(step => step.fixed_role_id === nominated.role_id && step.fixed_role_version === nominated.version)) {
+              return { fields: ['fixed_role_id','fixed_role_version'] }
+            }
+            if(steps.some(step=>(step.fixed_role_id||step.fixed_role_version)&&!roles.some(r=>r.role_id===step.fixed_role_id&&r.version===step.fixed_role_version)))return {fields:['fixed_role_id','fixed_role_version']}
             const selected=workflows.find(w=>w.workflowId===rest.workflow_id&&w.version===rest.workflow_version)
             if (!selected) return {fields:['workflow_id','workflow_version']}
             // A model-supplied host development receipt is never a structural correction.
@@ -1065,7 +1084,7 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
     const workflowHash = definitionHashOf(runtime)
     const autoCandidate = candidateFromRuntime(runtime, doc, registry)
     // 2) 再让主脑基于新生成的流程产出一份完整计划（steps / deliverables / risks）
-    const outcome = await askPlanner(brief, [autoCandidate], budget, caller,materials)
+    const outcome = await askPlanner(brief, [autoCandidate], budget, caller,materials,scopeOf(origin?.sourceScope))
     if (outcome.kind !== 'proposal') {
       throw new OrchError('WORKFLOW_DEFINITION_INVALID', '主脑没有基于新生成的流程产出完整计划')
     }
@@ -1083,7 +1102,7 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
       const scope=localAuthorityScope(tx,scopeOf(origin?.sourceScope))
       if(isProfileLedger(tx)&&scope!==compileScope)throw new OrchError('FORBIDDEN','计划编译期间来源改变')
       const persistedBrief=bindDraftMaterials(tx,brief,proposal,autoCandidate,actor,id,origin)
-      proposal={...proposal,steps:proposal.steps.map(({material_refs:_consumed,...step})=>step)}
+      proposal={...proposal,steps:pinRoles(tx,compileScope,proposal.steps.map(({material_refs:_consumed,...step})=>step),autoCandidate.nodes)}
       if(compileScope)proposal={...proposal,engine_contract:compileEngineV2Contract(persistedBrief,proposal,workflowHash,compileScope)}
       const quality=evaluateTaskPlanQuality(persistedBrief,proposal,autoCandidate,false,verifiedFrozenForms)
       const hash=planHash({brief:persistedBrief,proposal,quality},workflowHash)
@@ -1260,7 +1279,7 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
           if (!options.workflowGenerator) throw new OrchError('WORKFLOW_NOT_PUBLISHED', '没有适用流程且自动生成能力不可用', {reason:'automatic_workflow_unavailable'})
           return proposeAuto(brief, actor, now, budget, caller, verifiedFrozenForms, origin, revision, materials)
         }
-        const outcome = await askPlanner(brief, choices.map((item) => item.workflow), budget, caller,materials)
+        const outcome = await askPlanner(brief, choices.map((item) => item.workflow), budget, caller,materials,scopeOf(origin?.sourceScope))
         // 主脑判定候选池里没有一个适合这次任务：走同一条自动生成路径
         if (outcome.kind === 'no_candidate') {
           if (brief.workflow_id) throw new OrchError('VERDICT_POLICY_UNMET', '所选固定流程不适用于本次目标，请调整目标或另选流程')
@@ -1286,7 +1305,7 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
           if(isProfileLedger(tx)&&scope!==compileScope)throw new OrchError('FORBIDDEN','计划编译期间来源改变')
           if(selected)assertWorkflowWorkspace(tx,proposal.workflow_id,localWorkflowWorkspace(tx,scope))
           const persistedBrief=bindDraftMaterials(tx,brief,proposal,selected?.workflow,actor,id,origin)
-          proposal={...proposal,steps:proposal.steps.map(({material_refs:_consumed,...step})=>step)}
+          proposal={...proposal,steps:pinRoles(tx,compileScope,proposal.steps.map(({material_refs:_consumed,...step})=>step),selected?.workflow.nodes)}
           if(compileScope)proposal={...proposal,engine_contract:compileEngineV2Contract(persistedBrief,proposal,workflowHash,compileScope)}
           const quality=evaluateTaskPlanQuality(persistedBrief,proposal,selected?.workflow,false,verifiedFrozenForms)
           const hash=planHash({brief:persistedBrief,proposal,quality},workflowHash)

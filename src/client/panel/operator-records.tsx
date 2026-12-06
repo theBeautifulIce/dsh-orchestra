@@ -47,7 +47,7 @@ export function RecordList<T extends OperatorRecord>({kind,items,identify,origin
           ...(row.node_run_id ? [{label:'步骤执行编号',value:row.node_run_id}] : []), ...row.details.filter(entry => technical.includes(entry.label))]
         return <><dl className="approval-details">{fields.map((d,i) => <div key={i}><dt>{d.label}</dt><dd>{d.value}</dd></div>)}</dl>
           <details className="record-trace"><summary>核对原始记录</summary><dl className="approval-details">{ids.map(d => <div key={d.label}><dt>{d.label}</dt><dd>{d.value}</dd></div>)}</dl></details>
-          <div className="record-actions"><button type="button" className="ops-button" onClick={() => onOpen(row,opener)}>{kind==='human'?'查看审批事项':'查看所属运行'}</button></div>
+          <div className="record-actions"><button type="button" className="ops-button" onClick={() => onOpen(row,opener)}>{kind==='human'&&row.decision_id?'查看审批事项':'查看所属运行'}</button></div>
         </>
       }}/>
   }

@@ -442,6 +442,9 @@ async function runNodeActions(
       throw new OrchError('PROTOCOL_VERSION_MISMATCH', '宿主未提供指定思考深度的实际请求回执')
     }
     if (envelope.modelUse) saveModelUse(envelope.modelUse)
+    if (envelope.modelUse?.execution_started === false && (envelope.report as { status?: unknown })?.status === 'done') {
+      throw new OrchError('PROTOCOL_VERSION_MISMATCH', '仅有辅助模型用量不能证明执行模型已完成任务')
+    }
     // 取消请求可能刚好落在报告与收口之间：此时不能再把 done 写进账本。
     if (deps.cancelSignal?.aborted) {
       throw new OrchError('SERVICE_UNAVAILABLE', '节点执行已被取消', { nodeRunId: p.nodeRunId, attempt: p.attempt })

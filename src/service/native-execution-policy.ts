@@ -1,3 +1,6 @@
+import { liveRoleScope } from './fixed-roles.ts'
+import { roleWait } from '../executor/fixed-role-runtime.ts'
+import { fixedRoleForNode } from './fixed-role-attempt.ts'
 import { OrchError } from '../core/errors.ts'
 import { mergeRequirementsContracts, type RequirementsContract } from '../core/task-requirements.ts'
 import { SUBWORKFLOW_MAX_DEPTH } from '../core/workflow-def.ts'
@@ -40,6 +43,9 @@ export function readNativeExecutionPolicy(db: Db, nodeRunId: string) {
     }
     const sideEffectPolicy = node.side_effect_policy as 'pure' | 'compensable' | 'irreversible'
     const requirementsContract = readRunRequirementsContract(tx, node.run_id)
-    return { sideEffectPolicy, ...(requirementsContract ? { requirementsContract } : {}) }
+    const role = fixedRoleForNode(tx,nodeRunId)
+    const live=role&&liveRoleScope(tx,role)
+    if(role&&!live)roleWait('角色所属项目已撤回')
+    return { sideEffectPolicy, ...(role && live && {role:{...role,...live}}), ...(requirementsContract ? { requirementsContract } : {}) }
   })
 }

@@ -58,20 +58,30 @@ function parseAdmissionObject(output: string): unknown {
   } catch { throw new JsonFailure('semantic_output_invalid') }
 }
 
-/** Bounded tool-free calls. Admission alone permits a single correction.
- * Permission review uses the same strict transport, with a bounded review budget and no correction. */
-export function createDshJsonCompletion(llm: Llm | undefined, purpose: 'admission' | 'permission' = 'permission') {
+type CompletionPurpose = 'admission' | 'permission' | 'auto-role-suggestion'
+const autoRoleCompletions = new WeakMap<Llm,ReturnType<typeof buildDshJsonCompletion>>()
+
+/** Keep the background provider slot across a panel/profile reload that reuses the same DSH runtime. */
+export function createDshJsonCompletion(llm: Llm | undefined, purpose: CompletionPurpose = 'permission') {
   if (typeof llm?.prepareCall !== 'function') return
-  const runtime = llm
-  const admission = purpose === 'admission'
+  if (purpose !== 'auto-role-suggestion') return buildDshJsonCompletion(llm,purpose)
+  let complete = autoRoleCompletions.get(llm)
+  if (!complete) { complete=buildDshJsonCompletion(llm,purpose);autoRoleCompletions.set(llm,complete) }
+  return complete
+}
+
+function buildDshJsonCompletion(runtime: Llm, purpose: CompletionPurpose) {
+  const automatic = purpose === 'auto-role-suggestion'
+  const admission = purpose !== 'permission'
+  const capacity = automatic ? 1 : 2
   let active = 0
   const running = new Set<AbortSignal>()
   const waiting = new Map<() => void, () => void>()
-  // A cancelled caller may still own its provider slot. Queue only while at
-  // least one live operation can realistically finish and hand off that slot.
-  const allDraining = () => active === 2 && running.size === active && [...running].every(signal => signal.aborted)
+  // Manual callers can fail fast when all provider slots are draining. A background
+  // request may wait for its single physical slot until its own cancellation or deadline.
+  const allDraining = () => active === capacity && running.size === active && [...running].every(signal => signal.aborted)
   const failure = (reason: AdmissionFailure) => admission
-    ? new OrchError('SERVICE_UNAVAILABLE', admissionFailures[reason], { reason }) : unavailable()
+    ? new OrchError('SERVICE_UNAVAILABLE', automatic && reason === 'semantic_busy' ? '角色自动建议的模型请求位仍被占用' : admissionFailures[reason], { reason }) : unavailable()
   function release() {
     const next = waiting.keys().next().value
     if (next) next()
@@ -79,7 +89,7 @@ export function createDshJsonCompletion(llm: Llm | undefined, purpose: 'admissio
   }
   return async (route: JsonModelRoute | undefined, instructions: string, input: unknown,
     signal: AbortSignal, assertCurrent: () => void, needsCorrection?: (raw: unknown) => boolean | string | JsonCorrection | undefined,
-    onPrepared?: (route: JsonModelRoute) => void, limits?: {maximumMs:number;idleMs:number;stage?:PlanningStage}): Promise<unknown> => {
+    onPrepared?: (route: JsonModelRoute) => void | Promise<void>, limits?: {maximumMs:number;idleMs:number;stage?:PlanningStage}): Promise<unknown> => {
     const callerFailure=()=>signal.reason instanceof OrchError?signal.reason:unavailable()
     if (signal.aborted) throw callerFailure()
     if (!route) throw failure('semantic_model_missing')
@@ -87,9 +97,9 @@ export function createDshJsonCompletion(llm: Llm | undefined, purpose: 'admissio
     if (typeof body !== 'string' || Buffer.byteLength(body, 'utf8') > MAX_JSON_INPUT_BYTES) throw failure('semantic_input_limit')
     const configuredLimits=admission?limits:undefined
     const deadline = performance.now() + (admission ? configuredLimits?.maximumMs??SEMANTIC_ADMISSION_TIMEOUT_MS : NATIVE_REVIEW_TIMEOUT_MS)
-    if (active < 2) active++
+    if (active < capacity) active++
     else {
-      if (!admission || waiting.size >= 2 || allDraining()) throw failure('semantic_busy')
+      if (!admission || waiting.size >= capacity || (!automatic && allDraining())) throw failure('semantic_busy')
       // Absorb short bursts without opening another provider stream or extending
       // the original deadline. A caller that disappears cannot be dispatched.
       await new Promise<void>((resolve, reject) => {
@@ -97,7 +107,7 @@ export function createDshJsonCompletion(llm: Llm | undefined, purpose: 'admissio
         const grant = () => { cleanup(); resolve() }
         const cancel = () => { cleanup(); reject(callerFailure()) }
         const busy = () => { cleanup(); reject(failure('semantic_busy')) }
-        const timer = setTimeout(busy, 8_000)
+        const timer = setTimeout(busy, automatic ? Math.max(1,deadline-performance.now()) : 8_000)
         timer.unref()
         waiting.set(grant, busy)
         signal.addEventListener('abort', cancel, { once: true })
@@ -133,7 +143,7 @@ export function createDshJsonCompletion(llm: Llm | undefined, purpose: 'admissio
     const attempt = async (requestedTokens: number, correction: boolean | string | JsonCorrection) => {
       let output='', finish:string|undefined, usage:ReturnType<typeof evidenceUsage>=null
       const sample=()=>({finish:evidenceFinish(finish),usage,output:evidenceHash(output)})
-      const evidence=admission?beginPlanningEvidence('direct_model',correction?'correction':'initial',lifetime,{
+      const evidence=purpose==='admission'?beginPlanningEvidence('direct_model',correction?'correction':'initial',lifetime,{
         requested_route:evidenceRoute({...route,maxTokens:requestedTokens}), input:evidenceHash(body),
       },sample):undefined
       let observedError:unknown,returned=false
@@ -157,7 +167,10 @@ export function createDshJsonCompletion(llm: Llm | undefined, purpose: 'admissio
         || (reasoningEffort != null && prepared.config.reasoningEffort !== reasoningEffort)) throw new JsonFailure('semantic_config_mismatch')
       // maxTokens has been checked above; use the effective bounded value.
       const effectiveTokens = maxTokens as number
-      onPrepared?.({provider,model,reasoningEffort:typeof prepared.config.reasoningEffort === 'string' ? prepared.config.reasoningEffort : null})
+      if (onPrepared) {
+        await onPrepared({provider,model,reasoningEffort:typeof prepared.config.reasoningEffort === 'string' ? prepared.config.reasoningEffort : null})
+        current()
+      }
       const messages: Array<StreamOptions['messages'][number]> = [{ id: randomUUID() as NonNullable<StreamOptions['messages'][number]['id']>,
         role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: body }] }]
       if (typeof correction === 'object') {
@@ -217,14 +230,14 @@ export function createDshJsonCompletion(llm: Llm | undefined, purpose: 'admissio
       let raw: unknown
       try { raw = await attempt(admission ? ADMISSION_TOKENS : 3072, false) }
       catch (error) {
-        if (!admission || !(error instanceof JsonFailure)
+        if (purpose !== 'admission' || !(error instanceof JsonFailure)
           || (error.reason !== 'semantic_output_invalid' && error.reason !== 'semantic_output_truncated')) throw error
         current()
         return attempt(error.reason === 'semantic_output_truncated' ? ADMISSION_RETRY_TOKENS : ADMISSION_TOKENS, true)
       }
       // Spend the same single retry on a malformed contract or uncited restriction.
       // A second answer still goes through the ordinary source and authority checks.
-      const correction = admission && needsCorrection?.(raw)
+      const correction = purpose === 'admission' && needsCorrection?.(raw)
       if (correction) {
         // Same single retry budget, same deadline and slot. If the prior
         // reply cannot fit, keep the original validation failure.
@@ -233,13 +246,13 @@ export function createDshJsonCompletion(llm: Llm | undefined, purpose: 'admissio
       }
       return raw
     })()
-    // The two slots cover both attempts and remain occupied until actual work settles.
+    // Hold the physical slot until the provider settles, even after the caller has returned.
     const finished = () => { running.delete(lifetime); release() }
     void work.then(finished, finished)
     let onAbort: () => void = () => {}
     const aborted = new Promise<never>((_resolve, reject) => {
       onAbort = () => {
-        if (allDraining()) for (const busy of waiting.values()) busy()
+        if (!automatic && allDraining()) for (const busy of waiting.values()) busy()
         reject(unavailable())
       }
       lifetime.addEventListener('abort', onAbort, { once: true })

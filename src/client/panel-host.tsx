@@ -20,7 +20,7 @@ export type PanelHostProps = {
   panelVersion?: string
   /** 首屏路由；不给就是任务页。 */
   initialRoute?: PanelRoute
-  onGlobalNavigate?: (route: import('../core/local-task-center.ts').GlobalTaskView) => void
+  onGlobalNavigate?: (route: import('../core/local-task-center.ts').GlobalTaskView|'roles') => void
   initialLocation?: PanelReceiptLocation
   initialTaskId?: string
   initialTaskAction?: import('./api/types.ts').TaskNextAction
@@ -114,7 +114,7 @@ export function PanelHost(props: PanelHostProps): ReactElement {
       setStatus((previous) => ({
         ...previous,
         serviceConnected: mismatch,
-        protocolMismatch: mismatch,
+        protocolMismatch: mismatch ? true : undefined,
       }))
       return false
     }
@@ -142,7 +142,7 @@ export function PanelHost(props: PanelHostProps): ReactElement {
   return <PanelApp
     client={client}
     serviceConnected={status.serviceConnected ?? false}
-    protocolMismatch={status.protocolMismatch ?? false}
+    protocolMismatch={status.protocolMismatch}
     initialRoute={props.initialRoute}
     onGlobalNavigate={props.onGlobalNavigate}
     initialLocation={props.initialLocation}

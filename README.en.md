@@ -25,7 +25,7 @@ Orchestra is a task management and workflow orchestration plugin for DeepSeek Ha
 
 **Conversations are where work happens. Tasks are what you manage.** This distinction matters whether an assignment needs one agent or several.
 
-[Download v0.1.4](https://github.com/theBeautifulIce/dsh-orchestra/releases/tag/v0.1.4) · [Quick start](#quick-start) · [Task coordination](#how-a-task-organizes-collaboration) · [Recorded evidence](#real-desktop-runs-and-evidence) · [Usage](#work-from-your-conversation) · [Issues](https://github.com/theBeautifulIce/dsh-orchestra/issues/new)
+[Download v0.2.0](https://github.com/theBeautifulIce/dsh-orchestra/releases/tag/v0.2.0) · [Quick start](#quick-start) · [Task coordination](#how-a-task-organizes-collaboration) · [Recorded evidence](#real-desktop-runs-and-evidence) · [Usage](#work-from-your-conversation) · [Issues](https://github.com/theBeautifulIce/dsh-orchestra/issues/new)
 
 ### See v0.1.0 on DSH Desktop
 
@@ -112,11 +112,11 @@ The 1120-B Markdown files can be opened directly. S6 links point to committed ac
 
 ### Choose a build and install it
 
-**For a new installation, use the stable `v0.1.4` release.** Download the plugin and `SHA256SUMS.txt` from the same release and verify the archive before installation. The companion updater is version `1.1.1`.
+**For a new installation, use the stable `v0.2.0` release.** Download the plugin and `SHA256SUMS.txt` from the same release and verify the archive before installation. The companion updater is version `1.1.1`.
 
 | Build | How to get it |
 | --- | --- |
-| Stable `v0.1.4` | Download the [plugin archive](https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.1.4/dsh-orchestra-0.1.4.tgz) and [SHA256SUMS.txt](https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.1.4/SHA256SUMS.txt). The updater is on the [same release page](https://github.com/theBeautifulIce/dsh-orchestra/releases/tag/v0.1.4). |
+| Stable `v0.2.0` | Download the [plugin archive](https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.2.0/dsh-orchestra-0.2.0.tgz) and [SHA256SUMS.txt](https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.2.0/SHA256SUMS.txt). The updater is on the [same release page](https://github.com/theBeautifulIce/dsh-orchestra/releases/tag/v0.2.0). |
 | Current `main` | Build from source using the [commands below](#development-and-validation), or install a package supplied with its matching commit and SHA-256. |
 | Earlier prereleases | Find your installed tag in the [release history](https://github.com/theBeautifulIce/dsh-orchestra/releases). Quit Desktop before updating and keep the previous archive and a plugin data backup for recovery. |
 
@@ -136,7 +136,7 @@ Set `$DshDesktopCommand` to the command inside your actual Desktop installation.
 If you already have a verified `.tgz`, you can install it manually. The following command uses the Desktop CLI selected above. Replace the package path with its actual absolute path and set `$env:DSH_HOME` if your Desktop uses a custom data directory:
 
 ```powershell
-$OrchestraPackage = 'D:\packages\dsh-orchestra-0.1.4.tgz'
+$OrchestraPackage = 'D:\packages\dsh-orchestra-0.2.0.tgz'
 & $DshDesktopCommand plugin --profile desktop add $OrchestraPackage
 if ($LASTEXITCODE -ne 0) { throw 'Orchestra installation failed. Check the command output.' }
 ```
@@ -145,7 +145,7 @@ Use the CLI bundled with this Desktop installation to manage its `desktop` profi
 
 After the command succeeds, **reopen Desktop** and select **Orchestra** in the sidebar. If you use the updater, it also checks the installed files. Installation on disk and loading the new code are separate steps. Open a workspace and a normal conversation within it. In **Orchestra → Settings**, check the connection, planner model, worker models, and the fixed `/orc` task command. The planner follows the conversation model unless you choose another configured model. Only a human `/orc` command creates a chat-originated task. Send a command with clear inputs and a deliverable, then use its task card to follow execution and handle any required action.
 
-The package targets DSH `0.2.2`. Recorded native chat dispatch and approval acceptance used Desktop `0.2.2-rc.5`. Full artifact preview targets its native Browser and compatible hosts. Check the health panel for the capabilities available in your host.
+The local service supports DSH Desktop `0.2.2` and release candidates in that series starting at `0.2.2-rc.5`. Earlier release candidates may display the panel with the local service offline. Recorded native chat dispatch and approval acceptance used Desktop `0.2.2-rc.5`. Full artifact preview targets its native Browser and compatible hosts. Check the health panel for the capabilities available in your host.
 
 ### Try a task with a result you can check
 

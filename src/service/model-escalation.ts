@@ -45,9 +45,9 @@ const sameModel = (left: Profile, right: Profile) => left.ref === right.ref
   || Boolean(left.provider && left.model && left.provider === right.provider && left.model === right.model)
 
 function modelObservation(tx: ReadTx, node: NodeRunRow) {
-  return tx.get<{ seq: number; type: string; model_ref: string; provider: string | null; model: string | null }>(
+  return tx.get<{ seq: number; type: string; model_ref: string; provider: string | null; model: string | null; execution_started: number | null }>(
     "SELECT seq,type,json_extract(payload,'$.model_ref') AS model_ref,json_extract(payload,'$.usage.provider') AS provider,"
-    + "json_extract(payload,'$.usage.model') AS model FROM node_run_events WHERE node_run_id=?"
+    + "json_extract(payload,'$.usage.model') AS model,json_extract(payload,'$.usage.execution_started') AS execution_started FROM node_run_events WHERE node_run_id=?"
     + " AND type IN ('executor.model_selected','executor.model_confirmed','executor.model_used','executor.model_rejected')"
     + " AND json_extract(payload,'$.attempt')=? AND json_extract(payload,'$.action_generation')=? ORDER BY seq DESC LIMIT 1",
     [node.node_run_id, node.attempt, node.action_generation])
@@ -79,7 +79,7 @@ function factsFor(tx: ReadTx, secret: string, input: Input, actor: string, now: 
   const observed = modelObservation(tx, node)
   const profiles = typeof profileSource === 'function' ? profileSource(tx) : profileSource
   const profile = profiles.find((item) => item.ref === observed?.model_ref)
-  if (!profile || rank(profile) < 0 || !observed || !['executor.model_confirmed','executor.model_used'].includes(observed.type)) return null
+  if (!profile || rank(profile) < 0 || !observed || observed.execution_started === 0 || !['executor.model_confirmed','executor.model_used'].includes(observed.type)) return null
   const reviews = tx.all<{ id: string; note: string; reviewed_at: string }>(
     'SELECT v.review_id AS id,substr(v.note,1,750) AS note,a.reviewed_at'
     + ' FROM rework_attempts a JOIN node_runs n ON n.node_run_id=a.new_node_run_id'
@@ -146,7 +146,7 @@ export function getEscalatedModel(tx: Tx, secret: string, node: NodeRunRow, prof
   if (!opinion || opinion.outcome !== 'recommended' || !opinion.model_ref || !isModelIssue(opinion.classification)
     || opinion.attempt !== origin.attempt || opinion.action_generation !== origin.action_generation
     || opinion.decided_at > assessmentNow || opinion.expires_at <= assessmentNow || observed?.model_ref !== opinion.previous_model_ref
-    || !['executor.model_used','executor.model_confirmed'].includes(observed.type)) return base
+    || observed.execution_started === 0 || !['executor.model_used','executor.model_confirmed'].includes(observed.type)) return base
   const oldProfile = profiles.find((item) => item.ref === opinion.previous_model_ref)
   const normalProfile = profiles.find((item) => item.ref === base.model_ref)
   const target = profiles.find((item) => item.ref === opinion.model_ref)

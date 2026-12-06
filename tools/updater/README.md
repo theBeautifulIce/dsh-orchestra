@@ -181,3 +181,9 @@ node update-dsh-orchestra.mjs --package /srv/packages/dsh-orchestra.tgz --profil
 该次更新器尚未进入备份或 DSH 安装。新工具继续严格检查完整协议，不通过删掉校验或忽略错误安装。以后优先从 `main` 的 `tools/updater/` 运行，拉取源码时一并获得当前工具；独立工具包使用本包自带的完整文件集合。
 
 如果新回执已进入 `install` 或 `verify` 后失败，请同时提供 `receipt.json` 和同目录的 `operation.log`。它是新的失败阶段，应依据实际错误处理。
+
+## 同时升级 Orchestra 与 Immunity
+
+下载两个 Release 的 `.tgz`、校验文件和包含 `update-pair.py` 的更新器。Python 3.11 或以上、Node 和 Git 必须可用。先用 `plan` 核对 Desktop 配置里真实链接的插件与本地改动，再用同一组参数执行 `update`。这两个命令都接受 `--orchestra`、`--memory`、`--orchestra-sha256`、`--memory-sha256` 和 `--dsh`（Desktop 随附的 CLI）。自定义存储位置可通过 `--orchestra-data` 和 `--memory-data` 指定。自定义 DSH_HOME 可用 `--dsh-home` 指定。
+
+安装会核对两份包的摘要、本地运行文件、其他插件以及升级后的每个文件。退出 Desktop 后执行安装，升级前的配置、依赖和两个插件的数据保存在 DSH_HOME 的 `orchestra-pair-updates` 目录。需要恢复最近一次升级时，退出 Desktop 后执行 `python update-pair.py rollback`。账本已升级并产生新记录时，`rollback --archive-new-ledger` 会完整保留新账本，再切回升级前的快照。

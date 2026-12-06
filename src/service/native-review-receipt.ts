@@ -1,6 +1,6 @@
 import { canonicalJson, sha256Hex } from '../core/canonical.ts'
 import { OrchError } from '../core/errors.ts'
-import { NATIVE_REVIEW_EVENT, TOOL_SCOPE_EVENT, type ToolScopeReceipt, type NativeReviewReceipt } from '../core/execution-permissions.ts'
+import { NATIVE_REVIEW_EVENT, TOOL_SCOPE_EVENT, type ToolScopeReceipt, type NativeReviewReceipt, type RoleHumanReceipt } from '../core/execution-permissions.ts'
 import { appendEvent, appendNodeRunEvent, chainIsIntact, readChain, readChainHead } from '../infra/db/ledger.ts'
 import { withTx, type Db } from '../infra/sqlite/driver.ts'
 
@@ -15,6 +15,23 @@ export function recordNativeReview(db:Db,secret:string,receipt:NativeReviewRecei
     const payload={...receipt,run_id:node.run_id,task_id:node.task_id}
     appendNodeRunEvent(tx,secret,receipt.node_run_id,NATIVE_REVIEW_EVENT,payload)
     appendEvent(tx,{type:NATIVE_REVIEW_EVENT,runId:node.run_id,nodeRunId:receipt.node_run_id,idempotencyKey:key,payload})
+  })
+}
+
+export function recordRoleHumanDecision(db:Db, secret:string, receipt:RoleHumanReceipt) {
+  withTx(db,tx=>{
+    const node=currentAttempt(tx,db,secret,receipt,new Date().toISOString())
+    const identity=sha256Hex(canonicalJson([receipt.node_run_id,receipt.attempt,receipt.action_generation,receipt.executor_session_id,receipt.call_id]))
+    const prior=tx.get<{payload_redacted:string}>('SELECT payload_redacted FROM events WHERE idempotency_key=?',['native-review:'+identity])
+    if(!prior)throw new OrchError('FORBIDDEN','未找到对应的逐次审核')
+    const review=JSON.parse(prior.payload_redacted)
+    if(review.decision!=='ask'||review.arguments_hash!==receipt.arguments_hash||review.policy_hash!==receipt.policy_hash||review.tool!==receipt.tool)
+      throw new OrchError('CONFIRMATION_MISMATCH','人工裁决与原工具审核不符')
+    const key='role-human:'+identity
+    if(tx.get('SELECT 1 FROM events WHERE idempotency_key=?',[key]))throw new OrchError('OPERATION_ID_CONFLICT','本次人工裁决已经登记')
+    const payload={...receipt,actor:'human',run_id:node.run_id,task_id:node.task_id}
+    appendNodeRunEvent(tx,secret,receipt.node_run_id,'approval.role_human',payload)
+    appendEvent(tx,{type:'approval.role_human',runId:node.run_id,nodeRunId:receipt.node_run_id,idempotencyKey:key,payload})
   })
 }
 

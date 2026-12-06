@@ -58,7 +58,7 @@ export type PanelAppProps = {
   taskTriggersEnabled?: boolean
   reworkPlannerEnabled?: boolean
   initialRoute?: PanelRoute
-  onGlobalNavigate?: (route: GlobalTaskView) => void
+  onGlobalNavigate?: (route: GlobalTaskView|'roles') => void
   initialLocation?: PanelReceiptLocation
   initialTaskId?: string
   initialTaskAction?: TaskDetailScreenProps['initialAction']
@@ -233,7 +233,7 @@ export function PanelApp(props: PanelAppProps) {
   ]
 
   function navigate(next: PanelRoute) {
-    if (props.onGlobalNavigate && isGlobalTaskView(next)) { props.onGlobalNavigate(next); return }
+    if (props.onGlobalNavigate && (isGlobalTaskView(next)||next==='roles')) { props.onGlobalNavigate(next); return }
     setDecisionId(undefined); setRoute(next)
     if (next !== 'tasks') setTaskId(null)
     if (next !== 'workflows') setWorkflowId(null)
@@ -303,7 +303,7 @@ export function PanelApp(props: PanelAppProps) {
     screen = props.additionalScreens?.[route] ?? <div role="status" style={pendingStyle}>此页面尚未接入真实数据。</div>
   }
 
-  return <PanelShell
+  return <PanelShell rolesEnabled={!!props.onGlobalNavigate}
     activeRoute={route}
     navigationHidden={props.focusOnly}
     onNavigate={navigate}

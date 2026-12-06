@@ -1,0 +1,225 @@
+// @vitest-environment jsdom
+import { act } from 'react'
+import { expect, it, vi } from 'vitest'
+import { DshLocalPanel } from '../../src/client/dsh-local-panel.tsx'
+import { defaultRole, type FixedRole } from '../../src/core/fixed-role.ts'
+import { renderPanel, page, taskSummary, type PanelView } from './harness.ts'
+
+const role = '019af725-1721-71ad-8852-e1a41ea04001'
+const project = 'a'.repeat(64)
+const origin = { ledger_id: 'c'.repeat(64), workspace_id: 'alpha', session_id: 'original-session', source_state: 'available' }
+const otherOrigin = { ledger_id: 'd'.repeat(64), workspace_id: 'beta', session_id: 'second-session', source_state: 'available' }
+const ok = (data: unknown) => Response.json({ ok: true, schema_version: 1, as_of_seq: 0, data })
+
+function button(view: PanelView, text: string) {
+  const result = view.findAll('button').find(e => e.textContent?.trim() === text)
+  if (!result) throw new Error('找不到按钮 ' + text)
+  return result
+}
+function control<T extends HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(view: PanelView, label: string): T {
+  const match = view.findAll('label').find(el => el.firstChild?.textContent?.trim() === label)
+  const element = match?.querySelector<T>('input,select,textarea')
+  if (!element) throw new Error('找不到设置 ' + label)
+  return element
+}
+function host() {
+  let definition: FixedRole = { ...defaultRole, name: '核验员', brief: '核验项目材料', tools: ['read'] }
+  let version = 1, adopted = false, autoSuggest = false
+  const calls: { scope: string | null; ledger: string | null; path: string; method: string; source: boolean }[] = []
+  const writes: Record<string, unknown>[] = []
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const query = new URL(String(input), 'http://localhost').searchParams
+    const path = new URL(query.get('path')!, 'http://orchestra.invalid').pathname
+    const method = init?.method ?? 'GET'
+    calls.push({ scope: query.get('scope'), ledger: query.get('ledgerId'), path, method, source: query.has('sessionId') || query.has('workspaceId') })
+    if (path === '/v1/local-task-center') return ok({
+      items: [], decisions: [], total: 0, pending_decisions: 0, next_cursor: null, decision_next_cursor: null,
+      lane_counts: { running: 0, attention: 0, upcoming: 0, finished: 0 }, workspaces: [], ledger_count: 1, unavailable_ledgers: 0, captured_at: '2026-12-01T08:00:00Z'
+    })
+    if (path === '/v1/local-roles' && method === 'POST') {
+      const body = JSON.parse(String(init?.body))
+      writes.push(body)
+      if (body.action === 'auto-suggest') { autoSuggest=body.enabled; return ok(version) }
+      if (body.action === 'save' && body.base !== version) return Response.json({
+        ok: false, schema_version: 1, as_of_seq: 0,
+        error: { code: 'WORKFLOW_REVISION_CONFLICT', message: '角色已被修改，请刷新后核对', retryable: false }
+      }, { status: 409 })
+      if (body.action === 'save') definition = body.definition
+      if (body.action === 'accept') { adopted = true; definition = { ...definition, instructions: '采纳后核验原始版本' } }
+      return ok(++version)
+    }
+    if (path === '/v1/local-roles') return ok({
+      projects: [{ id: project, workspace_id: 'alpha', label: '项目甲' }, { id: 'b'.repeat(64), workspace_id: 'beta', label: '项目乙' }], evidenceTasks: [],
+      roles: [{
+        id: role, version, definition, first_review_30d:{passed:2,reviewed:3,unknown:1}, auto_suggest:autoSuggest, image: null, position: 50, art_revision: 0, completed: 5, grade: 'SR', active: 0, queued: 0,
+        tasks: [{ role_id: role, origin, title: '第一次核验', task_id: 'task-a', run_id: 'run-a', accepted: 1 },
+        ...Array.from({ length: 4 }, (_, i) => ({ role_id: role, origin: otherOrigin, title: '乙项目核验' + i, task_id: 'task-b' + i, run_id: 'run-b' + i, accepted: 1 }))]
+      }],
+      proposals: [{
+        role_id: role, proposal_id: '019af725-1721-71ad-8852-e1a41ea04002', task_id: 'task-a',
+        changes: [{ field: 'instructions', before: '', after: '采纳后核验原始版本', reason: '已核对原始回执', state: adopted ? 'accepted' : 'pending' }]
+      }]
+    })
+    if (path === '/v1/tasks/get') return ok(taskSummary({ task_id: 'task-a', title: '第一次核验', current_run_id: 'run-a' }))
+    if (path === '/health') return ok({ ok: true, scope: 'task-center', management_available: false })
+    return ok(page([]))
+  }))
+  return { calls, writes, editExternally() { definition = { ...definition, instructions: '另一位编辑者已确认的规范' }; version++ } }
+}
+
+it('enters roles without a selected session, previews ranks without a write and follows history through its original ledger', async () => {
+  const backend = host()
+  const view = await renderPanel(<DshLocalPanel />)
+  try {
+    await view.flush()
+    await view.click(button(view, '角色管理'))
+    await view.flush()
+    expect(backend.calls.filter(c => c.path === '/v1/local-roles')).toEqual([{ scope: 'task-center', ledger: null, path: '/v1/local-roles', method: 'GET', source: false }])
+    await view.click(button(view, '核验员'))
+    await view.click(button(view, 'UR'))
+    expect(view.findAll('.role-hero.UR canvas.dust')).toHaveLength(1)
+    expect(backend.writes).toHaveLength(0)
+    await view.click(button(view, '第一次核验'))
+    await view.flush()
+    expect(backend.calls).toContainEqual({ scope: 'task-center', ledger: origin.ledger_id, path: '/v1/tasks/get', method: 'GET', source: false })
+    await view.click(button(view, '返回角色管理'))
+    expect(view.findAll('[data-orchestra-role-workbench]')).toHaveLength(1)
+  } finally { view.unmount(); vi.unstubAllGlobals() }
+})
+
+it('keeps inherited project values when a field only receives focus', async () => {
+  const backend = host()
+  const view = await renderPanel(<DshLocalPanel />)
+  try {
+    await view.flush()
+    await view.click(button(view, '角色管理'))
+    await view.flush()
+    await view.click(button(view, '核验员'))
+    const selector = control<HTMLSelectElement>(view, '当前配置')
+    await act(async () => { selector.value = project; selector.dispatchEvent(new Event('change', { bubbles: true })) })
+    const tools = control<HTMLInputElement>(view, '工具')
+    expect(tools.value).toBe('read')
+    await act(async () => { tools.focus(); tools.blur() })
+    await view.click(button(view, '保存角色设定'))
+    await view.flush()
+    expect(backend.writes[0]).toMatchObject({ action: 'save', role_id: role, base: 1 })
+    const saved = backend.writes[0]!.definition as FixedRole
+    expect(saved.overrides[project]?.tools).toBeUndefined()
+  } finally { view.unmount(); vi.unstubAllGlobals() }
+})
+
+it('updates the displayed field and save revision after adopting a suggestion', async () => {
+  const backend = host()
+  const view = await renderPanel(<DshLocalPanel />)
+  try {
+    await view.flush()
+    await view.click(button(view, '角色管理'))
+    await view.flush()
+    await view.click(button(view, '核验员'))
+    await view.click(button(view, '采纳此项'))
+    await view.flush()
+    expect(control<HTMLTextAreaElement>(view, '角色设定').value).toBe('采纳后核验原始版本')
+    await view.click(button(view, '保存角色设定'))
+    expect(backend.writes.at(-1)).toMatchObject({ action: 'save', base: 2 })
+    expect(backend.calls.filter(c => c.method === 'POST').every(c => c.scope === 'role-manager' && !c.source && !c.ledger)).toBe(true)
+  } finally { view.unmount(); vi.unstubAllGlobals() }
+})
+
+it('keeps the all-project grade and filters the visible task history when the operator chooses one project', async () => {
+  host()
+  const view = await renderPanel(<DshLocalPanel />)
+  try {
+    await view.click(button(view, '角色管理'))
+    await view.flush()
+    const selected = control<HTMLSelectElement>(view, '项目')
+    await act(async () => { selected.value = project; selected.dispatchEvent(new Event('change', { bubbles: true })) })
+    expect(view.findAll('.role-grid .card.SR')).toHaveLength(1)
+    expect(view.text()).toContain('本项目完成 1')
+    await view.click(button(view, '核验员'))
+    expect(view.text()).toContain('第一次核验')
+    expect(view.text()).not.toContain('乙项目核验')
+  } finally { view.unmount(); vi.unstubAllGlobals() }
+})
+
+it('reloads the current role fields and revision after a conflicting save', async () => {
+  const backend = host()
+  const view = await renderPanel(<DshLocalPanel />)
+  try {
+    await view.click(button(view, '角色管理'))
+    await view.flush()
+    await view.click(button(view, '核验员'))
+    backend.editExternally()
+    await view.click(button(view, '保存角色设定'))
+    await view.flush()
+    expect(view.byRole('alert')).toHaveLength(1)
+    await view.click(button(view, '刷新'))
+    await view.flush()
+    expect(control<HTMLTextAreaElement>(view, '角色设定').value).toBe('另一位编辑者已确认的规范')
+    await view.click(button(view, '保存角色设定'))
+    expect(backend.writes.at(-1)).toMatchObject({ action: 'save', base: 2 })
+  } finally { view.unmount(); vi.unstubAllGlobals() }
+})
+
+it('enables automatic suggestions only on an explicit role action and can turn them off without changing the role draft',async()=>{
+  const backend=host(),view=await renderPanel(<DshLocalPanel />)
+  const toggle=()=>view.findAll('input').find(e=>e.parentElement?.textContent?.trim()==='任务验收后自动生成优化建议') as HTMLInputElement
+  try {
+    await view.flush();await view.click(button(view,'角色管理'));await view.flush();await view.click(button(view,'核验员'))
+    expect(toggle().checked).toBe(false)
+    expect(backend.writes).toEqual([])
+    await act(async()=>{toggle().click()});await view.flush()
+    expect(toggle().checked).toBe(true)
+    await act(async()=>{toggle().click()});await view.flush()
+    expect(toggle().checked).toBe(false)
+    expect(backend.writes).toEqual([{action:'auto-suggest',role_id:role,base:1,enabled:true},{action:'auto-suggest',role_id:role,base:1,enabled:false}])
+    expect(backend.calls.filter(c=>c.method==='POST').every(c=>c.scope==='role-manager'&&!c.source)).toBe(true)
+  } finally {view.unmount();vi.unstubAllGlobals()}
+})
+
+it('saves independent card framing and the optional animation preset only on an explicit art save', async () => {
+  const backend = host(), view = await renderPanel(<DshLocalPanel />)
+  try {
+    await view.click(button(view, '角色管理')); await view.flush(); await view.click(button(view, '核验员'))
+    expect(control<HTMLSelectElement>(view, '适配').value).toBe('contain')
+    const aspect = control<HTMLSelectElement>(view, '画幅')
+    await act(async () => { aspect.value = 'landscape'; aspect.dispatchEvent(new Event('change', { bubbles: true })) })
+    const frame = control<HTMLSelectElement>(view, '取景位置')
+    await act(async () => { frame.value = 'card'; frame.dispatchEvent(new Event('change', { bubbles: true })) })
+    expect(view.findAll('.role-hero .role-banner')).toHaveLength(1)
+    expect(view.findAll('label').some(label=>label.firstChild?.textContent?.trim()==='画幅')).toBe(false)
+    const motion = control<HTMLSelectElement>(view, '卡面动画')
+    await act(async () => { motion.value = 'zhuang-fangyi'; motion.dispatchEvent(new Event('change', { bubbles: true })) })
+    expect(backend.writes).toHaveLength(0)
+    expect(view.findAll('.role-hero .role-portrait')).toHaveLength(1)
+    expect(view.findAll('.role-animated-art')).toHaveLength(0)
+    await view.click(button(view, '保存卡面'))
+    await view.flush()
+    expect(backend.writes).toEqual([{ action: 'art', role_id: role, base: 0, image: null, position: 50, framing: {
+      card: { x: 50, y: 50, zoom: 1, fit: 'cover', aspect: 'portrait' },
+      detail: { x: 50, y: 50, zoom: 1, fit: 'contain', aspect: 'landscape' }, motion: 'zhuang-fangyi',
+    } }])
+    expect(backend.calls.filter(c => c.method === 'POST').every(c => c.scope === 'role-manager' && !c.source)).toBe(true)
+  } finally { view.unmount(); vi.unstubAllGlobals() }
+})
+
+it('opens a horizontal role banner, filters by earned rank and shows the measured 30-day first review', async () => {
+  host()
+  const view = await renderPanel(<DshLocalPanel />)
+  try {
+    await view.click(button(view, '角色管理')); await view.flush()
+    expect(view.findAll('.role-directory-count')[0]?.textContent).toContain('已启用 1 位角色 · 2 个项目')
+    expect(view.findAll('.role-summary-stats dd').map(x => x.textContent)).toEqual(['0', '5', '2/3'])
+    expect(view.findAll('.role-summary-stats dt').at(-1)?.textContent).toBe('30 天首验通过')
+    expect(view.findAll('.role-banner .levelmarks')[0]?.textContent).toBe('✦✦')
+    expect(view.findAll('.role-banner .opencard')[0]?.textContent).toBe('')
+    expect(view.findAll('h2').some(h=>h.textContent==='主脑建议')).toBe(false)
+    const rank = control<HTMLSelectElement>(view, '履历筛选')
+    await act(async () => { rank.value='UR'; rank.dispatchEvent(new Event('change', {bubbles:true})) })
+    expect(view.findAll('.role-summary')).toHaveLength(0)
+    expect(view.text()).toContain('没有符合筛选条件的角色。')
+    await act(async () => { rank.value='SR'; rank.dispatchEvent(new Event('change', {bubbles:true})) })
+    await view.click(view.findAll('button.role-banner')[0]!)
+    expect(view.findAll('.role-hero:not(.role-banner) .cover')).toHaveLength(1)
+    expect(view.text()).toContain('执行分析')
+  } finally { view.unmount(); vi.unstubAllGlobals() }
+})

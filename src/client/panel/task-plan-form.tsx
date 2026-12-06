@@ -349,6 +349,7 @@ function TaskPlanFormBody({api,commands,onStarted,onOpenRun,workflowRequest,onCl
             <details style={detailStyle}><summary>技术依据</summary>
               <p style={descriptionStyle}>步骤编号 {step.node_id} · 依赖 {step.depends_on.length > 0 ? step.depends_on.join('、') : '无'} · 工具 {step.tools.length > 0 ? step.tools.join('、') : '未指定'}</p>
             </details>
+            {step.role_binding && <p>承接角色 {step.role_binding.name??step.role_binding.role_id} · v{step.role_binding.version}{step.fixed_role_reason?' · '+step.fixed_role_reason:''}</p>}
             {step.preferred_model_ref && <span> · 建议模型 {step.preferred_model_ref}</span>}
           </li>)}</ul>
 

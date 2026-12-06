@@ -1,0 +1,330 @@
+import type { TaskLedgerOrigin } from '../core/local-task-center.ts'
+import { z } from 'zod'
+import { uuidv7 } from '../core/ids.ts'
+import { canonicalJson, sha256Hex } from '../core/canonical.ts'
+import { OrchError } from '../core/errors.ts'
+import { defaultRole, effectiveRole, roleDefinitionSchema, roleGrade, type FixedRole, type RoleBinding } from '../core/fixed-role.ts'
+import { markLedgerChanged, type Tx } from '../infra/sqlite/driver.ts'
+import type { ReadTx } from './queries/read-tx.ts'
+import { localWorkflowWorkspace } from './local-workflow-directory.ts'
+import { isProfileLedger } from './local-profile-authority.ts'
+
+export const roleProjectKey=(id:string,path:string)=>sha256Hex(canonicalJson([id,path]))
+const hash=(v:unknown)=>sha256Hex(canonicalJson(v))
+type Row={role_id:string;version:number;digest:string;definition:string}
+const currentSQL='SELECT v.* FROM fixed_roles r JOIN fixed_role_versions v ON v.role_id=r.role_id AND v.version=r.revision'
+function decode(row:Row) {
+  const definition=roleDefinitionSchema.parse(JSON.parse(row.definition))
+  if(hash(definition)!==row.digest)throw new OrchError('CONFIRMATION_MISMATCH','角色版本指纹不一致')
+  return definition
+}
+function visibleDefinition(role:FixedRole,projects:Set<string>):FixedRole {
+  return {...role,projects:role.projects.filter(p=>projects.has(p)),overrides:Object.fromEntries(Object.entries(role.overrides).filter(([p])=>projects.has(p)))}
+}
+function canManage(role:FixedRole,projects:Set<string>){return !role.projects.length||role.projects.some(p=>projects.has(p))}
+function inProject(role:FixedRole,project:string){return !role.projects.length || role.projects.includes(project)}
+export function assertRoleVisible(tx:ReadTx,id:string,workspaces:readonly {id:string;path:string}[]){
+  const row=tx.get<Row>(currentSQL+' WHERE r.role_id=?',[id])
+  if(!row||!canManage(decode(row),new Set(workspaces.map(w=>roleProjectKey(w.id,w.path)))))throw new OrchError('NOT_FOUND','角色不可见')
+}
+export function roleCandidates(tx:ReadTx,scope?:string) {
+  if(!scope || !isProfileLedger(tx))return []
+  const ws=localWorkflowWorkspace(tx,scope)
+  if(!ws)return []
+  const project=roleProjectKey(ws.workspace_id,ws.workspace_path)
+  return tx.all<Row>(currentSQL+' ORDER BY r.role_id').flatMap(row=>{
+    const role=decode(row)
+    const current=effectiveRole(role,project)
+    return role.enabled&&inProject(role,project)?[{role_id:row.role_id,version:row.version,name:role.name,brief:role.brief,tags:role.tags,tools:current.tools,plugins:current.plugins,skills:current.skills,mcp:current.mcp,endpoint:current.endpoint}]:[]
+  })
+}
+export function pinRoles<T extends {node_id:string;fixed_role_id?:string;fixed_role_version?:number;role_binding?:RoleBinding}>(tx:ReadTx,scope:string|undefined,steps:T[],nodes?:readonly {id:string;type:string}[]) {
+  return steps.map(step=>{
+    if(step.role_binding)throw new OrchError('FORBIDDEN','角色绑定只能由宿主生成')
+    if(!step.fixed_role_id && !step.fixed_role_version)return step
+    if(!step.fixed_role_id||!step.fixed_role_version||!scope||!isProfileLedger(tx)||!nodes?.some(n=>n.id===step.node_id&&n.type==='agent'))
+      throw new OrchError('FORBIDDEN','固定角色只能分配给当前项目的执行步骤')
+    const ws=localWorkflowWorkspace(tx,scope)
+    if(!ws)throw new OrchError('FORBIDDEN','无法核验分配角色的原项目')
+    const project=roleProjectKey(ws.workspace_id,ws.workspace_path)
+    const row=tx.get<Row>(currentSQL+' WHERE r.role_id=? AND r.revision=?',[step.fixed_role_id,step.fixed_role_version])
+    if(!row)throw new OrchError('WORKFLOW_REVISION_CONFLICT','角色在规划期间发生变更，请重新规划')
+    const role=decode(row)
+    if(!role.enabled||!inProject(role,project))throw new OrchError('FORBIDDEN','角色不接受当前项目的新任务')
+    return {...step,role_binding:{role_id:row.role_id,version:row.version,project,digest:row.digest,name:role.name},
+      ...(effectiveRole(role,project).model && {preferred_model_ref:effectiveRole(role,project).model!})}
+  })
+}
+export function resolveRole(tx:Pick<ReadTx,'get'>,binding:RoleBinding,scope:string) {
+  const ws=localWorkflowWorkspace(tx,scope)
+  if(!ws||roleProjectKey(ws.workspace_id,ws.workspace_path)!==binding.project)throw new OrchError('FORBIDDEN','绑定角色与原任务项目不符')
+  const row=tx.get<Row>('SELECT * FROM fixed_role_versions WHERE role_id=? AND version=?',[binding.role_id,binding.version])
+  if(!row||row.digest!==binding.digest)throw new OrchError('CONFIRMATION_MISMATCH','固定角色历史版本待核验')
+  const definition=decode(row)
+  return {...binding,name:definition.name,...effectiveRole(definition,binding.project)}
+}
+export type ResolvedRole=ReturnType<typeof resolveRole>
+export function liveRoleScope(tx:ReadTx,r:ResolvedRole) {
+  const row=tx.get<Row>(currentSQL+' WHERE r.role_id=?',[r.role_id])
+  if(!row)return
+  const current=decode(row)
+  if(!inProject(current,r.project))return
+  const live=effectiveRole(current,r.project)
+  return {...r,memory:r.memory==='project'&&live.memory==='project'?'project' as const:'off' as const,
+    tools:r.tools.filter(n=>live.tools.includes(n)),mcp:r.mcp.filter(n=>live.mcp.includes(n)),plugins:r.plugins.filter(n=>live.plugins.includes(n)),skills:r.skills.filter(n=>live.skills.includes(n))}
+}
+const revision=z.number().int().nonnegative()
+const save=z.strictObject({action:z.literal('save'),role_id:z.uuid(),base:revision,definition:roleDefinitionSchema})
+const crop=z.strictObject({x:z.number().min(0).max(100),y:z.number().min(0).max(100),zoom:z.number().min(1).max(3),fit:z.enum(['cover','contain']),aspect:z.enum(['portrait','square','landscape']).optional()})
+const framing=z.strictObject({card:crop,detail:crop,motion:z.enum(['none','zhuang-fangyi']).optional()})
+const art=z.strictObject({action:z.literal('art'),role_id:z.uuid(),base:revision,framing:framing.optional(),position:z.number().int().min(0).max(100),
+  thumbnail:z.string().max(48000).regex(/^data:image\/webp;base64,[A-Za-z0-9+/]+={0,2}$/u).nullable().optional(),
+  image:z.string().max(900000).regex(/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/u).nullable()})
+const votes=z.strictObject({action:z.enum(['accept','undo','dismiss']),proposal_id:z.uuid(),fields:z.array(z.string().max(100)).min(1).max(40)})
+const autoSuggest=z.strictObject({action:z.literal('auto-suggest'),role_id:z.uuid(),base:revision,enabled:z.boolean()})
+export const roleMutation=z.discriminatedUnion('action',[save,art,votes,autoSuggest])
+function saveRole(tx:Tx,id:string,base:number,definition:FixedRole,projects:Set<string>) {
+  if([...definition.projects,...Object.keys(definition.overrides)].some(id=>!projects.has(id)))throw new OrchError('FORBIDDEN','项目范围已变更，请刷新角色配置')
+  const row=tx.get<Row>(currentSQL+' WHERE r.role_id=?',[id])
+  if(row){
+    const old=decode(row)
+    if(!canManage(old,projects))throw new OrchError('NOT_FOUND','角色不可见')
+    const retained=old.projects.filter(p=>!projects.has(p))
+    if(retained.length&&!definition.projects.length)throw new OrchError('FORBIDDEN','角色含有当前不可管理的项目，无法修改为全部项目')
+    definition={...definition,projects:[...new Set([...definition.projects,...retained])],overrides:{...Object.fromEntries(Object.entries(old.overrides).filter(([p])=>!projects.has(p))),...definition.overrides}}
+  }
+  const digest=hash(definition)
+  if(row?.digest===digest && (row.version===base || row.version===base+1))return row.version
+  if((row?.version??0)!==base)throw new OrchError('WORKFLOW_REVISION_CONFLICT','角色已被修改，请刷新后核对')
+  if(row)tx.run('UPDATE fixed_roles SET revision=? WHERE role_id=? AND revision=?',[base+1,id,base])
+  else tx.run('INSERT INTO fixed_roles(role_id,revision) VALUES (?,1)',[id])
+  tx.run('INSERT INTO fixed_role_versions VALUES(?,?,?,?,?)',[id,base+1,canonicalJson(definition),digest,new Date().toISOString()])
+  markLedgerChanged(tx)
+  return base+1
+}
+type Change={field:string;before:unknown;after:unknown;reason:string;state:'pending'|'accepted'|'dismissed'|'undone';applied_version?:number;inherited?:boolean;current?:unknown;conflict?:boolean}
+const fieldKeys=Object.keys(roleDefinitionSchema.shape).flatMap(k=>k==='template'?['template.max_results','template.expression','template.require_attachment']:[k])
+export const fieldsOf=(d:FixedRole)=>Object.fromEntries(fieldKeys.map(k=>[k,k.startsWith('template.')?d.template[k.slice(9) as keyof FixedRole['template']]:d[k as keyof FixedRole]]))
+export function applyField(d:FixedRole,k:string,value:unknown) {
+  if(!fieldKeys.includes(k))throw new OrchError('PAYLOAD_SCHEMA_INVALID','未知角色字段')
+  if(k.startsWith('template.'))Object.assign(d.template,{[k.slice(9)]:value})
+  else Object.assign(d,{[k]:value})
+}
+export type RoleSuggestion={definition:FixedRole;reasons:Record<string,string>}
+export function proposeRole(tx:Tx,scope:string,taskId:string,roleId:string|null,base:number,proposal:RoleSuggestion,project?:string) {
+  if(!tx.get('SELECT 1 FROM local_task_sources WHERE task_id=? AND source_scope=?',[taskId,scope]))throw new OrchError('FORBIDDEN','建议缺少已授权任务依据')
+  const prior=roleId?tx.get<Row>(currentSQL+' WHERE r.role_id=? AND r.revision=?',[roleId,base]):undefined
+  if(roleId&&!prior)throw new OrchError('WORKFLOW_REVISION_CONFLICT','生成建议期间角色已更新')
+  const next=roleDefinitionSchema.parse(proposal.definition)
+  const original=prior?decode(prior):defaultRole
+  if(project){const ws=localWorkflowWorkspace(tx,scope);if(!prior||!ws||roleProjectKey(ws.workspace_id,ws.workspace_path)!==project||!inProject(original,project))throw new OrchError('FORBIDDEN','建议只能修改依据任务所属项目的配置')}
+  const before=fieldsOf(project?{...original,...effectiveRole(original,project)}:original),after=fieldsOf(next)
+  const changes:Change[]=fieldKeys.filter(k=>!project||k==='instructions'||k.startsWith('template.')).filter(k=>canonicalJson(before[k])!==canonicalJson(after[k])).map(k=>({
+    field:k,before:before[k]??null,after:after[k],...(project&&{inherited:(k.startsWith('template.') ? !Object.hasOwn(original.overrides[project]?.template ?? {}, k.slice(9)) : !Object.hasOwn(original.overrides[project] ?? {}, k))}),reason:z.string().trim().min(1).max(240).parse(proposal.reasons[k]),state:'pending'}))
+  if(!changes.length)throw new OrchError('PAYLOAD_SCHEMA_INVALID','没有可采纳的变更')
+  const receipts=tx.all(`SELECT t.current_run_id,a.deliverable_key,a.outcome,json_extract(a.evidence_json,\'$.evidence\') AS evidence FROM tasks t LEFT JOIN run_acceptance_results a ON a.run_id=t.current_run_id WHERE t.task_id=? ORDER BY a.deliverable_key`,[taskId])
+  const evidenceKey=hash(receipts)
+  const previous=tx.all<{proposal_id:string;changes:string}>('SELECT proposal_id,changes FROM fixed_role_proposals WHERE source_scope=? AND task_id=? AND role_id IS ? AND project IS ? AND evidence_key=? ORDER BY created_at DESC',[scope,taskId,roleId,project??null,evidenceKey])
+  const fieldKey=(c:Change)=>hash([c.field,c.before,c.after])
+  const suppressed=new Set<string>()
+  const proposed=changes.map(fieldKey).sort()
+  for(const p of previous){
+    const old=JSON.parse(p.changes) as Change[]
+    if(canonicalJson(old.map(fieldKey).sort())===canonicalJson(proposed))return p.proposal_id
+    for(const c of old)if(c.state==='dismissed')suppressed.add(fieldKey(c))
+  }
+  const fresh=changes.filter(c=>!suppressed.has(fieldKey(c)))
+  if(!fresh.length)return previous[0]!.proposal_id
+  const id=uuidv7()
+  tx.run('INSERT INTO fixed_role_proposals VALUES(?,?,?,?,?,?,?,?,?)',[id,roleId,base,project??null,scope,taskId,evidenceKey,JSON.stringify(fresh),new Date().toISOString()])
+  return id
+}
+export function mutateRole(tx:Tx,input:z.infer<typeof roleMutation>,projects:Set<string>,authorized:Set<string>) {
+  if(input.action==='save')return saveRole(tx,input.role_id,input.base,input.definition,projects)
+  if(input.action==='auto-suggest'){
+    const row=tx.get<Row>(currentSQL+' WHERE r.role_id=?',[input.role_id])
+    if(!row||!canManage(decode(row),projects))throw new OrchError('NOT_FOUND','角色不可见')
+    if(input.enabled){
+      if(row.version!==input.base)throw new OrchError('WORKFLOW_REVISION_CONFLICT','角色已更新，请刷新后开启自动建议')
+      const role=decode(row),visible=[...projects].filter(project=>inProject(role,project))
+      if(!visible.length)throw new OrchError('FORBIDDEN','当前没有获授权的适用项目')
+      tx.run(`INSERT INTO fixed_role_auto_preferences(role_id,consent_id,after_seq,projects)
+        SELECT ?,?,COALESCE(MAX(seq),0),? FROM events WHERE true ON CONFLICT(role_id) DO NOTHING`,[row.role_id,uuidv7(),JSON.stringify(visible)])
+    }else tx.run('DELETE FROM fixed_role_auto_preferences WHERE role_id=?',[row.role_id])
+    markLedgerChanged(tx)
+    return row.version
+  }
+  if(input.action==='art'){
+    const current=tx.get<Row>(currentSQL+' WHERE r.role_id=?',[input.role_id])
+    if(!current||!canManage(decode(current),projects))throw new OrchError('NOT_FOUND','角色不可见')
+    if(!tx.run('UPDATE fixed_roles SET thumbnail=CASE WHEN ? IS NULL THEN NULL WHEN ? IS NOT NULL THEN ? WHEN art=? THEN thumbnail ELSE NULL END, art=?, art_position=?,framing=?,art_revision=art_revision+1 WHERE role_id=? AND art_revision=?',[input.image,input.thumbnail??null,input.thumbnail??null,input.image,input.image,input.position,input.framing?JSON.stringify(input.framing):null,input.role_id,input.base]).changes)
+      throw new OrchError('WORKFLOW_REVISION_CONFLICT','立绘已更新，请刷新')
+    return input.base+1
+  }
+  const p=tx.get<{role_id:string|null;base_version:number;project:string|null;changes:string;source_scope:string}>('SELECT * FROM fixed_role_proposals WHERE proposal_id=?',[input.proposal_id])
+  if(!p||!authorized.has(p.source_scope))throw new OrchError('NOT_FOUND','建议或任务依据不可用')
+  const changes=z.array(z.custom<Change>()).parse(JSON.parse(p.changes))
+  const selected=changes.filter(c=>input.fields.includes(c.field))
+  if(selected.length!==new Set(input.fields).size)throw new OrchError('PAYLOAD_SCHEMA_INVALID','建议字段无效')
+  const id=p.role_id??input.proposal_id
+  const row=tx.get<Row>(currentSQL+' WHERE r.role_id=?',[id])
+  if(row&&!canManage(decode(row),projects))throw new OrchError('NOT_FOUND','建议所属角色不可见')
+  const current=row?decode(row):structuredClone(defaultRole)
+  if(p.project&&!projects.has(p.project))throw new OrchError('NOT_FOUND','建议所属项目已不可见')
+  const edited=p.project?{...current,...structuredClone(effectiveRole(current,p.project))}:current
+  const values=fieldsOf(edited)
+  const pending=selected.filter(c=>input.action==='undo'?c.state==='accepted':c.state==='pending')
+  if(!pending.length)return row?.version??0
+  if(p.base_version===0&&input.action==='undo'&&pending.some(c=>['name','brief','projects'].includes(c.field)))throw new OrchError('FORBIDDEN','建卡必填字段需在角色设定中编辑')
+  if(!row&&input.action==='accept'){
+    const required=changes.filter(c=>['name','brief','projects'].includes(c.field))
+    if(required.some(c=>!selected.includes(c)))throw new OrchError('PAYLOAD_SCHEMA_INVALID','首次建卡请一并采纳名称、简介和原项目范围')
+  }
+  for(const c of pending){
+    if(input.action==='dismiss'){c.state='dismissed';continue}
+    const undo=input.action==='undo'
+    if(undo&&row&&c.applied_version && tx.all<Row>('SELECT * FROM fixed_role_versions WHERE role_id=? AND version>? ORDER BY version',[id,c.applied_version]).some(v=>canonicalJson(fieldsOf(p.project?{...decode(v),...effectiveRole(decode(v),p.project)}:decode(v))[c.field])!==canonicalJson(c.after)))throw new OrchError('WORKFLOW_REVISION_CONFLICT','采纳后该字段已被再次修改：'+c.field)
+    if(row && canonicalJson(values[c.field])!==canonicalJson(undo?c.after:c.before))throw new OrchError('WORKFLOW_REVISION_CONFLICT','字段已变更，请核对：'+c.field)
+    applyField(edited,c.field,undo?c.before:c.after)
+    if(p.project){
+      const override={...current.overrides[p.project]}
+      if (c.field.startsWith('template.')) {
+        const key = c.field.slice(9) as keyof FixedRole['template']
+        const rules = { ...override.template }
+        if (undo && c.inherited) delete rules[key]
+        else Object.assign(rules, { [key]: edited.template[key] })
+        if (Object.keys(rules).length) override.template = rules
+        else delete override.template
+      } else if (c.field === 'instructions') {
+        if (undo && c.inherited) delete override.instructions
+        else override.instructions = edited.instructions
+      }
+      if (Object.keys(override).length) current.overrides[p.project] = override
+      else delete current.overrides[p.project]
+    }
+    c.state=undo?'undone':'accepted'
+  }
+  const version=input.action==='dismiss'?row?.version??0:saveRole(tx,id,row?.version??0,visibleDefinition(roleDefinitionSchema.parse(current),projects),projects)
+  if(input.action==='accept')for(const c of pending)c.applied_version=version
+  tx.run('UPDATE fixed_role_proposals SET changes=? WHERE proposal_id=?',[JSON.stringify(changes),input.proposal_id])
+  return version
+}
+export const acceptedRoleContribution=`r.status='succeeded' AND r.run_id=t.current_run_id AND n.status='done'
+    AND n.replacement_node_run_id IS NULL AND EXISTS(SELECT 1 FROM run_acceptance_results a WHERE a.run_id=r.run_id AND a.outcome='passed' AND
+    (json_extract(a.evidence_json,'$.evidence.node_run_id')=n.node_run_id OR EXISTS(SELECT 1 FROM tool_executions e WHERE e.node_run_id=n.node_run_id AND e.attempt=c.attempt AND e.execution_id=json_extract(a.evidence_json,'$.evidence.matched_execution_id'))))
+    AND NOT EXISTS(SELECT 1 FROM run_acceptance_results a WHERE a.run_id=r.run_id AND a.outcome<>'passed')`
+
+const roleProjects=(workspaces:readonly {id:string;path:string}[])=>workspaces.map(w=>({id:roleProjectKey(w.id,w.path),workspace_id:w.id,label:w.path.split(/[\\/]/u).filter(Boolean).at(-1)??w.id}))
+
+/** The assistant never needs artwork, task titles or evidence to edit a definition. */
+export function roleConfigDirectory(tx:ReadTx,workspaces:readonly {id:string;path:string}[]){
+  const projects=roleProjects(workspaces),keys=new Set(projects.map(p=>p.id))
+  const roles=tx.all<Row>(currentSQL+' ORDER BY r.role_id').flatMap(row=>{
+    const role=decode(row)
+    return canManage(role,keys)?[{id:row.role_id,version:row.version,definition:visibleDefinition(role,keys),partialMembership:role.projects.some(p=>!keys.has(p))}]:[]
+  })
+  return {roles,projects}
+}
+type RoleReview = { role_id: string; node_run_id: string; evidence_json: string; evaluated_at: string }
+type FirstReviewCount = { passed: number; reviewed: number; unknown: number }
+
+function countFirstReview(count: FirstReviewCount, passed: boolean | null) {
+  if (passed === null) { count.unknown++; return }
+  count.reviewed++
+  if (passed) count.passed++
+}
+
+// Several deliverables can belong to one role step. Re-evaluations replace the
+// result row and append history; neither a second deliverable nor a retry is a new step.
+function firstReviewCounts(reviews: readonly RoleReview[], now: number) {
+  const since = now - 30 * 24 * 60 * 60 * 1000
+  const first_review: FirstReviewCount = { passed: 0, reviewed: 0, unknown: 0 }
+  const first_review_30d: FirstReviewCount = { passed: 0, reviewed: 0, unknown: 0 }
+  const steps = new Map<string, { passed: boolean | null; firstAt: number | null; latestAt: number }[]>()
+  for (const review of reviews) {
+    const { evidence, history } = JSON.parse(review.evidence_json)
+    const first = Array.isArray(history) ? history[0] : undefined
+    const known = first && ['passed', 'failed'].includes(first.outcome) && first.evidence_digest === hash(evidence)
+    const firstAt = typeof first?.evaluated_at === 'string' ? Date.parse(first.evaluated_at) : NaN
+    const latestAt = Date.parse(review.evaluated_at)
+    const samples = steps.get(review.node_run_id) ?? []
+    samples.push({ passed: known ? first.outcome === 'passed' : null,
+      firstAt: firstAt <= latestAt && firstAt <= now ? firstAt : null, latestAt })
+    steps.set(review.node_run_id, samples)
+  }
+  for (const samples of steps.values()) {
+    const passed = samples.every(s => s.passed !== null) ? samples.every(s => s.passed) : null
+    countFirstReview(first_review, passed)
+    if (samples.some(s => s.firstAt !== null && s.firstAt < since)) continue
+    if (samples.every(s => s.firstAt !== null)) countFirstReview(first_review_30d, passed)
+    else if (samples.some(s => s.latestAt >= since && s.latestAt <= now)) first_review_30d.unknown++
+  }
+  return { first_review, first_review_30d }
+}
+
+export function roleDirectory(tx:ReadTx,sources:Map<string,TaskLedgerOrigin>,workspaces:readonly {id:string;path:string}[],includeArt=true,summary=false,focus?:string,proposalOffset=0){
+  const visible=JSON.stringify([...sources.keys()])
+  const projectKeys=new Set(workspaces.map(w=>roleProjectKey(w.id,w.path)))
+  if(focus&&focus!=='new')assertRoleVisible(tx,focus,workspaces)
+  const autoEnabled=new Set(tx.get("SELECT 1 FROM sqlite_master WHERE type='table' AND name='fixed_role_auto_preferences'")
+    ?tx.all<{role_id:string}>('SELECT role_id FROM fixed_role_auto_preferences').map(row=>row.role_id):[])
+  const completedByRole=summary?tx.all<{role_id:string;source_scope:string;total:number}>(`SELECT c.role_id,s.source_scope,COUNT(DISTINCT t.task_id) total
+    FROM fixed_role_contributions c JOIN node_runs n ON n.node_run_id=c.node_run_id AND n.attempt=c.attempt JOIN runs r USING(run_id) JOIN tasks t USING(task_id)
+    JOIN local_task_sources s USING(task_id) WHERE s.source_scope IN (SELECT value FROM json_each(?)) AND ${acceptedRoleContribution}
+    GROUP BY c.role_id,s.source_scope`,[visible]):[]
+  const history=summary?[]:tx.all<{role_id:string;task_id:string;title:string;run_id:string;source_scope:string;accepted:number}>(`SELECT c.role_id,t.task_id,t.title,r.run_id,s.source_scope,MAX(CASE WHEN ${acceptedRoleContribution} THEN 1 ELSE 0 END) AS accepted
+    FROM fixed_role_contributions c JOIN node_runs n ON n.node_run_id=c.node_run_id AND n.attempt=c.attempt JOIN runs r USING(run_id) JOIN tasks t USING(task_id)
+    JOIN local_task_sources s USING(task_id) WHERE s.source_scope IN (SELECT value FROM json_each(?))
+    GROUP BY c.role_id,t.task_id,r.run_id ORDER BY r.created_at DESC`,[visible])
+  const assignments=tx.all<{role_id:string;task_id:string;title:string;run_id:string;status:string;source_scope:string;wait_reason:string|null}>(`SELECT json_extract(j.value,'$.role_binding.role_id') AS role_id,t.task_id,t.title,r.run_id,n.status,s.source_scope,w.reason AS wait_reason
+    FROM local_task_sources s JOIN tasks t USING(task_id) JOIN runs r ON r.run_id=t.current_run_id JOIN start_run_operations o ON o.run_id=r.run_id AND o.task_id=t.task_id
+    JOIN task_plans p ON p.launch_operation_id=o.operation_id JOIN json_each(p.proposal_json,'$.steps') j JOIN node_runs n ON n.run_id=r.run_id AND n.node_id=json_extract(j.value,'$.node_id')
+    LEFT JOIN fixed_role_waits w ON w.node_run_id=n.node_run_id AND w.attempt=n.attempt AND n.status='queued'
+    WHERE s.source_scope IN (SELECT value FROM json_each(?)) AND json_type(j.value,'$.role_binding')='object' AND n.replacement_node_run_id IS NULL
+    ${summary?"AND n.status IN ('queued','started','leased','dispatched','verifying','waiting','blocked_pre','blocked_post')":''}`,[visible])
+  const reviews=tx.all<RoleReview>(`SELECT c.role_id,n.node_run_id,a.evidence_json,a.evaluated_at
+    FROM fixed_role_contributions c JOIN node_runs n ON n.node_run_id=c.node_run_id AND n.attempt=c.attempt JOIN runs r USING(run_id) JOIN local_task_sources s USING(task_id)
+    JOIN run_acceptance_results a ON a.run_id=r.run_id AND (json_extract(a.evidence_json,'$.evidence.node_run_id')=n.node_run_id OR EXISTS(SELECT 1 FROM tool_executions e
+    WHERE e.node_run_id=n.node_run_id AND e.attempt=c.attempt AND e.execution_id=json_extract(a.evidence_json,'$.evidence.matched_execution_id')))
+    WHERE s.source_scope IN (SELECT value FROM json_each(?))`,[visible])
+  const evidenceTasks=summary&&!focus?[]:tx.all<{task_id:string;title:string}>('SELECT t.task_id,t.title FROM tasks t JOIN local_task_sources s USING(task_id) WHERE s.source_scope IN (SELECT value FROM json_each(?)) AND EXISTS(SELECT 1 FROM run_acceptance_results a WHERE a.run_id=t.current_run_id) ORDER BY t.created_at DESC LIMIT 100',[visible])
+  const byRole=<T extends {role_id:string}>(items:T[])=>{
+    const grouped=new Map<string,T[]>()
+    for(const item of items){let list=grouped.get(item.role_id);if(!list){list=[];grouped.set(item.role_id,list)}list.push(item)}
+    return grouped
+  }
+  const histories=byRole(history), assignedRoles=byRole(assignments), reviewedRoles=byRole(reviews), counts=byRole(completedByRole)
+  const now = Date.now()
+  const suggestions=summary&&!focus?[]:tx.all<{proposal_id:string;role_id:string|null;project:string|null;task_id:string;changes:string}>(
+    `SELECT proposal_id,role_id,project,task_id,changes FROM fixed_role_proposals WHERE source_scope IN (SELECT value FROM json_each(?))
+    ${focus==='new'?'AND role_id IS NULL':focus?'AND (role_id=? OR proposal_id=?)':''}
+    AND (project IS NULL OR project IN (SELECT value FROM json_each(?))) ORDER BY created_at DESC,proposal_id ${summary?'LIMIT 21 OFFSET ?':''}`,
+    [visible,...(focus&&focus!=='new'?[focus,focus]:[]),JSON.stringify([...projectKeys]),...(summary?[proposalOffset]:[])])
+  return {compact:summary,proposal_next:summary&&suggestions.length>20?proposalOffset+20:null,evidenceTasks,projects:roleProjects(workspaces),
+    roles:tx.all<Row & {art:string|null;has_art:number;art_position:number;art_revision:number;framing:string|null}>(currentSQL.replace('v.*',`v.*,${includeArt?'r.art':'NULL AS art'},(r.art IS NOT NULL) has_art,r.art_position,r.art_revision,r.framing`)+' ORDER BY r.role_id').filter(row=>canManage(decode(row),projectKeys)).map(row=>{
+      const tasks=(histories.get(row.role_id)??[]).map(({source_scope,...h})=>({...h,origin:sources.get(source_scope)!}))
+      const totals:Record<string,number>=Object.create(null),entries=counts.get(row.role_id)??[]
+      for(const c of entries){const ws=sources.get(c.source_scope)!.workspace_id;totals[ws]=(totals[ws]??0)+c.total}
+      const completed=summary?entries.reduce((n,c)=>n+c.total,0):new Set(tasks.filter(t=>t.accepted).map(t=>t.task_id)).size
+      const assigned=assignedRoles.get(row.role_id)??[]
+      if(!summary){
+        const runs=new Set(tasks.map(t=>t.run_id))
+        for(const a of assigned)if(!runs.has(a.run_id)){runs.add(a.run_id);tasks.push({role_id:a.role_id,task_id:a.task_id,title:a.title,run_id:a.run_id,accepted:0,origin:sources.get(a.source_scope)!})}
+      }
+      const active=assigned.filter(a=>['started','leased','dispatched','verifying'].includes(a.status)).length
+      const queued=assigned.filter(a=>a.status==='queued'&&!a.wait_reason).length
+      const waiting=assigned.filter(a=>a.wait_reason||['waiting','blocked_pre','blocked_post'].includes(a.status)).length
+      const reviewsForRole = firstReviewCounts(reviewedRoles.get(row.role_id)??[], now)
+      const def=visibleDefinition(decode(row),projectKeys),compact=summary&&focus!==row.role_id
+      const reasons=compact?[]:assigned.flatMap(a=>a.wait_reason?[a.wait_reason]:[])
+      const waits=summary?[...new Set(reasons)].slice(0,20):reasons
+      const definition=compact?{...defaultRole,name:def.name,brief:def.brief,tags:def.tags,enabled:def.enabled,projects:def.projects}:def
+      return {summary,compact,workspace_completed:totals,has_art:Boolean(row.has_art),auto_suggest:autoEnabled.has(row.role_id),...reviewsForRole,active,queued,waiting,waits,id:row.role_id,version:row.version,definition,image:row.art,position:row.art_position,framing:row.framing?framing.parse(JSON.parse(row.framing)):null,art_revision:row.art_revision,tasks,completed,grade:roleGrade(completed)}
+    }),proposals:(summary?suggestions.slice(0,20):suggestions).filter(p=>{if(p.project&&!projectKeys.has(p.project))return false;const id=p.role_id??p.proposal_id;const row=tx.get<Row>(currentSQL+' WHERE r.role_id=?',[id]);return row?canManage(decode(row),projectKeys):!p.role_id}).map(p=>{
+      const row=tx.get<Row>(currentSQL+' WHERE r.role_id=?',[p.role_id??p.proposal_id])
+      const visibleRole=row?visibleDefinition(decode(row),projectKeys):defaultRole
+      const current=fieldsOf(p.project?{...visibleRole,...effectiveRole(visibleRole,p.project)}:visibleRole)
+      const changes=(JSON.parse(p.changes) as Change[]).filter(c=>!['projects','overrides'].includes(c.field)||[c.before,c.after].every(v=>!v||(Array.isArray(v)?v:Object.keys(v)).every(k=>projectKeys.has(k))))
+      return {...p,changes:changes.map(c=>({...c,current:current[c.field],conflict:c.state==='pending'&&canonicalJson(current[c.field])!==canonicalJson(c.before)}))}
+    })}
+}

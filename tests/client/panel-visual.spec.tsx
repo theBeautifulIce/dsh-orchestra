@@ -278,4 +278,30 @@ describe('S5-J 视觉硬门槛', () => {
     expect(service.calls.some((call) => call.path === '/health')).toBe(true)
     view.unmount()
   })
+
+  it('健康检查失败时协议为未知，重新检测成功后才显示一致', async () => {
+    let reachable = false
+    const service = createFakeService(({ path }) => {
+      if (path === '/health' && !reachable) {
+        return { ok: false, error: { code: 'SERVICE_UNAVAILABLE', message: '编排服务未就绪', retryable: true } }
+      }
+      return { ok: true, data: { ok: true } }
+    })
+    const view = await renderPanel(<PanelHost baseUrl="http://panel.test" fetcher={service.fetcher} initialRoute="settings" />)
+    try {
+      const serviceAndProtocol = () => Array.from(view.container.querySelectorAll('dd')).slice(0, 2).map((row) => row.textContent)
+      const refresh = view.findAll('button').find((button) => button.textContent === '重新检测')!
+      expect(serviceAndProtocol()).toEqual(['未连接', '未知'])
+
+      reachable = true
+      await view.click(refresh)
+      expect(serviceAndProtocol()).toEqual(['已连接', '与服务一致'])
+
+      reachable = false
+      await view.click(refresh)
+      expect(serviceAndProtocol()).toEqual(['未连接', '未知'])
+    } finally {
+      view.unmount()
+    }
+  })
 })

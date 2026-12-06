@@ -62,6 +62,18 @@ function routed(at = now, available: readonly (ModelProfile & { provider?: strin
   return withTx(db, (tx) => getEscalatedModel(tx, secret, loadNodeRun(tx, 'nr2'), available, normal, at))
 }
 
+it('does not diagnose or escalate a selected execution model using an auxiliary-only receipt', async () => {
+  const planner = vi.fn(classify), host = createModelEscalationHost(db, secret, profiles, planner, undefined, () => now)
+  await host.assess(input(), owner, now)
+  expect(planner).toHaveBeenCalledTimes(1)
+  withTx(db, tx => appendNodeRunEvent(tx, secret, 'nr1', 'executor.model_used', { model_ref: 'low', attempt: 1, action_generation: 1,
+    usage: { execution_started: false, observed_request_headers: 0, auxiliary_request_count: 1 } }))
+  await expect(host.assess(input(), owner, now)).rejects.toThrow()
+  expect(planner).toHaveBeenCalledTimes(1)
+  leaseSuccessor()
+  expect(routed()).toEqual(normal)
+})
+
 it('persists an owned explicit diagnosis without starting work and applies it only to the leased successor after restart', async () => {
   const planner = vi.fn(classify)
   const host = createModelEscalationHost(db, secret, profiles, planner, undefined, () => now)

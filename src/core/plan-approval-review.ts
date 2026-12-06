@@ -19,7 +19,7 @@ export type ReviewPlan = {
     constraints:readonly {kind:string;quote:string;id?:string;source_message_id?:string}[]; sources?:readonly {message_id:string;text:string}[]
   }; materials?: readonly {name:string;nodes:readonly string[];expires_ms:number;digest:string}[] }
   proposal: { title:string;workflow_id:string;workflow_version:string; planning_protocol?:SourceBoundProtocol; engine_contract?: EngineV2Contract;
-    steps: readonly {node_id:string;description:string;source_fragment_ids?:readonly string[];depends_on:readonly string[];tools:readonly string[]}[];
+    steps: readonly {node_id:string;description:string;role_binding?:{role_id:string;name?:string;version:number};fixed_role_reason?:string;source_fragment_ids?:readonly string[];depends_on:readonly string[];tools:readonly string[]}[];
     deliverables: readonly {title:string;node_id:string;goal_ids:readonly string[]; acceptance:
       | {kind:'artifact';file_name:string;minimum_bytes:number;development?:DevelopmentRule}
       | {kind:'tool_evidence';tool:string;exit_code:number;command_hash?:string}
@@ -106,6 +106,8 @@ export function buildPlanApprovalReview(plan:ReviewPlan): ReviewSection[] {
     ...proposal.steps.map((s,i)=>field(`${i+1}. ${s.node_id} · 原文绑定`,`${s.description}${s.depends_on.length?'；依赖 '+s.depends_on.join('、'):''}${s.tools.length?'；工具 '+s.tools.join('、'):''}`)),
   ]})
   else sections.push({title:'目标与步骤',fields:[field('目标',brief.goal),...brief.requirements.map(r=>field('必须满足',r.text)),...proposal.steps.map((s,i)=>field(`${i+1}. ${s.node_id}`,`${s.description}${s.depends_on.length?'；依赖 '+s.depends_on.join('、'):''}${s.tools.length?'；工具 '+s.tools.join('、'):''}`))]})
+  const assignments=proposal.steps.filter(s=>s.role_binding).map(s=>field(s.node_id,`${s.role_binding!.name??s.role_binding!.role_id} · v${s.role_binding!.version}${s.fixed_role_reason?' · '+s.fixed_role_reason:''}`))
+  if(assignments.length)sections.push({title:'承接角色',fields:assignments})
   const technical:ReviewField[]=[field('流程编号与版本',`${proposal.workflow_id} · v${proposal.workflow_version}`),field('计划编号',plan.plan_id),field('计划 SHA-256',plan.content_hash)]
   const policies=new Map<string,{base:string;profile:string;nodes:string[]}>()
   const programs=new Map<string,{bin:string;digest:string;checks:string[]}>()

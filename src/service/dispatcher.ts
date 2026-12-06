@@ -362,6 +362,7 @@ async function dispatchOne(
       evidence_source: res.evidence?.source,
     }
   } catch (err) {
+    if(err instanceof OrchError && err.details.reason==='fixed_role_wait')return {node_run_id:row.node_run_id,node_id:row.node_id,status:'waiting',reason:err.message}
     if (err instanceof OrchError && err.details.reason === 'operator_paused')
       return {node_run_id:row.node_run_id,node_id:row.node_id,status:'skipped',reason:'operator_paused'}
     if (retryOnQueueFull && err instanceof ExecutionQueueFullError) throw err

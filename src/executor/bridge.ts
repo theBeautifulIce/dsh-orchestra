@@ -140,7 +140,7 @@ export class BridgeClient {
 
   installAttemptMonitor(monitor: LiveAttemptMonitor, mayUseTools: () => boolean, signal: AbortSignal): (() => void) | undefined {
     const key = monitor.binding.executorAgentId
-    if (!this.transport.observeAttempt || this.monitors.has(key)
+    if (this.monitors.has(key)
       || !this.transport.fenceAttemptTools?.(monitor.binding, mayUseTools, signal)) return undefined
     this.monitors.set(key, monitor)
     return () => { if (this.monitors.get(key) === monitor) this.monitors.delete(key) }

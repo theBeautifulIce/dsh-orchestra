@@ -95,8 +95,10 @@ import { bridgeHostAgentFactory } from './executor/bridge.ts'
 import { createDshExecutor, createDshPlanningCallback } from './executor/dsh-host.ts'
 import { createDshPrivateNotes } from './executor/dsh-private-notes.ts'
 import { createDshTaskRequirements } from './executor/dsh-task-requirements.ts'
+import { fixedRoleForNode } from './service/fixed-role-attempt.ts'
+import { roleWait, type RoleJob } from './executor/fixed-role-runtime.ts'
 import { readNativeExecutionPolicy } from './service/native-execution-policy.ts'
-import { recordNativeReview, recordToolScope } from './service/native-review-receipt.ts'
+import { recordRoleHumanDecision, recordNativeReview, recordToolScope } from './service/native-review-receipt.ts'
 import { createCollaborationHost, type CollaborationHost } from './service/collaboration.ts'
 import { createRunNotes, type RunNotes } from './service/run-notes.ts'
 import { callDshCollaboration } from './service/dsh-collaboration.ts'
@@ -117,6 +119,7 @@ import { isReleaseWorkflow, RELEASE_CHECK_WORKFLOW_ID, RELEASE_GROUPS, type Rele
 import { commandHashOf, resolveInside } from './executor/tools.ts'
 import { approvedModelProfiles, createModelRoutingSettingsHost, effectiveModelCatalog, readModelRoutingSettings } from './service/model-routing-settings.ts'
 export type { ModelRouting, ModelRoutingContext, ModelComplexity, ModelRecommendation, ModelProfile } from './executor/model-routing.ts'
+export { startRolePeer,connectRolePeer,type PeerAddress,type RolePeerOptions } from './executor/fixed-role-peer.ts'
 export { createDshExecutor, createDshPlanningCallback, type DshExecutionModel } from './executor/dsh-host.ts'
 export { ReadOnlyToolRunner, ToolRegistry } from './executor/tools.ts'
 export type { EffectVerifier, EffectVerificationTarget, EffectVerdict } from './executor/tools.ts'
@@ -168,6 +171,11 @@ export async function serveDshOrchestra(options: Omit<Parameters<typeof serveOrc
       if(serviceOptions.localExecutionResources)resourcesForNode(receipt.node_run_id)
       recordToolScope(plannerDb,serviceOptions.secret,receipt)
     },
+    onRoleHumanDecision(receipt) {
+      if(!plannerDb)throw new OrchError('SERVICE_UNAVAILABLE','人工审核账本尚未就绪')
+      if(serviceOptions.localExecutionResources)resourcesForNode(receipt.node_run_id)
+      recordRoleHumanDecision(plannerDb,serviceOptions.secret,receipt)
+    },
     onNativeReview(receipt) {
       if(!plannerDb)throw new OrchError('SERVICE_UNAVAILABLE','主脑审核账本尚未就绪')
       // Re-resolve the authoritative resource before recording the exact attempt.
@@ -185,6 +193,10 @@ export async function serveDshOrchestra(options: Omit<Parameters<typeof serveOrc
       call: (binding, input, signal, assertCurrent) => developmentPort().call(binding, input, signal, assertCurrent),
       release: (binding) => development?.release(binding),
     } satisfies DevelopmentPort } : {}),
+    isCurrentRoleAttempt(job){
+      if(!plannerDb)return false
+      return !!makeTx(plannerDb.raw).get(`SELECT 1 FROM node_runs n JOIN runs r USING(run_id) JOIN tasks t USING(task_id) WHERE n.node_run_id=? AND n.attempt=? AND r.run_id=? AND t.task_id=? AND r.cancel_requested_at IS NULL AND n.cancel_requested_at IS NULL AND t.operator_paused_at IS NULL AND r.status='running' AND ((n.status='queued' AND n.action_generation+1=?) OR (n.status IN ('leased','dispatched','started','verifying') AND n.lease_expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now') AND n.action_generation=?))`,[job.node_run_id,job.attempt,job.role.run_id,job.role.task_id,job.action_generation,job.action_generation])
+    },
     nativeToolPolicyForNode(nodeRunId) {
       if (!plannerDb) throw new OrchError('SERVICE_UNAVAILABLE', '执行权限账本尚未就绪')
       return readNativeExecutionPolicy(plannerDb, nodeRunId)
@@ -320,7 +332,7 @@ export async function serveDshOrchestra(options: Omit<Parameters<typeof serveOrc
       ...(sourcePlanning?{sourcePlanning}:{}),
       ...(workflowGenerator ? { workflowGenerator, workflowGeneratorStreamProgress: true } : {}),
       workflowHelpersAvailable: true,
-      executor: { ...tools, bridge: host.bridge, modelRouting: host.modelRouting },
+      executor: { ...tools, bridge: host.bridge, modelRouting: host.modelRouting, roleExecution:host.roleExecution },
       initializeHost(ports) {
         plannerDb=ports.orchestra.db
         collaboration=ports.collaboration
@@ -433,7 +445,7 @@ export type OrchestraOptions = {
   log?: Logger
   // 生产执行器：装配了就开 /v1/node-runs/run，没装配时该路由明确报未配置（审计 F-01）
   // agents 省略时由 bridge.spawn 兜底，生产路径不靠外部顺手塞一个宿主工厂。
-  executor?: Omit<RunNodeDeps, 'runtime' | 'db' | 'secret' | 'agents' | 'sharedContext'> & { agents?: HostAgentFactory }
+  executor?: Omit<RunNodeDeps, 'runtime' | 'db' | 'secret' | 'agents' | 'sharedContext'> & { agents?: HostAgentFactory; roleExecution?:(job:RoleJob,commands:readonly string[],signal?:AbortSignal)=>Promise<RunNodeDeps['bridge']|undefined> }
   // 执行并发闸：agent 执行是长时间任务，不占写队列的名额，并发上限在这里生效（第二次意见 P1）
   scheduler?: ExecutionScheduler
   // 生产装配读配置的路径；读不到就退回默认并发（并发 3、人工名额 1）
@@ -547,6 +559,7 @@ export function createOrchestra(opts: OrchestraOptions & { db?: Db }, proof?: sy
       throw new OrchError('STALE_GENERATION', '同一次节点执行已在运行', { nodeRunId: p.nodeRunId, attempt: p.attempt })
     }
     const signal = cancels.register(p.nodeRunId, p.attempt)
+    const roleLifetime=new AbortController()
     try {
       // Validate the captured queued attempt before handing it to any executor.
       if(p.queuedGeneration!==undefined){
@@ -559,9 +572,31 @@ export function createOrchestra(opts: OrchestraOptions & { db?: Db }, proof?: sy
       const scopedDeps=resources?{registry:resources.registry,runner:resources.runner,developmentSource:resources.projectContext,
         sharedContext:opts.phase==='S6'?scopedSharedContext(resources.projectContext):undefined}:{}
       const actionTimeoutMs = executionCapacitySettings?.actionTimeoutMs() ?? p.actionTimeoutMs
+      const role=fixedRoleForNode(makeTx(db.raw),p.nodeRunId)
+      let admitted=p
+      let roleExecution:Partial<Pick<RunNodeDeps,'agents'|'bridge'>>={}
+      if(role){
+        const current=makeTx(db.raw).get<{attempt:number;action_generation:number;status:string}>('SELECT attempt,action_generation,status FROM node_runs WHERE node_run_id=?',[p.nodeRunId])
+        if(current?.status!=='queued'||current.attempt!==p.attempt)throw new OrchError('STALE_GENERATION','角色步骤已派发或尝试已改变')
+        try{
+          if(!executor?.roleExecution||p.standaloneTool)roleWait('此执行器尚未提供固定角色隔离能力')
+          const run=makeTx(db.raw).get<{run_id:string;task_id:string;workflow_id:string;workflow_version:string}>('SELECT run_id,task_id,workflow_id,CAST(workflow_version AS TEXT) AS workflow_version FROM runs WHERE run_id=?',[role.run_id])!
+          const planSpecs=resolveApprovedPlanNodeSpecs(db,catalog,resources?.registry??executorDeps.registry,run)
+          const spec=planSpecs?.[resolvePinnedNodeId(makeTx(db.raw),p.nodeRunId)]
+          if(!spec)roleWait('无法核验角色步骤的已批准输入')
+          admitted={...p,input:spec.input??{},tools:spec.tools,outputSchema:spec.outputSchema??{}}
+          const bridge=await executor.roleExecution({role,node_run_id:p.nodeRunId,attempt:p.attempt,action_generation:current.action_generation+1},admitted.tools.map(t=>t.command),AbortSignal.any([signal,roleLifetime.signal]))
+          if(bridge)roleExecution={bridge,agents:bridgeHostAgentFactory(bridge)}
+          withTx(db,tx=>tx.run('DELETE FROM fixed_role_waits WHERE node_run_id=?',[p.nodeRunId]))
+        }catch(error){
+          if(error instanceof OrchError&&error.details.reason==='fixed_role_wait')withTx(db,tx=>tx.run(`INSERT INTO fixed_role_waits VALUES(?,?,?,?) ON CONFLICT(node_run_id) DO UPDATE SET attempt=excluded.attempt,reason=excluded.reason,changed_at=excluded.changed_at WHERE attempt<>excluded.attempt OR reason<>excluded.reason`,[p.nodeRunId,p.attempt,error.message,p.now]))
+          throw error
+        }
+      }
       const execute = p.standaloneTool ? runStandaloneToolNode : runNode
-      return await execute({ ...executorDeps, ...scopedDeps, cancelSignal: signal }, { ...p, actionTimeoutMs })
+      return await execute({ ...executorDeps, ...scopedDeps, ...roleExecution, cancelSignal: signal }, { ...admitted, actionTimeoutMs })
     } finally {
+      roleLifetime.abort()
       cancels.release(p.nodeRunId, p.attempt)
     }
   }

@@ -319,3 +319,58 @@ it('整次请求的已知超时不会被JSON传输改成模型不可用',async()
   await expect(complete(route,'handoff',{},controller.signal,current)).rejects.toBe(reason)
   expect(prepareCall).not.toHaveBeenCalled()
 })
+
+it('serializes automatic role reviews until an abort-ignoring provider really stops, including across a host reload',async()=>{
+  const release=Promise.withResolvers<void>(),started:string[]=[]
+  let active=0,peak=0
+  const llm={async prepareCall(config:unknown){ return {config,async *stream(options:{messages:{content:{text:string}[]}[]}){
+    const {key}=JSON.parse(options.messages[0]!.content[0]!.text) as {key:string}
+    started.push(key)
+    if(key!=='manual')peak=Math.max(peak,++active)
+    try{
+      if(key==='first')await release.promise
+      yield {type:'block-end',block:{type:'text',text:'{}'}}
+      yield {type:'finish',reason:{kind:'stop'}}
+    } finally {if(key!=='manual')active--}
+  }}}} as unknown as Runtime
+  const firstCall=createDshJsonCompletion(llm,'auto-role-suggestion')!
+  const original=new AbortController(),later=new AbortController()
+  const first=firstCall(route,'review',{key:'first'},original.signal,current).catch(error=>error)
+  const turn=()=>new Promise<void>(resolve=>setImmediate(resolve))
+  try{
+    await turn();expect(started).toEqual(['first'])
+    original.abort()
+    await expect(first).resolves.toMatchObject({code:'SERVICE_UNAVAILABLE'})
+    const reloaded=createDshJsonCompletion(llm,'auto-role-suggestion')!
+    const cancelled=new AbortController()
+    const abandoned=reloaded(route,'review',{key:'cancelled'},cancelled.signal,current).catch(error=>error)
+    cancelled.abort();await expect(abandoned).resolves.toMatchObject({code:'SERVICE_UNAVAILABLE'})
+    const next=reloaded(route,'review',{key:'next'},later.signal,current)
+    await turn();expect(started).toEqual(['first'])
+    const manual=createDshJsonCompletion(llm,'admission')!
+    await expect(manual(route,'review',{key:'manual'},later.signal,current)).resolves.toEqual({})
+    expect(started).toEqual(['first','manual'])
+    release.resolve()
+    await expect(next).resolves.toEqual({})
+    expect(started).toEqual(['first','manual','next'])
+    expect(peak).toBe(1)
+  } finally {later.abort();release.resolve()}
+})
+
+it.each([
+  {text:'{broken',finish:'stop',reason:'semantic_output_invalid'},
+  {text:'{}',finish:'length',reason:'semantic_output_truncated'},
+  {text:'{}',finish:'stop',reason:undefined},
+])('spends only one provider call for an automatic suggestion ($finish, $text)',async({text,finish,reason})=>{
+  const prepareCall=vi.fn(async(config:unknown)=>({config,async *stream(){
+    yield {type:'block-end',block:{type:'text',text}}
+    yield {type:'finish',reason:{kind:finish}}
+  }}))
+  const complete=createDshJsonCompletion({prepareCall} as unknown as Runtime,'auto-role-suggestion')!
+  const correction=vi.fn(()=>true)
+  const result=complete(route,'review',{},new AbortController().signal,current,correction)
+  if(reason)await expect(result).rejects.toMatchObject({details:{reason}})
+  else await expect(result).resolves.toEqual({})
+  expect(prepareCall).toHaveBeenCalledOnce()
+  expect(correction).not.toHaveBeenCalled()
+})

@@ -11,7 +11,10 @@ import { withReadTxOnReader, type ReadCtx } from './queries/read-tx.ts'
 import { verifyLedgerInReadTx } from './queries/verify_ledger.ts'
 import { countUnsettledCommands } from './commands/rejected-receipts.ts'
 
-const LEGACY_SCHEMAS = new Set([81, 82, 83, 84, 85, 86, 87, 88, 89, 90])
+// A v93 source ledger with no profile-owned roles can still be inventoried.
+// Migration 093 only upcasts framing on existing roles; the v91/v92 role
+// authority blockers below and exact migration checksums still apply.
+const LEGACY_SCHEMAS = new Set([81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94])
 const MAX_LEDGERS = 4096
 const MAX_WORKFLOW_ROWS = 100000
 // The terminal run contract is shared in the database; unknown states block, not pass.
@@ -79,6 +82,8 @@ export function inspectLegacySnapshot(ctx: ReadCtx, ledgerId: string, steps = lo
   }
   if (tx.get("SELECT 1 FROM service_meta WHERE key='local_profile_authority_v2'")) block('PROFILE_AUTHORITY_NOT_LEGACY')
   if(migrations.length>=87&&tx.get('SELECT 1 FROM local_equivalent_workflow_sources LIMIT 1'))block('PROFILE_AUTHORITY_NOT_LEGACY')
+  if(migrations.length>=91 && tx.get('SELECT 1 FROM fixed_roles UNION ALL SELECT 1 FROM fixed_role_proposals LIMIT 1'))block('PROFILE_AUTHORITY_NOT_LEGACY')
+  if(migrations.length>=92 && tx.get('SELECT 1 FROM fixed_role_auto_preferences UNION ALL SELECT 1 FROM fixed_role_auto_tasks LIMIT 1'))block('PROFILE_AUTHORITY_NOT_LEGACY')
   const check = tx.all<{ quick_check: string }>('PRAGMA quick_check')
   if (check.length !== 1 || check[0]?.quick_check !== 'ok') block('SQLITE_INTEGRITY')
   const foreignKeys = tx.all('PRAGMA foreign_key_check')

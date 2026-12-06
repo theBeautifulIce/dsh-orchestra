@@ -15,6 +15,7 @@ type Agent = AgentHandle['agent']
 export type { NativeToolEffect } from '../core/execution-permissions.ts'
 export type NativeExecutionPolicy = {
   sideEffectPolicy: 'pure' | 'idempotent' | 'compensable' | 'irreversible'
+  role?: import('../service/fixed-roles.ts').ResolvedRole & {task_id:string;run_id:string}
   requirementsContract?: RequirementsContract
 }
 

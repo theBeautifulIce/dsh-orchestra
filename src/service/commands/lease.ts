@@ -21,6 +21,8 @@ export type NodeRunRow = {
   lease_id: string | null
   lease_expires_at: string | null
   heartbeat_at: string | null
+  executor_agent_id: string | null
+  executor_session_id: string | null
   action_generation: number
   rearm_generation: number
   fence_state: string

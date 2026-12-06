@@ -3,6 +3,21 @@ import { expect, it } from 'vitest'
 import { TaskRunSteps } from '../../src/client/panel/task-run-steps.tsx'
 import { nodeRunView, renderPanel } from './harness.ts'
 
+it('does not claim the selected execution model ran when only auxiliary usage exists', async () => {
+  const node = nodeRunView({ node_type: 'agent', model_assignment: {
+    model_ref: 'fixture/meter', complexity: 'routine', reason: 'fixture', state: 'confirmed',
+    usage: { provider: 'fixture', model: 'meter', observed_request_headers: 0,
+      auxiliary_request_count: 1, execution_started: false, reasoning_effort: 'high' },
+  } })
+  const view = await renderPanel(<TaskRunSteps nodes={[node]} />)
+  try {
+    expect(view.text()).toContain('选定执行模型（尚未调用）')
+    expect(view.text()).toContain('仅记录上下文压缩等辅助模型用量')
+    expect(view.text()).not.toContain('实际执行模型')
+    expect(view.text()).not.toContain('实际请求思考深度')
+  } finally { view.unmount() }
+})
+
 it('displays reported zeros, partial counters, and missing legacy metering separately', async () => {
   const assignment = {
     model_ref: 'fixture/meter', complexity: 'routine', reason: 'fixture', state: 'confirmed',
