@@ -788,16 +788,25 @@ export function createDshExecutor(options: {
     if(role.endpoint==='independent'&&!options.pairedAttempt&&!installedRoleRuntime(options.context)?.acquire)roleWait('独立 DSH 执行端尚未连接')
     return {parent,granted}
   }
-  async function selectedRoleSkills(job:RoleJob,commands:readonly string[],noWorkspaceRead:boolean,signal:AbortSignal){
+  async function readRoleSource<T>(read:(signal:AbortSignal)=>Promise<T>,unavailable:string,cancel?:AbortSignal):Promise<T>{
+    const deadline=AbortSignal.timeout(5000)
+    const signal=cancel?AbortSignal.any([cancel,deadline]):deadline
+    try{
+      const result=await read(signal)
+      signal.throwIfAborted()
+      return result
+    }catch{
+      cancel?.throwIfAborted()
+      roleWait(unavailable)
+    }
+  }
+  async function selectedRoleSkills(job:RoleJob,commands:readonly string[],noWorkspaceRead:boolean,cancel?:AbortSignal){
     const {parent,granted}=readyRole(job,commands)
     const selected=new Map(job.role.skills.filter(id=>Object.hasOwn(granted.skills,id)).map(id=>[id,granted.skills[id]!]))
     const missing=job.role.skills.filter(id=>!selected.has(id))
     if(missing.length){
       if(noWorkspaceRead)roleWait('本步骤的访问限制不允许读取本机技能')
-      const skills=await readRoleSkillGuidance(parent,missing,signal).catch(()=>{
-        signal.throwIfAborted()
-        roleWait('来源会话暂时无法读取角色技能')
-      })
+      const skills=await readRoleSource(signal=>readRoleSkillGuidance(parent,missing,signal),'来源会话暂时无法读取角色技能',cancel)
       for(const {id,text} of skills)selected.set(id,text)
       const unavailable=missing.filter(id=>!selected.has(id))
       if(unavailable.length)roleWait('来源会话没有启用所选技能：'+unavailable.join('、'))
@@ -833,7 +842,7 @@ export function createDshExecutor(options: {
     const access = taskAccess(nativePolicy?.requirementsContract)
     if (access.restricted && allowed.length > 0) throw new OrchError('FORBIDDEN', '任务访问约束禁止未核验的固定执行命令')
     const roleSkills=fixedRole?await selectedRoleSkills({role:fixedRole,node_run_id:params.nodeRunId,attempt:params.attempt,
-      action_generation:params.actionGeneration??0},allowed,access.noWorkspaceRead,AbortSignal.timeout(5000)):undefined
+      action_generation:params.actionGeneration??0},allowed,access.noWorkspaceRead):undefined
     const releaseCwd = allowed.length === 1 && allowed[0] === RELEASE_CHECK_WORKFLOW_ID && typeof policy.releaseCheckCwd === 'string'
       ? policy.releaseCheckCwd : undefined
     if (developmentRole && (allowed.length || releaseCwd || (Array.isArray(policy.deny) && policy.deny.includes(DEVELOPMENT_TOOL)))) {
@@ -841,7 +850,9 @@ export function createDshExecutor(options: {
     }
     if(developmentRole)await options.development!.preflight(params.nodeRunId,AbortSignal.timeout(10_000))
     const publicReadAllowed = permissionMode !== undefined && !releaseCwd && !access.restricted && !developmentRole
-      && await hasAihotReadCapability(parent, AbortSignal.timeout(5000))
+      && (!fixedRole || fixedRole.tools.includes(PUBLIC_READ_TOOL))
+      && (fixedRole ? await readRoleSource(signal=>hasAihotReadCapability(parent,signal),'来源会话暂时无法核验 AI HOT 技能')
+        : await hasAihotReadCapability(parent, AbortSignal.timeout(5000)).catch(()=>false))
     if (fixedRole?.tools.includes(PUBLIC_READ_TOOL) && !publicReadAllowed) roleWait('来源会话的 AI HOT 技能不可用，或本步骤禁止公开资讯查询')
     requireLiveParent(options.context, parent)
     if (options.parentForNode(params.nodeRunId) !== parent) throw new OrchError('FORBIDDEN', '来源会话的工作区授权已撤回')
@@ -1694,15 +1705,15 @@ export function createDshExecutor(options: {
   return {
     async roleExecution(job: RoleJob, commands: readonly string[], signal?: AbortSignal) {
       const { parent } = readyRole(job, commands)
-      const preflight = () => signal ? AbortSignal.any([signal,AbortSignal.timeout(5000)]) : AbortSignal.timeout(5000)
       if (job.role.endpoint === 'local' && job.role.skills.length) {
         const access=taskAccess(options.nativeToolPolicyForNode?.(job.node_run_id)?.requirementsContract)
-        await selectedRoleSkills(job,commands,access.noWorkspaceRead,preflight())
+        await selectedRoleSkills(job,commands,access.noWorkspaceRead,signal)
       }
       if (job.role.endpoint === 'local' && job.role.tools.includes(PUBLIC_READ_TOOL)) {
         const policy = options.nativeToolPolicyForNode?.(job.node_run_id)
         if (taskAccess(policy?.requirementsContract).restricted) roleWait('本步骤的访问限制不允许查找 AI HOT 技能')
-        if (!await hasAihotReadCapability(parent, preflight())) roleWait('来源会话的 AI HOT 技能不可用')
+        if (!await readRoleSource(captured=>hasAihotReadCapability(parent,captured),'来源会话暂时无法核验 AI HOT 技能',signal))
+          roleWait('来源会话的 AI HOT 技能不可用')
         if (readyRole(job, commands).parent !== parent) roleWait('角色来源会话已变更')
       }
       if (job.role.endpoint === 'local') return

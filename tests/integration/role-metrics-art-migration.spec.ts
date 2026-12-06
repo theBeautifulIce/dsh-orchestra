@@ -52,7 +52,7 @@ it('upcasts v92 artwork once, preserves existing v3 choices and all immutable ex
     const before = unchanged()
     const roles = () => ids.map(id => db.raw.prepare('SELECT * FROM fixed_roles WHERE role_id=?').get(id)!)
     const beforeRoles = roles()
-    expect(applySteps(db, steps)).toEqual([93,94])
+    expect(applySteps(db, steps)).toEqual(steps.filter(s=>s.version>92).map(s=>s.version))
     expect(unchanged()).toEqual(before)
     const after = roles()
     expect(after.map(r => r.art_revision)).toEqual([4, 8, 11, 5])
@@ -60,7 +60,9 @@ it('upcasts v92 artwork once, preserves existing v3 choices and all immutable ex
     expect(JSON.parse(String(after[1]!.framing))).toEqual({ card: { ...crop, aspect: 'landscape' }, detail: { ...detail, aspect: 'portrait' }, motion: 'zhuang-fangyi' })
     expect(after[2]!.framing).toBe(beforeRoles[2]!.framing)
     expect(after[3]!.framing).toBeNull()
-    for (const [i, row] of after.entries()) expect({ ...row, framing: null, art_revision: 0 }).toEqual({ ...beforeRoles[i], thumbnail:null, framing: null, art_revision: 0 })
+    for (const [i, row] of after.entries()) expect({ ...row, framing: null, art_revision: 0 }).toEqual({
+      ...beforeRoles[i], thumbnail:null, deleted_at:null, framing: null, art_revision: 0,
+    })
     assertChainIntact(makeTx(db.raw), TEST_SECRET, 'nr1')
     expect(roleDirectory(makeTx(db.raw), new Map(), []).roles.find(r => r.id === ids[3])).toMatchObject({ framing: null, image, art_revision: 5 })
 
@@ -81,7 +83,7 @@ it('upcasts v92 artwork once, preserves existing v3 choices and all immutable ex
   } finally { db.raw.close(); rmSync(directory, { recursive: true, force: true }) }
 })
 
-it('admits an empty role-free schema 93 for read-only legacy inventory, while rejecting a wrong 93 checksum or an unreviewed future format', () => {
+it('admits the latest role-free schema for legacy inventory and rejects a wrong checksum or an unreviewed future format', () => {
   const db = openDb(':memory:'), steps = loadSteps(defaultMigrationsDir())
   try {
     applySteps(db, steps.filter(s => s.version <= 93))
@@ -92,8 +94,12 @@ it('admits an empty role-free schema 93 for read-only legacy inventory, while re
     db.raw.prepare("UPDATE schema_migrations SET checksum=? WHERE version=93").run(steps.find(s => s.version === 93)!.checksum)
     applySteps(db,steps)
     expect(inspect()).toEqual([])
-    const future = { version: 95, name: 'unreviewed', checksum: 'a'.repeat(64), statements: [] }
-    db.raw.prepare('INSERT INTO schema_migrations (version,name,checksum,applied_at) VALUES(?,?,?,?)').run(95, future.name, future.checksum, '2026-12-06T08:00:00.000Z')
+    const latest=steps.at(-1)!
+    db.raw.prepare('UPDATE schema_migrations SET checksum=? WHERE version=?').run('0'.repeat(64),latest.version)
+    expect(inspect()).toEqual([{ ledger_id: 'fixture-source', code: 'SCHEMA_OR_CHECKSUM_UNSUPPORTED' }])
+    db.raw.prepare('UPDATE schema_migrations SET checksum=? WHERE version=?').run(latest.checksum,latest.version)
+    const future = { version: latest.version+1, name: 'unreviewed', checksum: 'a'.repeat(64), statements: [] }
+    db.raw.prepare('INSERT INTO schema_migrations (version,name,checksum,applied_at) VALUES(?,?,?,?)').run(future.version, future.name, future.checksum, '2026-12-06T08:00:00.000Z')
     // A matching entry in a supplied catalog is not a substitute for a reviewed legacy version.
     expect(inspect([...steps, future])).toEqual([{ ledger_id: 'fixture-source', code: 'SCHEMA_OR_CHECKSUM_UNSUPPORTED' }])
   } finally { db.raw.close() }
