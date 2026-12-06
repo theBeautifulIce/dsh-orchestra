@@ -48,7 +48,6 @@ export function RoleCardFace({ grade, name, roleId, portrait, animated, crop, de
     <i className="mount" aria-hidden="true" /><i className="foil" aria-hidden="true" />
     <i className="shards" aria-hidden="true" /><i className="edge" aria-hidden="true" /><i className="glare" aria-hidden="true" />
     {overframe && <canvas className="dust" aria-hidden="true" />}
-    <div className="corner"><span className="rank">{grade}</span>{banner && <span className="levelmarks" aria-hidden="true">{({ R: '✦', SR: '✦✦', SSR: '✦✦✦', UR: '✦✦✦✦' })[grade]}</span>}</div>
     {!banner && grade === 'UR' && serial && <span className="role-card-serial" title={roleId} aria-label={'角色编号 ' + roleId}>No. {serial}</span>}
     {onOpen && <span className="opencard" aria-hidden="true">{banner ? null : '↗'}</span>}
   </div>

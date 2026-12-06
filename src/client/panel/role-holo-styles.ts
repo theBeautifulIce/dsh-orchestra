@@ -1,4 +1,4 @@
-import { FONT_PX, ROLE_CARD_RANK_PX } from './tokens.ts'
+import { FONT_PX } from './tokens.ts'
 
 export const ROLE_HOLO_CSS = `
 :where([data-orchestra-role-workbench]) .card {
@@ -35,8 +35,6 @@ export const ROLE_HOLO_CSS = `
 :where([data-orchestra-role-workbench]) .overframe .role-art-window {inset:0 0 3%;overflow:visible}
 :where([data-orchestra-role-workbench]) .overframe .role-art-window > .role-portrait {translate:var(--shiftX) var(--shiftY);filter:drop-shadow(0 9px 9px #102c3438)}
 :where([data-orchestra-role-workbench]) .geo {display:block;width:100%;height:100%;background:radial-gradient(ellipse at 52% 31%,#fbfffc88 0 13%,transparent 14%),linear-gradient(130deg,transparent 42%,#284c4933 43% 58%,transparent 59%),linear-gradient(160deg,#526b61,#a7bdb0)}
-:where([data-orchestra-role-workbench]) .cover .corner {position:absolute;z-index:8;top:13px;left:14px;display:flex;align-items:center;padding:5px 8px;background:#162b29d9;border:1px solid #f1f6ed6b;border-radius:3px;backdrop-filter:blur(8px)}
-:where([data-orchestra-role-workbench]) .rank {font:700 ${ROLE_CARD_RANK_PX}px/1 var(--orchestra-font-mono,"IBM Plex Mono",Consolas,monospace);letter-spacing:1.5px;color:#f1f7f1}
 :where([data-orchestra-role-workbench]) .opencard {position:absolute;z-index:8;bottom:12px;right:12px;width:28px;height:28px;display:grid;place-items:center;color:#eef8f4;background:#183832b3;border:1px solid #f2fffb77;border-radius:50%;font-size:17px}
 :where([data-orchestra-role-workbench]) .role-card-serial {position:absolute;z-index:8;bottom:12px;left:13px;max-width:calc(100% - 58px);padding:5px 7px;color:#f8edcd;background:#24362de8;border:1px solid #d3c498a8;border-radius:2px;font:600 ${FONT_PX.helper}px/1.2 var(--orchestra-font-mono,"IBM Plex Mono",Consolas,monospace);letter-spacing:.9px}
 :where([data-orchestra-role-workbench]) .cover :is(.mount,.foil,.shards,.edge,.glare,.dust) {position:absolute;pointer-events:none;inset:0;display:none}
@@ -65,8 +63,6 @@ export const ROLE_HOLO_CSS = `
   mask-image:radial-gradient(ellipse at var(--px) var(--py),black,transparent 72%);
 }
 :where([data-orchestra-role-workbench]) :is(.SSR,.UR) .cover .edge {display:block;inset:6px;z-index:5;border:1px solid #e7f2f17a;border-radius:3px;box-shadow:inset 0 0 0 2px #c1d1d329;}
-:where([data-orchestra-role-workbench]) .SSR .cover .corner {background:linear-gradient(120deg,#223b3af2,#42415be6);border-color:#d4dbed}
-:where([data-orchestra-role-workbench]) .SSR .rank {color:#f2edff}
 :where([data-orchestra-role-workbench]) .UR .cover {background:linear-gradient(145deg,#e6ddc1,#aebca8 40%,#d2d0b4 71%,#eee7cd)}
 :where([data-orchestra-role-workbench]) .UR .cover .mount {border-color:#f5edcf;background:linear-gradient(124deg,#8a754c,#ece1b0 23%,#a38e62 39%,#fff7d9 52%,#b0bbad 71%,#c8ae76) border-box;box-shadow:0 0 0 1px #95825699,inset 0 0 0 3px #d2c298}
 :where([data-orchestra-role-workbench]) .UR .cover .mount:after {background:radial-gradient(ellipse at 43% 10%,#e8f5cd,#789382 58%,#345b58);}
@@ -78,8 +74,6 @@ export const ROLE_HOLO_CSS = `
   mask-image:radial-gradient(ellipse at var(--px) var(--py),black,transparent 70%);
 }
 :where([data-orchestra-role-workbench]) .UR .cover .foil {opacity:.86;mix-blend-mode:soft-light;mask-image:linear-gradient(90deg,#000d,transparent 47%,#000a 77%)}
-:where([data-orchestra-role-workbench]) .UR .cover .corner {background:linear-gradient(130deg,#25372ce8,#5e5639e6);border-color:#d8c694}
-:where([data-orchestra-role-workbench]) .UR .rank {color:#f6e7b6}
 :where([data-orchestra-role-workbench]) :is(.SSR,.UR) .cover .dust {display:block;z-index:6;width:100%;height:100%;opacity:.75;}
 :where([data-orchestra-role-workbench]) :is(.SR,.SSR,.UR) .cover .glare {display:block;z-index:7;opacity:0;mix-blend-mode:soft-light;background:radial-gradient(ellipse at var(--px) var(--py),#fff 0%,#ffffff6b 22%,transparent 58%);transition:opacity .22s ease}
 :where([data-orchestra-role-workbench]) .cover.activeHolo {transform:rotateX(var(--rotX)) rotateY(var(--rotY))}

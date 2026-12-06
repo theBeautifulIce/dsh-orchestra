@@ -335,10 +335,14 @@ export function roleDirectory(tx:ReadTx,sources:Map<string,TaskLedgerOrigin>,wor
   }
   const histories=byRole(history), assignedRoles=byRole(assignments), reviewedRoles=byRole(reviews), counts=byRole(completedByRole)
   const now = Date.now()
-  const suggestions=summary&&!focus?[]:tx.all<{proposal_id:string;role_id:string|null;project:string|null;task_id:string;changes:string}>(
-    `SELECT proposal_id,role_id,project,task_id,changes FROM fixed_role_proposals WHERE source_scope IN (SELECT value FROM json_each(?))
-    ${focus==='new'?'AND role_id IS NULL':focus?'AND (role_id=? OR proposal_id=?)':''}
-    AND (project IS NULL OR project IN (SELECT value FROM json_each(?))) ORDER BY created_at DESC,proposal_id ${summary?'LIMIT 21 OFFSET ?':''}`,
+  const suggestions=summary&&!focus?[]:tx.all<{proposal_id:string;role_id:string|null;project:string|null;task_id:string;task_title:string|null;changes:string;created_at:string}>(
+    `SELECT p.proposal_id,p.role_id,p.project,p.task_id,t.title AS task_title,p.changes,p.created_at
+    FROM fixed_role_proposals p
+    LEFT JOIN local_task_sources s ON s.task_id=p.task_id AND s.source_scope=p.source_scope
+    LEFT JOIN tasks t ON t.task_id=s.task_id
+    WHERE p.source_scope IN (SELECT value FROM json_each(?))
+    ${focus==='new'?'AND p.role_id IS NULL':focus?'AND (p.role_id=? OR p.proposal_id=?)':''}
+    AND (p.project IS NULL OR p.project IN (SELECT value FROM json_each(?))) ORDER BY p.created_at DESC,p.proposal_id ${summary?'LIMIT 21 OFFSET ?':''}`,
     [visible,...(focus&&focus!=='new'?[focus,focus]:[]),JSON.stringify([...projectKeys]),...(summary?[proposalOffset]:[])])
   return {compact:summary,proposal_next:summary&&suggestions.length>20?proposalOffset+20:null,evidenceTasks,projects:roleProjects(workspaces),
     roles:tx.all<Row & {art:string|null;has_art:number;art_position:number;art_revision:number;framing:string|null}>(listedSQL.replace('v.*',`v.*,${includeArt?'r.art':'NULL AS art'},(r.art IS NOT NULL) has_art,r.art_position,r.art_revision,r.framing`)+' ORDER BY r.role_id').filter(row=>canManage(decode(row),projectKeys)).map(row=>{

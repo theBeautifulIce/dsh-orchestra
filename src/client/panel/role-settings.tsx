@@ -62,6 +62,12 @@ export function RoleSettings({
         <small>全局默认会被所有适用项目继承。为某个项目调整时，先选该项目。</small>
       </section>
     </div>
+    <section className="role-section role-instructions">
+      <h2>角色设定</h2>
+      <label>工作说明<textarea value={settings.instructions} maxLength={6000} rows={10}
+        placeholder="写清职责、工作顺序和遇到例外时的处理方式" onChange={e=>setting('instructions',e.target.value)}/></label>
+      {inherit('instructions')}
+    </section>
     <section className="role-section">
       <div className="role-section-head"><h2>可用能力</h2><button type="button" onClick={reloadOptions}>刷新能力目录</button></div>
       {optionsError&&<p className="role-options-error" role="status">{optionsError}</p>}
@@ -82,18 +88,27 @@ export function RoleSettings({
     <section className="role-section">
       <h2>执行与项目记忆</h2>
       <div className="role-settings-grid">
-        <div className="role-field">
-          <label>执行环境<select value={settings.endpoint} onChange={e=>setting('endpoint',e.target.value as EffectiveRole['endpoint'])}>
-            <option value="local">当前 DSH（本机）</option><option value="independent">已配对的独立端</option>
-          </select></label>
-          <small>{settings.endpoint==='local'?'在这台电脑的当前 DSH 内开一个执行子会话。'
-            :'把步骤发给另一个已配对且正在运行的 DSH，可在这台电脑或另一台电脑上。需要提前配置并启动。'}</small>
-          {settings.endpoint==='independent'&&matchingOptions&&<p className="role-help">
-            {paired===0?'当前范围没有已配对的项目。分派后会等待执行端。':
-              `已配置配对 ${paired} / ${applicable.length} 个项目。连接状态在实际分派时核验。`}
-          </p>}
-          {settings.endpoint==='independent'&&project&&<details className="role-pairing"><summary>配对使用的项目编号</summary><code>{project}</code></details>}
-          {inherit('endpoint')}
+        <div className="role-section-column">
+          <div className="role-field">
+            <label>执行环境<select value={settings.endpoint} onChange={e=>setting('endpoint',e.target.value as EffectiveRole['endpoint'])}>
+              <option value="local">当前 DSH（本机）</option><option value="independent">已配对的独立端</option>
+            </select></label>
+            <small>{settings.endpoint==='local'?'在这台电脑的当前 DSH 内开一个执行子会话。'
+              :'把步骤发给另一个已配对且正在运行的 DSH，可在这台电脑或另一台电脑上。需要提前配置并启动。'}</small>
+            {settings.endpoint==='independent'&&matchingOptions&&<p className="role-help">
+              {paired===0?'当前范围没有已配对的项目。分派后会等待执行端。':
+                `已配置配对 ${paired} / ${applicable.length} 个项目。连接状态在实际分派时核验。`}
+            </p>}
+            {settings.endpoint==='independent'&&project&&<details className="role-pairing"><summary>配对使用的项目编号</summary><code>{project}</code></details>}
+            {inherit('endpoint')}
+          </div>
+          <div className="role-field">
+            <label>默认模型<select value={settings.model??''} onChange={e=>setting('model',e.target.value||null)}>
+              <option value="">沿用任务模型</option>
+              {settings.model&&!matchingOptions?.models.some(model=>model.id===settings.model)&&<option value={settings.model}>{settings.model}（已保存）</option>}
+              {matchingOptions?.models.map(model=><option key={model.id} value={model.id}>{model.label}</option>)}
+            </select></label>{inherit('model')}
+          </div>
         </div>
         <div className="role-field">
           <label>项目记忆查询<select value={settings.memory} onChange={e=>setting('memory',e.target.value as EffectiveRole['memory'])}>
@@ -103,32 +118,21 @@ export function RoleSettings({
           <p className="role-help"><strong>长期写入</strong> 由主脑按记忆流程处理。角色可以在任务成果或便条里提交依据。</p>
           {inherit('memory')}
         </div>
-        <div className="role-field">
-          <label>默认模型<select value={settings.model??''} onChange={e=>setting('model',e.target.value||null)}>
-            <option value="">沿用任务模型</option>
-            {settings.model&&!matchingOptions?.models.some(model=>model.id===settings.model)&&<option value={settings.model}>{settings.model}（已保存）</option>}
-            {matchingOptions?.models.map(model=><option key={model.id} value={model.id}>{model.label}</option>)}
-          </select></label>{inherit('model')}
-        </div>
       </div>
     </section>
-    <div className="role-settings-grid">
-      <section className="role-section">
-        <h2>角色设定</h2>
-        <label>工作说明<textarea value={settings.instructions} maxLength={6000} rows={6}
-          placeholder="写清职责、工作顺序和遇到例外时的处理方式" onChange={e=>setting('instructions',e.target.value)}/></label>
-        {inherit('instructions')}
-      </section>
-      <section className="role-section">
-        <h2>交付要求</h2>
-        <label>最多结果数<select value={settings.template.max_results} onChange={e=>templateRule('max_results',Number(e.target.value))}>
-          {[1,2,3].map(n=><option key={n}>{n}</option>)}</select></label>
-        <label>表达规范<textarea rows={2} value={settings.template.expression} maxLength={1200} onChange={e=>templateRule('expression',e.target.value)}/></label>
-        <label className="role-checkbox"><input type="checkbox" checked={settings.template.require_attachment}
-          onChange={e=>templateRule('require_attachment',e.target.checked)}/> 必须引用正式附件</label>
-        <small>摘要最多 60 字。每项结果最多 80 字，并引用本次证据。部分完成或阻塞时填写缺口和下一步。</small>
-        {inherit('template')}
-      </section>
-    </div>
+    <section className="role-section">
+      <h2>交付要求</h2>
+      <div className="role-settings-grid role-delivery-grid">
+        <div className="role-section-column">
+          <label>最多结果数<select value={settings.template.max_results} onChange={e=>templateRule('max_results',Number(e.target.value))}>
+            {[1,2,3].map(n=><option key={n}>{n}</option>)}</select></label>
+          <label className="role-checkbox"><input type="checkbox" checked={settings.template.require_attachment}
+            onChange={e=>templateRule('require_attachment',e.target.checked)}/> 必须引用正式附件</label>
+        </div>
+        <label>表达规范<textarea rows={3} value={settings.template.expression} maxLength={1200} onChange={e=>templateRule('expression',e.target.value)}/></label>
+      </div>
+      <small>摘要最多 60 字。每项结果最多 80 字，并引用本次证据。部分完成或阻塞时填写缺口和下一步。</small>
+      {inherit('template')}
+    </section>
   </>
 }

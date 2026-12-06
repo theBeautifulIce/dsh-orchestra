@@ -15,7 +15,7 @@ type Project = { id: string; label: string }
 type Target = { id: string; definition: { name: string; brief: string; projects: string[] } }
 type Message = { speaker: '你' | '主脑'; text: string }
 
-function display(field: string, value: unknown, projects: Project[]) {
+export function displayRoleField(field: string, value: unknown, projects: Project[]) {
   if (value == null || value === '') return field === 'model' ? '沿用任务模型路由' : '未设置'
   if (typeof value === 'boolean') return value ? '开启' : '关闭'
   if (Array.isArray(value)) {
@@ -127,8 +127,8 @@ export function RoleAssistant({
       {!!required.length && <p>首次建卡一并采用{required.map(k => roleFieldNames[k] ?? k).join('、')}。</p>}
       {pending.map(change => <article key={change.field} className="role-diff">
         <strong>{roleFieldNames[change.field] ?? change.field}</strong>
-        <del aria-label="修改前">{display(change.field, change.before, projects)}</del>
-        <ins aria-label="修改后">{display(change.field, change.after, projects)}</ins>
+        <del aria-label="修改前">{displayRoleField(change.field, change.before, projects)}</del>
+        <ins aria-label="修改后">{displayRoleField(change.field, change.after, projects)}</ins>
         <p>{change.reason}</p>
         <button disabled={!!busy} onClick={() => void exchange([change.field])}>{required.length ? '建卡并采纳此项' : '采纳此项'}</button>
       </article>)}

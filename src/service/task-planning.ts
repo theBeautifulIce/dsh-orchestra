@@ -913,18 +913,8 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
     const sourceFragments = engine_v2 && brief.requirements_contract ? planningSourceFragments(handoffPlanningSources(brief.requirements_contract)) : undefined
     if (engine_v2 && !sourceFragments?.length) throw new OrchError('PAYLOAD_SCHEMA_INVALID', '全局任务规划缺少可信原始需求')
     const roles=withReadTx(db,({tx})=>roleCandidates(tx,sourceScope))
-    const contract = brief.requirements_contract
-    const command = contract?.handoff
-      ? contract.sources.find(source => source.message_id === contract.handoff!.command_message_id)
-      : contract?.sources.length === 1 ? contract.sources[0] : undefined
-    const nomination = engine_v2 && command ? /^\s*(?:\/orc\s+)?@角色「([^「」\r\n]{1,64})」(?=\s|[，,。]|$)/u.exec(command.text)?.[1] : undefined
-    const named = nomination ? roles.filter(role => role.name === nomination) : []
-    if (nomination && named.length !== 1) {
-      throw new OrchError('RESOLUTION_NOT_AVAILABLE', '点名角色在当前项目中不可用或存在同名角色：' + nomination)
-    }
-    const nominated = named[0]
     const offered = structuredClone({ ...brief, workflows, ...(roles.length&&{fixed_roles:roles}),
-      ...(nominated && { requested_fixed_role: { role_id: nominated.role_id, version: nominated.version } }), ...(materials?.length&&{planning_materials:materials}), ...(engine_v2&&{engine_v2_contract:true as const}), ...(sourceFragments && {source_fragments:sourceFragments,source_spans:planningSourceSpans(sourceFragments)}), ...(development_roles && { development_roles }), ...(profiles.length > 0 ? { model_profiles: profiles } : {}),
+      ...(materials?.length&&{planning_materials:materials}), ...(engine_v2&&{engine_v2_contract:true as const}), ...(sourceFragments && {source_fragments:sourceFragments,source_spans:planningSourceSpans(sourceFragments)}), ...(development_roles && { development_roles }), ...(profiles.length > 0 ? { model_profiles: profiles } : {}),
       ...(tiers && { available_model_tiers: tiers }) })
     const candidate = await callPlanningStage(
       async (signal, onProgress) => {
@@ -940,12 +930,12 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
             const parsed = sourceBoundProposalSchema.safeParse(raw)
             if (!parsed.success) return {fields:parsed.error.issues.map(issue=>issue.path.join('.')).slice(0,12)}
             const {steps,open_conditions,...rest}=parsed.data
-            if (nominated && !steps.some(step => step.fixed_role_id === nominated.role_id && step.fixed_role_version === nominated.version)) {
-              return { fields: ['fixed_role_id','fixed_role_version'] }
-            }
-            if(steps.some(step=>(step.fixed_role_id||step.fixed_role_version)&&!roles.some(r=>r.role_id===step.fixed_role_id&&r.version===step.fixed_role_version)))return {fields:['fixed_role_id','fixed_role_version']}
             const selected=workflows.find(w=>w.workflowId===rest.workflow_id&&w.version===rest.workflow_version)
             if (!selected) return {fields:['workflow_id','workflow_version']}
+            if (steps.some(step => (step.fixed_role_id || step.fixed_role_version) && (
+              !selected.nodes.some(node => node.id === step.node_id && node.type === 'agent')
+              || !roles.some(role => role.role_id === step.fixed_role_id && role.version === step.fixed_role_version)
+            ))) return { fields: ['fixed_role_id', 'fixed_role_version'] }
             // A model-supplied host development receipt is never a structural correction.
             if (rest.deliverables.some(d=>d.acceptance.kind==='artifact'&&d.acceptance.development!==undefined))
               throw new OrchError('FORBIDDEN','主脑不能生成宿主研发回执授权',{reason:'development_plan_invalid'})

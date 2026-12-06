@@ -10,7 +10,8 @@ import { RoleCardFace, type RoleCardGrade, type RoleCrop } from './role-holo-car
 import { AnimatedRoleArt, zhuangPortrait } from './animated-role-art.tsx'
 import { ROLE_HOLO_CSS } from './role-holo-styles.ts'
 import { RoleMetrics } from './role-metrics.tsx'
-import { RoleAssistant, roleFieldNames as names } from './role-assistant.tsx'
+import { RoleAssistant } from './role-assistant.tsx'
+import { RoleProposalRecord } from './role-proposal-history.tsx'
 import type { RoleOptions } from '../../core/role-options.ts'
 import { RoleSettings } from './role-settings.tsx'
 import { ROLE_SETTINGS_CSS } from './role-settings-styles.ts'
@@ -28,7 +29,6 @@ const css=`[data-orchestra-role-workbench]{container-type:inline-size;padding:20
 .role-assistant{max-width:800px}.role-assistant textarea{width:100%;resize:vertical}.role-assistant form button{margin-top:8px}
 .role-chat-history{display:grid;gap:12px;margin-block:16px;max-height:min(40vh,380px);overflow:auto}.role-chat-history p{margin:4px 0;white-space:pre-wrap;overflow-wrap:anywhere}.role-assistant .role-diff p{margin:6px 0}
 @container(max-width:640px){.role-art-editor{grid-template-columns:minmax(0,1fr)}}`
-const formatted=(v:unknown)=>typeof v==='string'?v:JSON.stringify(v,null,2)
 export function RoleManager({openTask}:{openTask:(origin:TaskLedgerOrigin,task:string,run:string)=>void}){
   const client=useMemo(()=>centerClient(),[]),writer=useMemo(()=>createApiClient(localPanelBase,createCenterFetcher('role-manager')),[])
   const [choices,setChoices]=useState<RoleOptions>()
@@ -121,7 +121,7 @@ export function RoleManager({openTask}:{openTask:(origin:TaskLedgerOrigin,task:s
     focus.current=undefined
     setDraft(undefined);setId('');setDeleteConfirm(false);setSource('')
   }
-  async function submit(payload:{action:string;role_id?:string|null;[key:string]:unknown},after?:(version:number,latest:Directory)=>void){
+  async function submit(payload:{action:string;role_id?:string|null;[key:string]:unknown},after?:(version:number,latest:Directory)=>void,offset=0){
     if(lock.current)return
     lock.current=true;setBusy(true);setError('')
     try{
@@ -131,7 +131,7 @@ export function RoleManager({openTask}:{openTask:(origin:TaskLedgerOrigin,task:s
         closeEditor()
         setData(current=>current&&({...current,roles:current.roles.filter(row=>row.id!==payload.role_id)}))
       }
-      const latest=await refresh()
+      const latest=await refresh(focus.current,offset)
       after?.(r.data,latest)
     }catch(e){setError(e instanceof Error?e.message:'操作失败')}
     finally{lock.current=false;setBusy(false)}
@@ -169,13 +169,16 @@ export function RoleManager({openTask}:{openTask:(origin:TaskLedgerOrigin,task:s
       const bitmap=await createImageBitmap(file);try{const scale=Math.min(1,900/Math.max(bitmap.width,bitmap.height)),canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(bitmap.width*scale));canvas.height=Math.max(1,Math.round(bitmap.height*scale));const ctx=canvas.getContext('2d');if(!ctx)throw Error('浏览器无法处理图片');ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);const src=canvas.toDataURL('image/webp',.82);if(src.length>900000)throw Error('请缩小图片后重试');if(version===editor.current){const factor=Math.min(1,240/Math.max(bitmap.width,bitmap.height));canvas.width=Math.max(1,Math.round(bitmap.width*factor));canvas.height=Math.max(1,Math.round(bitmap.height*factor));ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);const preview=canvas.toDataURL('image/webp',.62);setThumbnail(preview.length<=48000?preview:null);setImage(src);setFullArtReady(true);setPosition(50);setFraming(old=>({...old,motion:'none',card:{...old.card,x:50,y:50,zoom:1,fit:'cover'},detail:{...old.detail,x:50,y:50,zoom:1,fit:'contain'}}))}}finally{bitmap.close()}
     }catch(e){setError(String(e))}}
   const suggestions=(data?.proposals??[]).filter(p=>draft?p.role_id===id||p.proposal_id===id:!p.role_id)
+  function syncEditedRole(row:Entry){
+    setDraft(structuredClone(row.definition));setBase(row.version)
+    setRestricted(!!row.definition.projects.length||row.partial_membership)
+    if(project&&row.definition.projects.length&&!row.definition.projects.includes(project))setProject('')
+  }
   if(assistant&&data)return <section data-orchestra-role-workbench=""><style>{css+ROLE_SETTINGS_CSS}</style><RoleAssistant writer={writer} roles={data.roles} projects={data.projects}
     initialRole={assistant.role} initialProject={assistant.project} onClose={()=>setAssistant(undefined)} onApplied={async(roleId)=>{
       const latest=await refresh()
-      if(id===roleId&&draft){const row=latest.roles.find(r=>r.id===roleId);if(row){
-        setDraft(structuredClone(row.definition));setBase(row.version);setRestricted(!!row.definition.projects.length||row.partial_membership)
-        if(project&&row.definition.projects.length&&!row.definition.projects.includes(project))setProject('')
-      }}
+      const row=latest.roles.find(r=>r.id===roleId)
+      if(id===roleId&&draft&&row)syncEditedRole(row)
     }}/></section>
   const manualChanges=!!entry&&!!draft&&JSON.stringify(entry.definition)!==JSON.stringify(draft)
   const chooseMissingProjects=!!draft&&restricted&&!draft.projects.length
@@ -274,10 +277,18 @@ export function RoleManager({openTask}:{openTask:(origin:TaskLedgerOrigin,task:s
       onChange={e=>void submit({action:'auto-suggest',role_id:entry.id,base:entry.version,enabled:e.target.checked})}/> 任务验收后自动生成优化建议</label><br/><small>适用于开启时可见的项目。建议只进入待采纳列表。</small></p>}<div className="role-actions"><label>任务依据 <select value={source} onChange={e=>setSource(e.target.value)}><option value="">选择已有验收记录的任务</option>{data.evidenceTasks.map(t=><option value={t.task_id} key={t.task_id}>{t.title}</option>)}</select></label>
       <button disabled={busy||!source} onClick={()=>void submit({action:'suggest',task_id:source,role_id:entry?.id??null,base:entry?.version??0,...(entry&&project&&{project})})}>{entry?'生成优化建议':'从任务提炼角色'}</button></div>
       {(proposalPage>0||data.proposal_next!=null)&&<nav aria-label="建议分页"><button disabled={!proposalPage} onClick={()=>void refresh(focus.current,Math.max(0,proposalPage-20)).catch(e=>setError(String(e)))}>上一页建议</button> <button disabled={data.proposal_next==null} onClick={()=>void refresh(focus.current,data.proposal_next??0).catch(e=>setError(String(e)))}>下一页建议</button></nav>}
-      {suggestions.map(p=>{const pending=p.changes.filter(c=>c.state==='pending').map(c=>c.field);const vote=(action:string,fields:string[])=>void submit({action,proposal_id:p.proposal_id,fields},(_v,latest)=>{const updated=latest.roles.find(r=>r.id===id);if(updated)edit(updated,'suggestions')})
-        return <article key={p.proposal_id}><h3>{p.role_id?'角色优化':'新角色建议'}</h3><small>{p.project?(data.projects.find(x=>x.id===p.project)?.label??'原项目')+' · ':'全局 · '}任务依据 · {data.evidenceTasks.find(t=>t.task_id===p.task_id)?.title??p.task_id}</small>
-        {p.changes.map(c=><div className="role-diff" key={c.field}><strong>{names[c.field]??c.field}</strong><del>{formatted(c.before)??'未设置'}</del><ins>{formatted(c.after)}</ins>{c.conflict&&<p>当前设定已变更：{formatted(c.current)}</p>}<p>{c.reason}</p>
-          {c.state==='pending'&&<><button disabled={busy} onClick={()=>vote('accept',!p.role_id&&!data.roles.some(r=>r.id===p.proposal_id)?[...new Set([...p.changes.filter(v=>['name','brief','projects'].includes(v.field)).map(v=>v.field),c.field])]:[c.field])}>{!p.role_id&&!data.roles.some(r=>r.id===p.proposal_id)?'建卡并采纳此项':'采纳此项'}</button><button disabled={busy} onClick={()=>vote('dismiss',[c.field])}>忽略</button></>}{c.state==='accepted'&&(p.role_id||!['name','brief','projects'].includes(c.field))&&<button disabled={busy} onClick={()=>vote('undo',[c.field])}>撤销采纳</button>}</div>)}
-          {!!pending.length&&<button disabled={busy} onClick={()=>vote('accept',pending)}>采纳全部 {pending.length} 项</button>}</article>})}</section>}
+      {manualChanges&&suggestions.length>0&&<small>请先保存角色设定中的修改，再处理建议。</small>}
+      {!suggestions.length?<p>暂无建议记录。</p>:<div className="role-proposals">
+        {suggestions.map(proposal=><RoleProposalRecord key={proposal.proposal_id} proposal={proposal} projects={data.projects}
+          createsRole={!proposal.role_id&&!data.roles.some(role=>role.id===proposal.proposal_id)} disabled={busy||manualChanges}
+          vote={(action,fields)=>{
+            const generation=editor.current
+            void submit({action,proposal_id:proposal.proposal_id,fields},(_version,latest)=>{
+              const row=latest.roles.find(role=>role.id===id)
+              if(row&&generation===editor.current)syncEditedRole(row)
+            },proposalPage)
+          }}/>)}
+      </div>}
+    </section>}
   </section>
 }

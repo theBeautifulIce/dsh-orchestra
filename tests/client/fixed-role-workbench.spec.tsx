@@ -60,7 +60,12 @@ function host() {
       }],
       proposals: removed ? [] : [{
         role_id: role, proposal_id: '019af725-1721-71ad-8852-e1a41ea04002', task_id: 'task-a',
+        task_title: '第一次核验', project, created_at: '2026-12-01T08:10:00Z',
         changes: [{ field: 'instructions', before: '', after: '采纳后核验原始版本', reason: '已核对原始回执', state: adopted ? 'accepted' : 'pending' }]
+      }, {
+        role_id: role, proposal_id: '019af725-1721-71ad-8852-e1a41ea04003', task_id: 'task-previous',
+        task_title: '早期材料核验', project: null, created_at: '2026-11-30T08:10:00Z',
+        changes: [{ field: 'instructions', before: '', after: '按编号归类', reason: '旧任务回执', state: 'dismissed' }]
       }]
     })
     if (path === '/v1/local-role-options') return ok({
@@ -119,7 +124,7 @@ it('keeps inherited project values when a field only receives focus', async () =
   } finally { view.unmount(); vi.unstubAllGlobals() }
 })
 
-it('updates the displayed field and save revision after adopting a suggestion', async () => {
+it('opens each suggestion separately and refreshes its status and role settings after accepting all changes', async () => {
   const backend = host()
   const view = await renderPanel(<DshLocalPanel />)
   try {
@@ -128,8 +133,24 @@ it('updates the displayed field and save revision after adopting a suggestion', 
     await view.flush()
     await view.click(button(view, '核验员'))
     await view.click(button(view, '主脑建议'))
-    await view.click(button(view, '采纳此项'))
+    const [current, previous] = view.findAll('.role-proposals details') as HTMLDetailsElement[]
+    expect([current!.open, previous!.open]).toEqual([false, false])
+    expect(current!.querySelector('time')?.dateTime).toBe('2026-12-01T08:10:00Z')
+    expect(current!.querySelector('summary')?.textContent).toContain('项目甲 · 第一次核验')
+    expect(previous!.querySelector('summary')?.textContent).toContain('已忽略 1')
+    await view.click(current!.querySelector('summary')!)
+    expect([current!.open, previous!.open]).toEqual([true, false])
+    expect(current!.querySelector('.role-proposal-comparison')?.textContent).toContain('建议改为采纳后核验原始版本')
+    await view.click(button(view, '采纳全部 1 项'))
     await view.flush()
+    expect(backend.writes[0]).toMatchObject({
+      action: 'accept', proposal_id: '019af725-1721-71ad-8852-e1a41ea04002', fields: ['instructions'],
+    })
+    expect(current!.open).toBe(true)
+    expect(current!.querySelector('summary')?.textContent).toContain('已采纳 1')
+    await view.click(current!.querySelector('summary')!)
+    await view.click(previous!.querySelector('summary')!)
+    expect([current!.open, previous!.open]).toEqual([false, true])
     await view.click(button(view, '角色设定'))
     expect(control<HTMLTextAreaElement>(view, '工作说明').value).toBe('采纳后核验原始版本')
     await view.click(button(view, '保存角色设定'))
@@ -225,7 +246,7 @@ it('opens a horizontal role banner, filters by earned rank and shows the measure
     expect(view.findAll('.role-directory-count')[0]?.textContent).toContain('已启用 1 位角色 · 2 个项目')
     expect(view.findAll('.role-summary-stats dd').map(x => x.textContent)).toEqual(['0', '5', '2/3'])
     expect(view.findAll('.role-summary-stats dt').at(-1)?.textContent).toBe('30 天首验通过')
-    expect(view.findAll('.role-banner .levelmarks')[0]?.textContent).toBe('✦✦')
+    expect(view.findAll('.role-banner :is(.corner,.rank,.levelmarks)')).toHaveLength(0)
     expect(view.findAll('.role-banner .opencard')[0]?.textContent).toBe('')
     expect(view.findAll('h2').some(h=>h.textContent==='主脑建议')).toBe(false)
     const rank = control<HTMLSelectElement>(view, '履历筛选')
@@ -236,6 +257,7 @@ it('opens a horizontal role banner, filters by earned rank and shows the measure
     await view.click(view.findAll('button.role-banner')[0]!)
     await view.click(button(view, '卡面'))
     expect(view.findAll('.role-hero:not(.role-banner) .cover')).toHaveLength(1)
+    expect(view.findAll('.role-hero .cover :is(.corner,.rank,.levelmarks)')).toHaveLength(0)
     await view.click(button(view, '履历与任务'))
     expect(view.text()).toContain('执行分析')
   } finally { view.unmount(); vi.unstubAllGlobals() }

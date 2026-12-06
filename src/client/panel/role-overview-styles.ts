@@ -1,4 +1,4 @@
-import { FONT_PX, ROLE_CARD_RANK_PX } from './tokens.ts'
+import { FONT_PX } from './tokens.ts'
 
 export const ROLE_OVERVIEW_CSS = `
 [data-role-overview] {
@@ -71,15 +71,6 @@ export const ROLE_OVERVIEW_CSS = `
 .role-banner:is(.SSR,.UR) .cover .mount::before {right:-1px;top:-1px}
 .role-banner:is(.SSR,.UR) .cover .mount::after {left:-1px;bottom:-1px;transform:rotate(180deg)}
 .role-banner.UR {--role-wing:repeating-linear-gradient(125deg,#ffe799 0 4px,#ae792f 5px,#eece7b 7px,#fff5cc 9px)}
-.role-banner .cover .corner {top:14px;left:15px;display:flex;align-items:center;gap:6px;padding:4px 8px;border:0;background:#182a25ce}
-.role-banner .rank {display:flex;align-items:center;gap:6px;font-size:${ROLE_CARD_RANK_PX}px;letter-spacing:0}
-.role-banner .rank::before {content:'';width:3px;height:13px;background:var(--tier,#9ab0a5);transform:skew(-13deg)}
-.role-banner .levelmarks {color:#fff1c2;font-size:${FONT_PX.helper}px;line-height:1;letter-spacing:.5px}
-.role-banner.SSR .cover .corner {border:1px solid #e8b6ffbf;border-radius:7px;background:linear-gradient(125deg,#1c102edb,#341a4ec7);box-shadow:0 3px 9px #2a0e4a60}
-.role-banner.UR .cover .corner {border:1px solid #ffe08ae0;border-radius:7px;background:linear-gradient(130deg,#201507e6,#422b0cd6);box-shadow:0 3px 10px #24160473}
-.role-banner.SSR .rank::before {background:linear-gradient(#7ef9ff,#e68aff)}
-.role-banner.UR .rank::before {background:linear-gradient(#fff9d6,#e69d24)}
-.role-banner.SSR .levelmarks {color:#f3d7ff}
 .role-banner .opencard {bottom:9px;right:10px;width:26px;height:26px}
 .role-banner .opencard::before,.role-banner .opencard::after {content:"";position:absolute;box-sizing:border-box}
 .role-banner .opencard::before {width:11px;height:1.5px;left:50%;top:50%;background:currentColor;transform:translate(-50%,-50%) rotate(-45deg)}

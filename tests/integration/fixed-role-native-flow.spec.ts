@@ -56,12 +56,14 @@ async function pairProfiles(source: string, worker: string, project: string, den
 
 it.each([
   { correctDraft: false, paired: false, denyWorker: false, revokeOwner:false, auxFailure: false }, { correctDraft: true, paired: false, denyWorker: false, revokeOwner:false, auxFailure: false },
+  { correctDraft: false, paired: false, denyWorker: false, revokeOwner:false, auxFailure: false, defaultAgent: true },
   { correctDraft: false, paired: false, denyWorker: false, revokeOwner:true, auxFailure: false },
   { correctDraft: false, paired: true, denyWorker: false, revokeOwner:false, auxFailure: false }, { correctDraft: false, paired: true, denyWorker: true, revokeOwner:false, auxFailure: false },
   { correctDraft: false, paired: false, denyWorker: false, revokeOwner:false, auxFailure: true },
   ...(['user','brain'] as const).flatMap(review=>[false,true].map(useTool=>({correctDraft:false,paired:true,denyWorker:false,revokeOwner:false,auxFailure:false,review,useTool}))),
-])('credits one native /orc publication (report correction $correctDraft, paired worker $paired, denied $denyWorker, suggestion owner revoked $revokeOwner)', async scenario => {
+])('credits one native /orc publication (report correction $correctDraft, default agent $defaultAgent, paired worker $paired, denied $denyWorker, suggestion owner revoked $revokeOwner)', async scenario => {
   const {correctDraft,paired,denyWorker,revokeOwner,auxFailure}=scenario
+  const defaultAgent='defaultAgent' in scenario && scenario.defaultAgent
   const review='review' in scenario?scenario.review:undefined,useTool='useTool' in scenario&&scenario.useTool
   const temp = await mkdtemp(join(tmpdir(), 'orchestra-role-native-'))
   const directory = join(temp, 'source-profile'), workerDirectory = join(temp, 'worker-profile')
@@ -143,14 +145,16 @@ it.each([
                 const workflow = input.workflows.find((w: { nodes: { id: string }[] }) => w.nodes.some(n => n.id === 'role_review'))
                 if (!workflow) output = { kind: 'no_candidate', reason: '需要简单的材料核验步骤' }
                 else {
-                  const candidate = input.fixed_roles?.find((v: { name: string }) => v.name === name)
+                  const candidate = input.fixed_roles?.find((v: { role_id: string }) => v.role_id === roleId)
                   if (!candidate) throw Error('No authorized role in the actual planner request')
                   output = {
                     title: '核验材料', workflow_id: workflow.workflowId, workflow_version: workflow.version,
                     steps: [{
                       node_id: 'role_review', goal_ids: ['goal'], source_fragment_ids: input.source_fragments.map((s: { id: string }) => s.id), tools: [], complexity: 'routine', model_reason: '核对给定编号',
-                      ...(!correctDraft || input.planner_correction ? {
-                        fixed_role_id: candidate.role_id, fixed_role_version: candidate.version, fixed_role_reason: '用户明确要求核验员'
+                      ...(!defaultAgent ? {
+                        fixed_role_id: candidate.role_id,
+                        fixed_role_version: correctDraft && !input.planner_correction ? candidate.version + 1 : candidate.version,
+                        fixed_role_reason: '此角色熟悉材料核验与回执登记'
                       } : {})
                     }],
                     deliverables: [{ title: fileName, node_id: 'role_review', goal_ids: ['goal'], acceptance: { kind: 'artifact', file_name: fileName, minimum_bytes: 8 } }], open_conditions: []
@@ -290,7 +294,10 @@ it.each([
     await plugin.await(); await expect.poll(() => Boolean(route && nativeTool)).toBe(true)
     const save = await request('role-manager', '/v1/local-roles', {
       action: 'save', role_id: roleId, base: 0, definition: {
-        ...defaultRole, name, brief: '核验任务材料并登记报告', instructions, endpoint: paired ? 'independent' : 'local', skills: paired ? ['review'] : [],
+        ...defaultRole, name: defaultAgent ? '排版编辑' : name,
+        brief: defaultAgent ? '调整演示稿版式' : '核验任务材料并登记报告',
+        instructions: defaultAgent ? '统一字体和段落间距' : instructions,
+        endpoint: paired ? 'independent' : 'local', skills: paired ? ['review'] : [],
         ...(review&&{tools:['bili_video'],plugins:['fixture-review'],memory:'project'}),
         template: { ...defaultRole.template, expression, require_attachment: true }
       }
@@ -300,7 +307,9 @@ it.each([
       const on = await request('role-manager','/v1/local-roles',{action:'auto-suggest',role_id:roleId,base:1,enabled:true})
       expect(await on.json()).toMatchObject({ok:true,data:1})
     }
-    const command = { id: uuidv7(), role: 'user', source: { kind: 'user', rpcId: uuidv7() }, content: [{ type: 'text', text: correctDraft ? '/orc @角色「核验员」 核对材料编号 A-21，交付 review.md。' : '/orc 请由核验员核对材料编号 A-21，交付 review.md。' }] } as unknown as Message
+    const taskText = '核对材料编号 A-21，交付 review.md。'
+    const commandText = defaultAgent ? '/orc @角色「已下线角色」 ' + taskText : '/orc ' + taskText
+    const command = { id: uuidv7(), role: 'user', source: { kind: 'user', rpcId: uuidv7() }, content: [{ type: 'text', text: commandText }] } as unknown as Message
     const signal = AbortSignal.timeout(20000), dispatch = agentEvents(host, parent)
     dispatch.emit('agent/inbox/inserted', { message: command }); dispatch.emit('agent/inbox/claimed', { message: command, turn: 1 })
     const decision = await dispatch.waterfall('agent/pre-step', { messages: [command], turn: 1, step: 0, signal, modelSelection: model }, async () => ({ kind: 'enter', messages: [command] }))
@@ -308,7 +317,13 @@ it.each([
     const response = await nativeTool!.execute({ action: 'start' }, { agent: parent, signal, callId: uuidv7() } as Parameters<Tool['execute']>[1]) as { text: string }
     const start = JSON.parse(response.text)
     expect(start, JSON.stringify({ start, errors, plannerInputs })).toMatchObject({ state: 'started', run_id: expect.any(String) })
-    if (correctDraft) expect(plannerInputs).toContainEqual(expect.objectContaining({ requested_fixed_role: { role_id: roleId, version: 1 }, planner_correction: expect.anything() }))
+    const programs = plannerInputs.filter(input => input.workflows)
+    expect(programs[0]).toMatchObject({ fixed_roles: [{ role_id: roleId, version: 1, name: defaultAgent ? '排版编辑' : name }] })
+    expect(programs.every(input => !Object.hasOwn(input, 'requested_fixed_role'))).toBe(true)
+    if (correctDraft) {
+      expect(programs).toHaveLength(2)
+      expect(programs[1]).toMatchObject({ planner_correction: { fields: ['fixed_role_id', 'fixed_role_version'] } })
+    }
     const db = service!.orchestra.db.raw
     if (denyWorker) {
       await expect.poll(() => db.prepare('SELECT reason FROM fixed_role_waits').get()?.reason, { timeout: 5000 }).toMatch(/独立端|授权/u)
@@ -340,6 +355,18 @@ it.each([
       return
     }
     await expect.poll(() => { const status = db.prepare('SELECT status FROM runs WHERE run_id=?').get(start.run_id)?.status; return status === 'succeeded' ? status : { status, errors, waits: db.prepare('SELECT reason FROM fixed_role_waits').all(), chain: db.prepare('SELECT type,payload FROM node_run_events ORDER BY seq DESC LIMIT 2').all() } }, { timeout: 6500 }).toBe('succeeded')
+    if (defaultAgent) {
+      expect(programs).toHaveLength(1)
+      expect(listNodes(service!.orchestra.db,start.run_id).items.find(n=>n.node_type==='agent')?.assignee)
+        .toEqual({kind:'default',stage:'observed'})
+      expect(executorPrompts).toHaveLength(1)
+      expect(executorPrompts[0]).not.toContain('统一字体和段落间距')
+      expect(db.prepare('SELECT COUNT(*) AS n FROM fixed_role_contributions').get()?.n).toBe(0)
+      expect(db.prepare('SELECT kind,outcome FROM run_acceptance_results WHERE run_id=?').all(start.run_id)).toEqual([{ kind: 'artifact', outcome: 'passed' }])
+      expect(receipts).toHaveLength(1)
+      expect(errors).toEqual([])
+      return
+    }
     expect(listNodes(service!.orchestra.db,start.run_id).items.find(n=>n.node_type==='agent')?.assignee)
       .toEqual({kind:'role',stage:'observed',name,version:1,endpoint:paired?'independent':'local'})
     expect(executorPrompts).toHaveLength(correctDraft ? 2 : 1)
@@ -436,8 +463,9 @@ it.each([
       expect(suggestionInputs).toMatchObject([{deliveries:[{role_version:1,summary:'材料编号已核对',results:['核对 A-21 与原文一致']}]}])
       if (autoSuggest) expect(suggestionInputs[0]).toMatchObject({pinned:{version:1,instructions}})
       const after = await (await request('task-center','/v1/local-roles?role='+roleId)).json()
+      const created = db.prepare('SELECT created_at FROM fixed_role_proposals').get()
       expect(after.data).toMatchObject({roles:[{version:1,definition:{instructions}}],proposals:[{role_id:roleId,task_id:start.task_id,
-        project:roleProjectKey(workspace.id,workspace.path),changes:[{field:'instructions',state:'pending'}]}]})
+        task_title:'核验材料',created_at:created?.created_at,project:roleProjectKey(workspace.id,workspace.path),changes:[{field:'instructions',state:'pending'}]}]})
     } else expect(suggestionInputs).toHaveLength(0)
     expect(receipts).toHaveLength(1)
     if (!paired && !correctDraft && !revokeOwner) {
