@@ -65,6 +65,10 @@ export function inspectPackage(path: string, options: { expectedSha256?: string;
   if (migrations.length < 57 || migrations.some(({ version }, index) => version !== index + 1)) {
     throw new Error('Packaged SQLite migrations are incomplete')
   }
+  if (!options.previous) {
+    const sql = execFileSync('tar', ['-xOf', '-', ...migrations.map(m => m.name)], { input: tarBytes, maxBuffer: unpackLimit })
+    if (sql.includes(0x0d)) throw new Error('Candidate SQLite migrations must use LF line endings')
+  }
   if (sha256Hex(readFileSync(archive)) !== sha256) throw new Error('Package changed during inspection')
   return { archive, sha256, bytes: bytes.length, entries, migrations, default_phase: phase,
     build_version: String(manifest.version), client_inject_protocol: clientInjectProtocol,

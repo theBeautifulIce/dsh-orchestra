@@ -100,6 +100,9 @@ it('验包要求共享协议的精确集合，只有显式 previous 角色接受
     writeFileSync(join(root, 'package/docs/assets/readme/extra.txt'), 'extra')
     expect(() => inspectPackage(pack('extra', candidate))).toThrow('undeclared paths')
     delete files['package/docs/assets/readme/extra.txt']
+    const migration = join(root, 'package/lib/infra/sqlite/migrations/001_fixture.sql')
+    writeFileSync(migration, 'SELECT 1;\r\n')
+    expect(() => inspectPackage(pack('windows-newlines', candidate))).toThrow('LF line endings')
     const legacy = pack('previous', previous)
     const previousReceipt = inspectPackage(legacy, { previous: true })
     expect(previousReceipt.migrations).toHaveLength(57)
