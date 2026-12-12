@@ -221,6 +221,8 @@ it('规划、质量检查、人工确认与启动回执绑定同一份固定版�
   expect((await api.getTaskPlanForTask(launch.task_id)).data).toMatchObject({
     launch: { task_id: launch.task_id, run_id: launch.run_id }, content_hash: plan.content_hash,
   })
+  expect((await api.getTaskPlanForTask(launch.task_id, launch.run_id)).data?.plan_id).toBe(plan.plan_id)
+  expect((await api.getTaskPlanForTask(launch.task_id, 'different-run')).data).toBeNull()
   expect((await api.getTask(launch.task_id)).data).toMatchObject({ autonomy: 'supervised', trigger_kind: 'manual', workflow_version: 1 })
   const context = { taskId: launch.task_id, runId: launch.run_id, workflowId: 'review', workflowVersion: '1',
     nodeRunId: 'any', nodeId: 'verify', attempt: 1, actionGeneration: 2 }

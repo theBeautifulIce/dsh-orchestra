@@ -1559,11 +1559,16 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
     discard(reference: { plan_id: string; content_hash: string }, actor: string, now: string) {
       return discardDraft(db, reference, actor, now,scopeOf())
     },
-    getForTask(taskId: string, actor: string) {
+    getForTask(taskId: string, actor: string, runId?: string) {
       return withReadTx(db, ({ tx, as_of_seq }) => {
         const scope=scopeOf()
-        const row = tx.get<PlanRow>(PLAN_SELECT + ' WHERE o.task_id = ? AND p.created_by = ?', [taskId, actor])
-        if(row)assertLocalBoundSource(tx,'task',taskId,scope)
+        const row = tx.get<PlanRow>(PLAN_SELECT
+          + ' JOIN tasks t ON t.task_id=o.task_id JOIN runs r ON r.run_id=o.run_id AND r.task_id=t.task_id'
+          + ' WHERE o.task_id=? AND p.created_by=? AND o.run_id=COALESCE(?,t.current_run_id)', [taskId, actor, runId ?? null])
+        if (row) {
+          assertLocalBoundSource(tx,'task',taskId,scope)
+          assertLocalBoundSource(tx,'plan',row.plan_id,scope)
+        }
         return { item: row ? viewOf(row, tx) : null, as_of_seq }
       })
     },

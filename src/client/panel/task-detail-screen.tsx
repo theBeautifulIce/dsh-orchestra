@@ -1,3 +1,4 @@
+import { TaskRecoveryActions } from './task-quick-actions.tsx'
 import { currentAttempts, runtimeCanvasDoc, useRunTopology } from './runtime-topology.ts'
 import { ReworkPanel } from './rework-panel.tsx'
 import type { ReworkApi } from '../api/rework.ts'
@@ -56,8 +57,6 @@ type DetailData = { task: TaskSummary; runs: RunSummary[]; next: string | null }
 type RunRead = { api: ResourcesApi; taskId: string; runId: string; revision: number; retry: number; run?: RunSummary; failed?: boolean }
 const RUN_TABS = ['步骤', '结果', '证据', '事件', '协作', '便条'] as const
 type RunTab = (typeof RUN_TABS)[number]
-
-import { TaskRecoveryActions } from './task-quick-actions.tsx'
 
 export function TaskDetailScreen({
   api, taskId, initialRunId, initialAction, onBack, reloadVersion = 0, onSnapshot, rework, modelEscalation, reworkPlannerEnabled, taskCommands, triggerCommands, onArchiveChanged, onOpenMemory, onOpenDecision, notesClient, stopRun,
@@ -654,7 +653,7 @@ function useRunDelivery(api: ResourcesApi, run: RunSummary, enabled: boolean, ve
   useEffect(() => {
     if (!enabled || !verifying) return
     let current = true
-    void api.getTaskPlanForTask(run.task_id).then(({ data }) => {
+    void api.getTaskPlanForTask(run.task_id, run.run_id).then(({ data }) => {
       if (!current) return
       const matching = data?.launch?.task_id === run.task_id && data.launch.run_id === run.run_id
       setRequirements(matching && Array.isArray(data.proposal?.deliverables) ? data.proposal.deliverables.flatMap(({ acceptance, node_id }) =>

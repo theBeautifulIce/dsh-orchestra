@@ -19,6 +19,7 @@ import { sha256Hex } from '../../src/core/canonical.ts'
 import { materialGrant,readMaterial } from '../../src/service/plan-materials.ts'
 import { defaultRole } from '../../src/core/fixed-role.ts'
 import { uuidv7 } from '../../src/core/ids.ts'
+import { executionFeedbackContext } from '../../src/service/rework-execution.ts'
 import { transitionNode } from '../../src/service/commands/node-state.ts'
 import { acquireNodeRunInTx } from '../../src/service/commands/runtime.ts'
 import { releaseLease, loadNodeRun } from '../../src/service/commands/lease.ts'
@@ -396,14 +397,14 @@ it.each(['valid','expired','restart'])('完整重验已完成的并行步骤并�
     const {run,runtime}=recoveryFor(f)
     const {view}=await host.propose({...input,goal,requirements_contract:{...contract,sources:[{message_id:'m',text:goal}]}},actor,now)
     const launched=host.confirm({plan_id:view.plan_id,content_hash:view.content_hash,confirmed:true},actor,now)
-    const targetId=withTx(db,tx=>{
-      const nodeRunId=tx.get<{node_run_id:string}>("SELECT node_run_id FROM node_runs WHERE run_id=? AND node_id='collect_a'",[launched.run_id])!.node_run_id
+    const publish=(runId:string,planId:string,nodeId:string,index:number)=>withTx(db,tx=>{
+      const nodeRunId=tx.get<{node_run_id:string}>("SELECT node_run_id FROM node_runs WHERE run_id=? AND node_id=?",[runId,nodeId])!.node_run_id
       const lease=acquireNodeRunInTx(tx,runtime,{nodeRunId,ownerEpoch:db.epoch,leaseTtlMs:30000,now})
       const row=loadNodeRun(tx,nodeRunId)
       const args={nodeRunId,attempt:1,now,reason:'test'}
       transitionNode(tx,secret,{...args,from:'dispatched',to:'started',revision:row.revision})
-      const target=textTarget(view.plan_id,view.content_hash,0,row)
-      const file=registerRunArtifactInTx(tx,{...target,runId:launched.run_id,nodeRunId,bytes:Buffer.from('已核验的热点条目'),
+      const target=textTarget(planId,view.content_hash,index,row)
+      const file=registerRunArtifactInTx(tx,{...target,runId,nodeRunId,bytes:Buffer.from(index===0?'已核验的热点条目':'后续步骤的结果'),
         retainUntil:new Date(Date.parse(now)+60000).toISOString()},now)
       recordArtifactPublication(tx,secret,row,row,target.fileName,file)
       transitionNode(tx,secret,{...args,from:'started',to:'verifying',revision:loadNodeRun(tx,nodeRunId).revision,verifyAnchor:runtime.clock.sample()})
@@ -412,6 +413,7 @@ it.each(['valid','expired','restart'])('完整重验已完成的并行步骤并�
       releaseLease(tx,{nodeRunId,now})
       return file.artifact_id
     })
+    const targetId=publish(launched.run_id,view.plan_id,'collect_a',0)
     const request=failRemaining(f,launched,mode==='restart'?'restart':'retry_failed')
     if(mode==='expired'){
       db.raw.prepare('UPDATE artifacts SET retain_until=? WHERE artifact_id=?').run(now,targetId)
@@ -428,7 +430,25 @@ it.each(['valid','expired','restart'])('完整重验已完成的并行步骤并�
     const plan=withTx(db,tx=>readApprovedTaskPlanForRun(tx,result.run_id))!
     expect(plan.plan_id).not.toBe(view.plan_id)
     expect(plan.content_hash).toBe(view.content_hash)
+    expect(host.getForTask(launched.task_id,actor).item?.plan_id).toBe(plan.plan_id)
+    expect(host.getForTask(launched.task_id,actor,launched.run_id).item?.plan_id).toBe(view.plan_id)
+    expect(host.getForTask(launched.task_id,actor,result.run_id).item?.plan_id).toBe(plan.plan_id)
+    expect(host.getForTask(launched.task_id,actor,'unrelated').item).toBeNull()
+    expect(host.getForTask(launched.task_id,'other',result.run_id).item).toBeNull()
     if(mode==='valid'){
+      const node=(id:string)=>(db.raw.prepare('SELECT node_run_id FROM node_runs WHERE run_id=? AND node_id=?').get(result.run_id,id) as {node_run_id:string}).node_run_id
+      const inputs=()=>executionFeedbackContext(db,catalog,node('merge'),now,undefined,secret).inputs
+      expect(inputs).toThrow()
+      const other=publish(result.run_id,plan.plan_id,'collect_b',1)
+      const feedback=inputs()
+      expect(feedback).toHaveLength(2)
+      expect(feedback.map(i=>i.artifact_id)).toContain(other)
+      expect(feedback.map(i=>i.artifact_id)).not.toContain(targetId)
+      expect(feedback.find(i=>i.upstream_node_run_id===node('collect_a'))?.artifact_hash).toBe(sha256Hex('已核验的热点条目'))
+      publish(result.run_id,plan.plan_id,'merge',2)
+      expect(withTx(db,tx=>closeRun(tx,secret,result.run_id,now))).toBe('succeeded')
+      expect(db.raw.prepare("SELECT count(*) AS n FROM run_acceptance_results WHERE run_id=? AND outcome='passed'").get(result.run_id)).toMatchObject({n:3})
+      expect(db.raw.prepare("SELECT status FROM runs WHERE run_id=?").get(launched.run_id)).toMatchObject({status:'failed'})
       expect(withTx(db,tx=>readBoundText(tx,result.run_id,'collect_a',plan.plan_id,plan.content_hash,0,now))).toMatchObject({sha256:sha256Hex('已核验的热点条目')})
       expect(withTx(db,tx=>readBoundText(tx,result.run_id,'collect_a',plan.plan_id,plan.content_hash,0,new Date(Date.parse(now)+60001).toISOString()))).toBeNull()
     }

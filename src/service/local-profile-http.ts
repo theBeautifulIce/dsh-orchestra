@@ -63,7 +63,7 @@ const rules:Readonly<Record<string,Rule>>={
  'POST /v1/rework/inspect':R(['run_id','run'],['target_node_run_id','node'],['source_artifact_id','artifact']),
  'POST /v1/rework/plan':R(['request_id','rework']), 'POST /v1/rework/plan/approve':R(['request_id','rework']),
  'GET /v1/task-plans/progress':S(),'GET /v1/task-plans/capability':S(), 'GET /v1/task-plans/get':Q(['plan_id','plan']),
- 'GET /v1/task-plans/drafts':S(['task_id','task',true]),'GET /v1/task-plans/by-task':Q(['task_id','task']),
+ 'GET /v1/task-plans/drafts':S(['task_id','task',true]),'GET /v1/task-plans/by-task':Q(['task_id','task'],['run_id','run',true]),
  'POST /v1/task-plans':R(['workflow_id','workflow',true]), 'POST /v1/task-plans/confirm':R(['plan_id','plan']),
  'POST /v1/task-plans/discard':R(['plan_id','plan']), 'POST /v1/task-plans/materials':R(['plan_id','plan']),
  'POST /v1/task-plans/materials/revoke':R(['plan_id','plan'],['material_id','material']),

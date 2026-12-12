@@ -660,7 +660,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
       return
     }
     if (req.method === 'GET' && url.pathname === '/v1/task-plans/by-task' && deps.planning) {
-      const { item, as_of_seq } = deps.planning.getForTask(stringParam(url, 'task_id', 256) ?? '', actor)
+      const { item, as_of_seq } = deps.planning.getForTask(stringParam(url, 'task_id', 256) ?? '', actor, stringParam(url, 'run_id', 256) ?? undefined)
       sendJson(res, 200, okEnvelope(as_of_seq, item))
       return
     }
