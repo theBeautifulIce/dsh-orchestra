@@ -2067,13 +2067,15 @@ it('keeps ordinary image questions and long explanations with host tools and ski
 })
 
 it('discards a handoff when the source turn is cancelled during the model call',async()=>{
- const blocked=Promise.withResolvers<unknown>()
- const test=await fixture({handoff:async()=>blocked.promise})
+ const blocked=Promise.withResolvers<unknown>(), entered=Promise.withResolvers<void>()
+ const test=await fixture({handoff:async()=>{entered.resolve();return blocked.promise}})
  try{
    const human=test.session('work','handoff-cancel')
    const pending=human.admit(user('/orc 请出周报'))
    const outcome=pending.then(()=>null,e=>e)
-   await expect.poll(()=>test.handoff.mock.calls.length).toBe(1)
+   // Cancel exactly when the model has been called, independent of first-open database migration speed.
+   await Promise.race([entered.promise,outcome])
+   expect(test.handoff).toHaveBeenCalledTimes(1)
    human.signal.abort(new DOMException('operator cancelled','AbortError'))
    blocked.resolve({proposed_brief:'请出周报',source_message_ids:[],constraints:[],open_conditions:[]})
    expect(await outcome).toBeTruthy()

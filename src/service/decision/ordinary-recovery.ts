@@ -288,10 +288,10 @@ function pauseAfterStops(tx: Tx, node: Node, pause: number, requestedAt: string 
 
 // Before stop revisions were recorded, a stop could land between renewal and
 // signature. Such records can be closed as cancelled only, never made runnable.
-function legacyStopWindow(tx:Tx, card:Card) {
-  return tx.get<{revision:number;previous:string}>(`SELECT r.revision, old.decision_id AS previous
+function legacyStopMembership(tx: Tx, card: Card, nodes: Node[]) {
+  const old = tx.get<Card & {run_revision:number}>(`SELECT old.*,r.revision AS run_revision
     FROM runs r JOIN decisions d ON d.run_id=r.run_id
-    JOIN decisions old ON old.run_id=r.run_id AND old.decision_id=json_extract(d.payload_json,'$.previous_ack')
+    JOIN decisions old ON old.run_id=r.run_id AND old.decision_id=json_extract(CASE WHEN json_valid(d.payload_json) THEN d.payload_json END,'$.previous_ack')
     JOIN events e ON e.run_id=r.run_id AND e.decision_id=old.decision_id AND e.type='decision.abandon_ack_expired'
     WHERE r.run_id=? AND d.decision_id=? AND r.status='paused' AND r.cancel_requested_at IS NOT NULL
       AND r.cancel_requested_at=r.updated_at AND r.cancel_requested_at>=d.created_at
@@ -301,13 +301,25 @@ function legacyStopWindow(tx:Tx, card:Card) {
       AND json_extract(e.payload_redacted,'$.pause_revision')=r.revision-1
       AND NOT EXISTS(SELECT 1 FROM memory_write_recoveries m WHERE m.abandon_ack_id IN (d.decision_id,old.decision_id))`,
     [card.run_id,card.decision_id])
-}
-
-function legacyStopLink(tx:Tx,card:Card,node:Node,window:NonNullable<ReturnType<typeof legacyStopWindow>>) {
-  return tx.get(`SELECT 1 FROM node_run_events WHERE node_run_id=? AND type=? AND json_valid(payload)
-    AND json_extract(payload,'$.abandon_ack_id')=? AND json_extract(payload,'$.previous_ack')=?
-    AND json_extract(payload,'$.pause_revision')=? AND json_type(payload,'$.stop_at_renewal') IS NULL`,
-    [node.node_run_id,reissuedAck,card.decision_id,window.previous,window.revision-1])
+  if (!old) return false
+  // An additional abandon can extend the replacement card. All original
+  // members must still be present with the exact renewal and pause revision.
+  const previous = ordinaryAbandonTargets(tx, old)
+  const initial = new Set(previous.map(n => n.node_run_id))
+  if (!initial.size || previous.some(p => !nodes.some(n => n.node_run_id === p.node_run_id))) return false
+  // ordinaryAbandonTargets checked the current identity and generation. Check
+  // the type of the signed membership event as well, for each individual node.
+  return nodes.every(n => {
+    const renewed = initial.has(n.node_run_id)
+    const params = [n.node_run_id, renewed ? reissuedAck : abandonEvent, card.decision_id,
+      n.attempt, n.action_generation, n.rearm_generation]
+    return !!tx.get(`SELECT 1 FROM node_run_events WHERE node_run_id=? AND type=? AND json_valid(payload)
+      AND json_extract(payload,'$.abandon_ack_id')=? AND json_extract(payload,'$.attempt')=?
+      AND json_extract(payload,'$.action_generation')=? AND json_extract(payload,'$.rearm_generation')=?`
+      + (renewed ? ` AND json_extract(payload,'$.previous_ack')=? AND json_extract(payload,'$.pause_revision')=?
+      AND json_type(payload,'$.stop_at_renewal') IS NULL` : ''),
+    renewed ? [...params, old.decision_id, old.run_revision-1] : params)
+  })
 }
 
 export function canCloseLegacyStoppedAck(tx:Tx, secret:string,runId:string):boolean {
@@ -316,11 +328,9 @@ export function canCloseLegacyStoppedAck(tx:Tx, secret:string,runId:string):bool
       AND closed_reason='approved' AND resolved_by IS NOT NULL AND json_valid(payload_json)
       AND json_type(payload_json,'$.previous_ack')='text'`,[runId])
   return cards.some(card=>{
-    const window=legacyStopWindow(tx,card)
-    if(!window)return false
     const nodes=ordinaryAbandonTargets(tx,card)
-    return nodes.length>0 && nodes.every(n=>!n.replacement_node_run_id&&!n.recovery_uncertain
-      && ordinaryHostStop(tx,secret,n) && legacyStopLink(tx,card,n,window)
+    return nodes.length>0 && legacyStopMembership(tx,card,nodes) && nodes.every(n=>!n.replacement_node_run_id&&!n.recovery_uncertain
+      && ordinaryHostStop(tx,secret,n)
       && tx.get(`SELECT 1 FROM node_run_events WHERE node_run_id=? AND type='decision.abandon_signed'
         AND json_extract(payload,'$.decision_id')=? AND json_extract(payload,'$.actor_id')=?
         AND json_extract(payload,'$.decision_revision')=? AND json_extract(payload,'$.attempt')=?
@@ -354,8 +364,7 @@ export function signOrdinaryAbandon(tx: Tx, secret: string, card: Card, req: Res
     if (renewal?.pause_revision == null) continue
     const expected=pauseAfterStops(tx,node,renewal.pause_revision,paused.cancel_requested_at)
     if(expected!==paused.revision){
-      const window = legacyStopWindow(tx,card)
-      if(window && nodes.every(n=>legacyStopLink(tx,card,n,window)))return
+      if (legacyStopMembership(tx,card,nodes)) return
     }
     if (expected!==paused.revision || tx.run("UPDATE runs SET status='running',revision=revision+1,updated_at=? WHERE run_id=? AND status='paused' AND revision=?",
       [req.now,card.run_id,expected]).changes!==1)

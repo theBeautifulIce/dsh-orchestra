@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { formatTaskDate } from './task-run-steps.tsx'
 import { THEMED_COLOR as c } from './tokens.ts'
 
-type Summary = { title: string; context?: string; status: string; at: string; note?: string }
+type Summary = { title: string; context?: string; status: string; at: string; note?: string; keywords?: string }
 type RegisterProps<T> = {
   label: string
   rows: readonly T[]
@@ -54,8 +54,8 @@ export function ApprovalRegister<T>({ label, rows:page, identify, summarize, det
   }
   const rows=day||focus||keyword?page.filter(row=>{
     const card=summarize(row)
-    return (!day||localDay(card.at)===day)&&(!focus||card.status===focus||card.note?.includes(focus))
-      &&(!keyword||[card.title,card.note,card.context].some(value=>value?.toLowerCase().includes(keyword.trim().toLowerCase())))
+    return (!day||localDay(card.at)===day)&&(!focus||card.status===focus||card.note?.split(' · ').includes(focus))
+      &&(!keyword||[card.title,card.note,card.context,card.keywords].some(value=>value?.toLowerCase().includes(keyword.trim().toLowerCase())))
   }):page
   const [selection, setSelection] = useState<{ key: string; opener: HTMLButtonElement }>()
   const selected = selection && rows.find(row => identify(row) === selection.key)
@@ -84,7 +84,7 @@ export function ApprovalRegister<T>({ label, rows:page, identify, summarize, det
       <div className="approval-steps">
         <input className="ops-field" aria-label="本页日期" type="date" value={day} onChange={e=>setDay(e.target.value)}/>
         <select className="ops-field" aria-label="本页处理状态" value={focus} onChange={e=>setFocus(e.target.value)}>
-          <option value="">全部状态与优先级</option>
+          <option value="">全部状态与影响</option>
           {[...new Set([...page.flatMap(row=>{const s=summarize(row);return [s.status,...(s.note?.split(' · ')??[])]}),focus])].filter(Boolean).map(s=><option key={s}>{s}</option>)}
         </select>
         <input className="ops-field" aria-label="本页关键词" placeholder="事项或所属任务" value={keyword} onChange={e=>setKeyword(e.target.value)}/>

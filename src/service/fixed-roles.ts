@@ -228,7 +228,12 @@ export function mutateRole(tx:Tx,input:z.infer<typeof roleMutation>,projects:Set
   for(const c of pending){
     if(input.action==='dismiss'){c.state='dismissed';continue}
     const undo=input.action==='undo'
-    if(undo&&row&&c.applied_version && tx.all<Row>('SELECT * FROM fixed_role_versions WHERE role_id=? AND version>? ORDER BY version',[id,c.applied_version]).some(v=>canonicalJson(fieldsOf(p.project?{...decode(v),...effectiveRole(decode(v),p.project)}:decode(v))[c.field])!==canonicalJson(c.after)))throw new OrchError('WORKFLOW_REVISION_CONFLICT','采纳后该字段已被再次修改：'+c.field)
+    if(undo&&row&&c.applied_version && tx.all<Row>('SELECT * FROM fixed_role_versions WHERE role_id=? AND version>? ORDER BY version',[id,c.applied_version]).some(v=>{
+      // Compare through historical over-limit rows without bypassing their digest.
+      const history=decode(v,true)
+      const prior=p.project?{...history,...effectiveRole(history,p.project)}:history
+      return canonicalJson(fieldsOf(prior)[c.field])!==canonicalJson(c.after)
+    }))throw new OrchError('WORKFLOW_REVISION_CONFLICT','采纳后该字段已被再次修改：'+c.field)
     if(row && canonicalJson(values[c.field])!==canonicalJson(undo?c.after:c.before))throw new OrchError('WORKFLOW_REVISION_CONFLICT','字段已变更，请核对：'+c.field)
     applyField(edited,c.field,undo?c.before:c.after)
     if(p.project){

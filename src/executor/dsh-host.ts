@@ -1118,11 +1118,15 @@ export function createDshExecutor(options: {
               return settle(result.decision,result.actor,result.reason_code,result.model,'model_reason_hash' in result?result.model_reason_hash:undefined)
             }catch{return denied('当前执行尝试已取消或发生变更，未执行工具。')}
           })
+          const settleNativeApproval = (callId: string) => {
+            const settle = child?.nativeApprovals?.get(callId)
+            child?.nativeApprovals?.delete(callId)
+            settle?.()
+          }
           ctx.on('tools/result', (execution, result) => {
             if (execution.agent === agent) {
               peerCalls.delete(execution.callId)
-              child?.nativeApprovals?.get(execution.callId)?.()
-              child?.nativeApprovals?.delete(execution.callId)
+              settleNativeApproval(execution.callId)
               child?.nativeReviewTickets?.delete(execution.callId)
               if (child && !internalTools.has(execution.name) && execution.name !== 'run_code') {
                 const completed = { call_id: execution.callId, tool: execution.name,
@@ -1146,6 +1150,9 @@ export function createDshExecutor(options: {
               }))throw new OrchError('FORBIDDEN','本次工具缺少有效的来源授权')
               toolSignal(child,agent,execution.signal).throwIfAborted()
             }
+            // Reaching execute ends this call's host prompt, even if the tool
+            // itself takes minutes. Other pending prompts keep their own budget.
+            settleNativeApproval(execution.callId)
             if (internalTools.has(execution.name)) return next()
             if (permissionMode === 'brain') {
               const ticket=child?.nativeReviewTickets?.get(execution.callId)

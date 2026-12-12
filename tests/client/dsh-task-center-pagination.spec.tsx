@@ -353,6 +353,11 @@ async function check(fn:(v:Awaited<ReturnType<typeof renderPanel>>,go:(name:stri
   if(fail && p.get('view')==='decisions' && calls.filter(x=>x.get('view')==='decisions').length===2) throw Error('one missed poll')
   const r=result(p); return response({...r,records:[],decisions:r.decisions.map(d=>({...d,decision_id:p.has('decision_cursor')?'d2':'d1'}))})
  }
+ if(fail&&['/v1/tasks/get','/v1/decisions/get'].includes(path.pathname)){
+   if(calls.filter(x=>x.get('view')==='decisions').length>1)throw Error('still offline')
+   const data=path.pathname==='/v1/tasks/get'?taskSummary():decisionView({target_summary:'采购物料详细说明',payload:{node_type:'approval'}})
+   return Response.json({ok:true,schema_version:1,as_of_seq:0,data})
+ }
  return Response.json({ok:false,code:'NOT_FOUND',message:'isolated fixture'})
  }))
  const v=await renderPanel(<DshTaskCenter/>)
@@ -376,9 +381,11 @@ it('stops background scans in a detached settings view',()=>check(async(v,go,cal
 }))
 it('preserves pending approval detail across a transient list failure',()=>check(async(v,go)=>{
  await go('审批中心');await v.click(v.container.querySelector<HTMLButtonElement>('.approval-row-open')!); await v.flush()
- const open=!!v.container.querySelector('.approval-drawer');await act(async()=>{await new Promise(r=>setTimeout(r,4220))})
+ expect(v.text()).toContain('采购物料详细说明')
+ const open=v.container.querySelector('.approval-drawer');await act(async()=>{await new Promise(r=>setTimeout(r,4220))})
  expect(open).toBeTruthy()
- expect(v.container.querySelector('.approval-drawer')).toBeTruthy()
+ expect(v.container.querySelector('.approval-drawer')).toBe(open)
+ expect(v.text()).toContain('采购物料详细说明')
  expect(v.text()).toContain('本次索引未能确认')
  expect(v.text()).not.toContain('办理审批')
 },true))

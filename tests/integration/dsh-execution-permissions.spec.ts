@@ -247,6 +247,34 @@ it('来源工作区撤权或来源Agent被重建后，原生预审、guard与审
   }
 })
 
+it('并行审批逐项结束等待，批准后仍在执行的慢工具不再占人工时间', async () => {
+  const f=fixture('user')
+  try {
+    const bridge=f.host.bridge
+    const {agentId,sessionId}=await bridge.spawn({nodeRunId:'node',attempt:1,actionGeneration:1,input:{},outputSchema:{},
+      toolPolicy:{allow:[]},inheritHistory:false,modelRef:'p/m'})
+    const binding={nodeRunId:'node',attempt:1,actionGeneration:1,executorAgentId:agentId,executorSessionId:sessionId}
+    const detach=bridge.installAttemptMonitor({binding,budget:()=>30000,actionTimeoutMs:1000},()=>true,new AbortController().signal)
+    await bridge.send({executorAgentId:agentId,attempt:1,attemptId:'node:1',instruction:'查找公开AI资讯。'})
+    const waiting=()=>f.host.bridge.liveAttempt({...binding,rearmGeneration:0})?.waitingApproval
+    const a=f.call('read','a'),b=f.call('read','b')
+    for(const call of [a,b])expect((await f.pre(call)).kind).toBe('ask')
+    expect(waiting()).toBe(true)
+    await f.run(a,async()=>{
+      expect(waiting()).toBe(true)
+      await f.run(b,async()=>{
+        expect(waiting()).toBe(false)
+        return {content:[],isError:false,value:{}}
+      })
+      f.finishCall(b)
+      return {content:[],isError:false,value:{}}
+    })
+    f.finishCall(a)
+    for(const entry of f.pending.mock.results)expect(entry.value).toHaveBeenCalledOnce()
+    detach?.()
+  } finally {await f.host.close()}
+})
+
 it('跟随模式复制权限快照，用户模式逐调用审批并在结算和关闭时清除等待', async () => {
   const inherited = fixture('inherit')
   try {

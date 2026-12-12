@@ -28,9 +28,18 @@ function elapsed(step:FlowStep,at:string){
   return n < 60 ? `${n.toFixed(n < 10 ? 1 : 0)}s` : `${Math.floor(n / 60)}m${Math.floor(n % 60)}s`
 }
 const statusSymbol:Record<string,string>={done:'✓',active:'▶',failed:'×',blocked:'!',waiting:'○'}
+function reviewLabel(step:FlowStep, capturedAt:string) {
+  const r=step.last_review
+  if(!r||step.execution_state!=='started')return
+  const label={permission_wait:'等待 DSH 权限确认',extended:'主脑确认有进展',grace:'补充观察中',observe:'停止新操作，待核验'}[r.outcome]
+  const elapsedMs=Date.parse(capturedAt)-Date.parse(r.at)
+  const wait=r.waiting_ms!=null?' · 已等 '+Math.floor(r.waiting_ms/1000)+' 秒':''
+  const next=r.next_ms>0&&elapsedMs>=0&&elapsedMs<r.next_ms?' · '+Math.ceil((r.next_ms-elapsedMs)/1000)+' 秒后复查':''
+  return '上次复查 · '+label+wait+next
+}
 function StepButton({step,capturedAt,onOpen,style,labels}:{step:FlowStep;capturedAt:string;onOpen:(button:HTMLButtonElement,runId:string)=>void;style?:{left:number;top:number;width:number;height:number};labels:ReadonlyMap<string,string>}){
-  const p=phase(step),duration=elapsed(step,capturedAt),waits=step.waiting_on?.map(id=>labels.get(id)||id),timing=step.observed_timing,details=[step.title,p.label,duration,step.block_reason&&operatorReason(step.block_reason),waits?.length?'等待 '+waits.join('、'):'',step.attempt>1?'第 '+step.attempt+' 次尝试':'',step.node_run_id,timing?.started_at&&`开始 ${timing.started_at}`,timing?.ended_at&&`结束 ${timing.ended_at}`].filter(Boolean).join(' · ')
-  return <button type="button" className="flow-monitor-node" style={style} data-tone={p.tone} data-flow-node={step.node_run_id} data-flow-focus={flowFocus(step)??undefined} title={details} aria-label={details} onClick={e=>onOpen(e.currentTarget,step.run_id)}><span className="flow-monitor-node-main"><i aria-hidden="true">{statusSymbol[p.tone]??'○'}</i><strong>{step.title}</strong>{duration&&<small>{duration}</small>}</span><span className="flow-monitor-node-fact">{p.label}{step.attempt>1?` · 第 ${step.attempt} 次`:''}</span></button>
+  const p=phase(step),duration=elapsed(step,capturedAt),waits=step.waiting_on?.map(id=>labels.get(id)||id),timing=step.observed_timing,review=reviewLabel(step,capturedAt),details=[step.title,p.label,duration,review,step.block_reason&&operatorReason(step.block_reason),waits?.length?'等待 '+waits.join('、'):'',step.attempt>1?'第 '+step.attempt+' 次尝试':'',step.node_run_id,timing?.started_at&&`开始 ${timing.started_at}`,timing?.ended_at&&`结束 ${timing.ended_at}`].filter(Boolean).join(' · ')
+  return <button type="button" className="flow-monitor-node" style={style} data-tone={p.tone} data-flow-node={step.node_run_id} data-flow-focus={flowFocus(step)??undefined} title={details} aria-label={details} onClick={e=>onOpen(e.currentTarget,step.run_id)}><span className="flow-monitor-node-main"><i aria-hidden="true">{statusSymbol[p.tone]??'○'}</i><strong>{step.title}</strong>{duration&&<small>{duration}</small>}</span><span className="flow-monitor-node-fact">{review??p.label}{step.attempt>1?` · 第 ${step.attempt} 次`:''}</span></button>
 }
 function RunStrip({steps,title,capturedAt,onOpen,showTitle}:{steps:FlowStep[];title:string;capturedAt:string;onOpen:(button:HTMLButtonElement,runId:string)=>void;showTitle:boolean}){
   const [expanded,setExpanded]=useState(false),strip=useRef<HTMLDivElement>(null)

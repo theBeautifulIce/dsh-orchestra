@@ -317,15 +317,16 @@ export function readFlowStepProjector(tx: ReadTx, runId: string, isWaiting?: (no
     .map((row,index) => [row.node_id, `返工新增步骤 ${index+1}${nodes.get(row.before_node_id)?.title ? ` · ${nodes.get(row.before_node_id)!.title} 前` : ''}`]))
   const facts = new Map<string, ReturnType<typeof flowDevelopmentFact>>()
   const reasons = new Map<string,string>()
+  const reviews = new Map<string, NonNullable<FlowStep['last_review']>>()
   type TimingEvent = { seq: number; created_at: string; timing_bound: number }
   const started = new Map<string, TimingEvent>()
   const ended = new Map<string, TimingEvent>()
   const events = tx.all<TimingEvent & {node_run_id:string;type:string;payload:string;started:number;terminal:number}>(`WITH candidates AS (
-    SELECT e.node_run_id,e.type,e.seq,e.created_at,n.attempt,n.action_generation,n.status,
+    SELECT e.node_run_id,e.type,e.seq,e.created_at,n.attempt,n.action_generation,n.rearm_generation,n.status,
       CASE WHEN json_valid(e.payload) THEN e.payload END AS payload
     FROM node_runs n JOIN node_run_events e USING(node_run_id)
     WHERE n.run_id=? AND n.replacement_node_run_id IS NULL
-      AND e.type IN ('development.receipt','development.repair_required','development.blocked','status_changed')
+      AND e.type IN ('development.receipt','development.repair_required','development.blocked','status_changed','executor.progress_review')
     ), observed AS (
       SELECT *,
         CASE WHEN type='status_changed' AND json_extract(payload,'$.to')='started' THEN 1 ELSE 0 END AS started,
@@ -344,13 +345,22 @@ export function readFlowStepProjector(tx: ReadTx, runId: string, isWaiting?: (no
       SELECT *,ROW_NUMBER() OVER(PARTITION BY node_run_id,type,started,terminal ORDER BY seq DESC) AS rn
       FROM observed WHERE CASE WHEN type='development.receipt' THEN
         json_extract(payload,'$.receipt.attempt')=attempt AND json_extract(payload,'$.receipt.action_generation')=action_generation
+      WHEN type='executor.progress_review' THEN status='started' AND json_extract(payload,'$.attempt')=attempt
+        AND json_extract(payload,'$.action_generation')=action_generation AND json_extract(payload,'$.rearm_generation')=rearm_generation
       WHEN type='status_changed' THEN json_extract(payload,'$.attempt')=attempt
         AND (json_extract(payload,'$.action_generation') IS NULL OR json_extract(payload,'$.action_generation')=action_generation)
         AND (json_extract(payload,'$.verify_human.reason') IS NOT NULL OR terminal=1 OR (started=1 AND timing_bound=1))
       ELSE json_extract(payload,'$.attempt')=attempt AND json_extract(payload,'$.action_generation')=action_generation END
     ) SELECT node_run_id,type,payload,seq,created_at,started,terminal,timing_bound FROM latest WHERE rn=1 ORDER BY node_run_id,seq DESC`,[runId])
   for(const e of events){
-    if(e.type==='status_changed'){
+    if(e.type==='executor.progress_review'){
+      const data=JSON.parse(e.payload)
+      if(['permission_wait','extended','grace','observe'].includes(data.outcome)&&Number.isSafeInteger(data.next_ms)
+        &&data.next_ms>=0&&Number.isFinite(Date.parse(e.created_at))){
+        reviews.set(e.node_run_id,{at:e.created_at,outcome:data.outcome,next_ms:data.next_ms,
+          ...(Number.isSafeInteger(data.waiting_ms)&&data.waiting_ms>=0&&{waiting_ms:data.waiting_ms})})
+      }
+    }else if(e.type==='status_changed'){
       if (e.terminal === 1) ended.set(e.node_run_id, e)
       if (e.started === 1 && e.timing_bound === 1) started.set(e.node_run_id, e)
       if(!reasons.has(e.node_run_id)){try{const reason=JSON.parse(e.payload).verify_human?.reason;if(typeof reason==='string')reasons.set(e.node_run_id,reason.slice(0,160))}catch{/* ignore invalid display data */}}
@@ -387,6 +397,7 @@ export function readFlowStepProjector(tx: ReadTx, runId: string, isWaiting?: (no
       heartbeat_at: typeof row.heartbeat_at === 'string' ? row.heartbeat_at : null,
       updated_at: String(row.updated_at), parent_node_run_id: row.parent_node_run_id,
       ...(facts.get(row.node_run_id)?{development:facts.get(row.node_run_id)}:{}),
+      ...(execution_state==='started'&&reviews.has(row.node_run_id)?{last_review:reviews.get(row.node_run_id)!}:{}),
       ...(showReason&&reasons.get(row.node_run_id)?{block_reason:reasons.get(row.node_run_id)}:{}),
     }
   }

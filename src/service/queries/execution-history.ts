@@ -74,6 +74,13 @@ export function describeEvent(type: string, payload: string | null): Detail[] {
     tool: body.tool, timeoutMs: body.timeoutMs, callId: body.callId, status: report.status } : body
   const details: Detail[] = []
   for (const [key, label] of Object.entries(FIELDS)) add(details, label, fields[key])
+  if(type==='executor.tool_scope'||type===NATIVE_REVIEW_EVENT||type==='approval.role_human'){
+    add(details,'承接角色',body.assigned_role)
+    const effect=body.declared_effect
+    if(effect==='read'||effect==='workspace_write'||effect==='external_write'||effect==='unknown'){
+      add(details,'操作影响',({read:'只读',workspace_write:'修改工作区',external_write:'写入外部系统',unknown:'影响待核对'})[effect])
+    }
+  }
   if(type==='executor.tool_scope'){
     const modes:Record<string,string>={full:'默认执行',inherit:'继承来源',brain:'主脑审核',user:'人工审核'}
     add(details,'权限模式',modes[String(body.mode)])

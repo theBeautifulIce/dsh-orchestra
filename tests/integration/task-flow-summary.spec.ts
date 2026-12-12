@@ -57,6 +57,10 @@ it('binds observed step times to the current node, attempt, and generation in ev
           transitionNode(tx, TEST_SECRET, {
             ...transition, from: 'dispatched', to: 'started', revision: 0, reason: 'executor_started',
           })
+          for(const [generation,rearm] of [[3,0],[3,8],[4,0]] as const)appendNodeRunEvent(tx,TEST_SECRET,node_run_id,'executor.progress_review',{
+            attempt:1,action_generation:generation,rearm_generation:rearm,next_ms:30000,waiting_ms:30000,
+            outcome:generation===3&&rearm===0?'permission_wait':'grace',
+          })
           if (node_id === 'bound') {
             vi.setSystemTime('2026-11-26T03:00:01.400Z')
             transitionNode(tx, TEST_SECRET, {
@@ -102,6 +106,8 @@ it('binds observed step times to the current node, attempt, and generation in ev
     const steps = new Map(result.items[0]?.flow?.steps.map(step => [step.node_id, step]))
     expect(steps.size).toBe(cases.length)
     expect(steps.get('bound')?.observed_timing).toEqual({ started_at: startedAt, ended_at: endedAt })
+    expect(steps.get('active')?.last_review).toEqual({outcome:'permission_wait',at:startedAt,next_ms:30000,waiting_ms:30000})
+    expect(steps.get('bound')?.last_review).toBeUndefined()
     expect(steps.get('active')?.observed_timing).toEqual({ started_at: startedAt })
     expect(steps.get('legacy-bound')?.observed_timing).toEqual({ started_at: startedAt, ended_at: endedAt })
     for (const id of cases.slice(3)) expect(steps.get(id)?.observed_timing, id).toBeUndefined()

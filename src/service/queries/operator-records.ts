@@ -90,7 +90,8 @@ export function readOperatorPage(ctx:ReadCtx,kind:RecordKind,access:Access,query
       "json_extract(q.payload,'$.model.provider')","json_extract(q.payload,'$.call_id')",
       "CASE json_extract(q.payload,'$.decision') WHEN 'allow' THEN '允许本次只读调用' WHEN 'deny' THEN '拒绝' WHEN 'ask' THEN '转人工审核' END")
     if(kind==='human')fields.push("json_extract(q.payload,'$.tool')","json_extract(q.payload,'$.call_id')","json_extract(q.payload,'$.subject')","json_extract(q.payload,'$.actor')","json_extract(q.payload,'$.resolution')")
-    if(kind!=='results'&&kind!=='deliveries')fields.push('q.node_run_id')
+    if(kind!=='results'&&kind!=='deliveries')fields.push('q.node_run_id',"json_extract(q.payload,'$.assigned_role')",
+      "CASE json_extract(q.payload,'$.declared_effect') WHEN 'read' THEN '只读' WHEN 'workspace_write' THEN '修改工作区' WHEN 'external_write' THEN '写入外部系统' WHEN 'unknown' THEN '影响待核对' END")
     if(kind==='tools')fields.push("json_extract(q.payload,'$.tools')","json_extract(q.payload,'$.fixed_tools')","json_extract(q.payload,'$.denied')")
     const tests=fields.map(f=>`instr(lower(${f}),lower(?))`)
     args.push(...fields.map(()=>query))

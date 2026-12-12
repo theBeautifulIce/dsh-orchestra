@@ -1,3 +1,4 @@
+import { fixedRoleForNode } from './fixed-role-attempt.ts'
 import { canonicalJson, sha256Hex } from '../core/canonical.ts'
 import { OrchError } from '../core/errors.ts'
 import { NATIVE_REVIEW_EVENT, TOOL_SCOPE_EVENT, type ToolScopeReceipt, type NativeReviewReceipt, type RoleHumanReceipt } from '../core/execution-permissions.ts'
@@ -12,7 +13,7 @@ export function recordNativeReview(db:Db,secret:string,receipt:NativeReviewRecei
       throw new OrchError('FORBIDDEN','主脑审核不得扩大工具授权')
     const key='native-review:'+sha256Hex(canonicalJson([receipt.node_run_id,receipt.attempt,receipt.action_generation,receipt.executor_session_id,receipt.call_id]))
     if(tx.get('SELECT 1 FROM events WHERE idempotency_key=?',[key]))throw new OrchError('OPERATION_ID_CONFLICT','此工具审核已经登记，不重放授权')
-    const payload={...receipt,run_id:node.run_id,task_id:node.task_id}
+    const payload={...receipt,run_id:node.run_id,task_id:node.task_id,...node.assignment}
     appendNodeRunEvent(tx,secret,receipt.node_run_id,NATIVE_REVIEW_EVENT,payload)
     appendEvent(tx,{type:NATIVE_REVIEW_EVENT,runId:node.run_id,nodeRunId:receipt.node_run_id,idempotencyKey:key,payload})
   })
@@ -29,7 +30,8 @@ export function recordRoleHumanDecision(db:Db, secret:string, receipt:RoleHumanR
       throw new OrchError('CONFIRMATION_MISMATCH','人工裁决与原工具审核不符')
     const key='role-human:'+identity
     if(tx.get('SELECT 1 FROM events WHERE idempotency_key=?',[key]))throw new OrchError('OPERATION_ID_CONFLICT','本次人工裁决已经登记')
-    const payload={...receipt,actor:'human',run_id:node.run_id,task_id:node.task_id}
+    const payload={...receipt,actor:'human',run_id:node.run_id,task_id:node.task_id,...node.assignment,
+      ...(typeof review.declared_effect==='string'&&{declared_effect:review.declared_effect})}
     appendNodeRunEvent(tx,secret,receipt.node_run_id,'approval.role_human',payload)
     appendEvent(tx,{type:'approval.role_human',runId:node.run_id,nodeRunId:receipt.node_run_id,idempotencyKey:key,payload})
   })
@@ -49,13 +51,31 @@ function currentAttempt(tx:import('../infra/sqlite/driver.ts').Tx, db:Db, secret
       if(e.type!=='executor.model_confirmed')return false
       const v=JSON.parse(e.payload);return v.state==='confirmed' && v.attempt===node.attempt && v.action_generation===node.action_generation
     }))throw new OrchError('FORBIDDEN','主脑审核缺少可核验的执行链')
-    return node
+    // Only project identity from the signed scope of this attempt. Never take
+    // the role from a reviewer, a worker's report, or the mutable directory.
+    const assignment:{assigned_role?:string}={}
+    for(const event of chain){
+      if(event.type!==TOOL_SCOPE_EVENT)continue
+      const scope=JSON.parse(event.payload)
+      if(scope?.attempt===node.attempt&&scope.action_generation===node.action_generation
+        &&scope.executor_session_id===node.executor_session_id&&typeof scope.assigned_role==='string')
+        assignment.assigned_role=scope.assigned_role
+    }
+    return {...node,assignment}
 }
 
 export function recordToolScope(db:Db,secret:string,receipt:ToolScopeReceipt) {
   withTx(db,tx=>{
     const node=currentAttempt(tx,db,secret,receipt,new Date().toISOString())
-    const entry=appendNodeRunEvent(tx,secret,receipt.node_run_id,TOOL_SCOPE_EVENT,receipt)
+    // Resolve the frozen version once for this tool set. Missing historical
+    // metadata cannot create permission or block an otherwise valid receipt.
+    const payload={...receipt} as ToolScopeReceipt & {assigned_role?:string}
+    delete payload.assigned_role
+    try {
+      const role=fixedRoleForNode(tx,receipt.node_run_id)
+      if(role)payload.assigned_role=role.name+' · v'+role.version
+    } catch { /* Leave display metadata absent when its origin is not verifiable. */ }
+    const entry=appendNodeRunEvent(tx,secret,receipt.node_run_id,TOOL_SCOPE_EVENT,payload)
     appendEvent(tx,{type:TOOL_SCOPE_EVENT,runId:node.run_id,nodeRunId:receipt.node_run_id,
       payload:{mode:receipt.mode,tool_count:receipt.tool_count,node_event_seq:entry.seq}})
   })

@@ -41,13 +41,15 @@ it('keeps real human resolutions, brain decisions, host decisions and effective 
       tx.run('INSERT INTO local_execution_sources VALUES(?,?,?,?)',[other,'wb','/work/b','sb'])
       tx.run('INSERT INTO local_task_sources VALUES(?,?)',['t1',scope])
       for(const actor of ['brain','host','policy'])appendNodeRunEvent(tx,TEST_SECRET,'nr1','approval.native_review',
-        {actor,tool:'read',decision:actor==='brain'?'allow':'ask',model:{provider:'runner',model:'review-flash'},call_id:'bound-call-7',arguments:{hidden:'sentinel'}})
+        {actor,assigned_role:'核验员 · v1',declared_effect:'read',tool:'read',decision:actor==='brain'?'allow':'ask',model:{provider:'runner',model:'review-flash'},call_id:'bound-call-7',arguments:{hidden:'sentinel'}})
       appendNodeRunEvent(tx,TEST_SECRET,'nr1','executor.tool_scope',{mode:'brain',tools:['read'],fixed_tools:['record.guard'],denied:['restricted.write'],tool_count:1})
     })
     const page=(kind:Parameters<typeof readOperatorPage>[1],source=scope)=>withReadTx(db,ctx=>
       readOperatorPage(ctx,kind,{sources:new Map([[source,'ledger']])},'',20).map(e=>e.record))
     expect(page('human').map(r=>r.id)).toEqual(['review-human'])
     expect(page('brain')).toHaveLength(1)
+    expect(page('brain')[0]?.details).toContainEqual({label:'操作影响',value:'只读'})
+    for(const query of ['核验员','只读'])expect(listSourceRecords(db,{kind:'brain',query}).items).toHaveLength(1)
     expect(page('host')).toHaveLength(2)
     expect(page('tools')[0]?.details).toContainEqual({label:'可用工具',value:'read'})
     expect(JSON.stringify(page('brain'))).not.toContain('sentinel')

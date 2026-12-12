@@ -35,7 +35,8 @@ export function RecordList<T extends OperatorRecord>({kind,items,identify,origin
       summarize={row => {
         const entry = (label: string) => row.details.find(item => item.label === label)?.value
         const title = kind === 'human' ? entry('审批事项') : kind === 'tools' ? entry('所属步骤') : row.title
-        return { title: title || row.title, context: [row.task_title, origin?.(row)].filter(Boolean).join(' · '),
+        return { title: title || row.title, context: [row.task_title, entry('承接角色'), origin?.(row)].filter(Boolean).join(' · '),
+          note:entry('操作影响'), keywords:[entry('工具'),entry('可用工具'),entry('审核模型')].filter(Boolean).join(' '),
           status: kind === 'human' ? operatorStatus(row.status) : kind === 'tools' && entry('可用工具数')
             ? entry('可用工具数') + ' 项工具' : row.status, at: row.at }
       }}
@@ -59,7 +60,7 @@ export function RecordList<T extends OperatorRecord>({kind,items,identify,origin
     const source=(row as OperatorRecord & {origin?:{ledger_id:string}}).origin?.ledger_id
     const key=row.deliverable_key?JSON.stringify([source,row.task_id,row.deliverable_key]):identify(row)
     const group=groups.get(key)??[]
-    if(currentPass(row))group.unshift(row);else group.push(row)
+    if(currentPass(row)&&(!group.length||!currentPass(group[0]!)))group.unshift(row);else group.push(row)
     groups.set(key,group)
   }
   function renderRecord(row:T){

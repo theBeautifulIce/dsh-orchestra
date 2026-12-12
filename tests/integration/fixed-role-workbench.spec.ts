@@ -697,3 +697,30 @@ for (const global of [false,true])it('reject a stale project view '+global,async
   expect(row.definition.projects).toEqual(initial.projects)
  }finally{await f.close()}
 })
+
+for(const changed of [false,true]) it('undo across repaired over-limit history still detects intervening edits: '+changed,async()=>{
+ const f=await setup()
+ try{
+  const id=uuidv7()
+  f.change({action:'save',role_id:id,base:0,definition:roleDefinition})
+  const suggestion={definition:{...roleDefinition,instructions:'比较次序和版本'},reasons:{instructions:'验收后调整'}}
+  const proposal_id=withTx(f.db,tx=>{
+   originalTask(tx,f.alpha,'source-a',[])
+   return proposeRole(tx,f.alpha,'source-a',id,1,suggestion)
+  })
+  const edit={proposal_id,fields:['instructions']}
+  expect(f.change({action:'accept',...edit})).toBe(2)
+  for(let i=2;i<65;i++){const t='p-'+i;f.workspaces.push({id:t,path:join(f.directory,t),sessionIds:[]})}
+  const keys=f.workspaces.map(w=>roleProjectKey(w.id,w.path))
+  const definition=f.view().roles[0]!.definition
+  const over=canonicalJson({...definition,projects:keys,...(changed&&{instructions:'临时人工调整'})})
+  withTx(f.db,tx=>{
+   tx.run('UPDATE fixed_roles SET revision=3 WHERE role_id=?',[id])
+   tx.run('INSERT INTO fixed_role_versions VALUES(?,?,?,?,?)',[id,3,over,sha256Hex(over),new Date().toISOString()])
+  })
+  expect(f.change({action:'save',role_id:id,base:3,definition})).toBe(4)
+  const undo=()=>f.change({action:'undo',...edit})
+  if(changed)expect(undo).toThrow('已被再次修改')
+  else expect(undo()).toBe(5)
+ }finally{await f.close()}
+})

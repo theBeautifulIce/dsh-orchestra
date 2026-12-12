@@ -184,7 +184,7 @@ node update-dsh-orchestra.mjs --package /srv/packages/dsh-orchestra.tgz --profil
 
 ## 同时升级 Orchestra 与 Immunity
 
-从 Orchestra 发布页下载 `dsh-orchestra-pair-updater-1.0.0.zip` 并解压，再从两个插件的发布页分别下载 `.tgz` 和 `SHA256SUMS.txt`。运行下面的命令前，将路径换成当前电脑的路径。Python 3.11 或以上、Node 和 Git 必须可用。先用 `plan` 核对 Desktop 配置里真实链接的插件与本地改动，再用同一组参数执行 `update`。这两个命令都接受 `--orchestra`、`--memory`、`--orchestra-sha256`、`--memory-sha256` 和 `--dsh`（Desktop 随附的 CLI）。自定义存储位置可通过 `--orchestra-data` 和 `--memory-data` 指定。自定义 DSH_HOME 可用 `--dsh-home` 指定。
+从 Orchestra 发布页下载 `dsh-orchestra-pair-updater-1.0.1.zip` 并解压，再从两个插件的发布页分别下载 `.tgz` 和 `SHA256SUMS.txt`。运行下面的命令前，将路径换成当前电脑的路径。Python 3.11 或以上、Node 和 Git 必须可用。先用 `plan` 核对 Desktop 配置里真实链接的插件与本地改动，再用同一组参数执行 `update`。这两个命令都接受 `--orchestra`、`--memory`、`--orchestra-sha256`、`--memory-sha256` 和 `--dsh`（Desktop 随附的 CLI）。自定义存储位置可通过 `--orchestra-data` 和 `--memory-data` 指定。自定义 DSH_HOME 可用 `--dsh-home` 指定。
 
 以 Windows PowerShell 为例，在解压的双插件更新器目录运行：
 

@@ -21,6 +21,7 @@ export type FlowStep = {
   heartbeat_at: string | null
   updated_at: string
   parent_node_run_id: string | null
+  last_review?: { at:string; outcome:'permission_wait'|'extended'|'grace'|'observe'; next_ms:number; waiting_ms?:number }
   block_reason?: string
   development?: FlowDevelopmentFact
 }

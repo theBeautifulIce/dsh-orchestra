@@ -293,10 +293,17 @@ it.each([
     workerContext.provide('llm', { listModels: async () => [{ id: model.model }], resolveModelInfo: async () => ({}) })
     workerContext.provide('tools', { register: () => () => { }, guard: () => () => { } })
     workerContext.provide('approval', { overrideOf: () => 'never', request: async () => 'allowed-once' })
+    const workerReady=Promise.withResolvers<void>()
     workerHost = workerContext.plugin(ctx => installLocalDshHost(ctx, localDshHostConfig.parse({ local: { enabled: true, dataDirectory: join(workerDirectory, 'ledger') } }).local,
-      async options => workerService = await serveDshOrchestra(options), true))
-    await workerHost.await()
-    await expect.poll(() => Boolean(workerService)).toBe(true)
+      async options => {
+        try {
+          workerService=await serveDshOrchestra(options)
+          workerReady.resolve()
+          return workerService
+        } catch(e) {workerReady.reject(e);throw e}
+      }, true))
+    await Promise.all([workerHost.await(),workerReady.promise])
+    expect(workerService).toBeDefined()
   }
   const open: typeof serveDshOrchestra = async options => service = await serveDshOrchestra(options)
   const plugin = host.plugin(ctx => installLocalDshHost(ctx, localDshHostConfig.parse({ local: { enabled: true, modelCapacity: 'routine', dataDirectory: join(directory, 'ledger') } }).local, open, true))
@@ -362,7 +369,7 @@ it.each([
       expect(db.prepare('SELECT COUNT(*) AS n FROM artifacts WHERE run_id=?').get(start.run_id)?.n).toBe(0)
       expect(executionParents).toEqual([])
       expect(listNodes(service!.orchestra.db,start.run_id).items.find(n=>n.node_type==='agent')?.assignee)
-        .toEqual({kind:'role',stage:'planned',name,version:1,endpoint:'independent'})
+        .toEqual({kind:'role',stage:'planned',name,version:1,endpoint:'independent',reason:'此角色熟悉材料核验与回执登记'})
       expect(db.prepare('SELECT COUNT(*) n FROM events WHERE run_id=? AND type=?').get(start.run_id, TOOL_SCOPE_EVENT)?.n).toBe(0)
       expect((await (await request('task-center', '/v1/local-roles')).json()).data.roles[0]).toMatchObject({ completed: 0, waiting: 1, waits: [] })
       const detail = await (await request('task-center', '/v1/local-roles?role=' + roleId)).json()
@@ -403,7 +410,7 @@ it.each([
       return
     }
     expect(listNodes(service!.orchestra.db,start.run_id).items.find(n=>n.node_type==='agent')?.assignee)
-      .toEqual({kind:'role',stage:'observed',name,version:1,endpoint:paired?'independent':'local'})
+      .toEqual({kind:'role',stage:'observed',name,version:1,endpoint:paired?'independent':'local',reason:'此角色熟悉材料核验与回执登记'})
     expect(executorPrompts).toHaveLength(correctDraft ? 2 : 1)
     if (paired) {
       expect(executorPrompts[0]).toContain('独立端现场核验细则')
@@ -419,12 +426,13 @@ it.each([
         node_run_id: id, executor_session_id: session, attempt: 1, action_generation: 1, mode: review??'inherit',
         tools: expect.arrayContaining(['orchestra_rework']), fixed_tools: []
       })
+      expect(stored.assigned_role).toBe(name+' · v1')
       expect(stored.tool_count).toBe(stored.tools.length)
       if(review){
         expect(actualCalls).toHaveLength(useTool?1:0);expect(memoryCalls).toEqual(useTool?[session]:[])
         const decisions=chain.filter(e=>e.type==='approval.native_review').map(e=>JSON.parse(e.payload))
         expect(decisions).toHaveLength(useTool?1:0)
-        if(useTool)expect(decisions[0]).toMatchObject({call_id:actualCalls[0],actor:review==='brain'?'brain':'policy',executor_session_id:session})
+        if(useTool)expect(decisions[0]).toMatchObject({assigned_role:name+' · v1',call_id:actualCalls[0],actor:review==='brain'?'brain':'policy',executor_session_id:session})
         expect(humanCalls).toHaveLength(useTool&&review==='user'?1:0)
         expect(chain.filter(e=>e.type==='approval.role_human')).toHaveLength(humanCalls.length)
       }

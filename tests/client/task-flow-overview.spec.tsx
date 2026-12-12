@@ -27,7 +27,8 @@ it('shows only bound step durations and uses the snapshot time for active work',
     ...flow('timing', [
       { ...step('timing', 'done', '已计时步骤', 'done'),
         observed_timing: { started_at: now, ended_at: '2026-11-26T03:00:01.500Z' } },
-      { ...step('timing', 'active', '活动步骤', 'started'), observed_timing: { started_at: now } },
+      { ...step('timing', 'active', '活动步骤', 'started'), observed_timing: { started_at: now },
+        last_review:{outcome:'permission_wait' as const,at:now,next_ms:30000,waiting_ms:30000} },
       { ...step('timing', 'legacy', '历史步骤', 'done'), ended_at: '2026-11-26T03:00:09.000Z' },
       { ...step('timing', 'future', '快照倒退', 'started'),
         observed_timing: { started_at: '2026-11-26T03:00:03.000Z' } },
@@ -41,6 +42,7 @@ it('shows only bound step durations and uses the snapshot time for active work',
     const node = (id: string) => view.container.querySelector(`[data-flow-node="timing-${id}"]`)
     expect(node('done')?.textContent).toContain('1.5s')
     expect(node('active')?.textContent).toContain('2.0s')
+    expect(node('active')?.textContent).toContain('等待 DSH 权限确认 · 已等 30 秒 · 28 秒后复查')
     expect(node('legacy')?.textContent).toContain('用时未记录')
     expect(node('legacy')?.getAttribute('title')).not.toContain('03:00:09')
     expect(node('future')?.textContent).toContain('用时未记录')
