@@ -1,6 +1,6 @@
-import type { ReactNode } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { EffectiveRole, FixedRole } from '../../core/fixed-role.ts'
-import { ROLE_CAPABILITY_FIELDS, roleCapabilityChoices, roleToolChoice, type RoleOptions } from '../../core/role-options.ts'
+import { ROLE_CAPABILITY_FIELDS, roleCapabilityChoices, roleToolChoice, type RoleCapabilityField, type RoleOptions } from '../../core/role-options.ts'
 import { RoleIcon, type RoleDirectory, type RoleEntry } from './role-overview.tsx'
 import { RoleChoicePicker } from './role-choice-picker.tsx'
 
@@ -12,10 +12,17 @@ const capabilityHint = {
   mcp:'选择项目明确授权的 MCP 工具。执行时仍核验来源会话、任务范围和工具权限。',
 }
 
+const sections = [
+  ['user','基本资料'],['folder','适用范围'],['edit','工作说明'],['tools','可用能力'],['device','执行与记忆'],['result','交付要求'],
+] as const
+export type RoleSection = typeof sections[number][0]
+
 export function RoleSettings({
+  section, onSection, showRequired,
   draft, settings, entry, projects, project, restricted, options, optionsError, reloadOptions,
   setProject, setRestricted, set, setting, templateRule, inherit,
 }: {
+  section:RoleSection; onSection:(section:RoleSection)=>void; showRequired:boolean
   draft:FixedRole; settings:EffectiveRole; entry?:RoleEntry
   projects:RoleDirectory['projects']; project:string; restricted:boolean
   options?:RoleOptions; optionsError:string; reloadOptions:()=>void
@@ -33,30 +40,76 @@ export function RoleSettings({
     set('projects',ids)
     if (project&&!ids.includes(project))setProject('')
   }
-  const jump = (section:string, source:HTMLButtonElement)=>{
-    const target=source.closest('fieldset')?.querySelector<HTMLElement>('[data-section="'+section+'"]')
-    target?.focus({preventScroll:true})
-    target?.scrollIntoView?.({block:'start',behavior:'instant'})
+  const [capability,setCapability] = useState<RoleCapabilityField>('tools')
+  const [expanded,setExpanded] = useState(false)
+  const wide = expanded && section==='edit'
+  const id = useId()
+  const content = useRef<HTMLDivElement>(null)
+  const editor = useRef<HTMLTextAreaElement>(null)
+  const focusSection = useRef(false)
+  const activeTitle = sections.find(([key])=>key===section)![1]
+  const common = section==='user'||section==='folder'
+  const descriptions:Record<RoleSection,string> = {
+    user:draft.tags.length ? draft.tags.length+' 个标签' : '名称、简介与标签',
+    folder:restricted ? draft.projects.length+' 个指定项目' : '不限项目',
+    edit:settings.instructions.trim().length ? settings.instructions.length+' 字' : '职责与工作步骤',
+    tools:settings.tools.length+' 工具 · '+settings.skills.length+' 技能',
+    device:(settings.endpoint==='local'?'本机':'独立端')+' · '+(settings.memory==='off'?'记忆关闭':'可查记忆'),
+    result:'最多 '+settings.template.max_results+' 项'+(settings.template.require_attachment?' · 附件必填':''),
   }
-  return <>
-    <nav className="role-section-nav" aria-label="设置分区">
-      {([['user','基本资料'],['folder','适用范围'],['edit','工作说明'],['tools','可用能力'],['device','执行与记忆'],['result','交付要求']] as const)
-        .map(([key,label])=><button className="role-jump" type="button" key={key} onClick={e=>jump(key,e.currentTarget)}><RoleIcon name={key}/>{label}</button>)}
+  function focusCurrent() {
+    const panel=content.current?.querySelector<HTMLElement>('[data-section]:not([hidden])')
+    panel?.focus({preventScroll:true})
+    const box=content.current?.getBoundingClientRect()
+    if (box && (box.top < 0 || box.top > window.innerHeight * .65)) content.current?.scrollIntoView?.({block:'start'})
+  }
+  useLayoutEffect(()=>{
+    if (focusSection.current) { focusSection.current=false;focusCurrent() }
+  },[section])
+  function activate(key:RoleSection) {
+    if (key===section) return focusCurrent()
+    focusSection.current=true
+    setExpanded(false)
+    onSection(key)
+  }
+  function resizeEditor(next:boolean) {
+    setExpanded(next)
+    requestAnimationFrame(()=>{
+      editor.current?.focus({preventScroll:true})
+      content.current?.scrollIntoView?.({block:'nearest'})
+    })
+  }
+  const panel = (key:RoleSection) => ({
+    id:id+key, 'data-section':key, 'aria-labelledby':id+key+'-button', hidden:section!==key, tabIndex:-1,
+  })
+  return <div className="role-editor" data-expanded={wide || undefined}
+    onKeyDown={e=>{if(wide&&e.key==='Escape'&&!e.nativeEvent.isComposing){e.preventDefault();resizeEditor(false)}}}>
+    <nav className="role-section-nav" aria-label="设置分区" hidden={wide}>
+      {sections.map(([key,label])=><button type="button" className="role-jump" key={key} id={id+key+'-button'}
+        aria-pressed={section===key} aria-controls={id+key} aria-description={descriptions[key]} data-info={descriptions[key]}
+        onClick={()=>activate(key)}><RoleIcon name={key}/><span>{label}</span></button>)}
     </nav>
-    <div className="role-sections">
-      <section className="role-section" data-section="user" tabIndex={-1}>
-        <h2>基本资料</h2>
+    <div className="role-sections" ref={content}>
+      <header className="role-pane-title">
+        <h2><RoleIcon name={section}/>{activeTitle}</h2>
+        {common ? <small>适用于整个角色</small> :
+          <label className="role-scope-picker">当前配置<select value={project} onChange={e=>setProject(e.target.value)}>
+            <option value="">全局默认</option>{scopeProjects.map(p=><option key={p.id} value={p.id}>{p.label} · 项目覆盖</option>)}
+          </select></label>}
+      </header>
+      {!common&&project&&<p className="role-project-hint">当前仅编辑此项目。未单独修改的设置沿用全局默认。</p>}
+      <section className="role-section" {...panel('user')}>
         <div className="role-settings-grid">
-          <label>角色名称<input required maxLength={64} value={draft.name} onChange={e=>set('name',e.target.value)}/></label>
+          <label>角色名称<input required aria-invalid={showRequired&&!draft.name.trim()||undefined} maxLength={64} placeholder="例如：资料核验员" value={draft.name} onChange={e=>set('name',e.target.value)}/></label>
           <label>标签<input key={entry?.version} defaultValue={draft.tags.join('，')} placeholder="多个标签用逗号分隔"
             onChange={e=>{const tags=[...new Set(e.currentTarget.value.split(/[,，\n]/u).map(value=>value.trim()).filter(Boolean))];set('tags',tags)}}/></label>
         </div>
-        <label>给主脑的简介<textarea required maxLength={240} rows={2} value={draft.brief} placeholder="描述擅长的任务，帮助主脑自动分派" onChange={e=>set('brief',e.target.value.replace(/[\r\n]+/gu,' '))}/></label>
+        <label>给主脑的简介<textarea required aria-invalid={showRequired&&!draft.brief.trim()||undefined} maxLength={240} rows={4} value={draft.brief} placeholder="描述擅长的任务，帮助主脑自动分派" onChange={e=>set('brief',e.target.value.replace(/[\r\n]+/gu,' '))}/></label>
+        {showRequired&&(!draft.name.trim()||!draft.brief.trim())&&<p role="alert">请填写角色名称和给主脑的简介。</p>}
+        <small>主脑根据名称、简介和任务内容自动分派。没有匹配的角色时，使用默认智能体。</small>
         {!entry&&<label className="role-checkbox"><input type="checkbox" checked={draft.enabled} onChange={e=>set('enabled',e.target.checked)}/> 创建后接收新任务</label>}
       </section>
-      <section className="role-section" data-section="folder" tabIndex={-1}>
-        <h2>适用范围</h2>
-        <div className="role-settings-grid">
+      <section className="role-section" {...panel('folder')}>
         <label>适用项目<select value={restricted?'selected':'all'} onChange={e=>{
           const selected=e.currentTarget.value==='selected'
           setRestricted(selected)
@@ -66,40 +119,41 @@ export function RoleSettings({
           <option value="all" disabled={entry?.partial_membership}>不限项目</option>
           <option value="selected">仅指定项目</option>
         </select></label>
-        <label>当前配置<select value={project} onChange={e=>setProject(e.target.value)}>
-          <option value="">全局默认</option>{scopeProjects.map(p=><option key={p.id} value={p.id}>{p.label} · 项目覆盖</option>)}
-        </select></label>
-        </div>
+        <small>{restricted?'选择此角色可以接收任务的项目。':'主脑可以在所有已授权项目中分派此角色。'}</small>
         {restricted&&<RoleChoicePicker label="项目" values={draft.projects} options={projects}
           onChange={chooseMembership} limit={64} empty="当前没有可管理的项目。"/>}
         {entry?.partial_membership && <small>部分适用项目当前不可见。此处只编辑可见项目。</small>}
-        <small>{project?'以下设置只覆盖所选项目，其他项目沿用原配置。':'适用项目默认共用以下设置。需要单独调整时，在「当前配置」选择项目。'}</small>
+        <p className="role-help">在工作说明、能力、执行与交付分区，可用「当前配置」为某个项目单独设置。</p>
       </section>
-    <section className="role-section role-instructions" data-section="edit" tabIndex={-1}>
-      <div className="role-section-head"><h2>工作说明</h2><small>{settings.instructions.length} / 6000</small></div>
-      <label><span className="role-visually-hidden">工作说明</span><textarea value={settings.instructions} maxLength={6000} rows={10}
-        placeholder="写清职责、工作顺序和遇到例外时的处理方式" onChange={e=>setting('instructions',e.target.value)}/></label>
-      {inherit('instructions')}
-    </section>
-    <section className="role-section" data-section="tools" tabIndex={-1}>
-      <div className="role-section-head"><h2>可用能力</h2><button type="button" onClick={reloadOptions}>刷新能力目录</button></div>
-      {optionsError&&<p className="role-options-error" role="status">{optionsError}</p>}
-      {matchingOptions?.project_catalog_error&&<p className="role-help" role="status">{matchingOptions.project_catalog_error}。仍可选择本机能力。</p>}
-      {!matchingOptions&&!optionsError&&<p className="role-help" role="status">正在读取当前配置的能力目录…</p>}
-      <div className="role-capabilities-grid">
-        {ROLE_CAPABILITY_FIELDS.map(key=><div key={key} className="role-capability">
-          <RoleChoicePicker key={project} label={roleCapabilityLabels[key]} values={settings[key]}
-            options={matchingOptions?roleCapabilityChoices(matchingOptions,key,project,draft.projects,settings.endpoint):[]}
-            fallback={key==='tools'?roleToolChoice:undefined}
+      <section className="role-section role-instructions" {...panel('edit')}>
+        <div className="role-section-head"><small>写清职责、工作步骤和例外处理。</small>
+          <button type="button" aria-pressed={wide} onClick={()=>resizeEditor(!wide)}>{wide?'退出放大':'放大编辑'}</button>
+        </div>
+        <label><span className="role-visually-hidden">工作说明</span><textarea ref={editor} value={settings.instructions}
+          maxLength={6000} rows={10} placeholder="例如：逐条检查来源，标记存疑内容，最后给出可核对的结论。"
+          onChange={e=>setting('instructions',e.target.value)}/></label>
+        <div className="role-editor-meta">{inherit('instructions')}<small>{settings.instructions.length} / 6000</small></div>
+      </section>
+      <section className="role-section" {...panel('tools')}>
+        <div className="role-section-head"><small>按来源选择角色需要的工具与技能。</small>
+          <button type="button" onClick={reloadOptions}>刷新能力目录</button></div>
+        {optionsError&&<p className="role-options-error" role="status">{optionsError}</p>}
+        {matchingOptions?.project_catalog_error&&<p className="role-help" role="status">{matchingOptions.project_catalog_error}。仍可选择本机能力。</p>}
+        <div className="role-kind-switch" role="group" aria-label="能力分类">
+          {ROLE_CAPABILITY_FIELDS.map(key=><button key={key} type="button" aria-pressed={capability===key}
+            onClick={()=>setCapability(key)}>{roleCapabilityLabels[key]}<span>{settings[key].length}</span></button>)}
+        </div>
+        <div className="role-capabilities-grid">
+          <RoleChoicePicker key={project+'-'+capability} label={roleCapabilityLabels[capability]} values={settings[capability]}
+            options={matchingOptions?roleCapabilityChoices(matchingOptions,capability,project,draft.projects,settings.endpoint):[]}
+            fallback={capability==='tools'?roleToolChoice:undefined} inline
             loading={!matchingOptions&&!optionsError} unavailable={!!optionsError}
-            empty={key==='skills'&&!project?'当前范围没有可选技能。项目里的技能可在该项目的配置中选择。':'当前范围没有可选项。'}
-            onChange={values=>setting(key,values)}/>
-          <small>{capabilityHint[key]}</small>{inherit(key)}
-        </div>)}
-      </div>
-    </section>
-    <section className="role-section" data-section="device" tabIndex={-1}>
-      <h2>执行与项目记忆</h2>
+            empty={capability==='skills'&&!project?'当前范围没有可选技能。项目里的技能可在该项目的配置中选择。':'当前范围没有可选项。'}
+            onChange={values=>setting(capability,values)}/>
+          <small>{capabilityHint[capability]}</small>{inherit(capability)}
+        </div>
+      </section>
+    <section className="role-section" {...panel('device')}>
       <div className="role-settings-grid">
         <div className="role-section-column">
           <div className="role-field">
@@ -133,8 +187,7 @@ export function RoleSettings({
         </div>
       </div>
     </section>
-    <section className="role-section" data-section="result" tabIndex={-1}>
-      <h2>交付要求</h2>
+    <section className="role-section" {...panel('result')}>
       <div className="role-settings-grid role-delivery-grid">
         <div className="role-section-column">
           <label>最多结果数<select value={settings.template.max_results} onChange={e=>templateRule('max_results',Number(e.target.value))}>
@@ -148,5 +201,5 @@ export function RoleSettings({
       {inherit('template')}
     </section>
     </div>
-  </>
+  </div>
 }

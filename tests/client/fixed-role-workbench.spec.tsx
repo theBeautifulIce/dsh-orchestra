@@ -124,6 +124,7 @@ it('keeps inherited project values when a field only receives focus', async () =
     await view.click(button(view, '核验员'))
     const selector = control<HTMLSelectElement>(view, '当前配置')
     await act(async () => { selector.value = project; selector.dispatchEvent(new Event('change', { bubbles: true })) })
+    await view.click(button(view,'可用能力'))
     expect(view.text()).toContain('DSH 内置工具')
     const toolSearch = view.findAll('input[aria-label="搜索工具"]')[0] as HTMLInputElement
     await act(async () => { toolSearch.focus(); toolSearch.blur() })
@@ -266,20 +267,25 @@ it('allows explicit project selection, groups tools by source, and saves the sel
   const backend=host(),view=await renderPanel(<DshLocalPanel />)
   try{
     await view.click(button(view,'角色管理'));await view.flush();await view.click(button(view,'核验员'));await view.flush()
+    await view.click(button(view,'适用范围'))
     const scope=control<HTMLSelectElement>(view,'适用项目')
     expect(scope.selectedOptions[0]?.textContent).toBe('不限项目')
     await act(async()=>{scope.value='selected';scope.dispatchEvent(new Event('change',{bubbles:true}))})
     expect((button(view,'保存角色设定') as HTMLButtonElement).disabled).toBe(true)
     const choose=async(label:string,text:string)=>{
       const group=view.findAll('.role-picker').find(el=>el.querySelector('.role-picker-title strong')?.textContent===label)!
-      const details=group.querySelector('details')!
-      await act(async()=>{details.open=true})
-      const choice=[...details.querySelectorAll('label')].find(option=>option.textContent?.includes(text))!.querySelector('input')!
+      const details=group.querySelector('details')
+      if(details)await act(async()=>{details.open=true})
+      const choice=[...group.querySelectorAll('label')].find(option=>option.textContent?.includes(text))!.querySelector('input')!
       await act(async()=>choice.click())
     }
     await choose('项目','项目甲')
+    await view.click(button(view,'可用能力'))
     await choose('工具','查看综合热门视频')
+    const chooseKind=async (name:string)=>view.click(view.findAll('.role-kind-switch button').find(b=>b.textContent?.startsWith(name))!)
+    await chooseKind('技能')
     await choose('技能','AI HOT')
+    await chooseKind('工具')
     expect(view.findAll('.role-choice-group').map(el=>el.textContent)).toContainEqual(expect.stringContaining('B 站插件'))
     expect(view.findAll('.role-choice-group').map(el=>el.textContent)).toContainEqual(expect.stringContaining('DSH 内置工具'))
     await view.click(button(view,'保存角色设定'))
@@ -296,7 +302,9 @@ it('keeps the chosen project in scope, protects drafts and saves once with the k
       await act(async()=>{input.value=value;input.dispatchEvent(new Event('change',{bubbles:true}))})
     }
     await select('当前配置',project)
+    await view.click(button(view,'适用范围'))
     await select('适用项目','selected')
+    await view.click(button(view,'工作说明'))
     expect(control<HTMLSelectElement>(view,'当前配置').value).toBe(project)
     await view.click(button(view,'返回角色列表'))
     expect(view.text()).toContain('离开会丢失这次修改')
@@ -315,6 +323,70 @@ it('keeps the chosen project in scope, protects drafts and saves once with the k
     await view.click(button(view,'返回角色列表'))
     expect(document.activeElement).toBe(button(view,'核验员'))
   }finally{view.unmount();vi.unstubAllGlobals()}
+})
+
+it('已有角色直接编辑职责，放大与跨区切换保留草稿和项目覆盖，搜索回车不提交',async()=>{
+  const backend=host(),view=await renderPanel(<DshLocalPanel/>)
+  try{
+    await view.click(button(view,'角色管理'));await view.flush()
+    await view.click(button(view,'核验员'));await view.flush()
+    const active=()=>view.findAll('[data-section]:not([hidden])').map(el=>el.getAttribute('data-section'))
+    expect(active()).toEqual(['edit'])
+    const editor=control<HTMLTextAreaElement>(view,'工作说明')
+    await view.click(button(view,'放大编辑'))
+    expect(view.findAll('.role-editor[data-expanded]')).toHaveLength(1)
+    const enter=async (input:HTMLTextAreaElement|HTMLInputElement,value:string)=>{
+      await act(async()=>{
+        Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input),'value')!.set!.call(input,value)
+        input.dispatchEvent(new Event('input',{bubbles:true}))
+      })
+    }
+    const instructions='逐条核实原始材料。\n'.repeat(180)
+    await enter(editor,instructions)
+    await act(async()=>{editor.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))})
+    expect(view.findAll('.role-editor[data-expanded]')).toHaveLength(0)
+    const scope=control<HTMLSelectElement>(view,'当前配置')
+    await act(async()=>{scope.value=project;scope.dispatchEvent(new Event('change',{bubbles:true}))})
+    await enter(editor,'项目专用说明')
+    await view.click(button(view,'可用能力'));await view.flush()
+    expect(active()).toEqual(['tools'])
+    const search=view.findAll('input[aria-label="搜索工具"]')[0] as HTMLInputElement
+    await enter(search,'热门')
+    const key=new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true})
+    await act(async()=>{search.dispatchEvent(key)})
+    expect(key.defaultPrevented).toBe(true)
+    expect(backend.writes).toHaveLength(0)
+    expect(view.findAll('.role-picker-options')[0]?.textContent).toContain('综合热门视频')
+    await view.click(button(view,'交付要求'))
+    expect(active()).toEqual(['result'])
+    await view.click(button(view,'工作说明'))
+    expect(editor.value).toBe('项目专用说明')
+    await view.click(button(view,'恢复全局设置'))
+    expect(editor.value).toBe(instructions)
+    await view.click(button(view,'保存角色设定'));await view.flush()
+    expect(backend.writes).toHaveLength(1)
+    expect(backend.writes[0]).toMatchObject({definition:{instructions,overrides:{}}})
+  } finally {view.unmount();vi.unstubAllGlobals()}
+})
+
+it('新增角色先填资料，在其他分区保存缺失信息时回到资料并保留工作说明',async()=>{
+  const backend=host(),view=await renderPanel(<DshLocalPanel/>)
+  try{
+    await view.click(button(view,'角色管理'));await view.flush()
+    await view.click(button(view,'新增角色'));await view.flush()
+    expect(view.findAll('[data-section=user]:not([hidden])')).toHaveLength(1)
+    await view.click(button(view,'工作说明'))
+    const editor=control<HTMLTextAreaElement>(view,'工作说明')
+    await act(async()=>{
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(editor,'保留我的草稿')
+      editor.dispatchEvent(new Event('input',{bubbles:true}))
+    })
+    await view.click(button(view,'保存角色设定'));await view.flush()
+    expect(view.findAll('[data-section=user]:not([hidden]) [aria-invalid=true]')).toHaveLength(2)
+    expect(backend.writes).toHaveLength(0)
+    await view.click(button(view,'工作说明'))
+    expect(editor.value).toBe('保留我的草稿')
+  } finally {view.unmount();vi.unstubAllGlobals()}
 })
 
 it('toggles reception from the directory and requires a second click before deleting the role',async()=>{

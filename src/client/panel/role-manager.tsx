@@ -10,7 +10,7 @@ import { RoleMetrics } from './role-metrics.tsx'
 import { RoleAssistant } from './role-assistant.tsx'
 import { RoleProposalRecord } from './role-proposal-history.tsx'
 import type { RoleOptions } from '../../core/role-options.ts'
-import { RoleSettings } from './role-settings.tsx'
+import { RoleSettings, type RoleSection } from './role-settings.tsx'
 import { ROLE_SETTINGS_CSS } from './role-settings-styles.ts'
 
 const tabs=[['settings','角色设定'],['history','履历与任务'],['suggestions','主脑建议']] as const
@@ -23,6 +23,8 @@ export function RoleManager({openTask}:{openTask:(origin:TaskLedgerOrigin,task:s
   const choicesRead=useRef<AbortController|undefined>(undefined)
   const [data,setData]=useState<Directory>(),[error,setError]=useState(''),[busy,setBusy]=useState(false)
   const [id,setId]=useState(''),[draft,setDraft]=useState<FixedRole>(),[base,setBase]=useState(0),[project,setProject]=useState('')
+  const [section,setSection]=useState<RoleSection>('edit')
+  const [showRequired,setShowRequired]=useState(false)
   const [tab,setTab]=useState<typeof tabs[number][0]>('settings')
   const [restricted,setRestricted]=useState(false)
   const [deleteConfirm,setDeleteConfirm]=useState(false)
@@ -130,6 +132,7 @@ export function RoleManager({openTask}:{openTask:(origin:TaskLedgerOrigin,task:s
         if(e?.name!=='AbortError')setError(String(e))
       });return
     }
+    setSection(row?'edit':'user');setShowRequired(false)
     setHistoryOffset(0);setHistory({items:[],next:null});setTab(nextTab);setDeleteConfirm(false);setSource('')
     setRestricted(!!row?.definition.projects.length||!!row?.partial_membership)
     setId(row?.id??crypto.randomUUID());setDraft(structuredClone(row?.definition??defaultRole))
@@ -264,12 +267,20 @@ export function RoleManager({openTask}:{openTask:(origin:TaskLedgerOrigin,task:s
     {!data&&!error&&<p role="status">正在读取角色…</p>}
     {!draft&&data&&(!data.compact||focus.current!=='new')&&<RoleOverview directory={data} filter={filter} onFilter={changeFilter}
       onRole={role=>edit(role)} onToggle={toggleRole} busy={busy} loading={loading}/>}
-    {draft&&settings&&tab==='settings'&&<form className="role-settings-form" onKeyDown={e=>{
+    {draft&&settings&&tab==='settings'&&<form className="role-settings-form" noValidate onKeyDown={e=>{
+      if(e.key==='Enter' && e.target instanceof HTMLInputElement && e.target.type==='search')e.preventDefault()
       if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'&&!e.nativeEvent.isComposing){
         e.preventDefault()
         if(!busy&&!chooseMissingProjects)e.currentTarget.requestSubmit()
       }
-    }} onSubmit={e=>{e.preventDefault();if(chooseMissingProjects)return
+    }} onSubmit={e=>{e.preventDefault();if(chooseMissingProjects||busy)return
+      // Required fields can be on a different page. Open that page before focusing the missing input.
+      if(!draft.name.trim()||!draft.brief.trim()){
+        setShowRequired(true);setSection('user')
+        requestAnimationFrame(()=>root.current?.querySelector<HTMLElement>('[data-section=user] [aria-invalid=true]')?.focus())
+        return
+      }
+      if(!e.currentTarget.reportValidity())return
       void submit({action:'save',role_id:id,base,definition:draft},(version,latest)=>{
       const saved=latest.roles.find(row=>row.id===id)
       if(saved){syncEditedRole(saved);setTab('settings')}
@@ -277,15 +288,16 @@ export function RoleManager({openTask}:{openTask:(origin:TaskLedgerOrigin,task:s
       setBase(saved?.version??version)
     })}}>
       <fieldset className="role-settings-form role-settings-fields" disabled={busy}>
-        <RoleSettings draft={draft} settings={settings} entry={entry} projects={data?.projects??[]} project={project}
+        <RoleSettings section={section} onSection={setSection} showRequired={showRequired} draft={draft} settings={settings} entry={entry} projects={data?.projects??[]} project={project}
           restricted={restricted} options={choices} optionsError={optionsError} reloadOptions={()=>void loadChoices()}
           setProject={setProject} setRestricted={setRestricted} set={set} setting={setting} templateRule={templateRule} inherit={label}/>
       </fieldset>
       <footer className="role-savebar">
-        <span className="role-save-scope"><RoleIcon name="folder"/>{data?.projects.find(p=>p.id===project)?.label??'全局默认'}</span>
-        {chooseMissingProjects?<small>选择至少一个项目，或将范围设为「不限项目」。</small>:manualChanges&&<small>设定有未保存的修改</small>}
+        <span className="role-save-scope"><RoleIcon name="folder"/>{section==='user'||section==='folder'?'角色通用设置':data?.projects.find(p=>p.id===project)?.label??'全局默认'}</span>
+        {chooseMissingProjects?<button type="button" className="role-fix-scope" onClick={()=>setSection('folder')}>请选项目或改为不限项目</button>
+          :manualChanges&&<small role="status">有未保存的修改</small>}
         {!manualChanges&&!chooseMissingProjects&&notice&&<small role="status">{notice}</small>}
-        <button className="role-primary" type="submit" title="Ctrl / ⌘ + S" aria-keyshortcuts="Control+s Meta+s" disabled={busy||chooseMissingProjects}>{busy?'正在保存…':'保存角色设定'}</button>
+        <button className="role-primary" type="submit" title="保存本角色所有分区的改动（Ctrl / ⌘ + S）" aria-keyshortcuts="Control+s Meta+s" disabled={busy||chooseMissingProjects}>{busy?'正在保存…':'保存角色设定'}</button>
       </footer>
     </form>}
     {entry&&tab==='history'&&<section className="role-tab-page" aria-label="履历与任务">
