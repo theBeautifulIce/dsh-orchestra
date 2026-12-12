@@ -202,6 +202,10 @@ it('removing source stores exits and cancels only the source surface while globa
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'http://localhost'), target = new URL(url.searchParams.get('path')!, 'http://orchestra.invalid')
     if (url.searchParams.get('scope') === 'task-center') return response(result(target.searchParams))
+    if (url.searchParams.get('scope') === 'plugin-update' && target.pathname === '/v1/settings/plugin-update'
+      && url.searchParams.size === 2 && init?.method === 'GET') {
+      return response({ current: '0.2.5', supported: true, automatic: false, phase: 'idle' })
+    }
     sourceCalls.push(target.pathname)
     expect(url.searchParams.get('sessionId')).toBe('never-used')
     expect(url.searchParams.get('workspaceId')).toBe('alpha')
@@ -217,7 +221,8 @@ it('removing source stores exits and cancels only the source surface while globa
   try {
     await view.flush()
     await view.click(view.findAll('nav[aria-label="主菜单"] button').find(button => button.textContent === '设置')!)
-    expect(view.text()).toContain('此来源工具需要活动会话')
+    expect(view.text()).toContain('插件更新')
+    expect(view.text()).toContain('打开工作区会话后可配置')
     expect(sourceCalls).toEqual([])
     await act(async () => {
       test.sessions.list.set({ byId: { 'never-used': { id: 'never-used', retainedBy: { mainView: 1 } } } })
@@ -236,7 +241,8 @@ it('removing source stores exits and cancels only the source surface while globa
     expect(test.entries.get('main')).toBe(test.main)
     const before = sourceCalls.length
     await view.click(view.findAll('nav[aria-label="主菜单"] button').find(button => button.textContent === '设置')!)
-    expect(view.text()).toContain('此来源工具需要活动会话')
+    expect(view.text()).toContain('插件更新')
+    expect(view.text()).toContain('打开工作区会话后可配置')
     expect(sourceCalls).toHaveLength(before)
   } finally { view.unmount(); await sources?.dispose(); await test.plugin.dispose(); vi.unstubAllGlobals() }
 })

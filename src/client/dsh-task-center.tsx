@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { PluginUpdates } from './panel/plugin-updates.tsx'
+import { DisplayPreferenceSettings } from './panel/display-preference-settings.tsx'
 import { centerClient, createCenterFetcher, localPanelBase, resolveCenterOrigin } from './dsh-task-center-api.ts'
 import { RoleManager } from './panel/role-manager.tsx'
 import { taskDetailRead } from './api/task-detail-read.ts'
@@ -113,7 +115,7 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
    if(tab==='results'||tab==='deliveries')setResultTab(tab);else setApprovalTab(tab)
  }
  const [sourceRoute,setSourceRoute]=useState<{route:PanelRoute; fetcher:FetchLike}>()
- const [resourceRoute,setResourceRoute]=useState<'memory'|'workflows'>(),[chosenSource,setChosenSource]=useState('')
+ const [resourceRoute,setResourceRoute]=useState<'memory'|'workflows'|'settings'>(),[chosenSource,setChosenSource]=useState('')
  const resourceSource=resourceSources.find(s=>s.id===chosenSource)
  const receiptRequest=useRef<AbortController | null>(null)
  const [refreshNonce,setRefreshNonce]=useState(0),[showArchive,setShowArchive]=useState(false)
@@ -171,7 +173,7 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
  function openSource(next: PanelRoute) {
    dismissReceipt()
    if (sourceFetcher) setSourceRoute({route:next, fetcher:sourceFetcher})
-   else if(next==='memory'||next==='workflows'){setResourceRoute(next);setChosenSource('')}
+   else if(next==='memory'||next==='workflows'||next==='settings'){setResourceRoute(next);setChosenSource('')}
    else setReceiptError('此来源工具需要活动会话；全局总览、任务及审批查询仍可使用。')
  }
  function navigate(next: PanelRoute) {
@@ -195,6 +197,11 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
  }
  const back=()=>{dismissReceipt();setManage(undefined);setSourceRoute(undefined);setReadTarget(undefined);setCursor(undefined);setDecisionCursor(undefined)}
  if(showRoles&&!readTarget&&!manage)return <PanelShell rolesEnabled activeRoute="roles" onNavigate={navigate} serviceConnected={confirmedIndex}><RoleManager openTask={(origin,taskId,runId)=>read({origin,taskId,runId})}/></PanelShell>
+ if(resourceRoute==='settings'&&!sourceFetcher)return <PanelShell rolesEnabled activeRoute="settings" onNavigate={navigate} serviceConnected={confirmedIndex}>
+   <section className="ops-page ops-settings-page"><header className="ops-page-header"><div><h1>设置</h1>
+     <p className="ops-meta">打开工作区会话后可配置该会话的模型和执行方式。</p>
+   </div></header><div className="ops-settings-section"><PluginUpdates/><DisplayPreferenceSettings/></div></section>
+ </PanelShell>
  if(resourceRoute&&!sourceFetcher)return <PanelShell rolesEnabled activeRoute={resourceRoute} onNavigate={navigate} serviceConnected={confirmedIndex} streamStatus="polling">
    <section className="ops-page"><h1>{resourceRoute==='memory'?'记忆管理':'Workflow 管理'}</h1>
      <label>来源会话 <select value={resourceSource?.id??''} onChange={e=>setChosenSource(e.target.value)}><option value="">选择工作区与会话</option>

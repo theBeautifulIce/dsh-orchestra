@@ -1,6 +1,9 @@
 import type { StreamStatus } from '../api/sse.ts'
 import { THEMED_COLOR as COLOR } from './tokens.ts'
 
+declare const __ORCHESTRA_VERSION__: string
+const bundledVersion = typeof __ORCHESTRA_VERSION__ === 'string' ? __ORCHESTRA_VERSION__ : undefined
+
 export type SettingsScreenProps = {
   /** 服务是否可达：由宿主探测 /health 得到；没探到就显示未知。 */
   serviceConnected?: boolean
@@ -12,7 +15,7 @@ export type SettingsScreenProps = {
   streamStatus?: StreamStatus
   /** 服务当前阶段：由 /health 返回的 phase 原样带出。 */
   phase?: string
-  /** 面板版本：由宿主注入；宿主拿不到就显示未知。 */
+  /** 宿主提供版本优先，其次使用构建时写入的面板版本。 */
   panelVersion?: string
   /** 重新探测真实状态；宿主没提供就不显示这个入口。 */
   onRefresh?: () => void
@@ -78,7 +81,7 @@ export function buildRows(props: SettingsScreenProps): SettingRow[] {
     {
       key: 'version',
       label: '面板版本',
-      value: props.panelVersion ?? UNKNOWN,
+      value: props.panelVersion ?? bundledVersion ?? UNKNOWN,
       tone: 'plain',
     },
   ]

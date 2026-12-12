@@ -25,7 +25,7 @@ Orchestra 是 DeepSeek Harness（DSH）的任务管理与工作流编排插件�
 
 **会话是工作的执行载体，任务才是工作的管理对象。** 不论一次工作只需要一个 Agent，还是需要多个 Agent 分工，管理任务的价值都成立。
 
-[下载 v0.2.4 正式版](https://github.com/theBeautifulIce/dsh-orchestra/releases/tag/v0.2.4) · [快速开始](#快速开始) · [任务协作示例](#一项任务如何组织协作) · [实机验收](#真实运行与证据) · [使用指南](#从会话交办到成果验收) · [提交 Issue](https://github.com/theBeautifulIce/dsh-orchestra/issues/new)
+[下载 v0.2.5 正式版](https://github.com/theBeautifulIce/dsh-orchestra/releases/tag/v0.2.5) · [快速开始](#快速开始) · [任务协作示例](#一项任务如何组织协作) · [实机验收](#真实运行与证据) · [使用指南](#从会话交办到成果验收) · [提交 Issue](https://github.com/theBeautifulIce/dsh-orchestra/issues/new)
 
 ### v0.1.0 的实机演示
 
@@ -114,19 +114,31 @@ Orchestra 适用于长期使用 DSH 处理工作的人，尤其是同时推进�
 
 ## 快速开始
 
-### 选择版本并安装
-
-**首次安装请选择正式版 `v0.2.4`。** 下载插件包和同一发布页的 `SHA256SUMS.txt`，核对 SHA-256 后再安装。配套更新器版本为 `1.1.1`。
-
-| 版本 | 获取方式 |
-| --- | --- |
-| 正式版 `v0.2.4` | 下载 [插件安装包](https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.2.4/dsh-orchestra-0.2.4.tgz) 和 [SHA256SUMS.txt](https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.2.4/SHA256SUMS.txt)。更新工具在[同一发布页](https://github.com/theBeautifulIce/dsh-orchestra/releases/tag/v0.2.4)。 |
-| 当前 `main` | 按[源码构建命令](#开发与验证)生成安装包，或使用同时提供对应提交和 SHA-256 的构建包。 |
-| 已安装旧预发行版 | 核对[各版本发布记录](https://github.com/theBeautifulIce/dsh-orchestra/releases)，退出 Desktop 后再更新。保留旧包和插件数据备份，便于恢复。 |
-
 ### 安装到 DSH Desktop
 
-**当前 Desktop 没有从插件管理页面选择本地 `.tgz` 安装的入口。** 本地安装包通过该 Desktop 自带的 CLI 安装。首次使用时先打开 Desktop 完成初始化，然后从托盘或应用菜单选择**退出**；窗口右上角的 × 可能只是隐藏窗口。安装方式依据 [DSH Desktop 官方说明](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/apps/desktop/README.md#bundled-command-runtime)。
+**打开「插件 → 添加插件」，将下面这行粘贴到「包名或地址」，点击「安装 → 立即启用」。** 这是已构建的 [Orchestra v0.2.5 正式版](https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.2.5/dsh-orchestra-0.2.5.tgz)。
+
+```text
+https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.2.5/dsh-orchestra-0.2.5.tgz
+```
+
+- 已下载文件时，直接粘贴安装包的完整路径，保留文件供 DSH 后续使用。可用 [SHA256SUMS.txt](https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.2.5/SHA256SUMS.txt) 核对内容。无需解压，也不要选 GitHub 的源码 ZIP。
+- 从 v0.2.4 等旧版过渡时，先等任务停稳，再使用上面的新版地址。若宿主提示已安装或不支持替换，请使用[离线更新器](tools/updater/README.md)。保留原来的数据目录。
+- Windows Desktop `0.2.2-rc.5` 已验证压缩包路径和 GitHub 直链。若启用后仍看到旧面板，请从应用菜单退出，再打开 DSH。
+
+### 后续更新
+
+在 **Orchestra → 设置 → 插件更新** 中操作。没有打开工作区会话也能查看这里。
+
+- **手动更新为默认方式**。点「检查更新」，核对版本和发布说明，选「下载新版，退出后安装」。平时不会向 GitHub 查询版本。
+- **自动更新正式版** 需要主动开启。开启时立即检查，之后在 DSH 运行期间每天检查一次。检查、下载和校验在后台进行，失败可重试。可取消本次更新，取消后该包不再自动排队，仍可手动安排。
+- 等面板显示「已准备好」，在方便时从「应用」菜单退出 DSH。后台会先备份，再用当前 Desktop 自带的命令安装并逐文件核对。请留出安装时间再打开 DSH，回到设置核对版本。更新器不会主动关闭或打开 DSH。
+- 仅接受本仓库 GitHub **Latest** 的更高正式版，核对版本、包名、GitHub 提供的 SHA-256 和插件结构。适用于用 `.tgz` 安装、目录可识别且带有配套 Node 和 CLI 的 Desktop。开发源码、无法确认的宿主或网络受限环境可走下方离线路径。
+
+<details>
+<summary>开发构建、离线更新与故障恢复</summary>
+
+先打开 Desktop 完成初始化，然后从托盘或应用菜单选择「退出」。离线更新器 `1.1.2` 使用 [Desktop 自带的 CLI](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/apps/desktop/README.md#bundled-command-runtime)。本机的 `DSH_HOME/orchestra-updater/operations/` 保存操作回执和安装前备份。若新代码已运行并迁移数据，请先核对数据库兼容性再恢复旧包。
 
 使用当前 `main` 时，先在本地 `main` 执行 `git pull --ff-only origin main`，确认拉取成功。准备好 [`package.json`](package.json) 要求的 Node 和 pnpm 后，在仓库根目录打开 PowerShell，执行：
 
@@ -140,14 +152,16 @@ $DshDesktopCommand = 'D:\aboutAI\deepseekharness-desktop\resources\runtime\cli\b
 已经取得并核对过 `.tgz` 时，也可以手动安装。以下命令使用上面指定的 Desktop CLI；将包路径改为实际绝对路径，并在自定义数据目录下设置对应的 `$env:DSH_HOME`：
 
 ```powershell
-$OrchestraPackage = 'D:\packages\dsh-orchestra-0.2.4.tgz'
+$OrchestraPackage = 'D:\packages\dsh-orchestra-0.2.5.tgz'
 & $DshDesktopCommand plugin --profile desktop add $OrchestraPackage
 if ($LASTEXITCODE -ne 0) { throw 'Orchestra 安装失败，请查看命令输出。' }
 ```
 
 请使用同一份 Desktop 自带的 CLI 管理它的 `desktop` 配置，并保留已校验的安装包以便恢复。历史 `beta.1` 的安装说明见[对应标签](https://github.com/theBeautifulIce/dsh-orchestra/blob/v0.1.0-beta.1/README.md)。
 
-命令成功后，**重新打开 Desktop**，从侧栏进入 **Orchestra**；使用更新工具时，它还会核对实际安装文件。磁盘安装完成与宿主加载新代码是两个步骤。打开工作区及其中的普通会话，在 **Orchestra → 设置**检查连接、主脑模型、子智能体模型和固定任务命令 `/orc`。主脑默认跟随会话模型，也可指定已配置的模型。只有真人明确发送 `/orc` 才会从会话立项；普通讨论仍由 DSH 处理。随后发送输入明确、交付要求具体的命令，从任务卡跟进执行并处理必要事项。
+</details>
+
+离线命令成功后，**重新打开 Desktop**，从侧栏进入 **Orchestra**；使用更新工具时，它还会核对实际安装文件。磁盘安装完成与宿主加载新代码是两个步骤。打开工作区及其中的普通会话，在 **Orchestra → 设置**检查连接、主脑模型、子智能体模型和固定任务命令 `/orc`。主脑默认跟随会话模型，也可指定已配置的模型。只有真人明确发送 `/orc` 才会从会话立项；普通讨论仍由 DSH 处理。随后发送输入明确、交付要求具体的命令，从任务卡跟进执行并处理必要事项。
 
 插件的本地服务支持 DSH Desktop `0.2.2` 正式版及该系列从 `0.2.2-rc.5` 起的候选版。更早的候选版可能显示面板，但不会启动本地服务。已记录的原生会话派单与审批验收使用 Desktop `0.2.2-rc.5`；完整成果预览面向该版本的原生 Browser 及兼容宿主。本机可用能力以健康页显示为准。
 

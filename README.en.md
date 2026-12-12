@@ -25,7 +25,7 @@ Orchestra is a task management and workflow orchestration plugin for DeepSeek Ha
 
 **Conversations are where work happens. Tasks are what you manage.** This distinction matters whether an assignment needs one agent or several.
 
-[Download v0.2.4](https://github.com/theBeautifulIce/dsh-orchestra/releases/tag/v0.2.4) · [Quick start](#quick-start) · [Task coordination](#how-a-task-organizes-collaboration) · [Recorded evidence](#real-desktop-runs-and-evidence) · [Usage](#work-from-your-conversation) · [Issues](https://github.com/theBeautifulIce/dsh-orchestra/issues/new)
+[Download v0.2.5](https://github.com/theBeautifulIce/dsh-orchestra/releases/tag/v0.2.5) · [Quick start](#quick-start) · [Task coordination](#how-a-task-organizes-collaboration) · [Recorded evidence](#real-desktop-runs-and-evidence) · [Usage](#work-from-your-conversation) · [Issues](https://github.com/theBeautifulIce/dsh-orchestra/issues/new)
 
 ### See v0.1.0 on DSH Desktop
 
@@ -112,19 +112,31 @@ The 1120-B Markdown files can be opened directly. S6 links point to committed ac
 
 ## Quick start
 
-### Choose a build and install it
-
-**For a new installation, use the stable `v0.2.4` release.** Download the plugin and `SHA256SUMS.txt` from the same release and verify the archive before installation. The companion updater is version `1.1.1`.
-
-| Build | How to get it |
-| --- | --- |
-| Stable `v0.2.4` | Download the [plugin archive](https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.2.4/dsh-orchestra-0.2.4.tgz) and [SHA256SUMS.txt](https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.2.4/SHA256SUMS.txt). The updater is on the [same release page](https://github.com/theBeautifulIce/dsh-orchestra/releases/tag/v0.2.4). |
-| Current `main` | Build from source using the [commands below](#development-and-validation), or install a package supplied with its matching commit and SHA-256. |
-| Earlier prereleases | Find your installed tag in the [release history](https://github.com/theBeautifulIce/dsh-orchestra/releases). Quit Desktop before updating and keep the previous archive and a plugin data backup for recovery. |
-
 ### Install into DSH Desktop
 
-**Desktop currently has no plugin-manager file picker for installing a local `.tgz`.** Install local packages with the CLI bundled with that Desktop installation. On first use, open Desktop to initialize its profile, then choose **Quit** from the tray or application menu. Closing the window may only hide it. This follows the [official DSH Desktop instructions](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/apps/desktop/README.md#bundled-command-runtime).
+Open **Plugins → Add plugin**. Paste this [Orchestra v0.2.5 release](https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.2.5/dsh-orchestra-0.2.5.tgz) URL into **Package name or address**, choose **Install**, then **Enable now**.
+
+```text
+https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.2.5/dsh-orchestra-0.2.5.tgz
+```
+
+- Already downloaded the plugin archive? Paste its absolute path and keep the file available to DSH. Compare it with [SHA256SUMS.txt](https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.2.5/SHA256SUMS.txt). Leave the archive compressed. The GitHub source ZIP is for developers.
+- To move from v0.2.4 or earlier, finish active work first and use the new versioned address above. If the host refuses replacement, use the [offline updater](tools/updater/README.md) with the same data directory.
+- Tested local archives and direct GitHub links on Windows Desktop `0.2.2-rc.5`. If the old panel remains visible, quit via the application menu and reopen DSH.
+
+### Future updates
+
+Open **Orchestra → Settings → Plugin updates** (设置 → 插件更新). This works without an active workspace session.
+
+- **Manual by default.** Check for updates, review the version and release notes, then choose to download and install on exit. There are no background GitHub checks in this mode.
+- **Automatic stable updates** are opt-in. Enabling checks immediately and then daily while DSH runs. Cancel a queued update to skip that archive until you explicitly schedule it.
+- Once the panel reports that the update is ready, quit DSH from the application menu when convenient. The updater backs up the installed plugin, uses that Desktop's bundled command and verifies every installed file. Allow time for installation before reopening DSH and checking the version. The updater never quits or reopens DSH for you.
+- Only newer stable releases from this repository's GitHub **Latest** are eligible. The updater verifies the version, package, GitHub SHA-256 digest and archive structure. It requires an identifiable Desktop profile installed from a `.tgz` with the bundled Node and CLI available. Use the offline route for development builds, unsupported hosts or restricted networks.
+
+<details>
+<summary>Development builds, offline upgrades and recovery</summary>
+
+Initialize Desktop once, then quit from its tray or application menu. Offline updater `1.1.2` uses the [bundled Desktop CLI](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/apps/desktop/README.md#bundled-command-runtime). The installation backups and receipts are in `DSH_HOME/orchestra-updater/operations/`. Check schema compatibility before restoring an older package if the newer plugin has already run.
 
 For the current `main`, run `git pull --ff-only origin main` while on your local `main` branch and confirm that it succeeds. With the Node and pnpm versions required by [`package.json`](package.json) available, open PowerShell in the repository root and run:
 
@@ -138,14 +150,16 @@ Set `$DshDesktopCommand` to the command inside your actual Desktop installation.
 If you already have a verified `.tgz`, you can install it manually. The following command uses the Desktop CLI selected above. Replace the package path with its actual absolute path and set `$env:DSH_HOME` if your Desktop uses a custom data directory:
 
 ```powershell
-$OrchestraPackage = 'D:\packages\dsh-orchestra-0.2.4.tgz'
+$OrchestraPackage = 'D:\packages\dsh-orchestra-0.2.5.tgz'
 & $DshDesktopCommand plugin --profile desktop add $OrchestraPackage
 if ($LASTEXITCODE -ne 0) { throw 'Orchestra installation failed. Check the command output.' }
 ```
 
 Use the CLI bundled with this Desktop installation to manage its `desktop` profile. Keep the verified archive for recovery. The [tagged beta.1 guide](https://github.com/theBeautifulIce/dsh-orchestra/blob/v0.1.0-beta.1/README.en.md) covers that historical version.
 
-After the command succeeds, **reopen Desktop** and select **Orchestra** in the sidebar. If you use the updater, it also checks the installed files. Installation on disk and loading the new code are separate steps. Open a workspace and a normal conversation within it. In **Orchestra → Settings**, check the connection, planner model, worker models, and the fixed `/orc` task command. The planner follows the conversation model unless you choose another configured model. Only a human `/orc` command creates a chat-originated task. Send a command with clear inputs and a deliverable, then use its task card to follow execution and handle any required action.
+</details>
+
+After the offline command succeeds, **reopen Desktop** and select **Orchestra** in the sidebar. If you use the updater, it also checks the installed files. Installation on disk and loading the new code are separate steps. Open a workspace and a normal conversation within it. In **Orchestra → Settings**, check the connection, planner model, worker models, and the fixed `/orc` task command. The planner follows the conversation model unless you choose another configured model. Only a human `/orc` command creates a chat-originated task. Send a command with clear inputs and a deliverable, then use its task card to follow execution and handle any required action.
 
 The local service supports DSH Desktop `0.2.2` and release candidates in that series starting at `0.2.2-rc.5`. Earlier release candidates may display the panel with the local service offline. Recorded native chat dispatch and approval acceptance used Desktop `0.2.2-rc.5`. Full artifact preview targets its native Browser and compatible hosts. Check the health panel for the capabilities available in your host.
 

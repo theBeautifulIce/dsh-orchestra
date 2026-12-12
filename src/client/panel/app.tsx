@@ -22,6 +22,7 @@ import { PlanningTimeoutSettings } from './planning-timeout-settings.tsx'
 import { CommandSettings } from './command-settings.tsx'
 import type { ClientCommandReservations } from '../dsh-command-reservations.ts'
 import { ExecutionPermissionSettings } from './execution-permission-settings.tsx'
+import { PluginUpdates } from './plugin-updates.tsx'
 import { DisplayPreferenceSettings } from './display-preference-settings.tsx'
 import { ExecutionCapacitySettings } from './execution-capacity-settings.tsx'
 import { WorkflowConcurrencySettings } from './workflow-concurrency-settings.tsx'
@@ -220,6 +221,7 @@ export function PanelApp(props: PanelAppProps) {
 
   const showServiceStatus = props.additionalScreens?.settings == null
   const settingsSections = [
+    ...(props.onGlobalNavigate ? [{ id: 'plugin-update-title', label: '插件更新' }] : []),
     ...(props.nativeCommandSettingsEnabled ? [{ id: 'task-command-title', label: '任务命令' }] : []),
     ...(props.nativeExecutionPermissionsEnabled ? [{ id: 'execution-permissions-title', label: '执行权限' }] : []),
     ...(props.modelRoutingEnabled && plannerHeading ? [{ id: plannerHeading.id, label: '主脑模型' }] : []),
@@ -272,6 +274,7 @@ export function PanelApp(props: PanelAppProps) {
     screen = <section className="ops-page ops-settings-page"><header className="ops-page-header"><div>
       <h1 data-orchestra-motion="title">设置</h1><p className="ops-meta">管理会话、模型与执行方式，查看当前服务和记忆能力。</p>
     </div></header><div className="ops-settings-section">
+      {props.onGlobalNavigate && <PluginUpdates />}
       {props.nativeCommandSettingsEnabled && <CommandSettings client={client} reloadVersion={settingsReloadVersion} writable={writesEnabled.current} clientCommands={props.clientCommands} />}
       {props.nativeExecutionPermissionsEnabled && <ExecutionPermissionSettings client={client} reloadVersion={settingsReloadVersion} writable={writesEnabled.current} />}
       {props.modelRoutingEnabled && <ModelRoutingSettings client={client} reloadVersion={settingsReloadVersion} onSnapshot={onSnapshot}

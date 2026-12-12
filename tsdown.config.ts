@@ -13,6 +13,8 @@ const raw = {
       : undefined,
 }
 
+const version = JSON.stringify(JSON.parse(readFileSync('package.json', 'utf8')).version)
+
 export default defineConfig([
   {
     entry: { index: 'src/index.ts' },
@@ -20,6 +22,13 @@ export default defineConfig([
     format: 'esm',
     fixedExtension: false,
     platform: 'node',
+    // The installed host stages its own reviewed installer. Never execute a helper downloaded with a release.
+    define: {
+      __ORCHESTRA_VERSION__: version,
+      __ORCHESTRA_INSTALLER__: JSON.stringify(Object.fromEntries([
+        'exit-install.mjs', 'update-dsh-orchestra.mjs', 'inspect-package.mjs', 'package-contract.mjs',
+      ].map(file => [file, readFileSync('tools/updater/' + file, 'utf8')]))),
+    },
     target: 'es2024',
     dts: true,
     clean: true,
@@ -32,6 +41,7 @@ export default defineConfig([
     outDir: 'lib',
     format: 'cjs',
     platform: 'browser',
+    define: { __ORCHESTRA_VERSION__: version },
     dts: false,
     clean: false,
     plugins: [raw],

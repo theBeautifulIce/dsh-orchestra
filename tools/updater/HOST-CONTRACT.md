@@ -1,17 +1,17 @@
 # DSH Orchestra 更新器：宿主安装接口
 
-核对日期：2026-11-25。官方代码固定到 `deepseek-ai/deepseek-harness` 的 `dsh-v0.2.2-rc.5`；下列是安装接口依据，实际验证范围另记在交付包的 `verification.json`。
+核对日期：2026-12-12。官方代码固定到 `deepseek-ai/deepseek-harness` 的 `dsh-v0.2.2-rc.5`；下列是安装接口依据，实际验证范围另记在交付包的 `verification.json`。
 
 ## Desktop 安装入口
 
-本地 `.tgz` 通过 Desktop 自带的 CLI 安装：
+桌面「插件 → 添加插件」的输入框支持粘贴本地 `.tgz` 完整路径和 GitHub Release 直链。该路径在 Windows Desktop 0.2.2-rc.5 隔离环境实测。内置更新功能在退出后复用以下离线安装入口。
 
 ```powershell
 $DshDesktopCommand = 'D:\aboutAI\deepseekharness-desktop\resources\runtime\cli\bin\dsh.cmd'
 & $DshDesktopCommand plugin --profile desktop add '<安装包绝对路径>'
 ```
 
-首次使用先正常打开 Desktop 初始化其配置，再从托盘或应用菜单完整退出。安装完成后重新打开。关闭窗口可能只隐藏应用。Desktop 当前没有 README 旧说明所称的本地 `.tgz` 文件选择安装入口。
+首次使用先正常打开 Desktop 初始化其配置，再从托盘或应用菜单完整退出。安装完成后重新打开。关闭窗口可能只隐藏应用。上述退出要求仅适用于离线 CLI 操作。
 
 | 事实 | 官方依据 |
 | --- | --- |

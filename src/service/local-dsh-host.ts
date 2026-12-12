@@ -9,6 +9,10 @@ import { basename, dirname, isAbsolute, join, relative } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { AgentHandle } from '@deepseek-ai/dsh-agent'
 import { z } from 'zod'
+import { updatePath } from '../core/plugin-update.ts'
+import { desktopInstaller, pluginVersion } from './desktop-installer.ts'
+import { createPluginUpdates } from './plugin-updates.ts'
+import { updateAction } from './plugin-releases.ts'
 import { sha256Hex } from '../core/canonical.ts'
 import { ERROR_STATUS, failEnvelope, okEnvelope, OrchError } from '../core/errors.ts'
 import { MEMORY_TOOL_PREFIX } from '../core/memory-graph.ts'
@@ -524,6 +528,8 @@ export function installLocalDshHost(ctx: Context, options: LocalOptions, serve: 
     const stop = new AbortController()
     const context = host.get('profileContext') as Profile | undefined
     const directory = localDataDirectory(options, context)
+    const updates = createPluginUpdates({ current: pluginVersion, signal: stop.signal,
+      authorized: () => nativeChat && localListener(host), installer: nativeChat ? desktopInstaller(context) : undefined })
     const profileDir = context?.dir
     const human = `local-dsh:${userInfo().username}`
     const profile = nativeChat && profileDir && isAbsolute(profileDir) ? localProfileAuthority(profileDir, human) : undefined
@@ -539,6 +545,25 @@ export function installLocalDshHost(ctx: Context, options: LocalOptions, serve: 
         return failure(403, 'FORBIDDEN', '此操作需要已认证的编排面板请求')
       }
       const query = new URL(request.url).searchParams
+      // An operator-only Desktop setting, independent of the task engine, session and ledger routes.
+      if (query.get('scope') === 'plugin-update' || query.get('path') === updatePath) {
+        const origin = request.headers.get('origin')
+        if (!nativeChat || query.size !== 2 || query.get('scope') !== 'plugin-update' || query.get('path') !== updatePath
+          || request.headers.get('x-orchestra-request') !== '1'
+          || (origin && origin !== 'dsh-app://app' && origin !== 'http://' + request.headers.get('host')
+            && origin !== 'https://' + request.headers.get('host'))) {
+          return failure(403, 'FORBIDDEN', '仅限本机 DSH 桌面设置操作更新')
+        }
+        try {
+          const result = request.method === 'GET' ? undefined : updateAction.safeParse(await request.json().catch(() => null))
+          if (result && !result.success) return failure(400, 'PAYLOAD_SCHEMA_INVALID', '更新请求无效')
+          if (request.signal.aborted || stop.signal.aborted || !localListener(host)) return failure(403, 'FORBIDDEN', '更新请求已失效')
+          return Response.json(okEnvelope(0, result ? updates.act(result.data) : updates.status()), { headers: { 'cache-control': 'no-store' } })
+        } catch (error) {
+          return error instanceof OrchError ? failure(error.httpStatus, error.code, error.message)
+            : failure(503, 'SERVICE_UNAVAILABLE', '无法保存更新设置，请检查本机目录权限。')
+        }
+      }
       const target = validTarget(query.get('path'), request.method)
       if (!target) return failure(404, 'NOT_FOUND', '该接口不属于个人面板')
       if (query.get('scope') === 'task-center') {

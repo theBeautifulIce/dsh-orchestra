@@ -1,0 +1,94 @@
+import { spawn } from 'node:child_process'
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { randomUUID } from 'node:crypto'
+import { z } from 'zod'
+import type { ReleaseRef, UpdateStatus } from '../core/plugin-update.ts'
+
+// Only defined in the packaged server bundle. Checkouts and non-Desktop hosts stay read-only.
+declare const __ORCHESTRA_VERSION__: string
+declare const __ORCHESTRA_INSTALLER__: Record<string, string>
+export const pluginVersion = typeof __ORCHESTRA_VERSION__ === 'string' ? __ORCHESTRA_VERSION__ : 'dev'
+
+type Profile = { name?: string; home?: string; dir?: string }
+export const jobSchema = z.object({
+  ticket: z.string().uuid(), pid: z.number().int().positive(), automatic: z.boolean(),
+}).strict()
+export type UpdateJob = z.infer<typeof jobSchema>
+export type DesktopInstaller = {
+  directory: string
+  stage: (release: ReleaseRef, data: Buffer, automatic: boolean, record: (job: UpdateJob) => void) => void
+  phase: (job: UpdateJob) => UpdateStatus['phase']
+  cancel: (job: UpdateJob) => void
+}
+
+function childEnvironment() {
+  // No session/auth tokens, proxy credentials, arbitrary Node options or npm configuration.
+  const allowed = /^(?:path|pathext|systemroot|windir|comspec|userprofile|homedrive|homepath|home|appdata|localappdata|tmp|temp|tmpdir|lang|lc_all|xdg_config_home|xdg_cache_home|xdg_data_home)$/i
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => allowed.test(key)))
+  if (process.platform === 'win32') {
+    const system = join(process.env.SystemRoot || 'C:\\Windows', 'System32')
+    env.PATH = system + ';' + (process.env.PATH ?? '')
+    env.ComSpec = join(system, 'cmd.exe')
+  }
+  return env
+}
+
+export function desktopInstaller(profile: Profile | undefined): DesktopInstaller | undefined {
+  if (typeof __ORCHESTRA_INSTALLER__ === 'undefined' || profile?.name !== 'desktop'
+    || !profile.home || !profile.dir || !isAbsolute(profile.home) || !isAbsolute(profile.dir)) return
+  const { home, dir } = profile
+  const directory = join(home, 'orchestra-updater', 'desktop-releases')
+  const runtime = resolve(dirname(process.execPath), process.platform === 'darwin' ? '../Resources/runtime' : 'resources/runtime')
+  const win = process.platform === 'win32'
+  const node = join(runtime, 'primary-runtime', 'dependencies', 'node', 'bin', win ? 'node.exe' : 'node')
+  const command = join(runtime, 'cli', 'bin', win ? 'dsh.cmd' : 'dsh')
+  const entry = join(dir, 'node_modules', 'dsh-orchestra', 'lib', 'index.js')
+  const jobFile = (job: UpdateJob, file: string) => join(directory, job.ticket, file)
+  function checkIdentity() {
+    if (realpathSync(dir) !== realpathSync(join(home, 'profiles', 'desktop'))
+      || realpathSync(entry) !== realpathSync(fileURLToPath(import.meta.url))
+      || !existsSync(node) || !existsSync(command)) throw Error('unsupported desktop')
+    const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'))
+    const dependency = manifest.dependencies?.['dsh-orchestra']
+    if (typeof dependency !== 'string' || !/^(?:file:|https:\/\/).*\.tgz$/i.test(dependency)
+      || !manifest.dsh?.profile?.bundles?.includes('dsh-orchestra')) throw Error('unmanaged installation')
+    return dependency
+  }
+  try { checkIdentity() } catch { return }
+  return {
+    directory,
+    stage(release, data, automatic, record) {
+      const dependency = checkIdentity()
+      const ticket = randomUUID()
+      const cwd = join(directory, ticket)
+      mkdirSync(cwd, { mode: 0o700 })
+      for (const [name, code] of Object.entries(__ORCHESTRA_INSTALLER__)) {
+        writeFileSync(join(cwd, name), code, { mode: 0o600, flag: 'wx' })
+      }
+      writeFileSync(join(cwd, 'candidate.tgz'), data, { mode: 0o600, flag: 'wx' })
+      const input = { home, command, owner: process.pid, desktop: process.ppid, dependency,
+        from: pluginVersion, version: release.version, sha256: release.sha256 }
+      const child = spawn(node, ['exit-install.mjs', JSON.stringify(input)], {
+        cwd, detached: true, windowsHide: true, shell: false, stdio: 'ignore', env: childEnvironment(),
+      })
+      child.on('error', () => { /* The status reader detects missing workers, including after restart. */ })
+      child.unref()
+      if (!child.pid) throw Error('installer unavailable')
+      record({ ticket, pid: child.pid, automatic })
+      // Arm only after the cancellation ticket has been persisted.
+      writeFileSync(join(cwd, 'armed'), '', { flag: 'wx', mode: 0o600 })
+    },
+    phase(job) {
+      const phase = jobFile(job, 'phase')
+      const state = existsSync(phase) ? readFileSync(phase, 'utf8') : 'verifying'
+      if (state === 'installed' || state === 'failed') return state
+      try { process.kill(job.pid, 0) } catch { return 'failed' }
+      return state === 'ready' || state === 'installing' ? state : 'verifying'
+    },
+    cancel(job) {
+      renameSync(jobFile(job, 'armed'), jobFile(job, 'cancelled'))
+    },
+  }
+}

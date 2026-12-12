@@ -10,7 +10,7 @@ import { gzipSync } from 'node:zlib'
 import { inspectArchive, verifyInstalled } from './inspect-package.mjs'
 
 const PACKAGE = 'dsh-orchestra'
-export const UPDATER_VERSION = '1.1.1'
+export const UPDATER_VERSION = '1.1.2'
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 const HELP = `DSH Orchestra updater ${UPDATER_VERSION} (Node >= 22.19)
 
@@ -182,7 +182,7 @@ function backupInstallation(profileDir, operationDir) {
     if (metadata.name !== PACKAGE) throw new Error('Installed package identity mismatch')
     const files = snapshotTree(previousRoot, join(backup, 'previous', 'package'))
     const tar = execFileSync('tar', ['-cf', '-', '-C', join(backup, 'previous'), ...files.map(file => 'package/' + file.path.replaceAll('\\', '/'))],
-      { maxBuffer: 68 * 1024 * 1024, env: { ...process.env, TAR_OPTIONS: '' } })
+      { windowsHide: true, maxBuffer: 68 * 1024 * 1024, env: { ...process.env, TAR_OPTIONS: '' } })
     const bytes = gzipSync(tar)
     const archive = join(backup, 'previous-plugin.tgz')
     writeFileSync(archive, bytes, { flag: 'wx', mode: 0o600 })
@@ -318,6 +318,9 @@ export async function update(options, dependencies = {}) {
         condition: 'For operator-directed package recovery after an installation failure. Fully quit the host. If the new plugin has already run/migrated a ledger, assess schema compatibility before using an old package. Never overwrite a live ledger with this installation snapshot.'
       } : { condition: 'No previous plugin package was installed; inspect the DSH package-manager log before recovery.' }
       persistJson(join(operationDir, 'recovery.json'), recovery)
+      // Backup can take time. Recheck the profile and the Desktop at the last point before invoking its CLI.
+      if (options.profile === 'desktop') desktopMustBeClosed()
+      dependencies.beforeInstall?.()
       // The supported host command retains its own shared profile lock and compatibility checks.
       await step('install', dsh, ['plugin', '--profile', options.profile, 'add', permanentArchive], operationDir)
       receipt.stage = 'verify'
