@@ -8,6 +8,7 @@ import { applySteps, loadSteps, defaultMigrationsDir } from '../../src/infra/db/
 import { localProfileAuthority, localProfileLedgerName, claimLocalProfileLedgerStartup } from '../../src/service/local-profile-authority.ts'
 import { ledgerIdentity, deriveLedgerSecret } from '../../src/service/local-task-ownership.ts'
 import { registerLocalExecutionSource } from '../../src/service/local-task-authority.ts'
+import { createTriggerDispatchPump } from '../../src/service/task-trigger-dispatch.ts'
 import { createWorkflow, publishDraft } from '../../src/service/commands/workflows.ts'
 import { WorkflowCatalog } from '../../src/service/workflows.ts'
 import { ToolRegistry } from '../../src/executor/tools.ts'
@@ -390,10 +391,11 @@ it('内嵌技能按原项目核验，确认和恢复不会沿用已撤销的读�
     expect(confirm).toThrow(/角色无法执行/)
     available=true
     const launched=confirm()
-    const specs=()=>resolveApprovedPlanNodeSpecs(db,catalog,registry,{...launched,workflow_id:'review',workflow_version:'1'},embeddedRoleSkills)
+    const specs=()=>resolveApprovedPlanNodeSpecs(db,catalog,registry,{...launched,workflow_id:'review',workflow_version:'1'})
     expect(specs()?.calc).toBeDefined()
     available=false
-    expect(specs).toThrow(/角色无法执行/)
+    // Resolving a run is independent of the live authorization of an individual step.
+    expect(specs()?.calc).toBeDefined()
     const request=failRemaining(f,launched,'restart')
     const recovery={...recoveryFor(f).recovery,embeddedRoleSkills}
     const preview=()=>restartSnapshot(db,({tx})=>previewRecovery(tx,recovery,
@@ -407,6 +409,55 @@ it('内嵌技能按原项目核验，确认和恢复不会沿用已撤销的读�
     expect(db.raw.prepare('SELECT COUNT(*) AS n FROM runs').get()).toMatchObject({n:1})
     expect([...projects]).toEqual([view.proposal.steps[0]?.role_binding?.project])
   },undefined,embeddedRoleSkills)
+})
+
+it('完成角色步骤后撤权不阻挡使用默认智能体的后继步骤',async()=>{
+  const role=uuidv7(),quote='不得读取工作区文件',raw='核算剩余的金额。根据结果写总结。'+quote+'。'
+  const requirements_contract=requirementsContractSchema.parse({version:1,start_policy:'plan_only',
+    sources:[{message_id:'m',text:raw}],constraints:[{id:'c1',kind:'no_workspace_read',source_message_id:'m',quote}]})
+  const ids=['calc','finish']
+  const definition:WorkflowDoc={name:'核验',
+    nodes:[{node_id:'start',type:'trigger',title:'开始',position:{x:0,y:0}},
+      ...ids.map((node_id,i)=>({node_id,type:'agent' as const,title:node_id,position:{x:100+i*100,y:0},config:{side_effect_policy:'pure' as const}}))],
+    edges:[{from:'start',to:'calc'},{from:'calc',to:'finish'}]}
+  const steps=ids.map((node_id,i)=>({...ir.steps[0],node_id,source_fragment_ids:['s1.'+(i+1)],
+    ...(i===0 && {fixed_role_id:role,fixed_role_version:1,fixed_role_reason:'使用项目核算规范'})}))
+  let available=true
+  await fixture(async()=>({...ir,steps,deliverables:ids.map(node_id=>({...ir.deliverables[0],node_id}))}),async f=>{
+    const {db,host,catalog,registry,sourceScope,secret}=f
+    const {runtime}=recoveryFor(f)
+    withTx(db,tx=>mutateRole(tx,{action:'save',role_id:role,base:0,
+      definition:{...defaultRole,name:'核算员',brief:'计算余额',skills:['calculator']}},new Set(),new Set([sourceScope])))
+    const {view}=await host.propose({...input,requirements_contract},actor,now)
+    const launch=host.confirm({plan_id:view.plan_id,content_hash:view.content_hash,confirmed:true},actor,now)
+    withTx(db,tx=>{
+      const nodeRunId=tx.get<{node_run_id:string}>("SELECT node_run_id FROM node_runs WHERE run_id=? AND node_id='calc'",[launch.run_id])!.node_run_id
+      const lease=acquireNodeRunInTx(tx,runtime,{nodeRunId,ownerEpoch:db.epoch,leaseTtlMs:30000,now})
+      const row=loadNodeRun(tx,nodeRunId)
+      const args={nodeRunId,attempt:1,now,reason:'test'}
+      transitionNode(tx,secret,{...args,from:'dispatched',to:'started',revision:row.revision})
+      const target=textTarget(view.plan_id,view.content_hash,0,row)
+      const file=registerRunArtifactInTx(tx,{...target,runId:launch.run_id,nodeRunId,bytes:Buffer.from('核算余额为 2400')},now)
+      recordArtifactPublication(tx,secret,row,row,target.fileName,file)
+      transitionNode(tx,secret,{...args,from:'started',to:'verifying',revision:loadNodeRun(tx,nodeRunId).revision,verifyAnchor:runtime.clock.sample()})
+      expect(applyReport(tx,secret,{nodeRunId,attempt:1,generation:lease.action_generation,expectedStatus:'verifying',now,
+        report:{report_id:uuidv7(),node_run_id:nodeRunId,attempt:1,status:'done',output:{completion:{outcome:'completed'},
+          delivery:{status:'完成',summary:'已算出余额',results:[{text:'剩余 2400',evidence:file.artifact_id}]}}}},catalog,true)).toMatchObject({accepted:true})
+      releaseLease(tx,{nodeRunId,now})
+    })
+    available=false
+    const dispatched:string[]=[],errors:unknown[]=[]
+    const pump=createTriggerDispatchPump(db,undefined,async(run,specs)=>{
+      const ready=db.raw.prepare("SELECT node_id FROM node_runs WHERE run_id=? AND status='queued'").all(run.run_id)
+      for(const item of ready)if(specs[String(item.node_id)])dispatched.push(String(item.node_id))
+    },err=>errors.push(err),run=>resolveApprovedPlanNodeSpecs(db,catalog,registry,run),{secret,now:()=>now})
+    try{
+      pump.tick()
+      await expect.poll(()=>errors.length+dispatched.length).toBe(1)
+      expect(errors).toEqual([])
+      expect(dispatched).toEqual(['finish'])
+    }finally{await pump.close()}
+  },definition,()=>available?['calculator']:[])
 })
 
 it.each(['chat','explicit','file'] as const)('附件必须由该步骤实际交付，不能用正文冒充 %s',async kind=>{

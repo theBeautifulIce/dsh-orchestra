@@ -586,7 +586,7 @@ export function createOrchestra(opts: OrchestraOptions & { db?: Db }, proof?: sy
         try{
           if(!executor?.roleExecution||p.standaloneTool)roleWait('此执行器尚未提供固定角色隔离能力')
           const run=makeTx(db.raw).get<{run_id:string;task_id:string;workflow_id:string;workflow_version:string}>('SELECT run_id,task_id,workflow_id,CAST(workflow_version AS TEXT) AS workflow_version FROM runs WHERE run_id=?',[role.run_id])!
-          const planSpecs=resolveApprovedPlanNodeSpecs(db,catalog,resources?.registry??executorDeps.registry,run,opts.planning?.embeddedRoleSkills)
+          const planSpecs=resolveApprovedPlanNodeSpecs(db,catalog,resources?.registry??executorDeps.registry,run)
           const pinnedNode = resolvePinnedNodeId(makeTx(db.raw), p.nodeRunId)
           const spec=planSpecs?.[pinnedNode]
           if(!spec)roleWait('无法核验角色步骤的已批准输入')
@@ -1075,7 +1075,7 @@ export async function serveOrchestra(opts: OrchestraOptions & {
   const registry = opts.executor?.registry
   const runRegistry=(runId:string)=>orchestra.localExecutionResourceRouter?.forRun(runId).registry??registry
   const planResolver = registry && (opts.phase === 'S5' || opts.phase === 'S6')
-    ? (run: Parameters<typeof resolveApprovedPlanNodeSpecs>[3]) => resolveApprovedPlanNodeSpecs(orchestra.db, orchestra.catalog, runRegistry(run.run_id)!, run, opts.planning?.embeddedRoleSkills)
+    ? (run: Parameters<typeof resolveApprovedPlanNodeSpecs>[3]) => resolveApprovedPlanNodeSpecs(orchestra.db, orchestra.catalog, runRegistry(run.run_id)!, run)
     : undefined
   const manualResolver = registry && ['S5','S6'].includes(opts.phase)
     ? (run: Parameters<typeof resolveManualReworkSpecs>[4]) => resolveManualReworkSpecs(orchestra.db, opts.secret, orchestra.catalog, runRegistry(run.run_id)!, run)

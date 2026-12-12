@@ -15,6 +15,7 @@ import { makeTx } from '../../src/infra/sqlite/driver.ts'
 import { localProfileAuthority } from '../../src/service/local-profile-authority.ts'
 import { deriveLedgerSecret } from '../../src/service/local-task-ownership.ts'
 import { uuidv7 } from '../../src/core/ids.ts'
+import type { RoleRuntime } from '../../src/executor/fixed-role-runtime.ts'
 import { roleProjectKey } from '../../src/service/fixed-roles.ts'
 import { createExecutionPermissionSettings } from '../../src/service/execution-permission-settings.ts'
 import { installLocalDshHost, localDshHostConfig } from '../../src/service/local-dsh-host.ts'
@@ -57,12 +58,16 @@ async function pairProfiles(source: string, worker: string, project: string, den
 it.each([
   { correctDraft: false, paired: false, denyWorker: false, revokeOwner:false, auxFailure: false }, { correctDraft: true, paired: false, denyWorker: false, revokeOwner:false, auxFailure: false },
   { correctDraft: false, paired: false, denyWorker: false, revokeOwner:false, auxFailure: false, defaultAgent: true },
+  { correctDraft: false, paired: false, denyWorker: false, revokeOwner:false, auxFailure: false, revokeSkill: true },
   { correctDraft: false, paired: false, denyWorker: false, revokeOwner:true, auxFailure: false },
   { correctDraft: false, paired: true, denyWorker: false, revokeOwner:false, auxFailure: false }, { correctDraft: false, paired: true, denyWorker: true, revokeOwner:false, auxFailure: false },
   { correctDraft: false, paired: false, denyWorker: false, revokeOwner:false, auxFailure: true },
   ...(['user','brain'] as const).flatMap(review=>[false,true].map(useTool=>({correctDraft:false,paired:true,denyWorker:false,revokeOwner:false,auxFailure:false,review,useTool}))),
-])('credits one native /orc publication (report correction $correctDraft, default agent $defaultAgent, paired worker $paired, denied $denyWorker, suggestion owner revoked $revokeOwner)', async scenario => {
+])('credits one native /orc publication (report correction $correctDraft, default agent $defaultAgent, paired worker $paired, denied $denyWorker, suggestion owner revoked $revokeOwner, skill revoked $revokeSkill)', async scenario => {
   const {correctDraft,paired,denyWorker,revokeOwner,auxFailure}=scenario
+  const revokeSkill='revokeSkill' in scenario && scenario.revokeSkill
+  const restriction='不得读取工作区文件'
+  let withdrawn=false
   const defaultAgent='defaultAgent' in scenario && scenario.defaultAgent
   const review='review' in scenario?scenario.review:undefined,useTool='useTool' in scenario&&scenario.useTool
   const temp = await mkdtemp(join(tmpdir(), 'orchestra-role-native-'))
@@ -79,6 +84,12 @@ it.each([
   const visibleTools = { schemas: () => review?[nativeBusinessTool]:[], get: (name:string) => review&&name==='bili_video'?nativeBusinessTool:undefined }
   const actualCalls:string[]=[],humanCalls:string[]=[],memoryCalls:string[]=[]
   if (paired) await pairProfiles(directory, workerDirectory, roleProjectKey(workspace.id, workspace.path), denyWorker)
+  if (revokeSkill) {
+    await mkdir(join(directory,'orchestra'),{recursive:true})
+    await writeFile(join(directory,'orchestra','role-peers.json'),JSON.stringify({projects:{
+      [roleProjectKey(workspace.id,workspace.path)]:{capabilities:{tools:[],skills:{review:'项目内嵌核验规范'},plugins:[],mcp:[]}},
+    }}))
+  }
   const roleId = uuidv7(), master = 'c'.repeat(64)
   const suggestionInputs: Record<string,unknown>[] = []
   const autoSuggest = (correctDraft && !paired) || revokeOwner
@@ -257,7 +268,9 @@ it.each([
           if (Array.isArray(input.outcomes)) {suggestionInputs.push(input);if(revokeOwner) await reviewGate}
           const result = input.tool==='bili_video'?{decision:'allow',effect:'read',reason:'核验已批准的只读材料'}:Array.isArray(input.outcomes)
             ? { definition: { ...input.current, instructions: '交付前逐项核验编号并登记原件' }, reasons: { instructions: '验收记录和本次短报均可核对材料编号' } }
-            : { proposed_brief: input.current.text, source_message_ids: [input.current.message_id], constraints: [], open_conditions: [] }
+            : { proposed_brief: input.current.text, source_message_ids: [input.current.message_id], constraints: revokeSkill ? [
+                {id:'no-read',kind:'no_workspace_read',source_message_id:input.current.message_id,quote:restriction},
+              ] : [], open_conditions: [] }
           yield { type: 'block-end', block: { type: 'text', text: JSON.stringify(result) } }; yield { type: 'finish', reason: { kind: 'stop' } }
         }
       }
@@ -292,12 +305,22 @@ it.each([
   }))
   try {
     await plugin.await(); await expect.poll(() => Boolean(route && nativeTool)).toBe(true)
+    if (revokeSkill) {
+      // The project grants the skill when planning. Simulate revocation at the first live preflight.
+      const runtime=host.get('orchestraRoleRuntime') as RoleRuntime
+      const capabilities=runtime.capabilities
+      runtime.capabilities=(parent,role)=>{
+        if(!withdrawn)return capabilities(parent,role)
+        return {tools:[],skills:{},plugins:[],mcp:[]}
+      }
+      withdrawn=true
+    }
     const save = await request('role-manager', '/v1/local-roles', {
       action: 'save', role_id: roleId, base: 0, definition: {
         ...defaultRole, name: defaultAgent ? '排版编辑' : name,
         brief: defaultAgent ? '调整演示稿版式' : '核验任务材料并登记报告',
         instructions: defaultAgent ? '统一字体和段落间距' : instructions,
-        endpoint: paired ? 'independent' : 'local', skills: paired ? ['review'] : [],
+        endpoint: paired ? 'independent' : 'local', skills: paired || revokeSkill ? ['review'] : [],
         ...(review&&{tools:['bili_video'],plugins:['fixture-review'],memory:'project'}),
         template: { ...defaultRole.template, expression, require_attachment: true }
       }
@@ -307,7 +330,7 @@ it.each([
       const on = await request('role-manager','/v1/local-roles',{action:'auto-suggest',role_id:roleId,base:1,enabled:true})
       expect(await on.json()).toMatchObject({ok:true,data:1})
     }
-    const taskText = '核对材料编号 A-21，交付 review.md。'
+    const taskText = '核对材料编号 A-21，交付 review.md。'+(revokeSkill?restriction+'。':'')
     const commandText = defaultAgent ? '/orc @角色「已下线角色」 ' + taskText : '/orc ' + taskText
     const command = { id: uuidv7(), role: 'user', source: { kind: 'user', rpcId: uuidv7() }, content: [{ type: 'text', text: commandText }] } as unknown as Message
     const signal = AbortSignal.timeout(20000), dispatch = agentEvents(host, parent)
@@ -325,6 +348,14 @@ it.each([
       expect(programs[1]).toMatchObject({ planner_correction: { fields: ['fixed_role_id', 'fixed_role_version'] } })
     }
     const db = service!.orchestra.db.raw
+    if (revokeSkill) {
+      await expect.poll(()=>db.prepare('SELECT reason FROM fixed_role_waits').get()?.reason,{timeout:5000}).toMatch(/不允许读取本机技能/)
+      expect(db.prepare('SELECT status FROM node_runs WHERE run_id=?').get(start.run_id)?.status).toBe('queued')
+      expect(executionParents).toEqual([])
+      const waiting=await (await request('task-center','/v1/local-roles?role='+roleId)).json()
+      expect(waiting.data.roles[0]).toMatchObject({waiting:1,waits:[expect.stringContaining('本机技能')]})
+      withdrawn=false
+    }
     if (denyWorker) {
       await expect.poll(() => db.prepare('SELECT reason FROM fixed_role_waits').get()?.reason, { timeout: 5000 }).toMatch(/独立端|授权/u)
       expect(db.prepare('SELECT status FROM node_runs WHERE run_id=?').get(start.run_id)?.status).toBe('queued')
@@ -355,6 +386,10 @@ it.each([
       return
     }
     await expect.poll(() => { const status = db.prepare('SELECT status FROM runs WHERE run_id=?').get(start.run_id)?.status; return status === 'succeeded' ? status : { status, errors, waits: db.prepare('SELECT reason FROM fixed_role_waits').all(), chain: db.prepare('SELECT type,payload FROM node_run_events ORDER BY seq DESC LIMIT 2').all() } }, { timeout: 6500 }).toBe('succeeded')
+    if (revokeSkill) {
+      expect(db.prepare('SELECT count(*) n FROM fixed_role_waits').get()?.n).toBe(0)
+      expect(executorPrompts[0]).toContain('项目内嵌核验规范')
+    }
     if (defaultAgent) {
       expect(programs).toHaveLength(1)
       expect(listNodes(service!.orchestra.db,start.run_id).items.find(n=>n.node_type==='agent')?.assignee)
