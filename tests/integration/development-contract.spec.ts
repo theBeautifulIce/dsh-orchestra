@@ -1,11 +1,23 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { sha256Hex } from '../../src/core/canonical.ts'
+import { defaultRole } from '../../src/core/fixed-role.ts'
+import { uuidv7 } from '../../src/core/ids.ts'
 import { bindDevelopmentProposal, createDevelopmentHost, developmentPlanningGuide } from '../../src/service/development-host.ts'
-import { evaluateTaskPlanQuality, deliveryCapabilityIssues, type TaskPlanProposal, type TaskPlanView } from '../../src/service/task-planning.ts'
+import { createTaskPlanningHost, evaluateTaskPlanQuality, deliveryCapabilityIssues, type TaskPlanProposal, type TaskPlanView } from '../../src/service/task-planning.ts'
 import type { ProjectContextSource } from '../../src/service/project-shared-context.ts'
+import { openDb, withTx } from '../../src/infra/sqlite/driver.ts'
+import { applySteps, defaultMigrationsDir, loadSteps } from '../../src/infra/db/migrate.ts'
+import { bumpEpoch } from '../../src/infra/db/open.ts'
+import { ToolRegistry } from '../../src/executor/tools.ts'
+import { WorkflowCatalog } from '../../src/service/workflows.ts'
+import { createWorkflow, publishDraft } from '../../src/service/commands/workflows.ts'
+import { localProfileAuthority, localProfileLedgerName, claimLocalProfileLedgerStartup } from '../../src/service/local-profile-authority.ts'
+import { deriveLedgerSecret, ledgerIdentity } from '../../src/service/local-task-ownership.ts'
+import { registerLocalExecutionSource } from '../../src/service/local-task-authority.ts'
+import { mutateRole } from '../../src/service/fixed-roles.ts'
 import { freshLedger, seed, TEST_SECRET } from '../fixtures/ledger.ts'
 const paths: string[]=[]
 afterEach(()=>{vi.unstubAllEnvs();for(const dir of paths.splice(0))rmSync(dir,{recursive:true,force:true})})
@@ -46,6 +58,66 @@ describe('development contract on the production planning/host boundary',()=>{
     expect(()=>bindDevelopmentProposal(f.source,brief,f.proposal,f.workflow_hash,false,f.workflow)).toThrow()
   })
   it('ordinary nodes do not gain the development port, even with a locally configured profile',async()=>{fixture();const {db,dir}=freshLedger();paths.push(dir);try{seed(db);const host=createDevelopmentHost(db,TEST_SECRET,undefined);expect(host.role('nr1')).toBeUndefined();await expect(host.call({node_run_id:'nr1',attempt:1,action_generation:1,executor_session_id:'s'},{action:'write',path:'src/a.ts',expected_sha256:null,text:'x'},new AbortController().signal,()=>{})).rejects.toThrow()}finally{db.raw.close()}})
+})
+
+it('受控研发计划纠正普通角色分派，确认后以宿主批准的编辑和验证身份派发',async()=>{
+  const f=fixture(), workflowId=f.proposal.workflow_id, root=dirname(f.source.workspaceRoot)
+  const actor='local-dsh:operator', now=new Date().toISOString(), roleId=uuidv7()
+  const workspace={id:'development-fixture',path:f.source.workspaceRoot}
+  const sourceScope=ledgerIdentity(workspace,'draft-session',actor)
+  const authority=localProfileAuthority(join(root,'profile'),actor)
+  const secret=deriveLedgerSecret('a'.repeat(64),authority.identity), file=join(root,localProfileLedgerName(authority))
+  bumpEpoch(file,tx=>claimLocalProfileLedgerStartup(tx,authority,secret))
+  const db=openDb(file)
+  try {
+    applySteps(db,loadSteps(defaultMigrationsDir()))
+    const registry=new ToolRegistry(), catalog=new WorkflowCatalog('S6',db,()=>true,registry)
+    const published=withTx(db,tx=>{
+      registerLocalExecutionSource(tx,{workspaceId:workspace.id,workspacePath:workspace.path,sessionId:'draft-session',identity:sourceScope})
+      mutateRole(tx,{action:'save',role_id:roleId,base:0,definition:{...defaultRole,name:'代码审查员',brief:'阅读候选修改'}},new Set(),new Set([sourceScope]))
+      createWorkflow(tx,{workflowId,name:'受控研发',actor,now,localSourceScope:sourceScope,definition:{
+        name:'受控研发',
+        nodes:[
+          {node_id:'start',type:'trigger',title:'开始',position:{x:0,y:0}},
+          {node_id:'edit',type:'agent',title:'编辑',position:{x:100,y:0},config:{side_effect_policy:'pure'}},
+          {node_id:'verify',type:'agent',title:'验证',position:{x:200,y:0},config:{side_effect_policy:'pure'}},
+        ],
+        edges:[{from:'start',to:'edit'},{from:'edit',to:'verify'}],
+      }})
+      return publishDraft(tx,{workflowId,revision:1,baseVersion:0,note:'固定版本',actor,now,localSourceScope:sourceScope},
+        {registeredNodeTypes:new Set(['agent']),publishedVersions:()=>false})
+    })
+    catalog.adopt(published.definition,published.definition_hash)
+    writeFileSync(f.file,JSON.stringify({...f.profile,workflow_hash:published.definition_hash}))
+    let calls=0
+    const host=createTaskPlanningHost(db,catalog,registry,{
+      localSourceScope:()=>sourceScope,
+      developmentPlanningGuide:brief=>developmentPlanningGuide(f.source,brief),
+      bindDevelopment:(...args)=>bindDevelopmentProposal(f.source,...args),
+      async propose(offered){
+        expect(offered.fixed_roles).toBeUndefined()
+        expect(offered.development_roles).toMatchObject({editor:['edit'],verifier:'verify'})
+        calls++
+        if(calls===2)expect(offered.planner_correction?.fields).toEqual(['fixed_role_id','fixed_role_version'])
+        return {
+          title:f.proposal.title, workflow_id:workflowId, workflow_version:'1', open_conditions:[],
+          deliverables:f.proposal.deliverables,
+          steps:f.proposal.steps.map(({description:_,depends_on:__,...step})=>({
+            ...step, source_fragment_ids:offered.source_fragments!.map(source=>source.id),
+            ...(calls===1&&step.node_id==='edit'&&{fixed_role_id:roleId,fixed_role_version:1,fixed_role_reason:'熟悉候选修改'}),
+          })),
+        }
+      },
+    })
+    const {view}=await host.propose({...f.brief,requirements:[]},actor,now)
+    expect(calls).toBe(2)
+    expect(view.quality.ready).toBe(true)
+    expect(view.proposal.steps.every(step=>!step.role_binding&&!step.fixed_role_id)).toBe(true)
+    const run=host.confirm({plan_id:view.plan_id,content_hash:view.content_hash,confirmed:true},actor,now)
+    const development=createDevelopmentHost(db,secret,f.source)
+    const rows=db.raw.prepare('SELECT node_id,node_run_id FROM node_runs WHERE run_id=? ORDER BY node_id').all(run.run_id)
+    expect(rows.map(row=>[row.node_id,development.role(String(row.node_run_id))])).toEqual([['edit','edit'],['verify','verify']])
+  } finally { db.raw.close() }
 })
 
 // Exercise the real planner quality function after the host adds its immutable obligations.

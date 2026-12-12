@@ -17,6 +17,9 @@ import { requirementsContractSchema } from '../../src/core/task-requirements.ts'
 import { nativeHandoffMaterials,readHandoffMaterials } from '../../src/core/handoff-materials.ts'
 import { sha256Hex } from '../../src/core/canonical.ts'
 import { materialGrant,readMaterial } from '../../src/service/plan-materials.ts'
+import { defaultRole } from '../../src/core/fixed-role.ts'
+import { uuidv7 } from '../../src/core/ids.ts'
+import { mutateRole } from '../../src/service/fixed-roles.ts'
 
 const now='2026-11-28T00:00:00.000Z', actor='local-dsh:operator'
 const text='计算 10000−7600，只在聊天中交付结果。'
@@ -68,6 +71,53 @@ it('profile plan with a real open condition persists as blocked and never starts
     const {view}=await host.propose(input,actor,now);expect(view.quality.ready).toBe(false)
     expect(()=>host.confirm({plan_id:view.plan_id,content_hash:view.content_hash,confirmed:true},actor,now)).toThrow()
     expect(db.raw.prepare('SELECT COUNT(*) AS n FROM runs').get()).toMatchObject({n:0})
+  })
+})
+it('保留步骤的固定命令，纠正缺少该命令授权的角色分派', async () => {
+  const workflowId = 'review-fixed-command'
+  const command = 'read_registered_sample'
+  const localRole = uuidv7(), remoteRole = uuidv7()
+  let calls = 0
+  await fixture(async offered => {
+    expect(offered.fixed_roles).toMatchObject([{ role_id: localRole, version: 1, tools: [] }])
+    expect(offered.workflows[0]?.nodes[0]).toMatchObject({ id:'calc', allowsIndependentRole:false, toolAllow:[command] })
+    calls++
+    if (calls === 2) {
+      expect(offered.planner_correction?.fields).toEqual(['fixed_role_id', 'fixed_role_version'])
+    }
+    return {
+      ...ir, workflow_id: workflowId,
+      steps: [{ ...ir.steps[0], tools: [command], ...(calls===1 && {
+        fixed_role_id: localRole, fixed_role_version: 1, fixed_role_reason: '熟悉余额核验',
+      }) }],
+    }
+  }, async ({ host, db, catalog, registry, sourceScope }) => {
+    registry.register({ name:command, capability:'read_only', command:{ bin:process.execPath, args:[] } })
+    const published = withTx(db, tx => {
+      for (const [id, endpoint] of [[localRole, 'local'], [remoteRole, 'independent']] as const) {
+        mutateRole(tx, { action:'save', role_id:id, base:0,
+          definition:{ ...defaultRole, name:endpoint, brief:'熟悉余额核验', endpoint, tools:endpoint==='independent'?[command]:[] },
+        }, new Set(), new Set([sourceScope]))
+      }
+      createWorkflow(tx, { workflowId, name:'登记数据核验', actor, now, localSourceScope:sourceScope, definition:{
+        name:'登记数据核验',
+        nodes:[
+          {node_id:'start',type:'trigger',title:'开始',position:{x:0,y:0}},
+          {node_id:'calc',type:'agent',title:'计算',position:{x:100,y:0},config:{side_effect_policy:'compensable',tools:{allow:[command]}}},
+        ],
+        edges:[{from:'start',to:'calc'}],
+      } })
+      return publishDraft(tx, { workflowId, revision:1, baseVersion:0, note:'固定版本', actor, now, localSourceScope:sourceScope },
+        { registeredNodeTypes:new Set(['agent']), publishedVersions:()=>false })
+    })
+    catalog.adopt(published.definition,published.definition_hash)
+    const { view } = await host.propose({ ...input, workflow_id:workflowId }, actor, now)
+    expect(calls).toBe(2)
+    expect(view.quality.ready).toBe(true)
+    expect(view.proposal.steps[0]).not.toHaveProperty('role_binding')
+    const launched=host.confirm({plan_id:view.plan_id,content_hash:view.content_hash,confirmed:true},actor,now)
+    expect(resolveApprovedPlanNodeSpecs(db,catalog,registry,{...launched,workflow_id:workflowId,workflow_version:'1'})?.calc?.tools)
+      .toMatchObject([{command}])
   })
 })
 it('同一句双来源交办可纠正并行职责，确认后两个来源和汇总依赖各自可复核',async()=>{

@@ -1,5 +1,7 @@
-import { assertRolesAcceptNewRun, pinRoles, roleCandidates } from './fixed-roles.ts'
-import { roleBindingSchema } from '../core/fixed-role.ts'
+import { assertRolesAcceptNewRun, pinRoles, resolveRole, roleCandidates } from './fixed-roles.ts'
+import { roleBindingSchema, type EffectiveRole } from '../core/fixed-role.ts'
+import { AI_HOT_ROLE_TOOL } from '../core/role-options.ts'
+import { genericRoleTool } from '../executor/fixed-role-runtime.ts'
 import { PLANNING_EVIDENCE_EVENT, beginPlanningEvidence, inPlanningPhase, withPlanningEvidence } from '../core/planning-evidence.ts'
 import { createExplicitFormPreparation, assertLegacyFormSources, frozenLegacyFormSource, storedExplicitFormSources, type FormSource } from '../core/explicit-form-intake.ts'
 import { readWorkspaceFileDirective } from '../core/workspace-file-directive.ts'
@@ -151,10 +153,20 @@ type PlanningMaterialInput = { id:string; name:string; digest:string; bytes:numb
 type PlanInput = { goal: string; requirements: Goal[]; workflow_id?: string; workflow_version?: string; materials?: PlanMaterial[]; requirements_contract?: RequirementsContract }
 type WorkflowCandidate = {
   workflowId: string; version: string; title: string
-  nodes: Array<{ id: string; type: string; title?: string; description?: string; approvalPrompt?: string; sideEffectPolicy?: string; dependsOn: string[]; conditionalFanout?: boolean; runtime_risk_guard?: PlanRuntimeGuard; toolAllow: string[]; declaredTools: string[]; subflowTools?: string[] }>
+  nodes: Array<{ id: string; type: string; title?: string; description?: string; approvalPrompt?: string; sideEffectPolicy?: string; allowsIndependentRole?: boolean; dependsOn: string[]; conditionalFanout?: boolean; runtime_risk_guard?: PlanRuntimeGuard; toolAllow: string[]; declaredTools: string[]; subflowTools?: string[] }>
 }
 type PublishedChoice = { workflow: WorkflowCandidate; hash: string }
 type PlannerCorrection = { fields: readonly string[]; reason?: 'plan_source_scope_overlap' | 'plan_source_quote_invalid'; conflicting_nodes?: readonly string[] }
+
+function roleFitsStep(workflow: WorkflowCandidate, node: WorkflowCandidate['nodes'][number] | undefined,
+  role: Pick<EffectiveRole, 'endpoint' | 'tools' | 'mcp'>, tools: readonly string[], restricted: boolean): boolean {
+  return !workflow.workflowId.startsWith(DEV_PREFIX) && node?.type === 'agent' &&
+    (role.endpoint === 'local' || node.allowsIndependentRole === true) &&
+    tools.every(tool => role.tools.includes(tool)) &&
+    ![...role.tools, ...role.mcp].some(genericRoleTool) &&
+    !(restricted && role.tools.includes(AI_HOT_ROLE_TOOL))
+}
+
 export type TaskPlanningOptions = {
   /** Trusted source context supplied by Desktop; not part of the request schema. */
   localSourceScope?: () => string | undefined
@@ -167,7 +179,7 @@ export type TaskPlanningOptions = {
   /** A tool-free adapter may interpret unstructured panel input before any plan or workflow is persisted. */
   interpret?: (input: TaskPlanInput, signal: AbortSignal, previous?: Pick<PlanInput, 'goal' | 'requirements' | 'requirements_contract' | 'workflow_id' | 'workflow_version'>, budget?:PlanningTimeoutSnapshot) => Promise<unknown>
   availablePlanningTiers?: () => readonly ModelComplexity[]
-  propose(input: PlanInput & { workflows: WorkflowCandidate[]; development_roles?: ReturnType<NonNullable<TaskPlanningOptions['developmentPlanningGuide']>>; model_profiles?: readonly ModelPlanningProfile[];
+  propose(input: PlanInput & { workflows: WorkflowCandidate[]; fixed_roles?: ReturnType<typeof roleCandidates>; development_roles?: ReturnType<NonNullable<TaskPlanningOptions['developmentPlanningGuide']>>; model_profiles?: readonly ModelPlanningProfile[];
     planning_materials?: readonly PlanningMaterialInput[]; engine_v2_contract?: true; source_fragments?: readonly SourceFragment[]; source_spans?: readonly SourceFragment[]; planner_correction?: PlannerCorrection; available_model_tiers?: readonly ModelComplexity[]; model_calibration?: ReadonlyArray<Pick<TaskPlanProposal['steps'][number], 'node_id' | 'description' | 'complexity' | 'model_reason'>> }, signal: AbortSignal, onProgress?: () => void): Promise<unknown>
   timeoutMs?: number
   /** This planner reports nonempty provider output through onProgress. */
@@ -320,6 +332,7 @@ function readChoice(catalog: WorkflowCatalog, registry: ToolRegistry | undefined
     const declaredTools = [...new Set(policy.allow.filter((tool) => !policy.deny.includes(tool)))]
     return {
       id: node.node_id, type: node.type, approvalPrompt: node.approval?.prompt, sideEffectPolicy: node.side_effect_policy,
+      ...(node.type === 'agent' && { allowsIndependentRole: catalog.initialAgentEffect(node) === 'pure' }),
       ...(fixedWorkflowRiskGuard(node) && { runtime_risk_guard: fixedWorkflowRiskGuard(node) }),
       ...(node.type === 'parallel' && node.parallel?.join !== 'all' && { conditionalFanout: true }),
       dependsOn: (def.edges ?? []).filter((edge) => edge.to === node.node_id).map((edge) => edge.from),
@@ -799,7 +812,7 @@ function buildAutoDoc(draft: unknown, registry: ToolRegistry | undefined, runtim
 }
 
 /** 运行时投影 → 规划器看到的候选流程 */
-function candidateFromRuntime(def: WorkflowDefinition, doc: WorkflowDoc, registry: ToolRegistry | undefined): WorkflowCandidate {
+function candidateFromRuntime(def: WorkflowDefinition, doc: WorkflowDoc, registry: ToolRegistry | undefined, catalog: WorkflowCatalog): WorkflowCandidate {
   const docs = new Map(doc.nodes.map((node) => [node.node_id, node]))
   const nodes = def.nodes.map((node) => {
     const deny = node.tools?.deny ?? []
@@ -809,6 +822,7 @@ function candidateFromRuntime(def: WorkflowDefinition, doc: WorkflowDoc, registr
       approvalPrompt: node.approval?.prompt,
       ...(fixedWorkflowRiskGuard(node) && { runtime_risk_guard: fixedWorkflowRiskGuard(node) }),
       sideEffectPolicy: node.side_effect_policy,
+      ...(node.type === 'agent' && { allowsIndependentRole: catalog.initialAgentEffect(node) === 'pure' }),
       title: docs.get(node.node_id)?.title,
       description: docs.get(node.node_id)?.contract?.description as string | undefined,
       dependsOn: (def.edges ?? []).filter((edge) => edge.to === node.node_id).map((edge) => edge.from),
@@ -908,11 +922,14 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
     if (!planner) throw new OrchError('VERDICT_UNSUPPORTED', 'DSH 宿主尚未装配主脑规划服务')
     const profiles = await planningProfiles?.() ?? []
     const tiers = options?.availablePlanningTiers?.()
-    const development_roles = brief.workflow_id?.startsWith(DEV_PREFIX) ? options?.developmentPlanningGuide?.(brief) : undefined
+    const controlledDevelopment = brief.workflow_id?.startsWith(DEV_PREFIX)
+    const development_roles = controlledDevelopment ? options?.developmentPlanningGuide?.(brief) : undefined
     const engine_v2=withReadTx(db,({tx})=>isProfileLedger(tx))
     const sourceFragments = engine_v2 && brief.requirements_contract ? planningSourceFragments(handoffPlanningSources(brief.requirements_contract)) : undefined
     if (engine_v2 && !sourceFragments?.length) throw new OrchError('PAYLOAD_SCHEMA_INVALID', '全局任务规划缺少可信原始需求')
-    const roles=withReadTx(db,({tx})=>roleCandidates(tx,sourceScope))
+    const { restricted } = taskAccess(brief.requirements_contract)
+    const roles = controlledDevelopment ? [] : withReadTx(db,({tx})=>roleCandidates(tx,sourceScope))
+      .filter(role => workflows.some(workflow => workflow.nodes.some(node => roleFitsStep(workflow, node, role, [], restricted))))
     const offered = structuredClone({ ...brief, workflows, ...(roles.length&&{fixed_roles:roles}),
       ...(materials?.length&&{planning_materials:materials}), ...(engine_v2&&{engine_v2_contract:true as const}), ...(sourceFragments && {source_fragments:sourceFragments,source_spans:planningSourceSpans(sourceFragments)}), ...(development_roles && { development_roles }), ...(profiles.length > 0 ? { model_profiles: profiles } : {}),
       ...(tiers && { available_model_tiers: tiers }) })
@@ -932,10 +949,15 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
             const {steps,open_conditions,...rest}=parsed.data
             const selected=workflows.find(w=>w.workflowId===rest.workflow_id&&w.version===rest.workflow_version)
             if (!selected) return {fields:['workflow_id','workflow_version']}
-            if (steps.some(step => (step.fixed_role_id || step.fixed_role_version) && (
-              !selected.nodes.some(node => node.id === step.node_id && node.type === 'agent')
-              || !roles.some(role => role.role_id === step.fixed_role_id && role.version === step.fixed_role_version)
-            ))) return { fields: ['fixed_role_id', 'fixed_role_version'] }
+            for (const step of steps) {
+              if (!step.fixed_role_id && !step.fixed_role_version && !step.fixed_role_reason) continue
+              const role = roles.find(role => role.role_id === step.fixed_role_id && role.version === step.fixed_role_version)
+              const node = selected.nodes.find(node => node.id === step.node_id)
+              if (!role || !roleFitsStep(selected, node, role, step.tools, restricted)) {
+                return { fields: ['fixed_role_id', 'fixed_role_version'] }
+              }
+              if (!step.fixed_role_reason) return { fields: ['fixed_role_reason'] }
+            }
             // A model-supplied host development receipt is never a structural correction.
             if (rest.deliverables.some(d=>d.acceptance.kind==='artifact'&&d.acceptance.development!==undefined))
               throw new OrchError('FORBIDDEN','主脑不能生成宿主研发回执授权',{reason:'development_plan_invalid'})
@@ -1062,7 +1084,7 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
     // No reusable or already published workflow ever enters this path. The
     // final projection/hash and ordinary quality/launch checks see one identity.
     const labels = generatedApprovalLabels(brief.requirements_contract,
-      candidateFromRuntime(runtimeProjection(workflowId, '1', doc), doc, registry).nodes)
+      candidateFromRuntime(runtimeProjection(workflowId, '1', doc), doc, registry, catalog).nodes)
     for (const node of doc.nodes) {
       const name = labels.get(node.node_id)
       if (node.type === 'approval' && name !== undefined) {
@@ -1072,7 +1094,7 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
     }
     const runtime = runtimeProjection(workflowId, '1', doc)
     const workflowHash = definitionHashOf(runtime)
-    const autoCandidate = candidateFromRuntime(runtime, doc, registry)
+    const autoCandidate = candidateFromRuntime(runtime, doc, registry, catalog)
     // 2) 再让主脑基于新生成的流程产出一份完整计划（steps / deliverables / risks）
     const outcome = await askPlanner(brief, [autoCandidate], budget, caller,materials,scopeOf(origin?.sourceScope))
     if (outcome.kind !== 'proposal') {
@@ -1361,6 +1383,20 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
       }
       if (!current || current.hash !== row.workflow_hash) {
         throw new OrchError('CONFIRMATION_MISMATCH', '固定流程版本或工具授权已变化，请重新规划')
+      }
+      const assigned = proposal.steps.filter(step => step.role_binding)
+      if (assigned.length) {
+        if (!scope) throw new OrchError('FORBIDDEN', '无法核验角色分派的原项目')
+        const { restricted } = taskAccess(brief.requirements_contract)
+        withReadTx(db, ({ tx }) => {
+          for (const step of assigned) {
+            const role = resolveRole(tx, step.role_binding!, scope)
+            const node = current.workflow.nodes.find(node => node.id === step.node_id)
+            if (!roleFitsStep(current.workflow, node, role, step.tools, restricted)) {
+              throw new OrchError('CONFIRMATION_MISMATCH', '计划中的角色无法执行「' + (node?.title ?? step.node_id) + '」，请重新准备计划', { node_id: step.node_id })
+            }
+          }
+        })
       }
       const frozenForms = withReadTx(db, ({ tx }) => readFrozenFormSources(tx, planId, actor, scope, brief))
       if (!evaluateTaskPlanQuality(brief, proposal, current.workflow, false, frozenForms).ready) {
