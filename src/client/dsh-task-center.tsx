@@ -234,9 +234,9 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
    </div></header><div className="ops-settings-section"><PluginUpdates/><DisplayPreferenceSettings/>{archiveLink}</div></section>
  </PanelShell>
  if(resourceRoute&&!sourceFetcher)return <PanelShell rolesEnabled activeRoute={resourceRoute} onNavigate={navigate} serviceConnected={confirmedIndex} streamStatus="polling">
-   <section className="ops-page"><h1>{resourceRoute==='memory'?'记忆管理':resourceRoute==='activity'?'事件日志':'Workflow 管理'}</h1>
-     <label>来源会话 <select value={resourceSource?.id??''} onChange={e=>setChosenSource(e.target.value)}><option value="">选择工作区与会话</option>
-       {resourceSources.map(s=><option key={s.id} value={s.id}>{s.label}</option>)}</select></label>
+   <section className="ops-page ops-resource-page"><h1>{resourceRoute==='memory'?'记忆管理':resourceRoute==='activity'?'事件日志':'Workflow 管理'}</h1>
+     <label className="ops-source-selector">来源会话 <select className="ops-field" title={resourceSource?.label} value={resourceSource?.id??''} onChange={e=>setChosenSource(e.target.value)}><option value="">选择工作区与会话</option>
+       {resourceSources.map(s=><option key={s.id} value={s.id} title={s.label}>{s.label}</option>)}</select></label>
      {!resourceSources.length&&<p>在 DSH 打开一个工作区会话后，即可查看该来源的记录。</p>}
      {resourceSource&&<PanelHost key={resourceRoute+resourceSource.id} baseUrl={localPanelBase} fetcher={resourceSource.fetcher} initialRoute={resourceRoute}
        focusOnly onExitFocus={()=>setResourceRoute(undefined)} scopeLabel={resourceSource.label} workflowLaunchRequiresPlan clientCommands={clientCommands}/>}

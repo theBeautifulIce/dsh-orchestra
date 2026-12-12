@@ -407,3 +407,20 @@ it('groups versions only within a ledger and filters verified current results on
     expect(panel.text()).not.toContain('历史运行')
   }finally{panel.unmount();vi.unstubAllGlobals()}
 })
+
+it('keeps a long source inside the resource page without automatically opening the first authorized project',async()=>{
+ const label='工作区 '+('长名称'.repeat(42))+' / 会话 1'
+ const fetcher=vi.fn(async()=>Response.json({ok:false}))
+ vi.stubGlobal('fetch',vi.fn(async()=>response(result(new URLSearchParams()))))
+ const v=await renderPanel(<DshTaskCenter resourceSources={[{id:'source',label,fetcher}]} />)
+ try {
+  for(const name of ['Workflow 管理','记忆','事件日志']){
+   await v.click(v.findAll('button').find(b=>b.textContent===name)!)
+   await v.flush()
+   const picker=v.container.querySelector<HTMLSelectElement>('.ops-resource-page .ops-source-selector select.ops-field')!
+   expect(picker.value).toBe('')
+   expect(picker.options[1]?.title).toBe(label)
+   expect(fetcher).not.toHaveBeenCalled()
+  }
+ }finally{v.unmount();vi.unstubAllGlobals()}
+})

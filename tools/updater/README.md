@@ -160,7 +160,7 @@ node update-dsh-orchestra.mjs --package /srv/packages/dsh-orchestra.tgz --profil
 - Desktop 的命令必须是该安装自带的 `resources/runtime/cli/bin/dsh.cmd`/`dsh`。
 - Windows batch 入口拒绝带引号、`%`、`!`、换行的命令路径/参数，以避免 cmd 的变量展开改变目标；普通空格、中文、`&`、括号路径受引号保护。
 
-本次完成了 Linux/Node 24 的包检查与更新流程离线测试，包括真实 Orchestra 包、模拟宿主命令进程、同版本内容更新、重复运行、构建失败、安装器失败、安装器假成功和已装内容不符。Windows PowerShell wrapper 与 cmd 参数完成静态和结构验证；没有在你的实际 Windows/DSH 上执行更新。准确用例数见 `verification.json` 与 `updater-tests.log`。
+1.1.3 的离线用例覆盖同版本内容更新、重复运行、构建失败、安装失败、安装器假成功、安装锁和已装内容不符。测试使用真实 Orchestra 安装包及模拟的宿主命令。Windows 使用 Node 26，Ubuntu 使用 Node 22 并包含三个仅适用于 POSIX 的源码构建用例。真实 Desktop 的新装与升级验证另见[本版验收记录](https://github.com/theBeautifulIce/dsh-orchestra/blob/main/docs/audits/2026-12-12-lifecycle-026.md)。
 
 当前客户端注入协议由 `package-contract.mjs` 统一维护，仓库的 `scripts/package-acceptance.ts` 与更新器均调用它。默认候选必须完整且唯一地声明当前 12 项依赖。旧 7/9 项协议会给出过时协议说明并停止；不能把当前包缺少新增项误当成旧版自动放行。历史 Beta 如需安装，请按其版本说明使用官方 CLI。其他清单、路径、哈希、迁移与生命周期检查继续生效。
 

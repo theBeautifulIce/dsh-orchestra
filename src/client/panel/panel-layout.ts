@@ -88,6 +88,9 @@ export const PANEL_LAYOUT_CSS = `
   align-content: safe center; justify-content: safe center;
   padding: 24px; text-align: center; overflow-wrap: anywhere;
 }
+.ops-panel-viewport .ops-resource-page,.ops-panel-viewport .ops-source-selector { grid-template-columns: minmax(0,1fr); }
+.ops-panel-viewport .ops-source-selector { display:grid; gap:6px; min-width:0; }
+.ops-panel-viewport .ops-source-selector select.ops-field { width:100%; box-sizing:border-box; text-overflow:ellipsis; }
 .ops-panel-viewport .ops-page { display: grid; align-content: start; gap: 20px; min-width: 0; }
 .ops-panel-viewport .ops-page-header { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 12px 18px; min-width: 0; }
 .ops-panel-viewport .ops-page-header > div { min-width: 0; }
