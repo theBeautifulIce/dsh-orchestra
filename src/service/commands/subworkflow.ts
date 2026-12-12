@@ -780,10 +780,22 @@ export function propagateRunCancellation(
   }
 
   const runResult = runCancellationResult(tx,p.runId,p.cancelResult)
-  tx.run(
-    'UPDATE runs SET cancel_requested_at = COALESCE(cancel_requested_at, ?), cancel_result = ?, revision = revision + 1, updated_at = ? WHERE run_id = ? AND (cancel_requested_at IS NULL OR cancel_result IS NOT ?)',
+  const cancellation = tx.get<{revision:number;cancel_requested_at:string}>(
+    'UPDATE runs SET cancel_requested_at = COALESCE(cancel_requested_at, ?), cancel_result = ?, revision = revision + 1, updated_at = ? WHERE run_id = ? AND (cancel_requested_at IS NULL OR cancel_result IS NOT ?) RETURNING revision,cancel_requested_at',
     [p.now, runResult, p.now, p.runId, runResult],
   )
+  // A stop changes the run revision, not the owner of an existing pause.
+  // Record this exact transition on the same authenticated node chain as the acknowledgement.
+  if (cancellation && runRow.status === 'paused') {
+    const nodes = tx.all<{node_run_id:string}>(
+      `SELECT n.node_run_id FROM node_runs n WHERE n.run_id=? AND n.status='abandoned_unverified'
+        AND EXISTS (SELECT 1 FROM node_run_events e WHERE e.node_run_id=n.node_run_id
+          AND e.type IN ('decision.abandoned','decision.abandon_ack_reissued'))`, [p.runId])
+    for (const node of nodes) appendNodeRunEvent(tx, secret, node.node_run_id, 'decision.abandon_pause_stop', {
+      run_id: p.runId, from_revision: cancellation.revision - 1, revision: cancellation.revision,
+      requested_at: cancellation.cancel_requested_at,
+    })
+  }
   // 运行级取消先收目标 run 自己的在跑节点，再向子 run 传播
   const ownNodes = tx.all<{
     node_run_id: string

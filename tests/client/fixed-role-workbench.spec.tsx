@@ -411,3 +411,27 @@ it('toggles reception from the directory and requires a second click before dele
     expect(view.findAll('.role-summary')).toHaveLength(0)
   }finally{view.unmount();vi.unstubAllGlobals()}
 })
+
+it('keeps role drafts when navigating until explicitly discarded',async()=>{
+ const backend=host(),v=await renderPanel(<DshLocalPanel/>)
+ const go=async(name:string)=>{await v.click(button(v,name));await v.flush()}
+ try{
+ await go('角色管理');await go('核验员')
+ const edit=()=>control<HTMLTextAreaElement>(v,'工作说明')
+ const input=edit()
+ const newValue='未保存的工作说明-在切换前输入'
+ await act(async()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(input,newValue);input.dispatchEvent(new Event('input',{bubbles:true}))})
+ await go('返回角色列表')
+ const guarded=v.text().includes('离开会丢失这次修改')
+ await go('继续编辑')
+ const draft=edit().value===newValue
+ await go('设置')
+ const warned=v.text().includes('离开会丢失这次修改')
+ expect([guarded,draft,warned]).toEqual([true,true,true])
+ await go('继续编辑')
+ expect(edit().value).toBe(newValue)
+ await go('设置');await go('放弃修改并返回')
+ expect(v.text()).toContain('插件更新')
+ expect(backend.writes).toHaveLength(0)
+ }finally{v.unmount();vi.unstubAllGlobals()}
+})

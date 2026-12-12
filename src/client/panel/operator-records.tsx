@@ -28,6 +28,7 @@ export function RecordList<T extends OperatorRecord>({kind,items,identify,origin
   onOpen:(row:T,button:HTMLButtonElement)=>void
 }){
   const [chosen,setChosen]=useState('')
+  const [acceptedOnly,setAcceptedOnly]=useState(false)
   if (kind !== 'results' && kind !== 'deliveries') {
     return <ApprovalRegister label={labels[kind]} rows={items} identify={identify}
       empty={<p className="ops-meta">{empty[kind]}</p>}
@@ -51,16 +52,24 @@ export function RecordList<T extends OperatorRecord>({kind,items,identify,origin
         </>
       }}/>
   }
-  return <section className="record-list" aria-label={labels[kind]}><style>{recordCss}</style>
-    {!items.length&&<p className="ops-meta">{empty[kind]}</p>}
-    {items.map(row=>{
+  const currentPass=(row:T)=>!!row.current_run && row.status==='passed' && !!row.deliverable_key && !row.artifact?.expired
+  const groups=new Map<string,T[]>()
+  for(const row of items){
+    if(acceptedOnly&&!currentPass(row))continue
+    const source=(row as OperatorRecord & {origin?:{ledger_id:string}}).origin?.ledger_id
+    const key=row.deliverable_key?JSON.stringify([source,row.task_id,row.deliverable_key]):identify(row)
+    const group=groups.get(key)??[]
+    if(currentPass(row))group.unshift(row);else group.push(row)
+    groups.set(key,group)
+  }
+  function renderRecord(row:T){
       const key=identify(row), active=chosen===key
       const diagnostic=row.details.filter(entry=>['调用 ID','执行会话','参数 SHA-256','派发代次','修订'].includes(entry.label))
       const details=row.details.filter(entry=>!diagnostic.includes(entry))
       return <article key={key} className="record-item">
         <div><strong>{row.title}</strong>
           <p>{row.task_title}{origin&&' · '+origin(row)} · <time dateTime={row.at}>{formatTaskDate(row.at)}</time></p></div>
-        <span className="record-status">{row.artifact?.expired?'原件已过期':row.status==='registered'?'已登记':operatorStatus(row.status)}</span>
+        <span className="record-status">{row.current_run===undefined?'':row.current_run?'当前运行 · ':'历史运行 · '}{row.artifact?.expired?'原件已过期':row.status==='registered'?'已登记':operatorStatus(row.status)}</span>
         {details.length>0&&<dl>{details.map((entry,i)=><div key={String(i)+entry.label}><dt>{entry.label}</dt><dd>{entry.label==='验收依据'?operatorReason(entry.value):entry.value}</dd></div>)}</dl>}
         <details className="record-trace"><summary>核对原始记录</summary><dl>
           {[{label:'记录编号',value:row.id},{label:'运行编号',value:row.run_id},...(row.node_run_id?[{label:'步骤执行编号',value:row.node_run_id}]:[]),...diagnostic].map(d=><div key={d.label}><dt>{d.label}</dt><dd>{d.value}</dd></div>)}
@@ -69,10 +78,24 @@ export function RecordList<T extends OperatorRecord>({kind,items,identify,origin
           <button type="button" className="ops-button" onClick={e=>onOpen(row,e.currentTarget)}>查看所属运行</button></div>
         {active&&row.artifact&&<div className="record-preview"><ArtifactContent api={apiFor(row)} artifact={row.artifact} autoPreview/></div>}
       </article>
-    })}
+  }
+  return <section className="record-list" aria-label={labels[kind]}><style>{recordCss}</style>
+    {items.length>0&&<div className="record-actions"><label><input type="checkbox" checked={acceptedOnly}
+      onChange={e=>{setAcceptedOnly(e.target.checked);setChosen('')}}/> 仅看本页当前运行已通过的交付</label>
+      <small>本页 {groups.size} 组 · 同一任务的同一交付物合并显示</small></div>}
+    {!groups.size&&<p className="ops-meta">{acceptedOnly?'本页没有符合条件的交付，可更改筛选或翻页。':empty[kind]}</p>}
+    {[...groups].map(([key,group])=><div className="record-versions" key={key}>
+      {renderRecord(group[0]!)}
+      {group.length>1&&<details>
+        <summary>对比本页 {group.length} 条记录</summary>
+        {group.map(row=><p key={identify(row)}>{formatTaskDate(row.at)} · {operatorStatus(row.status)}
+          {row.artifact&&<> · {row.artifact.size_bytes??'未知'} 字节 · SHA-256 <code>{row.artifact.sha256}</code></>}</p>)}
+        {group.slice(1).map(renderRecord)}
+      </details>}
+    </div>)}
   </section>
 }
-const recordCss=`.record-tabs,.record-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}.record-tabs{padding:8px 0 12px}.record-tabs [aria-pressed=true]{color:var(--orchestra-link,#245bd8);box-shadow:inset 0 -2px currentColor;font-weight:650}.record-list{display:grid;gap:10px}.record-item{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 12px;padding:14px;border:1px solid var(--orchestra-line,#d5dce7);border-radius:7px;overflow-wrap:anywhere}.record-item p{margin:4px 0;font-size:.9em}.record-status{align-self:start;font-size:.9em}.record-actions,.record-preview,.record-trace,.record-item dl{grid-column:1/-1}.record-trace summary{cursor:pointer;font-size:.85em}.record-item dl{margin:0;display:grid;gap:4px}.record-item dl>div{display:grid;grid-template-columns:minmax(6em,auto) 1fr;gap:10px}.record-item dt{opacity:.8}.record-item dd{margin:0}@media(max-width:640px){.record-item{grid-template-columns:1fr}.record-actions{justify-content:start}}`
+const recordCss=`.record-versions{min-width:0;overflow-wrap:anywhere}.record-versions>details{padding:8px 12px}.record-versions>details summary{cursor:pointer;font-weight:600}.record-versions>details p{font-size:.88em}.record-tabs,.record-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}.record-tabs{padding:8px 0 12px}.record-tabs [aria-pressed=true]{color:var(--orchestra-link,#245bd8);box-shadow:inset 0 -2px currentColor;font-weight:650}.record-list{display:grid;gap:10px}.record-item{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 12px;padding:14px;border:1px solid var(--orchestra-line,#d5dce7);border-radius:7px;overflow-wrap:anywhere}.record-item p{margin:4px 0;font-size:.9em}.record-status{align-self:start;font-size:.9em}.record-actions,.record-preview,.record-trace,.record-item dl{grid-column:1/-1}.record-trace summary{cursor:pointer;font-size:.85em}.record-item dl{margin:0;display:grid;gap:4px}.record-item dl>div{display:grid;grid-template-columns:minmax(6em,auto) 1fr;gap:10px}.record-item dt{opacity:.8}.record-item dd{margin:0}@media(max-width:640px){.record-item{grid-template-columns:1fr}.record-actions{justify-content:start}}`
 
 export function SourceRecordList({client,api,kind,onOpen}:{client:ApiClient;api:ResourcesApi;kind:RecordKind;onOpen:(row:OperatorRecord,button:HTMLButtonElement)=>void}){
   const [query,setQuery]=useState(''),[search,setSearch]=useState(''),[cursor,setCursor]=useState<string>(),[retry,setRetry]=useState(0)

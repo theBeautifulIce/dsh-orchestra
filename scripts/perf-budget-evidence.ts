@@ -92,9 +92,41 @@ function isServiceMetaLookup(route: string, stmt: PerfStatement): boolean {
   if (stmt.sql === "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'service_meta'") {
     return stmt.bindings.length === 0
   }
-  return (route === 'list_tasks' || route === 'list_tasks_filtered' || route === 'list_events')
+  return (route === 'list_tasks' || route === 'list_tasks_filtered' || route === 'list_events' || route === 'list_nodes')
     && stmt.sql === "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?"
     && stmt.bindings.length === 1 && stmt.bindings[0] === 'service_meta'
+}
+
+// Accept only the page-backed CTE and the matching indexed probes, never
+// aliases detached from the plan that bound them.
+function inboxPage(stmt: PerfStatement) {
+  const {sql,plan}=stmt
+  const text=sql.replace(/\s+/g,' ')
+  if (!text.includes('SELECT p.task_id,t.current_run_id FROM task_page p CROSS JOIN tasks t ON t.task_id=p.task_id WHERE t.current_run_id IS NOT NULL UNION SELECT parent.task_id,c.run_id FROM page_runs parent CROSS JOIN runs c ON c.parent_run_id=parent.run_id AND c.task_id=parent.task_id')
+    || !text.includes('FROM page_runs s CROSS JOIN human_decision_inbox d ON d.run_id=s.run_id')) return
+  const runs=plan.find(p=>p.detail==='CO-ROUTINE page_runs')
+  const seed=plan.find(p=>p.parent===runs?.id&&p.detail==='SETUP')
+  const recursion=plan.find(p=>p.parent===runs?.id&&p.detail==='RECURSIVE STEP')
+  if (!runs||!seed||!recursion||!plan.some(p=>p.parent===seed.id&&p.detail==='SCAN p')
+    ||!plan.some(p=>p.parent===seed.id&&/^SEARCH t USING (?:COVERING )?INDEX \S+ \(task_id=\?\)/.test(p.detail))
+    ||!plan.some(p=>p.parent===recursion.id&&/^SEARCH c USING (?:COVERING )?INDEX \S+ \(parent_run_id=\?\)/.test(p.detail))
+    ||!plan.some(p=>p.parent===runs.parent&&/^SEARCH decisions USING (?:COVERING )?INDEX \S+ \(run_id=\?/.test(p.detail))) return
+  return {recursion:recursion.id, inbox:runs.parent}
+}
+
+function boundedNodeDetails(stmt:PerfStatement) {
+  if(stmt.method!=='all'||stmt.calls!==1||stmt.bindings.length!==1||typeof stmt.bindings[0]!=='string'
+    ||!stmt.sql.startsWith('WITH selected(id,attempt,generation) AS (')||!stmt.sql.includes('FROM json_each(?)'))return false
+  let keys:unknown
+  try {keys=JSON.parse(stmt.bindings[0])}catch{return false}
+  if(!Array.isArray(keys)||!keys.length||keys.length>PERF_BUDGETS.list_nodes.size||
+    !keys.every(k=>Array.isArray(k)&&k.length===3&&typeof k[0]==='string'&&k[0]&&Number.isSafeInteger(k[1])&&Number.isSafeInteger(k[2])))return false
+  const probe=stmt.plan.find(p=>/^SEARCH [edt] USING (?:COVERING )?INDEX \S+ \(node_run_id=\?/.test(p.detail))
+  if(!probe||stmt.plan.filter(p=>p.detail.startsWith('SCAN ')).length!==1)return false
+  if(probe.detail.startsWith('SEARCH e '))return stmt.sql.includes('FROM node_run_events e WHERE e.node_run_id=s.id')
+    &&stmt.plan.some(p=>p.id===probe.parent&&p.detail.startsWith('CORRELATED SCALAR SUBQUERY'))
+  return probe.parent===0&&(probe.detail.startsWith('SEARCH d ') ? /FROM selected s CROSS JOIN decisions d\s+WHERE d.node_run_id=s.id/.test(stmt.sql)
+    : /FROM selected s CROSS JOIN tool_executions t\s+WHERE t.node_run_id=s.id AND t.attempt=s.attempt/.test(stmt.sql)&&probe.detail.includes('attempt=?'))
 }
 
 function validatePlans(route: string, statements: PerfStatement[], tables: string[], diagnostics: string[]): string[] {
@@ -104,6 +136,8 @@ function validatePlans(route: string, statements: PerfStatement[], tables: strin
     const materialize = stmt.plan.find(({ detail }) => detail === 'MATERIALIZE task_page')
     const boundedTaskPage = Boolean(materialize && stmt.sql.includes('task_page AS MATERIALIZED') && /LIMIT \?\)/i.test(stmt.sql))
     const tree = route === 'list_tasks' || route === 'list_tasks_filtered' ? taskTreeScope(stmt, boundedTaskPage) : undefined
+    const inbox=boundedTaskPage && (route==='list_tasks'||route==='list_tasks_filtered') ? inboxPage(stmt) : undefined
+    const details=route==='list_nodes'&&boundedNodeDetails(stmt)
     const actionLookups = [...stmt.sql.matchAll(/CROSS JOIN (?:delivery_review_holds|human_decision_inbox|rework_requests) ([hdq]) ON \1\.run_id=t\.run_id/g)]
     const indexedActions = stmt.plan.flatMap(row => {
       const alias = /^SEARCH (h|decisions|q) USING (?:COVERING )?INDEX \S+ \(run_id=\?/.exec(row.detail)?.[1]
@@ -116,6 +150,14 @@ function validatePlans(route: string, statements: PerfStatement[], tables: strin
       const scan = /^SCAN (?:TABLE )?(\w+)/.exec(row.detail)?.[1]?.toLowerCase()
       if (scan) {
         if (aliases.has(scan)) errors.push(`${route}: base scan ${row.detail}`)
+        else if (inbox&&((scan==='parent'&&row.parent===inbox.recursion)||(scan==='s'&&row.parent===inbox.inbox)))
+          diagnostics.push(`${route}: indexed descendants of current task page`)
+        else if (details && row.parent===0 && row.detail.startsWith('SCAN json_each VIRTUAL TABLE'))
+          diagnostics.push(`${route}: bounded node page keys`)
+        else if ((route==='list_tasks'||route==='list_tasks_filtered') && stmt.method==='get' && stmt.calls===1 && !stmt.bindings.length
+          && stmt.plan.length===1 && row.parent===0 && row.detail==='SCAN sqlite_schema'
+          && stmt.sql==="SELECT 1 FROM sqlite_schema WHERE type='index' AND name='tasks_in_trash'")
+          diagnostics.push(`${route}: exact trash index metadata check`)
         else if (boundedTaskPage && (scan === 'p' || scan === 'task_page')) diagnostics.push(`${route}: ${row.detail} bounded by task page LIMIT`)
         else if ((tree && scan === tree) || (tree === 'tree' && row.detail === 'SCAN CONSTANT ROW')) {
           diagnostics.push(`${route}: ${row.detail} visits descendants of the selected task roots`)
@@ -139,6 +181,8 @@ function validatePlans(route: string, statements: PerfStatement[], tables: strin
           && stmt.plan.some(merge => merge.id === arm.parent && merge.detail === 'MERGE (UNION)'))
         && stmt.plan.some(probe => probe.parent === row.parent && /^SEARCH (?:h|rq) USING (?:COVERING )?INDEX \S+ \(run_id=\?/.test(probe.detail))) {
         diagnostics.push(`${route}: ${row.detail} merges review rows for one task's indexed run tree`)
+      } else if (row.detail==='USE TEMP B-TREE FOR ORDER BY' && ((details && row.parent===0) || row.parent===inbox?.inbox)) {
+        diagnostics.push(`${route}: sorts only indexed rows belonging to this page`)
       } else if (actionRows && row.parent === 0 && row.detail === 'USE TEMP B-TREE FOR ORDER BY'
         && /ORDER BY (?:updated_at DESC,task_id,node_run_id|d\.created_at,d\.decision_id|q\.created_at,q\.request_id)\s*$/.test(stmt.sql)) {
         diagnostics.push(`${route}: ${row.detail} orders the actions belonging to this page's run trees`)

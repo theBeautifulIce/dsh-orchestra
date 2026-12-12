@@ -6,6 +6,8 @@ export type OperatorRecord = {
   title: string; status: string; details: {label:string;value:string}[]
   artifact?: import('../service/queries/artifacts.ts').RunArtifact
   decision_id?: string
+  current_run?: boolean
+  deliverable_key?: string
 }
 export type LocatedRecord = OperatorRecord & { origin: import('./local-task-center.ts').TaskLedgerOrigin }
 export type RecordPage = { items: OperatorRecord[]; next_cursor: string | null; as_of_seq: number }

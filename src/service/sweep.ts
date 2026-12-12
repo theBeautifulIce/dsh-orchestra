@@ -375,7 +375,10 @@ export function sweep(db: Db, secret: string, params: SweepParams): SweepResult 
     if (params.ordinaryRecovery) renewExpiredAbandonAcks(tx,secret,params.now,taintedRuns)
     // 控制节点链路不依赖宿主再发一次空 dispatch：每轮扫描对“节点全终态”的 run 统一收口。
     const runsClosed: string[] = []
-    for (const row of tx.all<{ run_id: string }>("SELECT run_id FROM runs WHERE status = 'running' ORDER BY run_id")) {
+    for (const row of tx.all<{ run_id: string }>(`SELECT run_id FROM runs WHERE status='running'
+      OR (?=1 AND status='paused' AND cancel_requested_at IS NOT NULL
+        AND EXISTS(SELECT 1 FROM decisions d WHERE d.run_id=runs.run_id AND d.kind='abandon_ack' AND d.closed_reason='approved'))
+      ORDER BY run_id`,[params.ordinaryRecovery?1:0])) {
       if (taintedRuns.has(row.run_id)) continue
       if (closeRun(tx, secret, row.run_id, params.now)) runsClosed.push(row.run_id)
     }

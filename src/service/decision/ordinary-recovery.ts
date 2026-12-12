@@ -275,6 +275,60 @@ export function abandonOrdinaryRecovery(tx: Tx, secret: string, card: Card, req:
     payload: { ...affected, revision: (currentAck?.revision ?? 0) + 1 } })
 }
 
+/** Call only after verifying the node chain. A different pause must never be released by a signature. */
+function pauseAfterStops(tx: Tx, node: Node, pause: number, requestedAt: string | null) {
+  if (!requestedAt) return pause
+  const stops = tx.all<{before:number;after:number}>(`SELECT json_extract(payload,'$.from_revision') AS before,
+    json_extract(payload,'$.revision') AS after FROM node_run_events
+    WHERE node_run_id=? AND type='decision.abandon_pause_stop' AND json_extract(payload,'$.run_id')=?
+      AND json_extract(payload,'$.requested_at')=? ORDER BY seq`, [node.node_run_id,node.run_id,requestedAt])
+  for (const stop of stops) if (stop.before===pause && stop.after===pause+1) pause=stop.after
+  return pause
+}
+
+// Before stop revisions were recorded, a stop could land between renewal and
+// signature. Such records can be closed as cancelled only, never made runnable.
+function legacyStopWindow(tx:Tx, card:Card) {
+  return tx.get<{revision:number;previous:string}>(`SELECT r.revision, old.decision_id AS previous
+    FROM runs r JOIN decisions d ON d.run_id=r.run_id
+    JOIN decisions old ON old.run_id=r.run_id AND old.decision_id=json_extract(d.payload_json,'$.previous_ack')
+    JOIN events e ON e.run_id=r.run_id AND e.decision_id=old.decision_id AND e.type='decision.abandon_ack_expired'
+    WHERE r.run_id=? AND d.decision_id=? AND r.status='paused' AND r.cancel_requested_at IS NOT NULL
+      AND r.cancel_requested_at=r.updated_at AND r.cancel_requested_at>=d.created_at
+      AND d.kind='abandon_ack' AND d.node_run_id IS NULL AND old.kind='abandon_ack'
+      AND old.node_run_id IS NULL AND old.status='resolved' AND old.closed_reason='expired_final'
+      AND json_valid(e.payload_redacted) AND json_extract(e.payload_redacted,'$.reason')='unverified_effect_ack_missing'
+      AND json_extract(e.payload_redacted,'$.pause_revision')=r.revision-1
+      AND NOT EXISTS(SELECT 1 FROM memory_write_recoveries m WHERE m.abandon_ack_id IN (d.decision_id,old.decision_id))`,
+    [card.run_id,card.decision_id])
+}
+
+function legacyStopLink(tx:Tx,card:Card,node:Node,window:NonNullable<ReturnType<typeof legacyStopWindow>>) {
+  return tx.get(`SELECT 1 FROM node_run_events WHERE node_run_id=? AND type=? AND json_valid(payload)
+    AND json_extract(payload,'$.abandon_ack_id')=? AND json_extract(payload,'$.previous_ack')=?
+    AND json_extract(payload,'$.pause_revision')=? AND json_type(payload,'$.stop_at_renewal') IS NULL`,
+    [node.node_run_id,reissuedAck,card.decision_id,window.previous,window.revision-1])
+}
+
+export function canCloseLegacyStoppedAck(tx:Tx, secret:string,runId:string):boolean {
+  const cards=tx.all<Card & {revision:number;resolved_by:string}>(`SELECT * FROM decisions
+    WHERE run_id=? AND kind='abandon_ack' AND node_run_id IS NULL AND status='resolved'
+      AND closed_reason='approved' AND resolved_by IS NOT NULL AND json_valid(payload_json)
+      AND json_type(payload_json,'$.previous_ack')='text'`,[runId])
+  return cards.some(card=>{
+    const window=legacyStopWindow(tx,card)
+    if(!window)return false
+    const nodes=ordinaryAbandonTargets(tx,card)
+    return nodes.length>0 && nodes.every(n=>!n.replacement_node_run_id&&!n.recovery_uncertain
+      && ordinaryHostStop(tx,secret,n) && legacyStopLink(tx,card,n,window)
+      && tx.get(`SELECT 1 FROM node_run_events WHERE node_run_id=? AND type='decision.abandon_signed'
+        AND json_extract(payload,'$.decision_id')=? AND json_extract(payload,'$.actor_id')=?
+        AND json_extract(payload,'$.decision_revision')=? AND json_extract(payload,'$.attempt')=?
+        AND json_extract(payload,'$.action_generation')=? AND json_extract(payload,'$.rearm_generation')=?`,
+      [n.node_run_id,card.decision_id,card.resolved_by,card.revision,n.attempt,n.action_generation,n.rearm_generation]))
+  })
+}
+
 export function signOrdinaryAbandon(tx: Tx, secret: string, card: Card, req: ResolveDecisionRequest): void {
   const nodes = ordinaryAbandonTargets(tx, card)
   if (nodes.length === 0 || req.actor?.kind !== 'human' || Object.keys(req.payload ?? {}).length !== 0) {
@@ -289,11 +343,25 @@ export function signOrdinaryAbandon(tx: Tx, secret: string, card: Card, req: Res
     })
   }
   // Only release the exact pause caused by the expired acknowledgement. The independent host-stop proof still governs closure.
-  const renewal = tx.get<{pause_revision:number | null}>(`SELECT json_extract(payload,'$.pause_revision') AS pause_revision
-    FROM node_run_events WHERE node_run_id=? AND type=? AND json_extract(payload,'$.abandon_ack_id')=?`,
-    [nodes[0]!.node_run_id, reissuedAck, card.decision_id])
-  if (renewal?.pause_revision != null) tx.run("UPDATE runs SET status='running',revision=revision+1,updated_at=? WHERE run_id=? AND status='paused' AND revision=?",
-    [req.now,card.run_id,renewal.pause_revision])
+  const paused=tx.get<{revision:number;cancel_requested_at:string|null}>(
+    "SELECT revision,cancel_requested_at FROM runs WHERE run_id=? AND status='paused'",[card.run_id])
+  if (!paused) return
+  // More nodes may have joined the card after it was reissued.
+  for (const node of nodes) {
+    const renewal = tx.get<{pause_revision:number | null}>(`SELECT json_extract(payload,'$.pause_revision') AS pause_revision
+      FROM node_run_events WHERE node_run_id=? AND type=? AND json_extract(payload,'$.abandon_ack_id')=?`,
+      [node.node_run_id, reissuedAck, card.decision_id])
+    if (renewal?.pause_revision == null) continue
+    const expected=pauseAfterStops(tx,node,renewal.pause_revision,paused.cancel_requested_at)
+    if(expected!==paused.revision){
+      const window = legacyStopWindow(tx,card)
+      if(window && nodes.every(n=>legacyStopLink(tx,card,n,window)))return
+    }
+    if (expected!==paused.revision || tx.run("UPDATE runs SET status='running',revision=revision+1,updated_at=? WHERE run_id=? AND status='paused' AND revision=?",
+      [req.now,card.run_id,expected]).changes!==1)
+      throw new OrchError('DECISION_REVISION_CONFLICT','暂停原因已变化，签字未提交。请先核对其他暂停事项。')
+    break
+  }
 }
 
 /** Called only after the ordinary executor's host lifecycle confirmed stop and disposal. */
@@ -472,13 +540,14 @@ export function renewExpiredAbandonAcks(tx: Tx, secret: string, now: string, exc
     const expiry = JSON.parse(card.expiry_fact)
     if (expiry?.reason !== 'unverified_effect_ack_missing' || !Array.isArray(expiry.affected)
       || expiry.affected.length !== nodes.length || !nodes.every(n=>expiry.affected.includes(n.node_run_id))) continue
-    const wasPausedByExpiry = expiry.pause_revision === card.run_revision
+    const wasPausedByExpiry = (Number.isSafeInteger(expiry.pause_revision)
+      && pauseAfterStops(tx,nodes[0]!,expiry.pause_revision,card.cancel_requested_at)===card.run_revision)
       || (!Object.hasOwn(expiry,'pause_revision') && card.cancel_requested_at && card.updated_at === expiry.occurred_at)
     const next = 'dec_' + uuidv7()
     openDecision(tx, { decisionId:next, runId:card.run_id, nodeRunId:null, kind:'abandon_ack', approver:'human', createdAt:now,
       payload:{ affected:nodes.map(n=>identity(n)), previous_ack:card.decision_id, target_summary:'上次签字已过期。请重新核对这些步骤，签字仅表示接受仍有未核实的结果。' } })
     for (const n of nodes) appendNodeRunEvent(tx,secret,n.node_run_id,reissuedAck,{ ...identity(n),
-      abandon_ack_id:next, previous_ack:card.decision_id, pause_revision:wasPausedByExpiry ? card.run_revision : null })
+      abandon_ack_id:next, previous_ack:card.decision_id, stop_at_renewal:card.cancel_requested_at, pause_revision:wasPausedByExpiry ? card.run_revision : null })
   }
 }
 

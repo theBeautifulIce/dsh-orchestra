@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { uuidv7 } from '../core/ids.ts'
 import { canonicalJson, sha256Hex } from '../core/canonical.ts'
 import { OrchError } from '../core/errors.ts'
-import { defaultRole, effectiveRole, roleDefinitionSchema, roleGrade, type FixedRole, type RoleBinding } from '../core/fixed-role.ts'
+import { defaultRole, effectiveRole, roleDefinitionSchema, storedRoleSchema, roleGrade, type FixedRole, type RoleBinding } from '../core/fixed-role.ts'
 import { markLedgerChanged, type Tx } from '../infra/sqlite/driver.ts'
 import type { ReadTx } from './queries/read-tx.ts'
 import { localWorkflowWorkspace } from './local-workflow-directory.ts'
@@ -15,10 +15,18 @@ const hash=(v:unknown)=>sha256Hex(canonicalJson(v))
 type Row={role_id:string;version:number;digest:string;definition:string;deleted_at?:string|null}
 const currentSQL='SELECT v.*,r.deleted_at FROM fixed_roles r JOIN fixed_role_versions v ON v.role_id=r.role_id AND v.version=r.revision'
 const listedSQL=currentSQL+' WHERE r.deleted_at IS NULL'
-function decode(row:Row) {
-  const definition=roleDefinitionSchema.parse(JSON.parse(row.definition))
+export const roleEditScope=(keys:Iterable<string>)=>hash([...new Set(keys)].sort())
+function decode(row:Row,forRepair=false) {
+  const definition=(forRepair?storedRoleSchema:roleDefinitionSchema).parse(JSON.parse(row.definition))
   if(hash(definition)!==row.digest)throw new OrchError('CONFIRMATION_MISMATCH','角色版本指纹不一致')
   return definition
+}
+function directoryRole(row:Row,forRepair=false) {
+  try { return decode(row,forRepair) }
+  catch (error) {
+    if(error instanceof z.ZodError || error instanceof SyntaxError || error instanceof OrchError && error.code==='CONFIRMATION_MISMATCH')return
+    throw error
+  }
 }
 function visibleDefinition(role:FixedRole,projects:Set<string>):FixedRole {
   return {...role,projects:role.projects.filter(p=>projects.has(p)),overrides:Object.fromEntries(Object.entries(role.overrides).filter(([p])=>projects.has(p)))}
@@ -35,7 +43,8 @@ export function roleCandidates(tx:ReadTx,scope?:string) {
   if(!ws)return []
   const project=roleProjectKey(ws.workspace_id,ws.workspace_path)
   return tx.all<Row>(listedSQL+' ORDER BY r.role_id').flatMap(row=>{
-    const role=decode(row)
+    const role=directoryRole(row)
+    if(!role)return []
     const current=effectiveRole(role,project)
     return role.enabled&&inProject(role,project)?[{role_id:row.role_id,version:row.version,name:role.name,brief:role.brief,tags:role.tags,tools:current.tools,plugins:current.plugins,skills:current.skills,mcp:current.mcp,endpoint:current.endpoint,template:{require_attachment:current.template.require_attachment}}]:[]
   })
@@ -91,13 +100,17 @@ export function liveRoleScope(tx:ReadTx,r:ResolvedRole) {
     tools:r.tools.filter(n=>live.tools.includes(n)),mcp:r.mcp.filter(n=>live.mcp.includes(n)),plugins:r.plugins.filter(n=>live.plugins.includes(n)),skills:r.skills.filter(n=>live.skills.includes(n))}
 }
 const revision=z.number().int().nonnegative()
-const save=z.strictObject({action:z.literal('save'),role_id:z.uuid(),base:revision,definition:roleDefinitionSchema})
+const save=z.strictObject({action:z.literal('save'),role_id:z.uuid(),base:revision,edit_scope:z.string().regex(/^[a-f0-9]{64}$/).optional(),definition:roleDefinitionSchema})
 const votes=z.strictObject({action:z.enum(['accept','undo','dismiss']),proposal_id:z.uuid(),fields:z.array(z.string().max(100)).min(1).max(40)})
 const autoSuggest=z.strictObject({action:z.literal('auto-suggest'),role_id:z.uuid(),base:revision,enabled:z.boolean()})
 const setEnabled=z.strictObject({action:z.literal('set-enabled'),role_id:z.uuid(),base:revision,enabled:z.boolean()})
 const remove=z.strictObject({action:z.literal('delete'),role_id:z.uuid(),base:revision})
 export const roleMutation=z.discriminatedUnion('action',[save,votes,autoSuggest,setEnabled,remove])
 function writeRoleVersion(tx:Tx,id:string,base:number,definition:FixedRole,row?:Row,force=false) {
+  // Include retained projects and overrides before advancing the immutable version.
+  if(definition.projects.length>64 || Object.keys(definition.overrides).length>64)
+    throw new OrchError('PAYLOAD_SCHEMA_INVALID','包含当前不可见项目后，适用项目和项目专属设置各最多 64 项。请减少项目或恢复多余的专属设置。')
+  definition=roleDefinitionSchema.parse(definition)
   const digest=hash(definition)
   if(!force&&row?.digest===digest && (row.version===base || row.version===base+1))return row.version
   if((row?.version??0)!==base)throw new OrchError('WORKFLOW_REVISION_CONFLICT','角色已被修改，请刷新后核对')
@@ -111,7 +124,7 @@ function saveRole(tx:Tx,id:string,base:number,definition:FixedRole,projects:Set<
   if([...definition.projects,...Object.keys(definition.overrides)].some(id=>!projects.has(id)))throw new OrchError('FORBIDDEN','项目范围已变更，请刷新角色配置')
   const row=tx.get<Row>(currentSQL+' WHERE r.role_id=?',[id])
   if(row){
-    const old=decode(row)
+    const old=decode(row,true)
     if(row.deleted_at||!canManage(old,projects))throw new OrchError('NOT_FOUND','角色已删除或不可见')
     const retained=old.projects.filter(p=>!projects.has(p))
     if(retained.length&&!definition.projects.length)throw new OrchError('FORBIDDEN','角色含有当前不可管理的项目，无法修改为全部项目')
@@ -157,7 +170,11 @@ export function proposeRole(tx:Tx,scope:string,taskId:string,roleId:string|null,
   return id
 }
 export function mutateRole(tx:Tx,input:z.infer<typeof roleMutation>,projects:Set<string>,authorized:Set<string>) {
-  if(input.action==='save')return saveRole(tx,input.role_id,input.base,input.definition,projects)
+  if(input.action==='save'){
+    if((input.base>0||input.edit_scope!==undefined) && input.edit_scope!==roleEditScope(projects))
+      throw new OrchError('WORKFLOW_REVISION_CONFLICT','可见项目已变化或编辑页面过旧。草稿尚未保存，请先复制修改，再重新加载角色。')
+    return saveRole(tx,input.role_id,input.base,input.definition,projects)
+  }
   if(input.action==='set-enabled'||input.action==='delete'){
     const row=tx.get<Row>(currentSQL+' WHERE r.role_id=?',[input.role_id])
     const role=row&&decode(row)
@@ -248,7 +265,8 @@ const roleProjects=(workspaces:readonly {id:string;path:string}[])=>workspaces.m
 export function roleConfigDirectory(tx:ReadTx,workspaces:readonly {id:string;path:string}[]){
   const projects=roleProjects(workspaces),keys=new Set(projects.map(p=>p.id))
   const roles=tx.all<Row>(listedSQL+' ORDER BY r.role_id').flatMap(row=>{
-    const role=decode(row)
+    const role=directoryRole(row)
+    if(!role)return []
     return canManage(role,keys)?[{id:row.role_id,version:row.version,definition:visibleDefinition(role,keys),partialMembership:role.projects.some(p=>!keys.has(p))}]:[]
   })
   return {roles,projects}
@@ -337,10 +355,15 @@ export function roleDirectory(tx:ReadTx,sources:Map<string,TaskLedgerOrigin>,wor
   const projectKeys=new Set(workspaces.map(w=>roleProjectKey(w.id,w.path)))
   const allRows=tx.all<Row>(listedSQL+' ORDER BY r.role_id')
   const visibleRoles=new Map<string,FixedRole>()
+  const repairs=new Set<string>()
+  const editScope=roleEditScope(projectKeys)
+  let unreadable=0
   const targets=allRows.flatMap(row=>{
-    const role=decode(row)
+    const role=directoryRole(row,true)
+    if(!role){unreadable++;return []}
     if(!canManage(role,projectKeys))return []
     visibleRoles.set(row.role_id,role)
+    if(role.projects.length>64||Object.keys(role.overrides).length>64){repairs.add(row.role_id);return []}
     return [{id:row.role_id,definition:{name:role.name,brief:role.brief,projects:role.projects.filter(p=>projectKeys.has(p))}}]
   })
   const detail=focus && focus!=='new' ? focus : undefined
@@ -397,7 +420,7 @@ export function roleDirectory(tx:ReadTx,sources:Map<string,TaskLedgerOrigin>,wor
     ${focus==='new'?'AND p.role_id IS NULL':focus?'AND (p.role_id=? OR p.proposal_id=?)':''}
     AND (p.project IS NULL OR p.project IN (SELECT value FROM json_each(?))) ORDER BY p.created_at DESC,p.proposal_id ${summary?'LIMIT 21 OFFSET ?':''}`,
     [visible,JSON.stringify([...visibleRoles.keys()]),...(focus&&focus!=='new'?[focus,focus]:[]),JSON.stringify([...projectKeys]),...(summary?[proposalOffset]:[])])
-  return {compact:summary,targets,enabled_count:[...visibleRoles.values()].filter(role=>role.enabled).length,
+  return {compact:summary,targets,...(unreadable?{unreadable}:{}),enabled_count:[...visibleRoles].filter(([id,role])=>role.enabled&&!repairs.has(id)).length,
     page:summary?{start,total:filtered.length,limit:pageSize}:undefined,proposal_next:summary&&suggestions.length>20?proposalOffset+20:null,evidenceTasks,projects:roleProjects(workspaces),
     roles:directoryRows.filter(row=>visibleRoles.has(row.role_id)).map(row=>{
       const tasks=(histories.get(row.role_id)??[]).map(({source_scope,...h})=>({...h,origin:sources.get(source_scope)!}))
@@ -415,7 +438,7 @@ export function roleDirectory(tx:ReadTx,sources:Map<string,TaskLedgerOrigin>,wor
       const reasons=compact?[]:assigned.flatMap(a=>a.wait_reason?[a.wait_reason]:[])
       const waits=summary?[...new Set(reasons)].slice(0,20):reasons
       const definition=compact?{...defaultRole,name:def.name,brief:def.brief,tags:def.tags,enabled:def.enabled,projects:def.projects}:def
-      return {summary,compact,workspace_completed:totals,auto_suggest:autoEnabled.has(row.role_id),
+      return {summary,compact,...(!compact&&{edit_scope:editScope}),...(repairs.has(row.role_id)&&{needs_repair:true}),workspace_completed:totals,auto_suggest:autoEnabled.has(row.role_id),
         partial_membership:stored.projects.length!==def.projects.length,
         ...reviewsForRole,active,queued,waiting,waits,id:row.role_id,version:row.version,definition,tasks,completed,grade:roleGrade(completed)}
     }),proposals:(summary?suggestions.slice(0,20):suggestions).map(p=>{

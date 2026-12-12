@@ -79,6 +79,7 @@ export function PanelShell(props: PanelShellProps) {
   useEndfieldMotion(viewport, preferences.panelStyle, props.protocolMismatch ? 'protocol-error' : props.activeRoute)
   useEndfieldSelectionMotion(viewport, preferences.panelStyle, Boolean(props.protocolMismatch))
   const content = useRef<HTMLElement>(null)
+  const [showMore,setShowMore]=useState(false)
   const settingsMenuId = useId()
   const [activeSettingsSection, setActiveSettingsSection] = useState<string>()
   const settingsOpen = props.activeRoute === 'settings' && !!props.settingsSections?.length
@@ -141,17 +142,18 @@ export function PanelShell(props: PanelShellProps) {
             </div>
             <p className="ops-shell-caption">任务与协作工作台</p>
           </div>
-          <nav aria-label="主菜单" className="ops-main-menu">
+          <nav aria-label="主菜单" className="ops-main-menu" data-expanded={showMore} onKeyDown={e=>{if(e.key==='Escape'&&showMore){setShowMore(false);e.currentTarget.querySelector<HTMLButtonElement>('.ops-nav-more')?.focus()}}}>
+            <button type="button" className="ops-nav-button ops-nav-more" aria-expanded={showMore} onClick={()=>setShowMore(!showMore)}>{showMore?'收起':'更多'}</button>
             {NAV_GROUPS.map((group) => <div key={group.label} className="ops-nav-group" role="group" aria-label={group.label}>
               <div className="ops-nav-group-label" aria-hidden="true">{group.label}</div>
               {PANEL_ROUTES.filter((route) => group.routes.includes(route.id) && (route.id!=='roles'||props.rolesEnabled) && (route.id !== 'collaboration' || props.collaborationEnabled)).map((route) => <button
                 key={route.id}
                 type="button"
-                className="ops-nav-button"
+                className="ops-nav-button" data-primary={route.id==='tasks'||route.id==='decisions'}
                 aria-current={props.activeRoute === route.id ? 'page' : undefined}
                 aria-expanded={route.id === 'settings' && props.settingsSections?.length ? settingsOpen : undefined}
                 aria-controls={route.id === 'settings' && settingsOpen ? settingsMenuId : undefined}
-                onClick={() => props.onNavigate(route.id)}
+                onClick={() => {setShowMore(false);props.onNavigate(route.id)}}
               ><RouteIcon route={route.id} /><span>{route.label}</span></button>)}
             </div>)}
           </nav>

@@ -1,6 +1,6 @@
 {
   "name": "dsh-orchestra",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "private": true,
   "license": "PolyForm-Noncommercial-1.0.0",
   "description": "DSH bundle plugin: cross-session, recoverable workflow orchestration with a deterministic ledger.",

@@ -29,7 +29,7 @@ function RoleSummary({role,workspace,projects,onOpen,onToggle,busy}:{
   onOpen:()=>void; onToggle:()=>void; busy:boolean
 }) {
   const {name,tags,brief,enabled,projects:scope}=role.definition
-  const state=!enabled?'已停用':role.active?'执行中':role.waiting?'等待中':role.queued?'排队中':'就绪'
+  const state=role.needs_repair?'待修复':!enabled?'已停用':role.active?'执行中':role.waiting?'等待中':role.queued?'排队中':'就绪'
   const area=!scope.length?'不限项目':scope.length===1?projects.find(p=>p.id===scope[0])?.label:scope.length+' 个项目'
   const total=workspace&&(role.summary?role.workspace_completed[workspace]??0:
     new Set(role.tasks.filter(t=>t.accepted&&t.origin.workspace_id===workspace).map(t=>t.task_id)).size)
@@ -50,7 +50,7 @@ function RoleSummary({role,workspace,projects,onOpen,onToggle,busy}:{
     </dl>
     <footer>
       <span title={area}><RoleIcon name="folder"/><span>{workspace?'本项目完成 '+total:area}</span></span>
-      <button className="role-summary-toggle" type="button" disabled={busy} role="switch" aria-checked={enabled}
+      <button className="role-summary-toggle" type="button" disabled={busy||role.needs_repair} role="switch" aria-checked={enabled&&!role.needs_repair}
         aria-label={name+'接收任务'} title={enabled?'暂停接收新任务':'开始接收新任务'} onClick={onToggle}>
         接收任务<i aria-hidden="true"/></button>
     </footer>

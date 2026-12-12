@@ -92,7 +92,7 @@ export type NodeRunView = {
 }
 
 type NodeAssignee =
-  | { kind:'role'; name:string; version:number; endpoint:EffectiveRole['endpoint']; stage:'planned'|'assigned'|'observed' }
+  | { kind:'role'; reason?:string; name:string; version:number; endpoint:EffectiveRole['endpoint']; stage:'planned'|'assigned'|'observed' }
   | { kind:'default'; stage:'planned'|'assigned'|'observed' }
   | { kind:'unknown' }
 
@@ -182,12 +182,7 @@ function toNodeView(row: NodeRow, settling: boolean, decisionIds: string[], exec
   }
 }
 
-function modelAssignment(ctx: ReadCtx, row: NodeRow): NodeRunView['model_assignment'] {
-  const model = ctx.tx.get<{ payload: string }>(
-    "SELECT payload FROM node_run_events WHERE node_run_id = ? AND type IN ('executor.model_selected','executor.model_confirmed','executor.model_rejected','executor.model_used')"
-    + " AND CASE WHEN json_valid(payload) THEN json_extract(payload, '$.attempt') = ? AND json_extract(payload, '$.action_generation') = ? END"
-    + ' ORDER BY seq DESC LIMIT 1', [row.node_run_id, Number(row.attempt), Number(row.action_generation)],
-  )
+function modelAssignment(model: {payload:string} | undefined): NodeRunView['model_assignment'] {
   if (!model) return undefined
   const payload = JSON.parse(model.payload) as NonNullable<NodeRunView['model_assignment']>
   if (!MODEL_COMPLEXITIES.includes(payload.complexity) || typeof payload.model_ref !== 'string' || typeof payload.reason !== 'string'
@@ -209,7 +204,7 @@ function readNodeAssignees(tx:ReadTx,runId:string) {
   }catch{
     return (row:NodeRow):NodeAssignee|undefined=>row.node_type==='agent'?{kind:'unknown'}:undefined
   }
-  const steps=new Map(plan?.proposal.steps.map(step=>[step.node_id,step.role_binding]))
+  const steps=new Map(plan?.proposal.steps.map(step=>[step.node_id,step]))
   const scope=plan&&localBoundSource(tx,'plan',plan.plan_id)
   const roles=new Map<string,Pick<Extract<NodeAssignee,{kind:'role'}>,'name'|'version'|'endpoint'>>()
   return (row:NodeRow,model?:NodeRunView['model_assignment']):NodeAssignee|undefined=>{
@@ -219,7 +214,8 @@ function readNodeAssignees(tx:ReadTx,runId:string) {
     try{
       const nodeId=String(row.node_id)
       const key=plan&&!steps.has(nodeId)?resolvePinnedNodeId(tx,row.node_run_id):nodeId
-      const binding=steps.get(key)
+      const step=steps.get(key)
+      const binding=step?.role_binding
       if(!binding)return plan||stage!=='planned'?{kind:'default',stage}:{kind:'unknown'}
       if(!scope)return {kind:'unknown'}
       const identity=JSON.stringify([binding.role_id,binding.version,binding.digest,binding.project])
@@ -229,23 +225,39 @@ function readNodeAssignees(tx:ReadTx,runId:string) {
         facts={name,version,endpoint}
         roles.set(identity,facts)
       }
-      return {kind:'role',stage,...facts}
+      return {kind:'role',stage,...facts,...(step?.fixed_role_reason&&{reason:step.fixed_role_reason})}
     }catch{return {kind:'unknown'}}
   }
 }
 
-function activeDecisions(ctx: ReadCtx, nodeRunId: string): string[] {
-  return ctx.tx.all<{ decision_id: string }>(
-    "SELECT decision_id FROM decisions WHERE node_run_id = ? AND status IN ('pending','acknowledged','blocked_for_human') ORDER BY created_at, decision_id",
-    [nodeRunId],
-  ).map((row) => row.decision_id)
-}
-
-function nodeExecutionIds(ctx: ReadCtx, nodeRunId: string, attempt: number): string[] {
-  return ctx.tx.all<{ execution_id: string }>(
-    'SELECT execution_id FROM tool_executions WHERE node_run_id = ? AND attempt = ? ORDER BY tool_seq, execution_id',
-    [nodeRunId, attempt],
-  ).map((row) => row.execution_id)
+// Use the authorized page from this snapshot as the driving table. Keep the indexed
+// last-event lookup per attempt/generation, without round trips for every step.
+function pageDetails(ctx: ReadCtx, page: NodeRow[]) {
+  type Details = { decisions:string[]; executions:string[]; model?:NodeRunView['model_assignment'] }
+  const byId = new Map<string,Details>()
+  for (const row of page) byId.set(row.node_run_id,{decisions:[],executions:[]})
+  if (!page.length) return byId
+  const keys = JSON.stringify(page.map(row=>[row.node_run_id,Number(row.attempt??0),Number(row.action_generation)]))
+  const selected = `WITH selected(id,attempt,generation) AS (
+    SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]'),json_extract(value,'$[2]') FROM json_each(?)
+  ) `
+  for (const row of ctx.tx.all<{id:string;payload:string}>(selected+`SELECT id,(
+    SELECT payload FROM node_run_events e WHERE e.node_run_id=s.id
+      AND e.type IN ('executor.model_selected','executor.model_confirmed','executor.model_rejected','executor.model_used')
+      AND CASE WHEN json_valid(payload) THEN json_extract(payload,'$.attempt')=s.attempt
+        AND json_extract(payload,'$.action_generation')=s.generation END ORDER BY seq DESC LIMIT 1
+    ) AS payload FROM selected s`,[keys])) {
+    if (row.payload) byId.get(row.id)!.model=modelAssignment(row)
+  }
+  for (const row of ctx.tx.all<{node_run_id:string;decision_id:string}>(selected+`
+    SELECT d.node_run_id,d.decision_id FROM selected s CROSS JOIN decisions d
+    WHERE d.node_run_id=s.id AND d.status IN ('pending','acknowledged','blocked_for_human')
+    ORDER BY d.node_run_id,d.created_at,d.decision_id`,[keys])) byId.get(row.node_run_id)!.decisions.push(row.decision_id)
+  for (const row of ctx.tx.all<{node_run_id:string;execution_id:string}>(selected+`
+    SELECT t.node_run_id,t.execution_id FROM selected s CROSS JOIN tool_executions t
+    WHERE t.node_run_id=s.id AND t.attempt=s.attempt
+    ORDER BY t.node_run_id,t.tool_seq,t.execution_id`,[keys])) byId.get(row.node_run_id)!.executions.push(row.execution_id)
+  return byId
 }
 
 export function readRunNodeDisplay(tx: ReadTx, runId: string) {
@@ -417,11 +429,12 @@ export function listNodes(db: Db, runId: string, limit = 100, isWaiting?: (nodeR
     )
     const page = rows.slice(0, limit)
     const assignee=readNodeAssignees(ctx.tx,runId)
+    const details=pageDetails(ctx,page)
     const items = page.map((row) => {
-      const model=modelAssignment(ctx,row)
+      const {decisions,executions,model}=details.get(row.node_run_id)!
       const actor=assignee(row,model)
       return {
-        ...toNodeView(row, settling, activeDecisions(ctx, row.node_run_id), nodeExecutionIds(ctx, row.node_run_id, Number(row.attempt ?? 0)),
+        ...toNodeView(row, settling, decisions, executions,
           model, nodes.get(String(row.node_id))),
         ...executionState(row), ...(actor&&{assignee:actor}),
       }
@@ -439,11 +452,11 @@ export function getNodeSnapshot(db: Db, nodeRunId: string, isWaiting?: (nodeRunI
     const row = ctx.tx.get<NodeRow>(NODE_VIEW_SELECT + ' WHERE n.node_run_id = ?', [nodeRunId])
     if (!row) throw new OrchError('NOT_FOUND', '没找到这个执行节点', { node_run_id: nodeRunId })
     const { settling, nodes } = readRunNodeDisplay(ctx.tx, row.run_id)
-    const model=modelAssignment(ctx,row)
+    const {decisions,executions,model}=pageDetails(ctx,[row]).get(row.node_run_id)!
     const actor=readNodeAssignees(ctx.tx,row.run_id)(row,model)
     return {
       item: {
-        ...toNodeView(row, settling, activeDecisions(ctx, row.node_run_id), nodeExecutionIds(ctx, row.node_run_id, Number(row.attempt ?? 0)),
+        ...toNodeView(row, settling, decisions, executions,
           model, nodes.get(String(row.node_id))),
         ...readExecutionStates(ctx.tx, row.run_id, isWaiting)(row), ...(actor&&{assignee:actor}),
       },

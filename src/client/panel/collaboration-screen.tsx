@@ -77,6 +77,7 @@ export function CollaborationScreen({ client, reloadVersion, onSnapshot, onOpenR
   const participantNames = collaborationMemberNames(shown?.members ?? [])
   return <section className="ops-page">
     <header className="ops-page-header"><h1 data-orchestra-motion="title">协作核验</h1>
+      <p className="ops-meta">核验请求按协作范围交给指定步骤。送达、接手、提交结论和主理人采纳分别记录，结论不会自动写入长期记忆。</p>
       {scopes && scopes.length > 0 && <label className="ops-actions">协作范围 <select className="ops-field" value={scopeId} onChange={(event) => {
         setSelected(event.target.value); setReview(undefined)
       }}>{scopes.map((scope) => <option key={scope.scope_id} value={scope.scope_id}>{scope.title}</option>)}</select></label>}

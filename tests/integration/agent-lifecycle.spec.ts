@@ -64,7 +64,7 @@ it.each([
   }
 })
 
-it.each(['progress','stalled','unavailable','no-evidence','cancelled','repeated','stale','late-progress'] as const)(
+it.each(['progress','stalled','unavailable','no-evidence','cancelled','repeated','stale','late-progress','wait','wait-then-progress'] as const)(
   '复查原步骤的进展，不重新派发、不越过取消或代次 %s', async scenario => {
     const {db,dir}=freshLedger()
     try {
@@ -78,6 +78,7 @@ it.each(['progress','stalled','unavailable','no-evidence','cancelled','repeated'
       vi.useFakeTimers({toFake:['performance']})
       const binding = { nodeRunId:'nr1',attempt:1,actionGeneration:lease.actionGeneration,executorAgentId:'agent_1',executorSessionId:'sess_1' }
       const abort = new AbortController()
+      let waitingApproval=scenario==='wait'||scenario==='wait-then-progress'
       let completed = scenario==='progress' ? 2 : 0
       const review = vi.fn<NonNullable<BridgeTransport['reviewProgress']>>(async (_binding, facts) => {
         expect(facts).not.toHaveProperty('arguments')
@@ -87,7 +88,7 @@ it.each(['progress','stalled','unavailable','no-evidence','cancelled','repeated'
       })
       const bridge = new BridgeClient({
         async request() { throw Error('should not dispatch') }, async *listen(){}, fenceAttemptTools:()=>true,
-        observeAttempt:()=>({observedRunning:true,hasToolCall:true,
+        observeAttempt:()=>({observedRunning:true,hasToolCall:true,waitingApproval,
           progress:{chunks:0,completed,failed:0,repeated:scenario==='repeated'?4:0,in_flight:0}}),
         reviewProgress:review,
       })
@@ -107,6 +108,22 @@ it.each(['progress','stalled','unavailable','no-evidence','cancelled','repeated'
       expect(supervision.poll()).toBe(true)
       expect(supervision.mayUseTools()).toBe(true)
       await new Promise<void>(resolve=>setImmediate(resolve))
+      if(waitingApproval) {
+        expect(review).not.toHaveBeenCalled()
+        expect(db.raw.prepare("SELECT json_extract(payload,'$.outcome') value FROM node_run_events WHERE type='executor.progress_review'").get()?.value).toBe('permission_wait')
+        if(scenario==='wait'){
+          for(let i=0;i<10;i++)await tick(30001)
+          expect(supervision.mayUseTools()).toBe(false)
+          expect(review).not.toHaveBeenCalled()
+        }else{
+          waitingApproval=false
+          completed++
+          await tick(30001)
+          expect(review).toHaveBeenCalledTimes(1)
+          expect(supervision.mayUseTools()).toBe(true)
+        }
+        return
+      }
       expect(review).toHaveBeenCalledTimes(1)
       if(scenario==='cancelled')abort.abort()
       if(scenario==='late-progress')completed++

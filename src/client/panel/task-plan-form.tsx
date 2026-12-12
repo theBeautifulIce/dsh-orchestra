@@ -99,6 +99,12 @@ export function TaskPlanBrief({ api, taskId }: { api: ResourcesApi; taskId: stri
   if (record?.taskId !== taskId) return null
   return <section aria-label="已确认任务简报" style={panelStyle}>
     <strong>任务简报</strong><Brief plan={record.plan} /><PlanMaterialList plan={record.plan} api={api}/>
+    {record.plan.brief.goal&&<details>
+      <summary>在原项目重新准备</summary>
+      <p>回到原项目会话，使用 /orc 重新交办。可选中下方目标复制，核对材料、已完成的操作和限制后再提交。原审批不会沿用。</p>
+      <textarea aria-label="原任务目标" style={{width:'100%',boxSizing:'border-box'}} rows={4} readOnly
+        value={record.plan.brief.goal} onFocus={e=>e.currentTarget.select()}/>
+    </details>}
   </section>
 }
 
@@ -349,7 +355,6 @@ function TaskPlanFormBody({api,commands,onStarted,onOpenRun,workflowRequest,onCl
             <details style={detailStyle}><summary>技术依据</summary>
               <p style={descriptionStyle}>步骤编号 {step.node_id} · 依赖 {step.depends_on.length > 0 ? step.depends_on.join('、') : '无'} · 工具 {step.tools.length > 0 ? step.tools.join('、') : '未指定'}</p>
             </details>
-            {step.role_binding && <p>承接角色 {step.role_binding.name??step.role_binding.role_id} · v{step.role_binding.version}{step.fixed_role_reason?' · '+step.fixed_role_reason:''}</p>}
             {step.preferred_model_ref && <span> · 建议模型 {step.preferred_model_ref}</span>}
           </li>)}</ul>
 

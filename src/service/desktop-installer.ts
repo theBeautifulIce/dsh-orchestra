@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
@@ -18,9 +18,31 @@ export const jobSchema = z.object({
 export type UpdateJob = z.infer<typeof jobSchema>
 export type DesktopInstaller = {
   directory: string
+  lockNotice?: () => string | undefined
   stage: (release: ReleaseRef, data: Buffer, automatic: boolean, record: (job: UpdateJob) => void) => void
   phase: (job: UpdateJob) => UpdateStatus['phase']
   cancel: (job: UpdateJob) => void
+}
+
+// A dead parent alone does not prove that the DSH installer has stopped.
+export function updateLockNotice(home:string) {
+  const root=join(home,'orchestra-updater')
+  const lock=join(root,'desktop.update-lock')
+  let owner='所有者未知'
+  let backup=join(root,'operations')
+  try {
+    const file=join(lock,'owner.json')
+    if(!lstatSync(lock).isDirectory())throw Error('unknown lock')
+    const info=lstatSync(file)
+    if(!info.isFile()||info.size>4096)throw Error('unknown owner')
+    const data=JSON.parse(readFileSync(file,'utf8'))
+    if(Number.isSafeInteger(data.pid)&&data.pid>0) owner='进程 '+data.pid
+    if(typeof data.started==='string'&&Number.isFinite(Date.parse(data.started))) owner+=' · '+new Date(data.started).toLocaleString('zh-CN')
+    if(typeof data.operation==='string'&&/^[0-9a-fTZ.-]{40,80}$/.test(data.operation))backup=join(backup,data.operation,'backup')
+  } catch (e) {
+    if((e as NodeJS.ErrnoException).code==='ENOENT'&&!existsSync(lock))return
+  }
+  return '安装锁仍在（'+owner+'）。请等待安装结束。若曾断电，请先核对更新器、DSH 安装进程、当前版本与备份记录（'+backup+'），确认全部停止后再处理 '+lock+'。'
 }
 
 function childEnvironment() {
@@ -59,6 +81,7 @@ export function desktopInstaller(profile: Profile | undefined): DesktopInstaller
   try { checkIdentity() } catch { return }
   return {
     directory,
+    lockNotice:()=>updateLockNotice(home),
     stage(release, data, automatic, record) {
       const dependency = checkIdentity()
       const ticket = randomUUID()

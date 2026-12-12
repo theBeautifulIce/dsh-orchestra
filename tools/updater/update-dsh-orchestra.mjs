@@ -10,7 +10,7 @@ import { gzipSync } from 'node:zlib'
 import { inspectArchive, verifyInstalled } from './inspect-package.mjs'
 
 const PACKAGE = 'dsh-orchestra'
-export const UPDATER_VERSION = '1.1.2'
+export const UPDATER_VERSION = '1.1.3'
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 const HELP = `DSH Orchestra updater ${UPDATER_VERSION} (Node >= 22.19)
 
@@ -246,7 +246,7 @@ export async function update(options, dependencies = {}) {
   mkdirSync(state, { recursive: true, mode: 0o700 })
   const lock = join(state, options.profile + '.update-lock')
   try { mkdirSync(lock) } catch (error) {
-    if (error.code === 'EEXIST') throw new Error(`Another update may be active: ${lock}. Do not remove its lock until that updater process has stopped.`)
+    if (error.code === 'EEXIST') throw new Error(`Another update may be active: ${lock}. Check owner.json, the DSH installer and backups under ${join(state, 'operations')}. Do not remove its lock until all installers have stopped.`)
     throw error
   }
   const operationDir = join(state, 'operations', new Date().toISOString().replace(/[:.]/gu, '-') + '-' + randomUUID())
@@ -255,7 +255,7 @@ export async function update(options, dependencies = {}) {
   let logError
   let receiptPath
   try {
-    writeFileSync(join(lock, 'owner.json'), JSON.stringify({ pid: process.pid, started: new Date().toISOString() }))
+    writeFileSync(join(lock, 'owner.json'), JSON.stringify({ pid: process.pid, started: new Date().toISOString(), operation: basename(operationDir) }))
     mkdirSync(operationDir, { recursive: true, mode: 0o700 })
     receiptPath = join(operationDir, 'receipt.json')
     log = createWriteStream(join(operationDir, 'operation.log'), { flags: 'a', mode: 0o600 })

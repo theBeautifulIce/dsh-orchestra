@@ -10,13 +10,15 @@ export class ApiError extends Error {
   readonly code: string
   readonly retryable: boolean
   readonly details: unknown
+  readonly httpStatus?: number
 
-  constructor(code: string, message: string, retryable: boolean, details?: unknown) {
+  constructor(code: string, message: string, retryable: boolean, details?: unknown, httpStatus?: number) {
     super(message)
     this.name = 'ApiError'
     this.code = code
     this.retryable = retryable
     this.details = details
+    this.httpStatus = httpStatus
   }
 }
 
@@ -56,7 +58,7 @@ export async function unwrap<T>(res: Response): Promise<ApiResult<T>> {
       body.error?.code ?? 'SERVICE_UNAVAILABLE',
       body.error?.message ?? '服务没回应',
       body.error?.retryable ?? true,
-      body.error?.details,
+      body.error?.details, res.status,
     )
   }
   if (typeof body.as_of_seq !== 'number' || !Number.isSafeInteger(body.as_of_seq) || body.as_of_seq < 0) {

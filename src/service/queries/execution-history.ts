@@ -94,10 +94,11 @@ export function describeEvent(type: string, payload: string | null): Detail[] {
   if (type === 'executor.progress_review') {
     const reasons: Record<string,string> = { producing:'仍在生成内容', tool_progress:'有新工具结果', tool_pending:'工具仍在执行',
       no_progress:'没有新进展', repeated_failure:'重复调用或连续失败', insufficient:'进展证据不足' }
-    add(details, '处理', body.outcome === 'extended' ? '主脑判断有进展，继续执行' :
+    add(details, '处理', body.outcome === 'permission_wait' ? '等待 DSH 权限确认，暂不判断卡死' : body.outcome === 'extended' ? '主脑判断有进展，继续执行' :
       body.outcome === 'grace' ? '给一次额外观察时间' : '停止发起新操作，核验原步骤')
     add(details, '依据', body.waiting_approval ? '正在等待权限确认' : body.looping ? '相同调用连续返回相同结果' :
       body.decision === 'unavailable' ? '未能取得主脑判断' : reasons[String(body.reason)])
+    if (typeof body.waiting_ms==='number') add(details,'首次复查后已等',Math.floor(body.waiting_ms/1000)+' 秒')
     add(details, '下次复查', Number(body.next_ms) > 0 ? Math.ceil(Number(body.next_ms)/1000) + ' 秒后' : undefined)
     add(details, '主脑模型', body.model)
     add(details, '本轮输出片段', body.chunks)

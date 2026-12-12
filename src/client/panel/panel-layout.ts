@@ -30,6 +30,7 @@ export const PANEL_LAYOUT_CSS = `
 }
 .ops-panel-viewport .ops-brand-mark { flex: none; color: ${COLOR.link}; }
 .ops-panel-viewport .ops-shell-caption { margin: 6px 0 0; font-size: ${FONT_PX.helper}px; color: ${COLOR.inkMuted}; }
+.ops-panel-viewport .ops-main-menu .ops-nav-more { display:none; }
 .ops-panel-viewport .ops-main-menu { display: grid; gap: 20px; }
 .ops-panel-viewport .ops-nav-group { display: grid; gap: 3px; }
 .ops-panel-viewport .ops-nav-group-label { padding: 0 12px 6px; color: ${COLOR.inkMuted}; font-size: ${FONT_PX.helper}px; font-weight: 550; }
@@ -260,13 +261,22 @@ export const PANEL_LAYOUT_CSS = `
   .ops-panel-viewport .ops-panel-content-inner { padding: 26px 24px 40px; }
   .ops-panel-viewport .ops-shell-header { padding-inline: 24px; }
 }
+@container orchestra-panel (max-width: 380px) {
+  .ops-panel-viewport .ops-shell .ops-shell-header{gap:4px;min-height:46px;flex-wrap:wrap;padding:6px 12px}
+  .ops-panel-viewport .ops-shell .ops-shell-header-actions{gap:6px;flex:1 1 auto;justify-content:space-between}
+  .ops-panel-viewport .ops-shell .ops-panel-content-inner{padding:14px 10px 26px}
+}
 @container orchestra-panel (max-width: 700px) {
   .ops-panel-viewport .ops-shell { flex-direction: column; }
   .ops-panel-viewport .ops-shell-sidebar { width: 100%; padding: 12px 12px 0; border-right: 0; border-bottom: 1px solid ${COLOR.line}; overflow: visible; scrollbar-gutter: auto; background: ${COLOR.surface}; }
   .ops-panel-viewport .ops-shell-identity { padding: 0 4px 9px; }
   .ops-panel-viewport .ops-shell-caption, .ops-panel-viewport .ops-nav-group-label { display: none; }
   .ops-panel-viewport .ops-nav-group { display: contents; }
-  .ops-panel-viewport .ops-main-menu { display: flex; gap: 3px; padding-block: 4px 8px; overflow-x: auto; scrollbar-width: thin; }
+  .ops-panel-viewport .ops-main-menu { display:flex; flex-wrap:wrap; gap:4px; padding-block:2px 8px; max-height:45vh; overflow-y:auto; }
+  .ops-panel-viewport .ops-main-menu .ops-nav-more { display:inline-flex; order:-1; }
+  .ops-panel-viewport .ops-main-menu [data-primary=true] { order:-2; }
+  .ops-panel-viewport .ops-main-menu .ops-nav-button { padding:8px; flex:1 1 auto; justify-content:center; }
+  .ops-panel-viewport .ops-main-menu[data-expanded=false] [data-primary=false] { display:none; }
   .ops-panel-viewport .ops-nav-button { flex: none; padding: 9px 12px; white-space: nowrap; font-size: ${FONT_PX.menu}px; }
   .ops-panel-viewport .ops-nav-button .ops-route-icon { display: none; }
   .ops-panel-viewport .ops-settings-menu {

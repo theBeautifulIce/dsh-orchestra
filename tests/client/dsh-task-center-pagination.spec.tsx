@@ -76,6 +76,8 @@ it('opens only the selected approval in a resizable drawer and restores the seco
     const drawer=panel.container.querySelector('dialog[open]')!
     expect(drawer.textContent).toContain('仅详情显示的长工具 1')
     expect(drawer.textContent).not.toContain('仅详情显示的长工具 0')
+    await panel.click(button('下一项')); expect(drawer.textContent).toContain('仅详情显示的长工具 2')
+    await panel.click(button('上一项')); expect(drawer.textContent).toContain('仅详情显示的长工具 1')
     await panel.click(button('展开宽度')); expect(drawer.getAttribute('data-wide')).toBe('true')
     await act(async()=>{drawer.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))})
     expect(panel.container.querySelector('dialog')).toBeNull()
@@ -340,4 +342,61 @@ it('opens global effect review with no selected session and sends evidence queri
     expect(query.searchParams.get('ledgerId')).toBe(origin.ledger_id)
     expect(query.searchParams.get('sessionId')).toBeNull()
   } finally {view.unmount();vi.unstubAllGlobals()}
+})
+
+async function check(fn:(v:Awaited<ReturnType<typeof renderPanel>>,go:(name:string)=>Promise<void>,calls:URLSearchParams[])=>Promise<void>,fail=false){
+ const calls:URLSearchParams[]=[]
+ vi.stubGlobal('fetch',vi.fn(async(input:RequestInfo|URL)=>{
+ const u=new URL(String(input),'http://dsh.test');const path=new URL(u.searchParams.get('path')!,'http://local')
+ if(path.pathname==='/v1/local-task-center'){
+  const p=path.searchParams; calls.push(p)
+  if(fail && p.get('view')==='decisions' && calls.filter(x=>x.get('view')==='decisions').length===2) throw Error('one missed poll')
+  const r=result(p); return response({...r,records:[],decisions:r.decisions.map(d=>({...d,decision_id:p.has('decision_cursor')?'d2':'d1'}))})
+ }
+ return Response.json({ok:false,code:'NOT_FOUND',message:'isolated fixture'})
+ }))
+ const v=await renderPanel(<DshTaskCenter/>)
+ async function go(name:string){const b=v.findAll('button').find(b=>b.textContent===name);if(!b)throw Error(name+' not found '+v.text().slice(0,340));await v.click(b);await v.flush()}
+ try{await v.flush();await fn(v,go,calls)}finally{v.unmount();vi.unstubAllGlobals()}
+}
+it('keeps the selected category on a repeated click',()=>check(async(v,go,calls)=>{
+ await go('结果管理');const n=calls.length;const before=v.text().includes('没有找到匹配');await go('成果文件')
+ expect([before,v.text().includes('没有找到匹配'),calls.length-n]).toEqual([true,true,0])
+ expect(n).toBeGreaterThan(0)
+}))
+it('preserves approval 2nd page when leaving management',()=>check(async(v,go,calls)=>{
+ await go('审批中心');await go('下一页');const before=calls.at(-1)?.get('decision_cursor'); await go('办理审批');await go('返回审批中心')
+ expect(calls.at(-1)?.get('decision_cursor')).toBe(before)
+ expect(v.text()).toContain('返回第一页')
+ expect(before).toBe('decision-2')
+}))
+it('stops background scans in a detached settings view',()=>check(async(v,go,calls)=>{
+ await go('设置');const n=calls.length;await act(async()=>{await new Promise(r=>setTimeout(r,4300))})
+ expect(calls).toHaveLength(n)
+}))
+it('preserves pending approval detail across a transient list failure',()=>check(async(v,go)=>{
+ await go('审批中心');await v.click(v.container.querySelector<HTMLButtonElement>('.approval-row-open')!); await v.flush()
+ const open=!!v.container.querySelector('.approval-drawer');await act(async()=>{await new Promise(r=>setTimeout(r,4220))})
+ expect(open).toBeTruthy()
+ expect(v.container.querySelector('.approval-drawer')).toBeTruthy()
+ expect(v.text()).toContain('本次索引未能确认')
+ expect(v.text()).not.toContain('办理审批')
+},true))
+
+it('groups versions only within a ledger and filters verified current results on the current page',async()=>{
+  const row={origin,run_id:'r1',id:'a',task_id:'t1',task_title:'同名任务',node_run_id:null,at:'2026-12-12T00:00:00Z',
+    title:'日报',details:[],deliverable_key:'report|日报',status:'passed',current_run:true}
+  vi.stubGlobal('fetch',vi.fn(async()=>response({...result(new URLSearchParams()),records:[row,
+    {...row,run_id:'r0',id:'b',current_run:false},{...row,origin:{...origin,ledger_id:'b'.repeat(64)},status:'failed'}]})))
+  const panel=await renderPanel(<DshTaskCenter/>)
+  try{
+    await panel.flush()
+    await panel.click(panel.findAll('button').find(b=>b.textContent==='结果管理')!)
+    await panel.flush()
+    expect(panel.findAll('.record-versions')).toHaveLength(2)
+    expect(panel.text()).toContain('对比本页 2 条记录')
+    await panel.click(panel.container.querySelector<HTMLInputElement>('.record-actions input')!)
+    expect(panel.findAll('.record-item')).toHaveLength(1)
+    expect(panel.text()).not.toContain('历史运行')
+  }finally{panel.unmount();vi.unstubAllGlobals()}
 })

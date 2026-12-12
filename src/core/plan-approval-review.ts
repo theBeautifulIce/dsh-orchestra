@@ -107,7 +107,8 @@ export function buildPlanApprovalReview(plan:ReviewPlan): ReviewSection[] {
   ]})
   else sections.push({title:'目标与步骤',fields:[field('目标',brief.goal),...brief.requirements.map(r=>field('必须满足',r.text)),...proposal.steps.map((s,i)=>field(`${i+1}. ${s.node_id}`,`${s.description}${s.depends_on.length?'；依赖 '+s.depends_on.join('、'):''}${s.tools.length?'；工具 '+s.tools.join('、'):''}`))]})
   const assignments=proposal.steps.filter(s=>s.role_binding).map(s=>field(s.node_id,`${s.role_binding!.name??s.role_binding!.role_id} · v${s.role_binding!.version}${s.fixed_role_reason?' · '+s.fixed_role_reason:''}`))
-  if(assignments.length)sections.push({title:'承接角色',fields:assignments})
+  if(proposal.steps.length)sections.push({title:'承接角色',fields:[...assignments,
+    field('分派规则','未绑定固定角色的智能体步骤由默认智能体执行。计划工具仍需通过项目授权和执行审批。')]})
   const technical:ReviewField[]=[field('流程编号与版本',`${proposal.workflow_id} · v${proposal.workflow_version}`),field('计划编号',plan.plan_id),field('计划 SHA-256',plan.content_hash)]
   const policies=new Map<string,{base:string;profile:string;nodes:string[]}>()
   const programs=new Map<string,{bin:string;digest:string;checks:string[]}>()

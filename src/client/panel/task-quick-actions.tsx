@@ -25,10 +25,18 @@ export function TaskRecoveryActions({task, commands, onChanged}: {
     setChoice(undefined)
     return () => read.current?.abort()
   }, [snapshot])
-  if (!commands || !controls || !task.current_run_id || task.current_run_status !== 'failed'
-    || task.status !== 'failed' || task.trigger_kind !== 'manual' || task.trigger_enabled != null || task.autonomy !== 'supervised'
-    || controls.deleted_at || controls.paused_at || task.archived_at || task.open_decision_count || task.unverified_count
-    || (task.max_side_effect_level && task.max_side_effect_level !== 'pure')) return null
+  if(!commands || !controls || !task.current_run_id || controls.deleted_at || task.archived_at
+    || !['failed','failed_with_unverified','cancelled'].includes(task.current_run_status??''))return null
+  const blocked=task.unverified_count?'先在操作核验中核对外部操作，避免重复执行。'
+    :task.open_decision_count?'先处理本次运行的待审批事项。'
+    :controls.paused_at?'请先解除任务暂停，再核对恢复选项。'
+    :task.trigger_kind!=='manual'||task.trigger_enabled!=null||task.autonomy!=='supervised'?'仅手动交办、人工监督的任务支持原地恢复。'
+    :task.max_side_effect_level&&task.max_side_effect_level!=='pure'?'包含可能改变外部数据的步骤，请先核对已执行的操作。'
+    :task.status!=='failed'||task.current_run_status!=='failed'?'本次运行已停止，不能直接复用原执行授权。':''
+  if(blocked)return <details className="task-recovery-help" onClick={e=>e.stopPropagation()}>
+    <summary>如何恢复</summary><p>{blocked}</p>
+    <p>可从任务简报核对原目标和材料，在原项目重新交办。请保留原任务以便追溯。</p>
+  </details>
   const cancel = () => { read.current?.abort(); setChoice(undefined); setPreview(undefined); setError('') }
   const choose = (action:RestartAction) => {
     cancel()

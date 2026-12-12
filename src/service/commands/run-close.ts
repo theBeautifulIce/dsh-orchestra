@@ -8,7 +8,7 @@ import { assertRunCanTerminal, refreshRunSettling } from './parallel.ts'
 import { applyRunAcceptance } from './run-acceptance.ts'
 import { finishSubworkflowChild, nodeRunChainIsIntact } from './subworkflow.ts'
 import { parallelToleratesMember, refreshWorkflowParallelGroups } from '../workflow-parallel.ts'
-import { closeTerminalOrdinaryRecoveryCards, hasUnfinishedOrdinaryAbandon } from '../decision/ordinary-recovery.ts'
+import { canCloseLegacyStoppedAck, closeTerminalOrdinaryRecoveryCards, hasUnfinishedOrdinaryAbandon } from '../decision/ordinary-recovery.ts'
 
 import { terminalRunStatuses as RUN_TERMINAL } from '../../core/task-controls.ts'
 export { RUN_TERMINAL }
@@ -40,7 +40,8 @@ export function closeRun(tx: Tx, secret: string, runId: string, now: string): Ru
     'SELECT status, cancel_requested_at, cancel_result FROM runs WHERE run_id = ?',
     [runId],
   )
-  if (!run || isRunTerminal(run.status) || run.status === 'paused') {
+  if (!run || isRunTerminal(run.status) || (run.status === 'paused'
+    && (!run.cancel_requested_at || !canCloseLegacyStoppedAck(tx,secret,runId)))) {
     return null
   }
   if (!run.cancel_requested_at && (hasUnresolvedRework(tx,runId) || hasDeliveryReviewHold(tx,runId))) return null

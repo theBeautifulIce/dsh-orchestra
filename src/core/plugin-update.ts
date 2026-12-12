@@ -13,6 +13,7 @@ export type UpdateStatus = {
   supported: boolean
   automatic: boolean
   checkedAt?: number
+  nextCheckAt?: number
   latest?: ReleaseRef
   ticket?: string
   phase: 'idle' | 'checking' | 'downloading' | 'verifying' | 'ready' | 'installing' | 'installed' | 'failed' | 'uncertain'

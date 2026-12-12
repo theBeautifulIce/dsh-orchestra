@@ -6,7 +6,7 @@ import { genericRoleTool } from '../executor/fixed-role-runtime.ts'
 import { ROLE_CAPABILITY_FIELDS, roleToolChoice, type ProjectRoleOptions, type RoleChoice } from '../core/role-options.ts'
 import { uuidv7 } from '../core/ids.ts'
 import { withTx, type Db } from '../infra/sqlite/driver.ts'
-import { applyField, fieldsOf, mutateRole, type roleDirectory } from './fixed-roles.ts'
+import { applyField, fieldsOf, mutateRole, roleEditScope, type roleDirectory } from './fixed-roles.ts'
 import { withReadTx, type ReadTx } from './queries/read-tx.ts'
 
 const keys = ['name','brief','tags','enabled','projects','instructions','template.max_results','template.expression','template.require_attachment','tools','plugins','skills','mcp','model','memory','endpoint'] as const
@@ -220,7 +220,7 @@ export function createRoleChat(now=Date.now){
         const definition=writeFields(s,original,changes)
         checkGrants(original,definition,view,models,s,changes)
         const id=s.roleId??uuidv7()
-        const version=mutateRole(tx,{action:'save',role_id:id,base:s.base,definition},new Set(view.projects.map(p=>p.id)),new Set())
+        const version=mutateRole(tx,{action:'save',role_id:id,base:s.base,edit_scope:roleEditScope(view.projects.map(p=>p.id)),definition},new Set(view.projects.map(p=>p.id)),new Set())
         return {...s,roleId:id,base:version,revision:s.revision+1,changes:s.changes.filter(c=>!selected.has(c.field))}
       })
       if(!updated.changes.length)updated.creating=false

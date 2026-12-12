@@ -40,6 +40,15 @@ export function GlobalOverview({ page, error, pending, hasSource, onRetry, onNav
     </div>}
     {!error && pending && !page.captured_at && <p role="status" data-orchestra-loading="true">正在读取总览…</p>}
     {confirmed && <>
+      {!page.total&&!page.pending_decisions&&!page.unavailable_ledgers&&<section className="ops-overview-section" aria-label="首次使用">
+        <h2>开始第一次交办</h2>
+        <p className="ops-meta">{hasSource?'当前会话已选定。':'先在 DSH 中打开目标工作区的会话。'}检查模型后，在原会话输入 /orc 只读列出当前项目的一级目录，不修改文件。先核对计划，再确认执行。</p>
+        <div className="ops-actions">
+          <button type="button" className="ops-button" onClick={()=>onNavigate('activity')}>查看来源会话</button>
+          <button type="button" className="ops-button" onClick={()=>onNavigate('settings')}>检查模型设置</button>
+          <button type="button" className="ops-button" onClick={()=>onNavigate('tasks')}>查看执行进度</button>
+        </div>
+      </section>}
       <section className="ops-overview-section" aria-labelledby="overview-summary">
         <header className="ops-overview-section-head"><h2 id="overview-summary">需要你处理</h2>
           <p className="ops-meta"><time dateTime={page.captured_at}>更新于 {formatTaskDate(page.captured_at)}</time></p></header>

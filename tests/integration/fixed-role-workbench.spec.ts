@@ -15,7 +15,7 @@ import { bumpEpoch } from '../../src/infra/db/open.ts'
 import { makeTx, openDb, withTx, type Tx } from '../../src/infra/sqlite/driver.ts'
 import { prepareProfileCutover } from '../../src/service/engine-v2-cutover.ts'
 import { generateRoleSuggestion } from '../../src/service/fixed-role-suggestions.ts'
-import { assertRolesAcceptNewRun, liveRoleScope, mutateRole, pinRoles, proposeRole, resolveRole, roleCandidates, roleDirectory, roleMutation, roleWorkload, roleProjectKey } from '../../src/service/fixed-roles.ts'
+import { assertRolesAcceptNewRun, liveRoleScope, mutateRole, pinRoles, proposeRole, resolveRole, roleCandidates, roleDirectory, roleMutation, roleWorkload, roleEditScope, roleProjectKey } from '../../src/service/fixed-roles.ts'
 import { installLocalDshHost, localDshHostConfig } from '../../src/service/local-dsh-host.ts'
 import { claimLocalProfileLedgerStartup, localProfileAuthority, localProfileLedgerName } from '../../src/service/local-profile-authority.ts'
 import { profilePublicOrigin, profileReadSources } from '../../src/service/local-profile-reads.ts'
@@ -53,7 +53,7 @@ async function setup() {
     return roleDirectory(tx, new Map(sources.map(s => [s.origin.identity, profilePublicOrigin(authority, s.origin, s.state)])), workspaces)
   }
   const change = (action: Parameters<typeof mutateRole>[1]) => withTx(db, tx =>
-    mutateRole(tx, action, new Set(workspaces.map(w => roleProjectKey(w.id, w.path))),
+    mutateRole(tx, action.action==='save'?{edit_scope:roleEditScope(workspaces.map(w=>roleProjectKey(w.id,w.path))),...action}:action, new Set(workspaces.map(w => roleProjectKey(w.id, w.path))),
       new Set([...profileReadSources({ tx, as_of_seq: 0 }, authority, registry).values()].map(s => s.origin.identity))))
   return {
     directory, authority, file, db, registry, workspaces, alpha, beta, projects, view, change,
@@ -424,7 +424,9 @@ it('creates and edits through the live DSH profile writer without a source, and 
     expect(await (await write(request)).json()).toMatchObject({ ok: true, data: 1 })
     expect((await write(request, 'task-manage')).status).toBe(403)
     expect((await write(request, 'role-manager', { sessionId: 'selected' })).status).toBe(403)
-    const update = { ...request, base: 1, definition: { ...roleDefinition, instructions: '核验原件' } }
+    const directoryScope=(await (await read(path+"?role="+role_id)).json() as {data:ReturnType<typeof roleDirectory>}).data.roles[0]!.edit_scope
+    expect((await write({...request,base:1})).ok).toBe(false)
+    const update = { ...request, edit_scope:directoryScope, base: 1, definition: { ...roleDefinition, instructions: '核验原件' } }
     expect(await (await write(update)).json()).toMatchObject({ ok: true, data: 2 })
     credential = 'c'.repeat(64)
     expect((await read()).status).toBe(403)
@@ -634,4 +636,64 @@ it('pages after visibility and filtering, reads only the selected role’s revie
     expect(review[0]![1]?.[0]).toBe(JSON.stringify([ids[20]]))
     expect(roleMutation.safeParse({action:'art',role_id:ids[20],base:0,image:null,position:50}).success).toBe(false)
   }finally{await f.close()}
+})
+
+for(const kind of ['projects','overrides'] as const)it('reject hidden overflow and repair a historical over-limit '+kind,async()=>{
+ const f=await setup()
+ try{
+  const id=uuidv7()
+  for(let i=2;i<64;i++){const tag='workspace-'+i;f.workspaces.push({id:tag,path:join(f.directory,tag),sessionIds:[]})}
+  const keys=()=>f.workspaces.map(w=>roleProjectKey(w.id,w.path))
+  const data=()=>kind==='projects'?{projects:keys()}:{overrides:Object.fromEntries(keys().map(p=>[p,{instructions:'check'}]))}
+  const save=(def:FixedRole,base:number)=>f.change(roleMutation.parse({action:'save',role_id:id,base,definition:def}))
+  expect(save({...roleDefinition,...data()},0)).toBe(1)
+  expect(roleCandidates(makeTx(f.db.raw),f.alpha)).toHaveLength(1)
+  const previous=f.workspaces.pop()!
+  const edit=f.view().roles[0]!.definition
+  const visible=Object.keys(edit[kind]).length
+  f.workspaces.push({id:'new',path:join(f.directory,'new'),sessionIds:[]})
+  expect(visible).toBe(63)
+  expect(()=>save({...edit,...data()},1)).toThrow('64')
+  expect(f.view().roles[0]!.version).toBe(1)
+  const prevKey=roleProjectKey(previous.id,previous.path)
+  const over={...edit,...data()}
+  if(kind==='projects')over.projects.push(prevKey)
+  else over.overrides[prevKey]={instructions:'check'}
+  const json=canonicalJson(over)
+  withTx(f.db,tx=>{
+    tx.run('UPDATE fixed_roles SET revision=2 WHERE role_id=?',[id])
+    tx.run('INSERT INTO fixed_role_versions VALUES(?,?,?,?,?)',[id,2,json,sha256Hex(json),new Date().toISOString()])
+  })
+  const other=uuidv7()
+  f.change({action:'save',role_id:other,base:0,definition:roleDefinition})
+  expect(roleCandidates(makeTx(f.db.raw),f.alpha).map(r=>r.role_id)).toEqual([other])
+  expect(f.view().roles.find(r=>r.id===id)?.needs_repair).toBe(true)
+  expect(save(edit,2)).toBe(3)
+  expect(roleCandidates(makeTx(f.db.raw),f.alpha)).toHaveLength(2)
+ }finally{await f.close()}
+})
+for (const global of [false,true])it('reject a stale project view '+global,async()=>{
+ const f=await setup()
+ try{
+  const id=uuidv7()
+  const [a,b]=f.projects
+  const save=(def:FixedRole,base:number)=>f.change(roleMutation.parse({action:'save',role_id:id,base,definition:def}))
+  const src={...roleDefinition,projects:global?[]:[a!,b!],tools:['read'],memory:'project' as const,overrides:{[b!]:{instructions:'B专属规则',tools:[],memory:'off' as const}}}
+  save(src,0)
+  const beta=f.workspaces.pop()!
+  const filtered=f.view().roles[0]!.definition
+  const v2=save({...filtered,instructions:'仅编辑一般说明'},1)
+  f.workspaces.push(beta)
+  const initial=f.view().roles[0]!.definition
+  const effectiveBefore=effectiveRole(initial,b!)
+  f.workspaces.pop()
+  const stale=f.view().roles[0]!
+  f.workspaces.push(beta)
+  expect(()=>f.change({action:'save',role_id:id,base:v2,edit_scope:stale.edit_scope,definition:{...stale.definition,instructions:'仅编辑一般说明2'}})).toThrow('可见项目已变化')
+  const row=f.view().roles[0]!
+  expect(row.version).toBe(v2)
+  expect(effectiveRole(row.definition,b!)).toEqual(effectiveBefore)
+  expect(effectiveBefore).toMatchObject({memory:'off',tools:[]})
+  expect(row.definition.projects).toEqual(initial.projects)
+ }finally{await f.close()}
 })

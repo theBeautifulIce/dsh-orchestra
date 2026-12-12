@@ -75,7 +75,7 @@ export function PluginUpdates() {
         <div style={{ ...row, justifyContent: 'space-between' }}>
           <div style={{display: 'grid', gap: 5, flex: '1 1 260px'}}>
             <div style={row}><strong>Orchestra v{view.current}</strong>
-              {view.checkedAt && <span className="ops-meta">上次检查 {new Date(view.checkedAt).toLocaleString('zh-CN', { hour12: false })}</span>}</div>
+              {view.checkedAt && <span className="ops-meta">上次成功检查 {new Date(view.checkedAt).toLocaleString('zh-CN', { hour12: false })}</span>}</div>
             <div role="status">{(running || ready) && target && view.phase !== 'checking' && <strong>v{target.version} · </strong>}{summary(view)}</div>
           </div>
           {available && <button className="ops-button" type="button" disabled={saving || !!error}
@@ -91,6 +91,7 @@ export function PluginUpdates() {
               onChange={e => void refresh({ action: 'automatic', enabled: e.target.checked })}/>
             自动更新正式版
           </label>
+          {view.automatic&&view.nextCheckAt&&<span className="ops-meta">下次自动检查不早于 {new Date(view.nextCheckAt).toLocaleString('zh-CN',{hour12:false})}，网络失败也可手动重试。</span>}
           <span className="ops-meta">开启后每天检查一次。新版校验通过后，等你退出 DSH 再备份和安装，不会自动重启。</span>
         </div>}
       </> : !error && <span role="status">读取本机版本…</span>}

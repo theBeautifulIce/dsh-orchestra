@@ -4,7 +4,7 @@ import { uuidv7 } from '../../src/core/ids.ts'
 import { applySteps, defaultMigrationsDir, loadSteps } from '../../src/infra/db/migrate.ts'
 import { makeTx, openDb, withTx } from '../../src/infra/sqlite/driver.ts'
 import { createRoleChat, type RoleChatSnapshot, type RoleChatResult } from '../../src/service/fixed-role-chat.ts'
-import { mutateRole, roleConfigDirectory, roleProjectKey } from '../../src/service/fixed-roles.ts'
+import { mutateRole, roleEditScope, roleConfigDirectory, roleProjectKey } from '../../src/service/fixed-roles.ts'
 
 const spaces=['A','B'].map(id=>({id,path:'/work/'+id}))
 const [a,b]=spaces.map(w=>roleProjectKey(w.id,w.path)) as [string,string]
@@ -35,7 +35,7 @@ function fixture(){
   }
   const adopt=(r:RoleChatResult,fields=r.changes.map(c=>c.field))=>dispatch({action:'role-chat-apply',draft_id:r.draft_id,revision:r.revision,fields},ctx)
   const dir=()=>roleConfigDirectory(makeTx(db.raw),workspaces).roles
-  const save=(role_id:string,base:number,definition:FixedRole)=>withTx(db,tx=>mutateRole(tx,{action:'save',role_id,base,definition},new Set(workspaces.map(w=>roleProjectKey(w.id,w.path))),new Set()))
+  const save=(role_id:string,base:number,definition:FixedRole)=>withTx(db,tx=>mutateRole(tx,{action:'save',role_id,base,edit_scope:roleEditScope(workspaces.map(w=>roleProjectKey(w.id,w.path))),definition},new Set(workspaces.map(w=>roleProjectKey(w.id,w.path))),new Set()))
   return {db,ctx,dispatch,ask,adopt,dir,save,options,localTools,localSkills,models,workspaces,expire(){time+=31*60*1000}}
 }
 it('creates a source-free private draft, revises the same review, then accepts required and optional fields separately with retry receipts',async()=>{

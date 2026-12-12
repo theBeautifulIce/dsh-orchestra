@@ -20,6 +20,10 @@ export const REVIEW_INSTRUCTIONS = [
   '只返回 JSON，decision 取 continue、stalled、uncertain，reason 取 producing、tool_progress、tool_pending、repeated_failure、no_progress、insufficient。',
 ].join('\n')
 const REVIEW_MS = 15_000
+// Native permission prompts belong to the human. Bound the extra wait per attempt,
+// separately from the one-time grace for an inconclusive model review.
+const APPROVAL_MS = 300_000
+const APPROVAL_POLL_MS = 30_000
 const EMPTY = { chunks: 0, completed: 0, failed: 0, repeated: 0, in_flight: 0 }
 type Observation = LiveAttemptObservation & { progress: ProgressSample }
 type Pending = { generation: number; facts: ProgressFacts; sample: ProgressSample; guard: AbortController
@@ -32,6 +36,8 @@ export function progressWindow(timeout: number, binding: ResidentAttemptBinding,
   let closed = false
   let previous = EMPTY
   let pending: Pending | undefined
+  let approvalSpent = 0
+  let waitingSince: number | undefined
   let usedGrace = false
   let stopped = false
   const cutoff = () => due + (review && !stopped ? REVIEW_MS + 500 : 0)
@@ -39,6 +45,22 @@ export function progressWindow(timeout: number, binding: ResidentAttemptBinding,
   function check(host: Observation, generation: number, record: (data: Record<string, unknown>) => void) {
     const now = performance.now()
     if (!review || closed || stopped || now < due || now >= cutoff()) return
+    if (pending && pending.generation !== generation) { close(); stopped = true; return }
+    if (host.waitingApproval) {
+      pending?.guard.abort()
+      pending=undefined
+      waitingSince ??= now
+      const next=Math.min(APPROVAL_POLL_MS,APPROVAL_MS-approvalSpent)
+      record({round:++round,window_ms:windowMs,waiting_approval:true,waiting_ms:Math.round(now-waitingSince),
+        next_ms:next,remaining_ms:APPROVAL_MS-approvalSpent-next,
+        outcome:next?'permission_wait':'observe',decision:'unavailable',reason:'insufficient'})
+      if (!next) { stopped=true; due=now; return }
+      approvalSpent+=next
+      windowMs=next
+      due=now+next
+      return
+    }
+    waitingSince=undefined
     if (!pending) {
       const sample = host.progress
       const facts: ProgressFacts = { round: ++round, window_ms: windowMs,
@@ -51,8 +73,7 @@ export function progressWindow(timeout: number, binding: ResidentAttemptBinding,
       pending = call
       // Completion never writes the ledger or extends a lease. The next poll
       // checks that the observed attempt and authority are still current.
-      if (facts.waiting_approval) call.verdict = null
-      else {
+      {
         const signal = AbortSignal.any([guard.signal, AbortSignal.timeout(REVIEW_MS)])
         void Promise.resolve().then(() => {
           signal.throwIfAborted()
@@ -60,7 +81,6 @@ export function progressWindow(timeout: number, binding: ResidentAttemptBinding,
         }).then(value => { call.verdict = signal.aborted ? null : value }, () => { call.verdict = null })
       }
     }
-    if (pending.generation !== generation) { close(); stopped = true; return }
     const { facts, sample, verdict, expires } = pending
     if (verdict === undefined && now < expires) return
     const result = now < expires ? verdict : null
@@ -73,7 +93,7 @@ export function progressWindow(timeout: number, binding: ResidentAttemptBinding,
     // A stale verdict must not cut off a newly productive attempt. Silence,
     // a stuck request or an unavailable reviewer cannot renew indefinitely.
     const grace = !usedGrace && !looping && (advanced || (result?.decision !== 'stalled' &&
-      (useful || facts.in_flight > 0 || facts.waiting_approval || !facts.failed)))
+      (useful || facts.in_flight > 0 || !facts.failed)))
     const extend = normal || grace
     const next = extend ? Math.max(timeout, 30_000) : 0
     record({ ...facts, decision: result?.decision ?? 'unavailable', reason: result?.reason ?? 'insufficient',

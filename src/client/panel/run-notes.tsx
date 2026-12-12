@@ -73,7 +73,7 @@ function RunNotesBody({ client, runId, reloadVersion, readOnly }: RunNotesProps)
     <style>{RUN_NOTES_CSS}</style>
     <header className="ops-run-notes-head">
       <h3>本次运行便条</h3>
-      <p id={helpId}>便条供本次运行中的协作参考，不是审批、执行指令或验收证据。</p>
+      <p id={helpId}>此处添加的便条在本次运行内共享。它不会自动写入项目长期记忆，也不能代替审批、执行指令或验收证据。</p>
     </header>
     {loadError && <div className="ops-run-notes-state">
       <p role="alert" data-orchestra-motion="notice">暂时无法读取本次运行便条。{items?.length ? '以下是上次读取的内容。' : ''}</p>

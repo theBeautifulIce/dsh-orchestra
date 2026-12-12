@@ -219,7 +219,7 @@ function insertRows(
 }
 
 // Q-26 数据集：1 个 run、1000 个 node_run，外加事件 / 决定 / 工具执行 / 人工见证，
-// 让 get_run 的附加查询与 list_nodes 的逐行 N+1 都落在真实数据上。
+// 让 get_run 的附加查询与 list_nodes 的同页批量查询 都落在真实数据上。
 function seedQ26(db: Db): void {
   withTx(db, (tx) => {
     const run = (sql: string, params: unknown[]): void => {
@@ -367,60 +367,14 @@ function seedQ27(db: Db, includePlanReceipts = false): void {
   })
 }
 
-// 诊断用的 SQL 拷贝，来源逐条标注；只用于 EXPLAIN QUERY PLAN，不参与测量
-const PLAN_SQL_Q26: { label: string; source: string; sql: string }[] = [
-  {
-    label: 'Q-26 get_run top_nodes',
-    source: 'src/service/queries/runs.ts:47-50',
-    sql: "SELECT node_run_id, node_id, node_type, attempt, status, revision, updated_at FROM node_runs WHERE run_id = 'perf-run-q26' ORDER BY updated_at DESC, node_run_id DESC LIMIT 10",
-  },
-  {
-    label: 'Q-26 list_nodes 主查询',
-    source: 'src/service/queries/nodes.ts:139-141',
-    sql: "SELECT n.*, (SELECT a.attestation_id FROM attestations a WHERE a.node_run_id = n.node_run_id AND a.attempt = n.attempt ORDER BY a.created_at DESC, a.attestation_id DESC LIMIT 1) AS attestation_id FROM node_runs n WHERE n.run_id = 'perf-run-q26' ORDER BY n.seq, n.attempt, n.node_run_id LIMIT 200",
-  },
-  {
-    label: 'Q-26 get_run 状态计数',
-    source: 'src/service/queries/runs.ts:41-43',
-    sql: "SELECT status, COUNT(*) AS n FROM node_runs WHERE run_id = 'perf-run-q26' GROUP BY status ORDER BY status",
-  },
-  {
-    label: 'Q-26 get_run 最新事件 seq',
-    source: 'src/service/queries/runs.ts:44-46',
-    sql: "SELECT MAX(seq) AS seq FROM events WHERE run_id = 'perf-run-q26'",
-  },
-  {
-    label: 'Q-26 list_nodes 逐行活跃决定（N+1）',
-    source: 'src/service/queries/nodes.ts:112-117',
-    sql: "SELECT decision_id FROM decisions WHERE node_run_id = 'perf-nr-0001' AND status IN ('pending','acknowledged','blocked_for_human') ORDER BY created_at, decision_id",
-  },
-  {
-    label: 'Q-26 list_nodes 逐行工具执行（N+1）',
-    source: 'src/service/queries/nodes.ts:119-124',
-    sql: "SELECT execution_id FROM tool_executions WHERE node_run_id = 'perf-nr-0001' AND attempt = 1 ORDER BY tool_seq, execution_id",
-  },
-]
-
-const PLAN_SQL_Q27: { label: string; source: string; sql: string }[] = [
-  {
-    label: 'Q-27 list_tasks 首屏',
-    source: 'src/service/queries/tasks.ts:94-135 + :163-168',
-    sql: "WITH task_metrics AS (SELECT t.task_id, t.title, t.workflow_id, t.workflow_version, t.status, t.display_status, t.current_run_id, t.session_id, t.updated_at, (SELECT COUNT(*) FROM runs r WHERE r.task_id = t.task_id) AS run_count, (SELECT r.status FROM runs r WHERE r.run_id = t.current_run_id) AS current_run_status, (SELECT COUNT(*) FROM decisions d WHERE d.run_id = t.current_run_id AND d.status IN ('pending','acknowledged','blocked_for_human')) AS open_decision_count, (SELECT MIN(d.created_at) FROM decisions d WHERE d.run_id = t.current_run_id AND d.status IN ('pending','acknowledged','blocked_for_human')) AS oldest_open_decision_at, (SELECT COUNT(*) FROM node_runs n WHERE n.run_id = t.current_run_id AND n.side_effect_policy <> 'pure' AND n.side_effect_verified_none <> 1 AND NOT EXISTS (SELECT 1 FROM unverified_resolutions ur WHERE ur.node_run_id = n.node_run_id)) AS unverified_count, (SELECT COUNT(*) FROM node_runs n WHERE n.run_id = t.current_run_id AND n.status = 'orphaned' AND n.replacement_node_run_id IS NULL) AS orphaned_node_count, (SELECT GROUP_CONCAT(DISTINCT n.side_effect_policy) FROM node_runs n WHERE n.run_id = t.current_run_id) AS side_effect_levels, (SELECT MIN(n.heartbeat_at) FROM node_runs n WHERE n.run_id = t.current_run_id AND n.heartbeat_at IS NOT NULL AND n.status NOT IN ('done','failed','timeout','abandoned_unverified','failed_with_unverified','orphaned','superseded','cancelled')) AS oldest_active_heartbeat_at FROM tasks t), task_attention AS (SELECT task_metrics.*, CASE WHEN open_decision_count > 0 THEN 'decision' WHEN unverified_count > 0 THEN 'unverified' WHEN current_run_status IN ('failed','failed_with_unverified') THEN 'failed' WHEN current_run_status = 'orphaned' OR orphaned_node_count > 0 THEN 'orphaned' WHEN status = 'running' OR (current_run_status IS NOT NULL AND current_run_status NOT IN ('succeeded','succeeded_with_unverified','failed','failed_with_unverified','orphaned','cancelled')) THEN 'running' ELSE 'none' END AS attention, CASE WHEN open_decision_count > 0 THEN 6 WHEN unverified_count > 0 THEN 5 WHEN current_run_status IN ('failed','failed_with_unverified') THEN 4 WHEN current_run_status = 'orphaned' OR orphaned_node_count > 0 THEN 3 WHEN status = 'running' OR (current_run_status IS NOT NULL AND current_run_status NOT IN ('succeeded','succeeded_with_unverified','failed','failed_with_unverified','orphaned','cancelled')) THEN 2 ELSE 1 END AS attention_weight FROM task_metrics) SELECT * FROM task_attention ORDER BY attention_weight DESC, updated_at DESC, task_id DESC LIMIT 51",
-  },
-]
-
-function explainPlans(db: Db, planSql: { label: string; source: string; sql: string }[]): string[] {
-  const lines: string[] = []
-  for (const item of planSql) {
-    try {
-      const rows = db.raw.prepare('EXPLAIN QUERY PLAN ' + item.sql).all() as { detail: string }[]
-      lines.push('[' + item.label + '] 源：' + item.source)
-      for (const row of rows) lines.push('    ' + row.detail)
-    } catch (err) {
-      lines.push('[' + item.label + '] 诊断失败：' + String(err))
-    }
+// Use the actual statements and bindings after measurement. A hand-maintained
+// EXPLAIN copy can keep showing a retired query even after production switches.
+function printPlans(db:Db,label:string,read:()=>unknown) {
+  const {statements}=captureQueries(db,read)
+  for(const stmt of statements) {
+    console.log('[G5 perf] '+label+' × '+stmt.calls+' '+stmt.sql.trim().replace(/\s+/g,' ').slice(0,110))
+    for(const row of stmt.plan)console.log('[G5 perf]     '+row.detail)
   }
-  return lines
 }
 
 type CaseSpec = {
@@ -523,8 +477,9 @@ describe.runIf(!strictEvidenceDir)('S5 · G5 性能预算（Q-26 / Q-27）', () 
       + ' ms（预算 p95 < ' + String(BUDGET_LIST_TASKS_P95_MS) + ' ms；'
       + fmtCpu(listTasksStats) + '）',
     )
-    for (const line of explainPlans(q27.db, PLAN_SQL_Q27)) console.log('[G5 perf] ' + line)
-    for (const line of explainPlans(q26.db, PLAN_SQL_Q26)) console.log('[G5 perf] ' + line)
+    printPlans(q27.db,'list_tasks',()=>listTaskSummaries(q27!.db,{limit:TASK_PAGE_SIZE}))
+    printPlans(q26.db,'get_run',()=>getRun(q26!.db,Q26_RUN_ID))
+    printPlans(q26.db,'list_nodes',()=>listNodes(q26!.db,Q26_RUN_ID,NODE_PAGE_SIZE))
   }, 600_000)
 
   afterAll(() => {

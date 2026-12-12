@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { newerRelease, releasesPage, type ReleaseRef } from '../../src/core/plugin-update.ts'
-import type { DesktopInstaller } from '../../src/service/desktop-installer.ts'
+import { updateLockNotice, type DesktopInstaller } from '../../src/service/desktop-installer.ts'
 import { downloadRelease, latestRelease, parseRelease, updateAction } from '../../src/service/plugin-releases.ts'
 import { createPluginUpdates } from '../../src/service/plugin-updates.ts'
 
@@ -223,4 +223,62 @@ it.each(['0.2.10', '0.3.0'])('同版或新版 %s 不会下载旧版，损坏的�
   app.stop.abort()
   writeFileSync(join(directory, 'settings.json'), '{"automatic":"true"}')
   expect(start().status()).toMatchObject({ phase: 'failed', automatic: false, supported: false })
+})
+
+it('check network failures with a fake clock',async()=>{
+ vi.useFakeTimers()
+ const {start,request}=setup()
+ request.mockRejectedValue(Error('offline fixture'))
+ const app=start();app.act({action:'automatic',enabled:true})
+ const counts=[]
+ for(const t of [40,30000,3600000,3600000]){await vi.advanceTimersByTimeAsync(t);counts.push(request.mock.calls.length)}
+ expect(counts).toEqual([1,1,1,1])
+ expect(app.status().checkedAt).toBeUndefined()
+ app.stop.abort()
+ const restarted=start()
+ await vi.advanceTimersByTimeAsync(30_000)
+ expect(request).toHaveBeenCalledTimes(1)
+ expect(restarted.status().nextCheckAt).toBeGreaterThan(Date.now())
+ await vi.advanceTimersByTimeAsync(86_400_000)
+ expect(request).toHaveBeenCalledTimes(2)
+ restarted.act({action:'check'})
+ await vi.advanceTimersByTimeAsync(40)
+ expect(request).toHaveBeenCalledTimes(3)
+ expect(app.status().automatic).toBeTruthy()
+})
+it('manual scheduling then turn auto off during download',async()=>{
+ vi.useFakeTimers()
+ const {start,request,ticket,stage}=setup()
+ const app=start()
+ app.act({action:'automatic',enabled:true})
+ await vi.advanceTimersByTimeAsync(500)
+ app.act({action:'cancel',ticket})
+ const commits=stage.mock.calls.length
+ let releaseFetch:(v:Response)=>void=()=>{}
+ request.mockImplementationOnce(async()=>Response.json(release)).mockImplementationOnce(async()=>new Promise<Response>(res=>{releaseFetch=res}))
+ app.act(schedule(ref))
+ await vi.advanceTimersByTimeAsync(40)
+ const before=app.status().phase
+ app.act({action:'automatic',enabled:false})
+ releaseFetch(new Response(data))
+ await vi.advanceTimersByTimeAsync(500)
+ expect(app.status()).toMatchObject({phase:'ready',automatic:false})
+ expect(stage.mock.calls.length-commits).toBe(1)
+ expect(stage.mock.calls.at(-1)?.[2]).toBe(false)
+ expect(before).toBe('downloading')
+})
+
+it('keeps active and unknown installer locks and reports the actual owner and backup',()=>{
+ const {directory,installer,start}=setup()
+ installer.lockNotice=()=>updateLockNotice(directory)
+ const lock=join(directory,'orchestra-updater','desktop.update-lock')
+ mkdirSync(lock,{recursive:true})
+ const app=start()
+ expect(app.status().message).toContain('所有者未知')
+ const operation='2026-12-12T05-00-00-000Z-'+randomUUID()
+ writeFileSync(join(lock,'owner.json'),JSON.stringify({pid:process.pid,operation,started:new Date().toISOString()}))
+ expect(app.status().message).toContain('进程 '+process.pid)
+ expect(app.status().message).toContain(join(operation,'backup'))
+ expect(()=>app.act({action:'check'})).toThrow('安装锁')
+ expect(existsSync(lock)).toBe(true)
 })

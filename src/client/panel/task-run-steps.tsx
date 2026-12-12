@@ -212,6 +212,8 @@ function StepInspection({ step, steps, doc, titles, onOpenRun, onOpenResult, onO
       <span>{assignee.kind==='unknown' ? '执行者' : assignee.stage==='planned' ? '计划执行者' : assignee.stage==='assigned' ? '已分派给' : '本步执行者'}</span>
       <strong>{assignee.kind==='role' ? assignee.name : assignee.kind==='default' ? '默认智能体' : '暂无可核验记录'}</strong>
       {assignee.kind==='role' && <small>角色第 {assignee.version} 版 · {assignee.endpoint==='local'?'当前 DSH':'已配对的独立端'}</small>}
+      {assignee.kind==='role' && assignee.reason && <small>分派依据 · {assignee.reason}</small>}
+      {assignee.kind==='default' && <small>本步未绑定固定角色，按任务权限执行。</small>}
     </div>}
     {(waiting || verifying || waitingReview || node?.hang_reason || heartbeat || decisions.length > 0) && <div className="task-step-attention" data-orchestra-motion="notice" data-tone={phase.tone}>
       {waiting && <p>{waiting}</p>}

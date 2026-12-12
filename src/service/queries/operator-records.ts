@@ -13,7 +13,7 @@ import {readRunNodeDisplay} from './nodes.ts'
 import { describeEvent } from './execution-history.ts'
 
 type Entry = { id:string; at:string; run_id:string; task_id:string; task_title:string; node_run_id:string|null;
-  label:string|null; status:string; hash:string|null; retained:string|null; size:number|null; payload:string|null; record_origin:string }
+  current_run:number|null; label:string|null; status:string; hash:string|null; retained:string|null; size:number|null; payload:string|null; record_origin:string }
 export type RecordPosition = { at:string; origin:string; id:string }
 const resolutionActor = `(SELECT json_extract(e.payload_redacted,'$.actorKind') FROM events e
   WHERE e.type='decision.resolved' AND e.decision_id=d.decision_id AND e.run_id=d.run_id AND e.node_run_id IS d.node_run_id
@@ -104,20 +104,24 @@ export function readOperatorPage(ctx:ReadCtx,kind:RecordKind,access:Access,query
       node_run_id:row.node_run_id,title:row.label??row.id,status:row.status,details:[]}
     if(kind==='results'){
       let accepted=checks.get(row.run_id)
-      if(!accepted){accepted=readDeliveryChecks(ctx,row.run_id,true).items;checks.set(row.run_id,accepted)}
+      if(!accepted){accepted=readDeliveryChecks(ctx,row.run_id,true,true).items;checks.set(row.run_id,accepted)}
       const ref=accepted.find(item=>item.artifact_id===row.id&&item.sha256===row.hash)
       const title=acceptedArtifactTitle(accepted,row.id,row.hash!)
       rec.title=title??row.label??'已登记成果'
       rec.status=ref?.outcome??'registered'
+      rec.current_run=row.current_run===1
+      if(ref?.deliverable_key)rec.deliverable_key=ref.deliverable_key
       rec.artifact={artifact_id:row.id,run_id:row.run_id,created_at:row.at,sha256:row.hash!,retain_until:row.retained,
         expired:row.retained!==null&&Date.parse(row.retained)<=Date.now(),
         ...(row.label!==null&&row.size!==null&&{file_name:row.label,size_bytes:row.size,source_node_run_id:row.node_run_id}),...(title&&{title})}
     }else if(kind==='deliveries'){
       let accepted=checks.get(row.run_id)
-      if(!accepted){accepted=readDeliveryChecks(ctx,row.run_id,true).items;checks.set(row.run_id,accepted)}
+      if(!accepted){accepted=readDeliveryChecks(ctx,row.run_id,true,true).items;checks.set(row.run_id,accepted)}
       const found=accepted.find(item=>item.result_id===row.id)
       rec.title=found?.title??found?.planned_title??found?.file_name??({'chat/text_result':'会话正文',artifact:'文件交付',tool_evidence:'工具证据'}[row.label??'']??'交付验收')
       rec.status=found?.outcome??'unverifiable'
+      rec.current_run=row.current_run===1
+      if(found?.deliverable_key)rec.deliverable_key=found.deliverable_key
       if(found?.reason)rec.details.push({label:'验收依据',value:found.reason})
     }else if(kind==='human'){
       const value=JSON.parse(row.payload!)
@@ -155,7 +159,7 @@ export function readOperatorPage(ctx:ReadCtx,kind:RecordKind,access:Access,query
       where.push('(q.at<? OR (q.at=? AND (record_origin>? OR (record_origin=? AND q.id>?))))')
       values.push(position.at,position.at,position.origin,position.origin,position.id)
     }
-    const sql=`${prefix}SELECT q.*,t.title AS task_title,r.task_id,${origin} AS record_origin FROM (${sourceRows(kind)}) q
+    const sql=`${prefix}SELECT q.*,t.title AS task_title,r.task_id,(t.current_run_id=r.run_id) AS current_run,${origin} AS record_origin FROM (${sourceRows(kind)}) q
       JOIN runs r ON r.run_id=q.run_id JOIN tasks t ON t.task_id=r.task_id${join}
       ${where.length?'WHERE '+where.join(' AND '):''} ORDER BY q.at DESC,${'sources' in access?'record_origin,':''}q.id LIMIT ?`
     const rows=ctx.tx.all<Entry>(sql,[...values,batch])

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Install two verified release archives into one offline DSH Desktop profile."""
-import argparse, contextlib, hashlib, json, os, re, shutil, sqlite3, stat, subprocess, sys, tarfile, tempfile, time, uuid
+import argparse, contextlib, datetime, hashlib, json, os, re, shutil, sqlite3, stat, subprocess, sys, tarfile, tempfile, time, uuid
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 from urllib.request import url2pathname
@@ -231,14 +231,11 @@ def compatible_updater_lock(home):
     lock = root/'desktop.update-lock'
     owner = lock/'owner.json'
     if lock.exists():
-        previous = read_json(owner) if owner.is_file() else {}
-        require(previous.get('program')=='orchestra-daily-dsh' and type(previous.get('pid')) is int
-                and not live_pid(previous['pid']), f'另一个更新器可能正在运行，请先核对：{lock}')
-        owner.unlink()
-        lock.rmdir()
+        # A late DSH child may still be installing after its parent exited.
+        raise Stop(f'安装锁仍在，请核对 {owner}、DSH 子进程、当前版本及备份记录后再处理。')
     lock.mkdir()
     try:
-        save_json(owner,dict(program='orchestra-daily-dsh',pid=os.getpid()))
+        save_json(owner,dict(program='orchestra-daily-dsh',pid=os.getpid(),started=datetime.datetime.now(datetime.timezone.utc).isoformat()))
         yield
     finally:
         owner.unlink(missing_ok=True)

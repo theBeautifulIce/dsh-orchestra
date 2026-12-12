@@ -11,6 +11,7 @@ const day = 86_400_000
 const digest = z.string().regex(/^[0-9a-f]{64}$/)
 const stateSchema = z.object({
   automatic: z.boolean(),
+  attemptedAt: z.number().int().nonnegative().optional(),
   checkedAt: z.number().int().nonnegative().optional(),
   latest: releaseRef.optional(),
   skipped: z.union([digest, z.array(digest)]).transform(value => typeof value === 'string' ? [value] : value).optional(),
@@ -28,7 +29,7 @@ export function createPluginUpdates(options: {
   const { current, installer, signal, authorized, request } = options
   const file = installer && join(installer.directory, 'settings.json')
   let state: State = { automatic: false }
-  let active: AbortController | undefined
+  let active: {task:AbortController;automatic:boolean} | undefined
   let busy: 'checking' | 'downloading' | undefined
   let problem: string | undefined
   let damaged = false
@@ -48,20 +49,31 @@ export function createPluginUpdates(options: {
     state = updated
   }
 
+  function nextCheckAt() {
+    const now=Date.now()
+    const last=Math.max(...[state.attemptedAt,state.checkedAt,0].filter((t):t is number=>t!==undefined&&t<=now))
+    return last ? last+day : now
+  }
+
   function status(): UpdateStatus {
     const view: UpdateStatus = { supported: !!installer && !damaged, current, phase: 'idle',
-      automatic: state.automatic, checkedAt: state.checkedAt, latest: state.latest }
+      automatic: state.automatic, ...(state.automatic&&{nextCheckAt:nextCheckAt()}), checkedAt: state.checkedAt, latest: state.latest }
     if (damaged) return { ...view, phase: 'failed', message: '更新设置无法读取，已停止自动更新。请检查本机更新记录。' }
     if (busy) return { ...view, phase: busy }
+    const lock=installer?.lockNotice?.()
+    if (lock && !state.job) return { ...view,phase:'failed',message:lock }
     if (problem) return { ...view, phase: 'failed', message: problem }
     if (state.job && installer) {
       let phase: UpdateStatus['phase']
       try { phase = installer.phase(state.job) } catch {
         return { ...view, phase: 'uncertain', ticket: state.job.ticket, message: '暂时无法确认更新状态。已保留原安排，可取消或稍后重试。' }
       }
+      if (lock && (phase==='failed'||phase==='installed')) return {...view,phase:'failed',message:lock}
       if (phase === 'failed') return { ...view, phase, message: '安装未完成。请重新检查更新，或从发布页下载并用离线更新器安装。' }
       return { ...view, phase, ticket: state.job.ticket }
     }
+    if (state.automatic && (state.attemptedAt??0)>(state.checkedAt??0))
+      return {...view,phase:'failed',message:'上次自动检查未完成，可手动重试。'}
     return view
   }
 
@@ -72,7 +84,11 @@ export function createPluginUpdates(options: {
   function begin(intent: 'check' | 'auto' | Extract<UpdateAction, { action: 'schedule' }>) {
     if (active || !installer || damaged || !authorized() || signal.aborted || pending()) return
     const task = new AbortController()
-    active = task
+    if (installer.lockNotice?.()) {
+      if (intent!=='auto') throw new OrchError('COMMAND_BUSY','安装锁尚未释放，请刷新更新状态。')
+      return
+    }
+    active = {task,automatic:intent==='auto'}
     const stop = AbortSignal.any([signal, task.signal])
     const live = () => !stop.aborted && authorized() && (intent !== 'auto' || state.automatic)
     problem = undefined
@@ -80,9 +96,11 @@ export function createPluginUpdates(options: {
     // The HTTP action returns immediately. No network or archive inspection on the startup/ledger path.
     void (async () => {
       try {
+        // Persist the attempt before the first network request, including offline restarts.
+        if (intent==='auto') commit({attemptedAt:Date.now()})
         const latest = await latestRelease(stop, request)
         if (!live()) return
-        commit({ latest, checkedAt: Date.now(), job: undefined })
+        commit({ latest, checkedAt: Date.now(), attemptedAt:undefined, job: undefined })
         if (intent === 'check' || !newerRelease(latest.version, current)) return
         if (intent === 'auto' && state.skipped?.includes(latest.sha256)) return
         if (intent !== 'auto' && (intent.version !== latest.version || intent.sha256 !== latest.sha256)) {
@@ -99,7 +117,7 @@ export function createPluginUpdates(options: {
           ? '暂时无法确认 GitHub 最新正式版，请检查网络或稍后重试。'
           : '下载、校验或准备更新失败，未安排安装。请重新检查更新。'
       } finally {
-        if (active === task) { active = undefined; busy = undefined }
+        if (active?.task === task) { active = undefined; busy = undefined }
       }
     })()
   }
@@ -120,9 +138,11 @@ export function createPluginUpdates(options: {
       cancel()
     } else if (input.action === 'automatic') {
       if (!input.enabled) {
-        active?.abort()
-        active = undefined
-        busy = undefined
+        if (active?.automatic) {
+          active.task.abort()
+          active = undefined
+          busy = undefined
+        }
         // Revoke the actual ticket even if the progress file is unreadable.
         if (state.job?.automatic) cancel(true)
         else commit({ automatic: false })
@@ -145,7 +165,7 @@ export function createPluginUpdates(options: {
   if (installer && !damaged && !signal.aborted) {
     const tick = () => {
       if (signal.aborted) return
-      if (state.automatic && (!state.checkedAt || Date.now() - state.checkedAt >= day || state.checkedAt > Date.now())) begin('auto')
+      if (state.automatic && nextCheckAt()<=Date.now()) begin('auto')
       timer = setTimeout(tick, 60 * 60_000)
       timer.unref?.()
     }

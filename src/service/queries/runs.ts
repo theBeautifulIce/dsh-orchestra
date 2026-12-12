@@ -25,6 +25,7 @@ export type NodeRunPreview = {
 
 export type RunDeliveryCheck = {
   result_id: string
+  deliverable_key?:string
   kind: AcceptanceKind
   outcome: AcceptanceOutcome
   reason: string | null
@@ -197,7 +198,7 @@ export function getRun(db: Db, runId: string, options?: { includeAcceptanceArtif
   })
 }
 
-export function readDeliveryChecks({ tx }: ReadCtx, runId: string, includeArtifactIds: boolean): NonNullable<RunSummary['delivery_checks']> {
+export function readDeliveryChecks({ tx }: ReadCtx, runId: string, includeArtifactIds: boolean, groupDeliverables=false): NonNullable<RunSummary['delivery_checks']> {
   // Match the same confirmed plan and content hash that the acceptance writer uses.
   const bound = tx.get<{ plan_id: string; content_hash: string }>(`
     SELECT p.plan_id, p.content_hash FROM task_plans p JOIN start_run_operations o ON o.operation_id = p.launch_operation_id
@@ -230,7 +231,7 @@ export function readDeliveryChecks({ tx }: ReadCtx, runId: string, includeArtifa
     const value = (JSON.parse(evidence_json) as { evidence?: unknown } | null)?.evidence
     const evidence = value && typeof value === 'object' ? value as Record<string, unknown> : {}
     const planned=titles.get(deliverable_key)
-    const label=planned?.kind===row.kind?{planned_title:planned.title}:{}
+    const label=planned?.kind===row.kind?{planned_title:planned.title,...(groupDeliverables&&{deliverable_key})}:{}
     if (row.kind === 'chat/text_result') {
       if (row.outcome === 'passed' && evidence.publication !== 'orchestra.chat-text.v1') {
         return { ...row, ...label, outcome: 'unverifiable' as const, reason: 'chat_text_result_not_exported' }

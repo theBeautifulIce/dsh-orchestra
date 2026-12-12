@@ -44,9 +44,29 @@ function ApprovalDrawer({ id, title, onDismiss, children }: { id: string; title:
   </dialog>
 }
 
-export function ApprovalRegister<T>({ label, rows, identify, summarize, detail, empty, prefix, action, onDismiss }: RegisterProps<T>) {
+export function ApprovalRegister<T>({ label, rows:page, identify, summarize, detail, empty, prefix, action, onDismiss }: RegisterProps<T>) {
+  const [day,setDay]=useState('')
+  const [focus,setFocus]=useState('')
+  const [keyword,setKeyword]=useState('')
+  const localDay=(date:string)=>{
+    const time=new Date(date)
+    return [time.getFullYear(),String(time.getMonth()+1).padStart(2,'0'),String(time.getDate()).padStart(2,'0')].join('-')
+  }
+  const rows=day||focus||keyword?page.filter(row=>{
+    const card=summarize(row)
+    return (!day||localDay(card.at)===day)&&(!focus||card.status===focus||card.note?.includes(focus))
+      &&(!keyword||[card.title,card.note,card.context].some(value=>value?.toLowerCase().includes(keyword.trim().toLowerCase())))
+  }):page
   const [selection, setSelection] = useState<{ key: string; opener: HTMLButtonElement }>()
   const selected = selection && rows.find(row => identify(row) === selection.key)
+  const openers=useRef(new Map<string,HTMLButtonElement>())
+  const index=selected?rows.indexOf(selected):-1
+  function move(next:number){
+    const row=rows[next]
+    if(!row)return
+    const key=identify(row),opener=openers.current.get(key)
+    if(opener)setSelection({key,opener})
+  }
   const drawerId = useId()
   function close() {
     const trigger = selection?.opener
@@ -59,14 +79,26 @@ export function ApprovalRegister<T>({ label, rows, identify, summarize, detail, 
   }, [selection, selected])
   return <section className="approval-register" aria-label={label}>
     <style>{approvalCss}</style>
-    {!rows.length ? empty : <div className="approval-rows">
+    {(page.length>1||day||focus||keyword)&&<details className="approval-filter">
+      <summary>筛选本页 · {rows.length} / {page.length}</summary>
+      <div className="approval-steps">
+        <input className="ops-field" aria-label="本页日期" type="date" value={day} onChange={e=>setDay(e.target.value)}/>
+        <select className="ops-field" aria-label="本页处理状态" value={focus} onChange={e=>setFocus(e.target.value)}>
+          <option value="">全部状态与优先级</option>
+          {[...new Set([...page.flatMap(row=>{const s=summarize(row);return [s.status,...(s.note?.split(' · ')??[])]}),focus])].filter(Boolean).map(s=><option key={s}>{s}</option>)}
+        </select>
+        <input className="ops-field" aria-label="本页关键词" placeholder="事项或所属任务" value={keyword} onChange={e=>setKeyword(e.target.value)}/>
+        <button type="button" className="ops-button" onClick={()=>{setFocus('');setDay('');setKeyword('')}}>清除筛选</button>
+      </div>
+    </details>}
+    {!rows.length ? (page.length?<p>本页没有匹配项，可清除筛选或翻页。</p>:empty) : <div className="approval-rows">
       <div className="approval-column-head" aria-hidden="true"><span>事项 / 所属任务</span><span>状态</span><span>记录时间</span></div>
       {rows.map(row => {
         const key = identify(row)
         const summary = summarize(row)
         return <article className="approval-row" key={key}>
           {prefix?.(row)}
-          <button className="approval-row-open" type="button" aria-haspopup="dialog" aria-expanded={selection?.key === key}
+          <button className="approval-row-open" ref={element=>{if(element)openers.current.set(key,element);else openers.current.delete(key)}} type="button" aria-haspopup="dialog" aria-expanded={selection?.key === key}
             aria-controls={selected && selection?.key === key ? drawerId : undefined}
             onClick={e => setSelection({ key, opener: e.currentTarget })}>
             <span className="approval-subject"><strong title={summary.title}>{summary.title}</strong>
@@ -79,12 +111,19 @@ export function ApprovalRegister<T>({ label, rows, identify, summarize, detail, 
       })}
     </div>}
     {selected && selection && <ApprovalDrawer id={drawerId} title={summarize(selected).title} onDismiss={close}>
-      {detail(selected, close, selection.opener)}
+      {rows.length>1&&<nav aria-label="本页审批" className="approval-steps">
+        <button className="ops-button" type="button" disabled={index<=0} onClick={()=>move(index-1)}>上一项</button>
+        <span aria-live="polite">本页 {index+1} / {rows.length}</span>
+        <button className="ops-button" type="button" disabled={index+1>=rows.length} onClick={()=>move(index+1)}>下一项</button>
+      </nav>}
+      <div key={selection.key}>{detail(selected, close, selection.opener)}</div>
     </ApprovalDrawer>}
   </section>
 }
 
 const approvalCss = `
+.approval-filter{margin-block:6px;font-size:13px}.approval-filter summary{cursor:pointer;margin-bottom:6px}.approval-filter .ops-field{flex:1 1 140px;min-width:0;max-width:100%}
+.approval-steps{display:flex;align-items:center;gap:8px;justify-content:space-between;flex-wrap:wrap;font-size:13px;margin-bottom:12px}
 .approval-register{container:approval-list / inline-size;min-width:0;color:${c.ink}}
 .local-center.approval-center{gap:12px}.approval-center .local-center-header h1{font-size:24px;margin:2px 0}.approval-center .local-center-header p{margin-block:3px}
 .approval-center .local-center-tools{padding:8px}.approval-center .local-center-source-summary{margin:0}.approval-center .record-tabs{padding:0;gap:4px}

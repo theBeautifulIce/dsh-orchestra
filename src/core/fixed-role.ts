@@ -15,10 +15,15 @@ export const roleSettingsSchema = z.strictObject({
   model: line(128).regex(MODEL_REF_RE).nullable(), memory: z.enum(['off','project']),
   endpoint: z.enum(['local','independent']),
 })
-export const roleDefinitionSchema = roleSettingsSchema.extend({
+// Only the repair editor may read an over-limit historical definition.
+export const storedRoleSchema = roleSettingsSchema.extend({
   name: line(64), brief: line(240), tags: names, enabled: z.boolean(),
-  projects: z.array(line(128)).max(64),
-  overrides: z.record(line(128),roleSettingsSchema.partial().extend({ template: roleTemplateSchema.partial().optional() })).refine(o => Object.keys(o).length <= 64),
+  projects: z.array(line(128)),
+  overrides: z.record(line(128),roleSettingsSchema.partial().extend({ template: roleTemplateSchema.partial().optional() })),
+})
+export const roleDefinitionSchema = storedRoleSchema.extend({
+  projects: storedRoleSchema.shape.projects.max(64),
+  overrides: storedRoleSchema.shape.overrides.refine(o => Object.keys(o).length <= 64),
 })
 export type FixedRole = z.infer<typeof roleDefinitionSchema>
 export const roleBindingSchema = z.strictObject({

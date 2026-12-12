@@ -170,3 +170,20 @@ it('只接受从当前页任务开始并按父运行索引查找的待办，拒�
   actions.plan[5]!.detail = 'SEARCH c USING INDEX idx_runs_task (task_id=?)'
   expect(assessPerfReport(report).errors).toContain('list_tasks: unclassified scan SCAN roots')
 })
+
+it('only accepts an indexed node batch within the actual page budget',()=>{
+  const report=evidence()
+  const keys=(size:number)=>JSON.stringify(Array.from({length:size},(_,i)=>['n'+i,1,1]))
+  const stmt:PerfStatement={method:'all',calls:1,bindings:[keys(200)],
+    sql:'WITH selected(id,attempt,generation) AS (SELECT value,1,1 FROM json_each(?)) SELECT d.decision_id FROM selected s CROSS JOIN decisions d WHERE d.node_run_id=s.id ORDER BY d.decision_id',
+    plan:[{id:1,parent:0,detail:'SCAN json_each VIRTUAL TABLE INDEX 1:'},
+      {id:2,parent:0,detail:'SEARCH d USING INDEX decisions_node_kind_uq (node_run_id=?)'},
+      {id:3,parent:0,detail:'USE TEMP B-TREE FOR ORDER BY'}]}
+  report.cases.list_nodes.statements.push(stmt)
+  expect(assessPerfReport(report).errors).toEqual([])
+  stmt.bindings=[keys(201)]
+  expect(assessPerfReport(report).errors.length).toBeGreaterThan(0)
+  stmt.bindings=[keys(200)]
+  stmt.plan[1]!.detail='SCAN d'
+  expect(assessPerfReport(report).errors.length).toBeGreaterThan(0)
+})

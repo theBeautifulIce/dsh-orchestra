@@ -122,6 +122,10 @@ export function RoleSettings({
         <small>{restricted?'选择此角色可以接收任务的项目。':'主脑可以在所有已授权项目中分派此角色。'}</small>
         {restricted&&<RoleChoicePicker label="项目" values={draft.projects} options={projects}
           onChange={chooseMembership} limit={64} empty="当前没有可管理的项目。"/>}
+        {entry?.needs_repair&&Object.keys(draft.overrides).length>0&&<div className="role-actions">
+          {projects.filter(p=>Object.hasOwn(draft.overrides,p.id)).map(p=><button type="button" key={p.id}
+            onClick={()=>{const next={...draft.overrides};delete next[p.id];set('overrides',next)}}>{p.label} · 改用全局设置</button>)}
+        </div>}
         {entry?.partial_membership && <small>部分适用项目当前不可见。此处只编辑可见项目。</small>}
         <p className="role-help">在工作说明、能力、执行与交付分区，可用「当前配置」为某个项目单独设置。</p>
       </section>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createApiClient } from '../api/client.ts'
 import { centerClient, createCenterFetcher, localPanelBase } from '../dsh-task-center-api.ts'
 import { defaultRole, type FixedRole, type EffectiveRole } from '../../core/fixed-role.ts'
@@ -16,13 +16,17 @@ import { ROLE_SETTINGS_CSS } from './role-settings-styles.ts'
 const tabs=[['settings','角色设定'],['history','履历与任务'],['suggestions','主脑建议']] as const
 const css=ROLE_OVERVIEW_CSS+ROLE_SETTINGS_CSS
 
-export function RoleManager({openTask}:{openTask:(origin:TaskLedgerOrigin,task:string,run:string)=>void}){
+export type RoleLeaveGuard={current:((go:()=>void,keep?:()=>void)=>void)|undefined}
+export function RoleManager({openTask,leaveGuard}:{leaveGuard?:RoleLeaveGuard;openTask:(origin:TaskLedgerOrigin,task:string,run:string)=>void}){
   const client=useMemo(()=>centerClient(),[]),writer=useMemo(()=>createApiClient(localPanelBase,createCenterFetcher('role-manager')),[])
   const [choices,setChoices]=useState<RoleOptions>()
   const [optionsError,setOptionsError]=useState('')
   const choicesRead=useRef<AbortController|undefined>(undefined)
   const [data,setData]=useState<Directory>(),[error,setError]=useState(''),[busy,setBusy]=useState(false)
   const [id,setId]=useState(''),[draft,setDraft]=useState<FixedRole>(),[base,setBase]=useState(0),[project,setProject]=useState('')
+  const original=useRef(defaultRole)
+  const pendingLeave=useRef<{go:()=>void;keep?:()=>void}|undefined>(undefined)
+  const editScope=useRef<string|undefined>(undefined)
   const [section,setSection]=useState<RoleSection>('edit')
   const [showRequired,setShowRequired]=useState(false)
   const [tab,setTab]=useState<typeof tabs[number][0]>('settings')
@@ -135,6 +139,8 @@ export function RoleManager({openTask}:{openTask:(origin:TaskLedgerOrigin,task:s
     setSection(row?'edit':'user');setShowRequired(false)
     setHistoryOffset(0);setHistory({items:[],next:null});setTab(nextTab);setDeleteConfirm(false);setSource('')
     setRestricted(!!row?.definition.projects.length||!!row?.partial_membership)
+    original.current=row?.definition??defaultRole
+    editScope.current=row?.edit_scope
     setId(row?.id??crypto.randomUUID());setDraft(structuredClone(row?.definition??defaultRole))
     setBase(row?.version??0);setProject('');setError('')
   }
@@ -163,9 +169,9 @@ export function RoleManager({openTask}:{openTask:(origin:TaskLedgerOrigin,task:s
     finally{lock.current=false;setBusy(false)}
   }
   function toggleRole(row:Entry){
-    void submit({action:'set-enabled',role_id:row.id,base:row.version,enabled:!row.definition.enabled},(version,latest)=>{
+    void submit({action:'set-enabled',role_id:row.id,base:row.version,enabled:!row.definition.enabled},(_,latest)=>{
       const updated=latest.roles.find(r=>r.id===row.id)
-      if(id===row.id&&updated){setDraft(structuredClone(updated.definition));setBase(version)}
+      if(id===row.id&&updated)syncEditedRole(updated)
     })
   }
   function set<K extends keyof FixedRole>(key:K,value:FixedRole[K]){setDraft(old=>old&&({...old,[key]:value}))}
@@ -192,19 +198,34 @@ export function RoleManager({openTask}:{openTask:(origin:TaskLedgerOrigin,task:s
   function label(field:keyof EffectiveRole){return project&&draft?.overrides[project]&&Object.hasOwn(draft.overrides[project],field)?<button className="role-restore" type="button" onClick={()=>inherit(field)}>恢复全局设置</button>:null}
   const suggestions=(data?.proposals??[]).filter(p=>draft?p.role_id===id||p.proposal_id===id:!p.role_id)
   function syncEditedRole(row:Entry){
+    original.current=row.definition
+    editScope.current=row.edit_scope
     setDraft(structuredClone(row.definition));setBase(row.version)
     setRestricted(!!row.definition.projects.length||row.partial_membership)
     if(project&&row.definition.projects.length&&!row.definition.projects.includes(project))setProject('')
   }
+  const manualChanges=!!draft&&JSON.stringify(original.current)!==JSON.stringify(draft)
+  function confirmLeave(go:()=>void,keep?:()=>void){
+    if(!manualChanges){go();return}
+    pendingLeave.current={go,keep}
+    setDiscard(true)
+  }
+  useLayoutEffect(()=>{
+    if(!leaveGuard)return
+    leaveGuard.current=manualChanges&&!assistant?confirmLeave:undefined
+    return ()=>{leaveGuard.current=undefined}
+  })
+  useEffect(()=>{
+    if(!manualChanges){pendingLeave.current=undefined;setDiscard(false)}
+  },[manualChanges])
   if(assistant&&data)return <section data-orchestra-role-workbench=""><style>{css}</style><RoleAssistant writer={writer} roles={data.targets??data.roles} projects={data.projects}
     initialRole={assistant.role} initialProject={assistant.project} onClose={()=>setAssistant(undefined)} onApplied={async(roleId)=>{
       const latest=await refresh()
       const row=latest.roles.find(r=>r.id===roleId)
       if(id===roleId&&draft&&row)syncEditedRole(row)
     }}/></section>
-  const manualChanges=!!draft&&JSON.stringify(entry?.definition??defaultRole)!==JSON.stringify(draft)
   const chooseMissingProjects=!!draft&&restricted&&!draft.projects.length
-  const statusLocked=busy||manualChanges||chooseMissingProjects
+  const statusLocked=busy||entry?.needs_repair||manualChanges||chooseMissingProjects
   const returnToList=()=>{
     closeEditor()
     if(compact.current)void refresh().catch(e=>setError(String(e)))
@@ -222,11 +243,11 @@ export function RoleManager({openTask}:{openTask:(origin:TaskLedgerOrigin,task:s
         <button className="role-primary" disabled={!data||busy||loading} onClick={()=>edit()}><RoleIcon name="add"/>新增角色</button>
       </div>
     </header>:<>
-      <button className="role-detail-back" type="button" disabled={busy} onClick={()=>manualChanges?setDiscard(true):returnToList()}><RoleIcon name="back"/>返回角色列表</button>
+      <button className="role-detail-back" type="button" disabled={busy} onClick={()=>confirmLeave(returnToList)}><RoleIcon name="back"/>返回角色列表</button>
       {discard&&manualChanges&&<div className="role-delete-confirm" role="group" aria-label="放弃未保存的修改">
         <p>角色设定还没有保存。离开会丢失这次修改。</p>
-        <div className="role-actions"><button type="button" autoFocus onClick={()=>setDiscard(false)}>继续编辑</button>
-          <button type="button" className="role-danger" disabled={busy} onClick={returnToList}>放弃修改并返回</button></div>
+        <div className="role-actions"><button type="button" autoFocus onClick={()=>{pendingLeave.current?.keep?.();pendingLeave.current=undefined;setDiscard(false)}}>继续编辑</button>
+          <button type="button" className="role-danger" disabled={busy} onClick={()=>{const next=pendingLeave.current;pendingLeave.current=undefined;setDiscard(false);next?.go()}}>放弃修改并返回</button></div>
       </div>}
       <header className={'role-detail-header role-frame '+(entry?.grade??'R')}>
         <div className="role-monogram" aria-hidden="true">{Array.from(draft.name)[0]?.toUpperCase()||<RoleIcon name="user"/>}</div>
@@ -255,7 +276,9 @@ export function RoleManager({openTask}:{openTask:(origin:TaskLedgerOrigin,task:s
           onClick={()=>setTab(value)}>{text}</button>)}
       </nav>}
     </>}
-    {error&&<p role="alert">{error} <button onClick={()=>{
+    {data?.unreadable&&<p role="alert">有角色记录未通过校验，已隔离。请核对账本备份。</p>}
+    {entry?.needs_repair&&<p role="alert">历史配置超限，已暂停分派。请将适用项目和项目专属设置各减至 64 项以内后保存。</p>}
+    {error&&<p role="alert">{error} <button onClick={()=>confirmLeave(()=>{
       const selectedTab=tab
       void refresh(focus.current).then(latest=>{
         const current=latest.roles.find(r=>r.id===id)
@@ -263,7 +286,7 @@ export function RoleManager({openTask}:{openTask:(origin:TaskLedgerOrigin,task:s
         else if(entry)closeEditor()
         else setError('')
       }).catch(e=>setError(String(e)))
-    }}>刷新</button></p>}
+    })}>刷新</button></p>}
     {!data&&!error&&<p role="status">正在读取角色…</p>}
     {!draft&&data&&(!data.compact||focus.current!=='new')&&<RoleOverview directory={data} filter={filter} onFilter={changeFilter}
       onRole={role=>edit(role)} onToggle={toggleRole} busy={busy} loading={loading}/>}
@@ -281,7 +304,7 @@ export function RoleManager({openTask}:{openTask:(origin:TaskLedgerOrigin,task:s
         return
       }
       if(!e.currentTarget.reportValidity())return
-      void submit({action:'save',role_id:id,base,definition:draft},(version,latest)=>{
+      void submit({action:'save',role_id:id,base,edit_scope:editScope.current,definition:draft},(version,latest)=>{
       const saved=latest.roles.find(row=>row.id===id)
       if(saved){syncEditedRole(saved);setTab('settings')}
       setDiscard(false)

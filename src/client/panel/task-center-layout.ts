@@ -43,12 +43,30 @@ export const TASK_CENTER_CSS = `
 .local-center-back button { min-height: 36px; padding: 6px 0; border: 0; background: transparent; color: ${COLOR.link}; cursor: pointer; font: inherit; font-weight: 550; }
 .local-center-back button:focus-visible { outline: 2px solid ${COLOR.link}; outline-offset: 3px; }
 .local-center-origin { color: ${COLOR.inkMuted}; font-size: ${FONT_PX.helper}px; }
+.local-center button.center-filter{display:none}
+.task-recovery-help {font-size:13px;overflow-wrap:anywhere;max-width:36ch}
+.task-recovery-help summary{cursor:pointer}
 @container orchestra-panel (max-width: 700px) {
   .local-center { gap: 16px; }
   .local-center-header h1 { font-size: ${FONT_PX.titleMobile}px; }
   .local-center-header > div { flex-basis: 100%; }
-  .local-center-tools { gap: 10px; padding: 12px; }
-  .local-center-tools form { flex-basis: 100%; }
+  .local-center .local-center-tools{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;padding:6px}
+  .local-center button.center-filter{display:inline-flex}
+  .local-center .local-center-tools[data-open=false]>:not(form):not(.center-filter){display:none}
+  .local-center .local-center-tools>:not(form):not(.center-filter){grid-column:1/-1}
+  .local-center .local-center-tools :is(input:not([type=checkbox]),button.center-action,select){min-width:0;min-height:36px;padding:6px 8px}
+  .local-center .local-center-tools form {gap:4px}
+  .local-center .local-center-header{gap:6px;align-items:center}
+  .local-center-header .local-center-eyebrow,.local-center .local-center-header p:not(.local-center-eyebrow){display:none}
+  .local-center .local-center-header h1{font-size:21px}
+  .local-center .local-center-source-summary{font-size:12px;gap:4px}
+  .local-center .local-center-tools input::placeholder{text-overflow:ellipsis}
+  .local-center .local-center-source-summary time{display:none}
+  .local-center .task-viewbar{padding:4px}
+  .local-center .task-viewbar .task-view-group{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));width:100%;gap:3px}
+  .local-center .task-viewbar .task-view-group button{min-width:0;min-height:38px;padding:6px 2px}
+  .local-center.approval-center .record-tabs{display:grid;grid-template-columns:repeat(auto-fit,minmax(94px,1fr))}
+  .local-center.approval-center .record-tabs button{min-width:0;padding:5px 3px}
   .local-center-tools select { flex: 1 1 160px; }
   .local-center-approval { flex-wrap: wrap; gap: 14px; padding: 16px; }
   .local-center-approval > div { flex-basis: 100%; }
