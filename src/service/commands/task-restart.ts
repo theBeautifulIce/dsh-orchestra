@@ -13,7 +13,7 @@ import { currentProfileOperationScope } from '../local-profile-operations.ts'
 import { assertLocalBoundSource } from '../local-task-authority.ts'
 import { createRunInTx } from '../runs.ts'
 import type { ReadTx } from '../queries/read-tx.ts'
-import { approvedArtifactRequirements, inspectTaskRestart, prepareTaskRestart, readApprovedTaskPlanForRun, type TaskPlanView } from '../task-planning.ts'
+import { approvedArtifactRequirements, inspectTaskRestart, prepareTaskRestart, readApprovedTaskPlanForRun, type EmbeddedRoleSkills, type TaskPlanView } from '../task-planning.ts'
 import { readBoundText, textTarget } from '../text-result.ts'
 import { applyReport } from './apply-report.ts'
 import { loadNodeRun, releaseLease, type NodeRunRow } from './lease.ts'
@@ -21,7 +21,7 @@ import { transitionNode } from './node-state.ts'
 import { evaluateRunAcceptance } from './run-acceptance.ts'
 import { acquireNodeRunInTx, type RuntimeDeps } from './runtime.ts'
 
-export type TaskRecovery = { runtime: RuntimeDeps; registryForRun: (runId: string) => ToolRegistry | undefined }
+export type TaskRecovery = { runtime: RuntimeDeps; embeddedRoleSkills?: EmbeddedRoleSkills; registryForRun: (runId: string) => ToolRegistry | undefined }
 type Restart = {
   taskId: string; previousRunId: string; operationId: string; actor: string; now: string
   action: 'restart' | 'retry_failed'
@@ -164,7 +164,7 @@ function assessRecovery(tx: ReadTx, runtime: RuntimeDeps, view: TaskPlanView, ol
   return { allowed: !steps.some(s => s.status === 'blocked'), steps, order }
 }
 
-export function previewRecovery(tx: ReadTx, { runtime, registryForRun }: TaskRecovery, request: PreviewRequest,
+export function previewRecovery(tx: ReadTx, { runtime, registryForRun, embeddedRoleSkills }: TaskRecovery, request: PreviewRequest,
   actor: string, scope: string, now: string): RecoveryPreview {
   const { task_id: taskId, run_id: runId, revision, action } = request
   if (runtime.phase !== 'S6' || !scope) throw new OrchError('FORBIDDEN', '请从原项目查看恢复预览')
@@ -175,19 +175,19 @@ export function previewRecovery(tx: ReadTx, { runtime, registryForRun }: TaskRec
     throw new OrchError('STALE_GENERATION', '任务已经变化，请刷新后再操作')
   }
   const previous = verifyStoppedRun(tx, runtime.secret, taskId, runId)
-  const view = inspectTaskRestart(tx, runtime.catalog, registryForRun(runId), runId, taskId, actor, scope)
+  const view = inspectTaskRestart(tx, runtime.catalog, registryForRun(runId), runId, taskId, actor, scope, embeddedRoleSkills)
   const { allowed, steps } = assessRecovery(tx, runtime, view, previous, action, now)
   return { task_id: taskId, run_id: runId, revision, action, allowed, steps }
 }
 
-export function restartTaskInTx(tx: Tx, { runtime, registryForRun }: TaskRecovery, request: Restart) {
+export function restartTaskInTx(tx: Tx, { runtime, registryForRun, embeddedRoleSkills }: TaskRecovery, request: Restart) {
   const { taskId, previousRunId, actor, now, action } = request
   const scope = currentProfileOperationScope(tx, request.operationId)
   if (!scope || runtime.phase !== 'S6' || runtime.db.raw !== tx.raw) throw new OrchError('FORBIDDEN', '重跑需要原项目已授权的面板操作')
   assertLocalBoundSource(tx, 'task', taskId, scope)
   const previous = verifyStoppedRun(tx, runtime.secret, taskId, previousRunId)
   const { view, planId, operationId } = prepareTaskRestart(tx, runtime.catalog, registryForRun(previousRunId),
-    previousRunId, taskId, actor, scope, now)
+    previousRunId, taskId, actor, scope, now, embeddedRoleSkills)
   const { proposal } = view
   const created = createRunInTx(tx, runtime.catalog, {
     taskId, ownerTaskId: taskId, taskTitle: proposal.title, workflowId: proposal.workflow_id, workflowVersion: proposal.workflow_version,

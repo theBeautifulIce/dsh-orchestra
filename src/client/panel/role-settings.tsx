@@ -61,6 +61,7 @@ export function RoleSettings({
           const selected=e.currentTarget.value==='selected'
           setRestricted(selected)
           if(!selected)set('projects',[])
+          else if(project&&!draft.projects.length)set('projects',[project])
         }}>
           <option value="all" disabled={entry?.partial_membership}>不限项目</option>
           <option value="selected">仅指定项目</option>

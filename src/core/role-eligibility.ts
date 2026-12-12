@@ -11,16 +11,23 @@ type RoleRequirements = {
   commands: readonly string[]
   selected?: readonly string[]
   restricted: boolean
+  noWorkspaceRead: boolean
+  embeddedSkills?: readonly string[]
+  attachmentAvailable?: boolean
   development: boolean
   allowsIndependent: boolean
 }
 
 /** Shared by planning, restart inspection, admission and live host preflight.
  * The host must additionally check the active project's grants and availability. */
-export function roleIneligibility(role: Pick<EffectiveRole,'tools'|'mcp'|'endpoint'>, step: RoleRequirements): string | undefined {
+export function roleIneligibility(role: Pick<EffectiveRole,'tools'|'mcp'|'endpoint'|'skills'> & { template: Pick<EffectiveRole['template'],'require_attachment'> }, step: RoleRequirements): string | undefined {
   if (step.development) return '受控研发步骤需要原研发执行身份'
   if (role.endpoint === 'independent' && !step.allowsIndependent) return '独立执行端仅支持只读智能体步骤'
   if ([...role.tools,...role.mcp].some(genericRoleTool)) return '固定角色仅可使用项目限域的业务工具'
+  if (role.template.require_attachment && step.attachmentAvailable === false) return '本步骤无法交付角色要求的正式附件'
+  if (step.noWorkspaceRead && role.endpoint === 'local' && role.skills.some(id => !step.embeddedSkills?.includes(id))) {
+    return '本步骤的访问限制不允许读取本机技能'
+  }
   if (step.selected?.some(name => !step.commands.includes(name))) return '步骤选用了流程未授权的固定命令'
   if (step.commands.some(name => !role.tools.includes(name))) return '步骤固定命令超出角色工具授权'
   if (step.restricted && step.commands.length) return '任务访问约束禁止未核验的固定执行命令'

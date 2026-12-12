@@ -14,7 +14,7 @@ export const ROLE_OVERVIEW_CSS = `
 [data-orchestra-role-workbench] :is(button,input,select,textarea,summary) { font:inherit;letter-spacing:normal }
 [data-orchestra-role-workbench] button,
 [data-orchestra-role-workbench] :is(input:not([type=checkbox]),select,textarea) {
-  color:var(--role-text);background:var(--role-panel);border:1px solid color-mix(in srgb,var(--role-text) 15%,var(--role-panel));
+  color:var(--role-text);background-color:var(--role-panel);border:1px solid color-mix(in srgb,var(--role-text) 15%,var(--role-panel));
   min-height:36px;border-radius:var(--role-control);padding:7px 11px;max-width:100%;transition:border-color .18s,background-color .18s
 }
 [data-orchestra-role-workbench] button { display:inline-flex;justify-content:center;align-items:center;gap:6px;font-weight:600;cursor:pointer;overflow-wrap:anywhere;clip-path:none }

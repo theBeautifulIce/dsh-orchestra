@@ -1,5 +1,5 @@
-import { assertRolesAcceptNewRun, pinRoles, resolveRole, roleCandidates } from './fixed-roles.ts'
-import { roleBindingSchema, type EffectiveRole } from '../core/fixed-role.ts'
+import { assertRolesAcceptNewRun, pinRoles, resolveRole, roleCandidates, roleProjectKey } from './fixed-roles.ts'
+import { roleBindingSchema } from '../core/fixed-role.ts'
 import { workflowCommands, roleIneligibility } from '../core/role-eligibility.ts'
 import { PLANNING_EVIDENCE_EVENT, beginPlanningEvidence, inPlanningPhase, withPlanningEvidence } from '../core/planning-evidence.ts'
 import { createExplicitFormPreparation, assertLegacyFormSources, frozenLegacyFormSource, storedExplicitFormSources, type FormSource } from '../core/explicit-form-intake.ts'
@@ -157,15 +157,35 @@ type WorkflowCandidate = {
 type PublishedChoice = { workflow: WorkflowCandidate; hash: string }
 type PlannerCorrection = { fields: readonly string[]; reason?: 'plan_source_scope_overlap' | 'plan_source_quote_invalid'; conflicting_nodes?: readonly string[] }
 
+/** Trusted host lookups are always bound to the ledger's source project. */
+export type EmbeddedRoleSkills = (project: string) => readonly string[]
+function roleAccess(tx: ReadTx, scope: string | undefined, brief: PlanInput, embedded?: EmbeddedRoleSkills) {
+  const { restricted, noWorkspaceRead } = taskAccess(brief.requirements_contract)
+  const workspace = noWorkspaceRead && embedded && scope ? localWorkflowWorkspace(tx, scope) : null
+  const embeddedSkills = workspace && embedded ? embedded(roleProjectKey(workspace.workspace_id,workspace.workspace_path)) : []
+  const chatOnly = brief.requirements_contract?.constraints.some(c => c.kind === 'chat_only')
+  return { restricted, noWorkspaceRead, embeddedSkills, chatOnly }
+}
+
+type Deliveries = readonly {node_id:string; acceptance:{kind:string}}[]
+function publicationKinds(nodeId: string, tools: readonly string[], deliverables: Deliveries) {
+  if (tools.length) return []
+  const kinds = deliverables.filter(item => item.node_id === nodeId).map(item => item.acceptance.kind)
+  return kinds.every(kind => kind === 'artifact' || kind === 'chat/text_result') ? kinds : []
+}
+
 function roleFitsStep(workflow: WorkflowCandidate, node: WorkflowCandidate['nodes'][number] | undefined,
-  role: Pick<EffectiveRole, 'endpoint' | 'tools' | 'mcp'>, tools: readonly string[], restricted: boolean): boolean {
+  role: Parameters<typeof roleIneligibility>[0], tools: readonly string[], access: ReturnType<typeof roleAccess>,
+  deliverables?: Deliveries): boolean {
   return node?.type === 'agent' && !roleIneligibility(role, {
-    commands: node.declaredTools, selected: tools, restricted,
+    commands: node.declaredTools, selected: tools, ...access,
+    attachmentAvailable: !access.chatOnly && (!deliverables || publicationKinds(node.id,tools,deliverables).includes('artifact')),
     development: workflow.workflowId.startsWith(DEV_PREFIX), allowsIndependent: node.allowsIndependentRole === true,
   })
 }
 
 export type TaskPlanningOptions = {
+  embeddedRoleSkills?: EmbeddedRoleSkills
   /** Trusted source context supplied by Desktop; not part of the request schema. */
   localSourceScope?: () => string | undefined
   /** Live host guard; checked before every scoped operation and final commit. */
@@ -662,7 +682,7 @@ export function approvedArtifactRequirements(tx: ReadTx, runId: string, nodeId: 
   try {
     const { proposal } = assertApprovedPlan(row, run.workflow_id, run.version,tx)
     const step = proposal.steps.find((item) => item.node_id === nodeId)
-    if (!step || step.tools.length > 0) return null
+    if (!step || !publicationKinds(nodeId,step.tools,proposal.deliverables).length) return null
     const rules: Array<{ file_name: string; minimum_bytes: number; textIndex?: number; textTitle?: string; exactExpression?: string }> = []
     for (const [index, item] of proposal.deliverables.entries()) {
       if (item.node_id !== nodeId) continue
@@ -924,9 +944,13 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
     const engine_v2=withReadTx(db,({tx})=>isProfileLedger(tx))
     const sourceFragments = engine_v2 && brief.requirements_contract ? planningSourceFragments(handoffPlanningSources(brief.requirements_contract)) : undefined
     if (engine_v2 && !sourceFragments?.length) throw new OrchError('PAYLOAD_SCHEMA_INVALID', '全局任务规划缺少可信原始需求')
-    const { restricted } = taskAccess(brief.requirements_contract)
-    const roles = controlledDevelopment ? [] : withReadTx(db,({tx})=>roleCandidates(tx,sourceScope))
-      .filter(role => workflows.some(workflow => workflow.nodes.some(node => roleFitsStep(workflow, node, role, [], restricted))))
+    const { access, roles } = withReadTx(db, ({tx}) => {
+      const candidates = controlledDevelopment ? [] : roleCandidates(tx,sourceScope)
+      const access = roleAccess(tx, sourceScope, brief, candidates.length ? options?.embeddedRoleSkills : undefined)
+      const roles = candidates.filter(role => workflows.some(workflow =>
+        workflow.nodes.some(node => roleFitsStep(workflow, node, role, [], access))))
+      return { access, roles }
+    })
     const offered = structuredClone({ ...brief, workflows, ...(roles.length&&{fixed_roles:roles}),
       ...(materials?.length&&{planning_materials:materials}), ...(engine_v2&&{engine_v2_contract:true as const}), ...(sourceFragments && {source_fragments:sourceFragments,source_spans:planningSourceSpans(sourceFragments)}), ...(development_roles && { development_roles }), ...(profiles.length > 0 ? { model_profiles: profiles } : {}),
       ...(tiers && { available_model_tiers: tiers }) })
@@ -950,7 +974,7 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
               if (!step.fixed_role_id && !step.fixed_role_version && !step.fixed_role_reason) continue
               const role = roles.find(role => role.role_id === step.fixed_role_id && role.version === step.fixed_role_version)
               const node = selected.nodes.find(node => node.id === step.node_id)
-              if (!role || !roleFitsStep(selected, node, role, step.tools, restricted)) {
+              if (!role || !roleFitsStep(selected, node, role, step.tools, access, rest.deliverables)) {
                 return { fields: ['fixed_role_id', 'fixed_role_version'] }
               }
               if (!step.fixed_role_reason) return { fields: ['fixed_role_reason'] }
@@ -1381,7 +1405,7 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
       if (!current || current.hash !== row.workflow_hash) {
         throw new OrchError('CONFIRMATION_MISMATCH', '固定流程版本或工具授权已变化，请重新规划')
       }
-      withReadTx(db, ({ tx }) => assertRoleAssignments(tx, current.workflow, brief, proposal, scope))
+      withReadTx(db, ({ tx }) => assertRoleAssignments(tx, current.workflow, brief, proposal, scope, options?.embeddedRoleSkills))
       const frozenForms = withReadTx(db, ({ tx }) => readFrozenFormSources(tx, planId, actor, scope, brief))
       if (!evaluateTaskPlanQuality(brief, proposal, current.workflow, false, frozenForms).ready) {
         throw new OrchError('CONFIRMATION_MISMATCH', '这份计划已不符合启动要求，请从原请求重新准备并核对计划。')
@@ -1598,15 +1622,15 @@ export function readApprovedTaskPlanForRun(tx: Pick<Tx, 'get'>, runId: string): 
   return assertApprovedPlan(row, bound.workflow_id, bound.workflow_version,tx)
 }
 
-function assertRoleAssignments(tx: ReadTx, workflow: WorkflowCandidate, brief: PlanInput, proposal: TaskPlanProposal, scope?: string) {
+function assertRoleAssignments(tx: ReadTx, workflow: WorkflowCandidate, brief: PlanInput, proposal: TaskPlanProposal, scope?: string, embedded?: EmbeddedRoleSkills) {
   const assigned = proposal.steps.filter(step => step.role_binding)
   if (!assigned.length) return
   if (!scope) throw new OrchError('FORBIDDEN', '无法核验角色分派的原项目')
-  const { restricted } = taskAccess(brief.requirements_contract)
+  const access = roleAccess(tx, scope, brief, embedded)
   for (const step of assigned) {
     const role = resolveRole(tx, step.role_binding!, scope)
     const node = workflow.nodes.find(node => node.id === step.node_id)
-    if (!roleFitsStep(workflow, node, role, step.tools, restricted)) {
+    if (!roleFitsStep(workflow, node, role, step.tools, access, proposal.deliverables)) {
       throw new OrchError('CONFIRMATION_MISMATCH', '计划中的角色无法执行「' + (node?.title ?? step.node_id) + '」，请重新准备计划', { node_id: step.node_id })
     }
   }
@@ -1614,7 +1638,7 @@ function assertRoleAssignments(tx: ReadTx, workflow: WorkflowCandidate, brief: P
 
 /** The panel supplies no plan fields. Only a confirmed, still executable plan can be repeated. */
 export function inspectTaskRestart(tx: ReadTx, catalog: WorkflowCatalog, registry: ToolRegistry | undefined,
-  runId: string, taskId: string, actor: string, scope: string) {
+  runId: string, taskId: string, actor: string, scope: string, embedded?: EmbeddedRoleSkills) {
   const view = readApprovedTaskPlanForRun(tx, runId)
   if (!view || view.launch?.task_id !== taskId || view.contract_version !== 2
     || view.proposal.planning_protocol !== CURRENT_SOURCE_BOUND_PLANNING || view.brief.materials?.length
@@ -1640,7 +1664,7 @@ export function inspectTaskRestart(tx: ReadTx, catalog: WorkflowCatalog, registr
     throw new OrchError('RESOLUTION_NOT_AVAILABLE', '仅能原地重跑只读智能体任务，审批、写入和专用流程请重新规划')
   }
   assertRolesAcceptNewRun(tx, proposal.steps)
-  assertRoleAssignments(tx, choice.workflow, brief, proposal, scope)
+  assertRoleAssignments(tx, choice.workflow, brief, proposal, scope, embedded)
   if (proposal.steps.some(step => step.role_binding)) {
     const roles = roleCandidates(tx, scope)
     if (proposal.steps.some(({ role_binding: b }) => b && !roles.some(role => role.role_id === b.role_id && role.version === b.version))) {
@@ -1651,8 +1675,8 @@ export function inspectTaskRestart(tx: ReadTx, catalog: WorkflowCatalog, registr
 }
 
 export function prepareTaskRestart(tx: Tx, catalog: WorkflowCatalog, registry: ToolRegistry | undefined,
-  runId: string, taskId: string, actor: string, scope: string, now: string) {
-  const view = inspectTaskRestart(tx, catalog, registry, runId, taskId, actor, scope)
+  runId: string, taskId: string, actor: string, scope: string, now: string, embedded?: EmbeddedRoleSkills) {
+  const view = inspectTaskRestart(tx, catalog, registry, runId, taskId, actor, scope, embedded)
   const planId = uuidv7(), operationId = uuidv7()
   tx.run(`INSERT INTO task_plans(plan_id,created_by,input_json,proposal_json,quality_json,workflow_hash,content_hash,
       launch_operation_id,created_at,owner_task_id,auto_workflow_id,contract_version)
@@ -1675,7 +1699,7 @@ export function getTaskPlanRecommendation(db: Db, context: ModelRoutingContext):
 
 /** Build bounded dispatch specs using only the approved version and its current registered tools. */
 export function resolveApprovedPlanNodeSpecs(
-  db: Db, catalog: WorkflowCatalog, registry: ToolRegistry, run: TriggerRunReady,
+  db: Db, catalog: WorkflowCatalog, registry: ToolRegistry, run: TriggerRunReady, embedded?: EmbeddedRoleSkills,
 ): Record<string, NodeSpec> | undefined {
   return withReadTx(db, ({ tx }) => {
     const row = tx.get<PlanRow>(PLAN_SELECT + ' WHERE o.task_id = ? AND o.run_id = ?', [run.task_id, run.run_id])
@@ -1699,7 +1723,7 @@ export function resolveApprovedPlanNodeSpecs(
       }
       throw new OrchError('CONFIRMATION_MISMATCH', '已批准计划的固定流程或工具授权已变化')
     }
-    assertRoleAssignments(tx, choice.workflow, brief, proposal, scope)
+    assertRoleAssignments(tx, choice.workflow, brief, proposal, scope, embedded)
     return Object.fromEntries(proposal.steps.map((step) => [step.node_id, {
       tools: step.tools.map((command) => ({ command, args: [], cwd: '.', timeoutMs: 15_000 })),
       input: {

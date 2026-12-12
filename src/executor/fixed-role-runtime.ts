@@ -17,6 +17,8 @@ export type RolePeerSource={reviewCall?:(input:unknown,context:import('./fixed-r
 export type RoleRuntime={
   protocol:1
   capabilities(parent:Agent,role:BoundRole):unknown
+  /** List identifiers already embedded for this project. This never authorizes execution. */
+  embeddedSkills?(project:string):readonly string[]
   acquire?(parent:Agent,job:RoleJob,assertCurrent:()=>void,signal?:AbortSignal,source?:RolePeerSource):BridgeTransport|undefined|Promise<BridgeTransport|undefined>
 }
 export function installedRoleRuntime(ctx:Context){const port=ctx.get?.('orchestraRoleRuntime') as RoleRuntime|undefined;return port?.protocol===1&&typeof port.capabilities==='function'?port:undefined}

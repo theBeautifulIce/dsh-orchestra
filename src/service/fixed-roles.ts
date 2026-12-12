@@ -37,7 +37,7 @@ export function roleCandidates(tx:ReadTx,scope?:string) {
   return tx.all<Row>(listedSQL+' ORDER BY r.role_id').flatMap(row=>{
     const role=decode(row)
     const current=effectiveRole(role,project)
-    return role.enabled&&inProject(role,project)?[{role_id:row.role_id,version:row.version,name:role.name,brief:role.brief,tags:role.tags,tools:current.tools,plugins:current.plugins,skills:current.skills,mcp:current.mcp,endpoint:current.endpoint}]:[]
+    return role.enabled&&inProject(role,project)?[{role_id:row.role_id,version:row.version,name:role.name,brief:role.brief,tags:role.tags,tools:current.tools,plugins:current.plugins,skills:current.skills,mcp:current.mcp,endpoint:current.endpoint,template:{require_attachment:current.template.require_attachment}}]:[]
   })
 }
 export function pinRoles<T extends {node_id:string;fixed_role_id?:string;fixed_role_version?:number;role_binding?:RoleBinding}>(tx:ReadTx,scope:string|undefined,steps:T[],nodes?:readonly {id:string;type:string}[]) {

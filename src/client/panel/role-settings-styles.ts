@@ -36,7 +36,8 @@ export const ROLE_SETTINGS_CSS = `
 .role-section-column,.role-assistant .role-field { display:grid;gap:14px }
 .role-section label,.role-section .role-field { display:grid;gap:6px;align-content:start }
 .role-section label { color:var(--role-text);font-size:13px;font-weight:550 }
-[data-role-detail] .role-section :is(input:not([type=checkbox]),select,textarea) { width:100%;font-size:14px;line-height:1.55;font-weight:400;padding:9px 11px;background:var(--role-panel) }
+[data-role-detail] .role-section :is(input:not([type=checkbox]),select,textarea) { width:100%;font-size:14px;line-height:1.55;font-weight:400;padding:9px 11px;background-color:var(--role-panel) }
+[data-role-detail] .role-section select { padding-inline-end:34px }
 [data-role-detail] .role-section textarea,.role-assistant textarea { resize:vertical;line-height:1.75 }
 [data-role-detail] .role-instructions textarea { min-height:clamp(260px,37vh,410px);padding:14px;font-size:15px }
 .role-section .role-checkbox { display:flex;align-items:center;gap:8px }
@@ -69,7 +70,8 @@ export const ROLE_SETTINGS_CSS = `
  [data-role-detail] .role-section-nav button { font-size:13px;gap:6px;min-height:32px;padding:4px 8px }
 }
 @container roles (max-width:700px) {
- .role-section-nav { display:none }
+ .role-section-nav { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:5px;background:var(--role-well);border-radius:var(--role-control) }
+ [data-role-detail] .role-section-nav button { justify-content:center;min-width:0;white-space:normal;line-height:1.35 }
  .role-detail-header { gap:12px;padding:14px }
  .role-detail-actions { flex:1 1 100%;gap:6px }
  [data-role-detail] .role-detail-actions button { font-size:13px;padding-inline:8px }
@@ -80,6 +82,7 @@ export const ROLE_SETTINGS_CSS = `
  .role-save-scope { max-width:42% }
 }
 @container roles (max-width:420px) {
+ .role-section-nav { grid-template-columns:repeat(2,minmax(0,1fr)) }
  .role-detail-header .role-monogram { width:40px }
  .role-savebar small { order:-1;width:100% }
  .role-detail-nav { justify-content:space-between;gap:2px }

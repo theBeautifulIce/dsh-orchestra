@@ -40,7 +40,7 @@ const text='计算 10000−7600，只在聊天中交付结果。'
 const contract=requirementsContractSchema.parse({version:1,start_policy:'plan_only',sources:[{message_id:'m',text}],constraints:[]})
 const input={goal:'计算余额',requirements:[],workflow_id:'review',workflow_version:'1',requirements_contract:contract}
 const ir={title:'余额核验',workflow_id:'review',workflow_version:'1',steps:[{node_id:'calc',source_fragment_ids:['s1.1'],goal_ids:['goal'],tools:[],complexity:'routine',model_reason:'简单算术'}],deliverables:[{title:'计算结果',node_id:'calc',goal_ids:['goal'],acceptance:{kind:'chat/text_result'}}],open_conditions:[]}
-async function fixture(propose:TaskPlanningOptions['propose'], run:(f:FixtureContext)=>Promise<void>, definition?:WorkflowDoc){
+async function fixture(propose:TaskPlanningOptions['propose'], run:(f:FixtureContext)=>Promise<void>, definition?:WorkflowDoc, embeddedRoleSkills?:TaskPlanningOptions['embeddedRoleSkills']){
   const dir=mkdtempSync(join(tmpdir(),'orch-source-bound-'))
   const authority=localProfileAuthority(join(dir,'profile'),actor), secret=deriveLedgerSecret('a'.repeat(64),authority.identity), file=join(dir,localProfileLedgerName(authority))
   try {
@@ -56,7 +56,7 @@ async function fixture(propose:TaskPlanningOptions['propose'], run:(f:FixtureCon
         return publishDraft(tx,{workflowId:'review',revision:1,baseVersion:0,note:'固定版本',actor,now,localSourceScope:origin.identity},{registeredNodeTypes:new Set(['agent','approval']),publishedVersions:()=>false})
       })
       catalog.adopt(published.definition,published.definition_hash)
-      const host=createTaskPlanningHost(db,catalog,registry,{propose,localSourceScope:()=>origin.identity,timeoutMs:30000})
+      const host=createTaskPlanningHost(db,catalog,registry,{propose,localSourceScope:()=>origin.identity,timeoutMs:30000,embeddedRoleSkills})
       await run({host,db,catalog,registry,sourceScope:origin.identity,secret})
     } finally {db.raw.close()}
   } finally {rmSync(dir,{recursive:true,force:true})}
@@ -349,6 +349,90 @@ function failRemaining(f:FixtureContext,launch:{task_id:string;run_id:string},ac
   })
   return {task_id:launch.task_id,expected_revision:0,expected_run_id:launch.run_id,expected_archived_at:null,operation_id:uuidv7(),action}
 }
+it.each([
+  ['no_workspace_read','不要读取工作区文件',false],
+  ['no_external_tools','不调用外部工具',false],
+  ['no_network','不联网',true],
+] as const)('技能依赖匹配原文范围 %s，有冲突时由主脑使用默认智能体',async(kind,quote,available)=>{
+  const role=uuidv7(),raw=text+quote+'。'
+  const requirements_contract=requirementsContractSchema.parse({version:1,start_policy:'plan_only',
+    sources:[{message_id:'m',text:raw}],constraints:[{id:'c1',kind,source_message_id:'m',quote}]})
+  await fixture(async offered=>{
+    expect(offered.fixed_roles?.map(r=>r.role_id)??[]).toEqual(available?[role]:[])
+    return available ? {...ir,steps:[{...ir.steps[0],fixed_role_id:role,fixed_role_version:1,fixed_role_reason:'可核算余额'}]} : ir
+  },async({host,db,sourceScope,catalog,registry})=>{
+    withTx(db,tx=>mutateRole(tx,{action:'save',role_id:role,base:0,
+      definition:{...defaultRole,name:'核算员',brief:'计算余额',skills:['calculator']}},new Set(),new Set([sourceScope])))
+    const {view}=await host.propose({...input,requirements_contract},actor,now)
+    expect(!!view.proposal.steps[0]?.role_binding).toBe(available)
+    const launched=host.confirm({plan_id:view.plan_id,content_hash:view.content_hash,confirmed:true},actor,now)
+    expect(resolveApprovedPlanNodeSpecs(db,catalog,registry,{...launched,workflow_id:'review',workflow_version:'1'})?.calc).toBeDefined()
+  })
+})
+
+it('内嵌技能按原项目核验，确认和恢复不会沿用已撤销的读取权限',async()=>{
+  const role=uuidv7(),quote='不要读取工作区文件'
+  const requirements_contract=requirementsContractSchema.parse({version:1,start_policy:'plan_only',
+    sources:[{message_id:'m',text:text+quote+'。'}],constraints:[{id:'c1',kind:'no_workspace_read',source_message_id:'m',quote}]})
+  let available=true
+  const projects=new Set<string>()
+  const embeddedRoleSkills=(project:string)=>{projects.add(project);return available?['calculator']:[]}
+  await fixture(async offered=>{
+    expect(offered.fixed_roles?.map(r=>r.role_id)).toEqual([role])
+    return {...ir,steps:[{...ir.steps[0],fixed_role_id:role,fixed_role_version:1,fixed_role_reason:'使用项目核算规则'}]}
+  },async f=>{
+    const {db,host,catalog,registry,sourceScope}=f
+    withTx(db,tx=>mutateRole(tx,{action:'save',role_id:role,base:0,
+      definition:{...defaultRole,name:'核算员',brief:'计算余额',skills:['calculator']}},new Set(),new Set([sourceScope])))
+    const {view}=await host.propose({...input,requirements_contract},actor,now)
+    const confirm=()=>host.confirm({plan_id:view.plan_id,content_hash:view.content_hash,confirmed:true},actor,now)
+    available=false
+    expect(confirm).toThrow(/角色无法执行/)
+    available=true
+    const launched=confirm()
+    const specs=()=>resolveApprovedPlanNodeSpecs(db,catalog,registry,{...launched,workflow_id:'review',workflow_version:'1'},embeddedRoleSkills)
+    expect(specs()?.calc).toBeDefined()
+    available=false
+    expect(specs).toThrow(/角色无法执行/)
+    const request=failRemaining(f,launched,'restart')
+    const recovery={...recoveryFor(f).recovery,embeddedRoleSkills}
+    const preview=()=>restartSnapshot(db,({tx})=>previewRecovery(tx,recovery,
+      {task_id:launched.task_id,run_id:launched.run_id,action:'restart',revision:0},actor,sourceScope,now))
+    expect(preview).toThrow(/角色无法执行/)
+    available=true
+    expect(preview().allowed).toBe(true)
+    available=false
+    expect(()=>withLocalProfileOperation(db,sourceScope,request.operation_id,
+      ()=>controlTask(db,request,actor,now,recovery))).toThrow(/角色无法执行/)
+    expect(db.raw.prepare('SELECT COUNT(*) AS n FROM runs').get()).toMatchObject({n:1})
+    expect([...projects]).toEqual([view.proposal.steps[0]?.role_binding?.project])
+  },undefined,embeddedRoleSkills)
+})
+
+it.each(['chat','explicit','file'] as const)('附件必须由该步骤实际交付，不能用正文冒充 %s',async kind=>{
+  const role=uuidv7(),file=kind==='file',quote='只在聊天中交付结果'
+  const requirements_contract=requirementsContractSchema.parse({version:1,start_policy:'plan_only',
+    sources:[{message_id:'m',text:file?'计算余额，交付 result.txt。':text}],
+    constraints:kind==='explicit'?[{id:'c1',kind:'chat_only',source_message_id:'m',quote}]:[]})
+  let calls=0
+  await fixture(async offered=>{
+    calls++
+    if(kind==='explicit'){expect(offered.fixed_roles).toBeUndefined();return ir}
+    expect(offered.fixed_roles?.[0]?.template.require_attachment).toBe(true)
+    if(calls===2){expect(offered.planner_correction?.fields).toContain('fixed_role_id');return ir}
+    return {...ir,steps:[{...ir.steps[0],fixed_role_id:role,fixed_role_version:1,fixed_role_reason:'核算并交付正式文件'}],
+      ...(file&&{deliverables:[{...ir.deliverables[0],acceptance:{kind:'artifact',file_name:'result.txt',minimum_bytes:1}}]})}
+  },async({db,host,sourceScope,catalog,registry})=>{
+    withTx(db,tx=>mutateRole(tx,{action:'save',role_id:role,base:0,definition:{...defaultRole,name:'报告员',brief:'核算并交付文件',
+      template:{...defaultRole.template,require_attachment:true}}},new Set(),new Set([sourceScope])))
+    const {view}=await host.propose({...input,requirements_contract},actor,now)
+    expect(calls).toBe(kind==='chat'?2:1)
+    expect(!!view.proposal.steps[0]?.role_binding).toBe(file)
+    const launched=host.confirm({plan_id:view.plan_id,content_hash:view.content_hash,confirmed:true},actor,now)
+    expect(resolveApprovedPlanNodeSpecs(db,catalog,registry,{...launched,workflow_id:'review',workflow_version:'1'})?.calc).toBeDefined()
+  })
+})
+
 it('从头重跑保留原记录，只认当前项目和原创建者，重试请求不多开运行',async()=>{
   await fixture(async()=>ir,async f=>{
     const {host,db,catalog,registry}=f

@@ -22,7 +22,7 @@ function control<T extends HTMLInputElement | HTMLSelectElement | HTMLTextAreaEl
   if (!element) throw new Error('找不到设置 ' + label)
   return element
 }
-function host() {
+function host(offPage=false) {
   let definition: FixedRole = { ...defaultRole, name: '核验员', brief: '核验项目材料', tools: ['read'] }
   let version = 1, adopted = false, autoSuggest = false, removed = false
   const calls: { scope: string | null; ledger: string | null; path: string; method: string; source: boolean }[] = []
@@ -51,6 +51,17 @@ function host() {
       if (body.action === 'accept') { adopted = true; definition = { ...definition, instructions: '采纳后核验原始版本' } }
       return ok(++version)
     }
+    if (path === '/v1/local-roles' && offPage) return ok({
+      compact:true,projects:[],roles:[],evidenceTasks:[],page:{start:0,total:0,limit:12},
+      targets:[{id:role,definition:{name:definition.name,brief:definition.brief,projects:[]}}],
+      proposals:target.searchParams.get('role')!=='new'?[]:[{
+        role_id:null,proposal_id:role,task_title:'归档复核',created_at:'2026-12-01T08:10:00Z',project:null,
+        changes:[
+          {field:'name',before:'',after:definition.name,reason:'已建档',state:'accepted'},
+          {field:'instructions',before:'',after:'采纳后核验原始版本',reason:'原文核对',state:adopted?'accepted':'pending'},
+        ],
+      }],
+    })
     if (path === '/v1/local-roles') return ok({
       projects: [{ id: project, workspace_id: 'alpha', label: '项目甲' }, { id: 'b'.repeat(64), workspace_id: 'beta', label: '项目乙' }], evidenceTasks: [],
       roles: removed ? [] : [{
@@ -159,6 +170,22 @@ it('opens each suggestion separately and refreshes its status and role settings 
   } finally { view.unmount(); vi.unstubAllGlobals() }
 })
 
+it('continues a partially adopted suggestion even when the new role is outside the directory page',async()=>{
+  const backend=host(true),view=await renderPanel(<DshLocalPanel />)
+  try{
+    await view.click(button(view,'角色管理'))
+    await view.flush()
+    await view.click(button(view,'查看主脑建议'))
+    await view.flush()
+    await view.click(view.findAll('.role-proposals details summary')[0]!)
+    expect(view.findAll('.role-proposals')[0]?.textContent).not.toContain('创建角色所需字段已被忽略')
+    await view.click(button(view,'采纳全部 1 项'))
+    await view.flush()
+    expect(backend.writes).toEqual([{action:'accept',proposal_id:role,fields:['instructions']}])
+    expect(view.findAll('.role-proposals summary')[0]?.textContent).toContain('已采纳 2')
+  }finally{view.unmount();vi.unstubAllGlobals()}
+})
+
 it('keeps the all-project grade and filters the visible task history when the operator chooses one project', async () => {
   host()
   const view = await renderPanel(<DshLocalPanel />)
@@ -257,6 +284,36 @@ it('allows explicit project selection, groups tools by source, and saves the sel
     expect(view.findAll('.role-choice-group').map(el=>el.textContent)).toContainEqual(expect.stringContaining('DSH 内置工具'))
     await view.click(button(view,'保存角色设定'))
     expect(backend.writes.at(-1)).toMatchObject({definition:{projects:[project],tools:['read','bili_hot'],skills:['aihot'],plugins:[]}})
+  }finally{view.unmount();vi.unstubAllGlobals()}
+})
+
+it('keeps the chosen project in scope, protects drafts and saves once with the keyboard',async()=>{
+  const backend=host(),view=await renderPanel(<DshLocalPanel />)
+  try{
+    await view.click(button(view,'角色管理'));await view.flush();await view.click(button(view,'核验员'));await view.flush()
+    const select=async (name:string,value:string)=>{
+      const input=control<HTMLSelectElement>(view,name)
+      await act(async()=>{input.value=value;input.dispatchEvent(new Event('change',{bubbles:true}))})
+    }
+    await select('当前配置',project)
+    await select('适用项目','selected')
+    expect(control<HTMLSelectElement>(view,'当前配置').value).toBe(project)
+    await view.click(button(view,'返回角色列表'))
+    expect(view.text()).toContain('离开会丢失这次修改')
+    expect(backend.writes).toHaveLength(0)
+    await view.click(button(view,'继续编辑'))
+    await view.click(button(view,'工作说明'))
+    expect(document.activeElement?.getAttribute('data-section')).toBe('edit')
+    const editor=control<HTMLTextAreaElement>(view,'工作说明')
+    const save=new KeyboardEvent('keydown',{key:'s',ctrlKey:true,bubbles:true,cancelable:true})
+    await act(async()=>{editor.dispatchEvent(save)})
+    await view.flush()
+    expect(save.defaultPrevented).toBe(true)
+    expect(backend.writes).toHaveLength(1)
+    expect(backend.writes[0]).toMatchObject({action:'save',base:1,definition:{projects:[project]}})
+    expect(view.text()).toContain('已保存 · 第 2 版')
+    await view.click(button(view,'返回角色列表'))
+    expect(document.activeElement).toBe(button(view,'核验员'))
   }finally{view.unmount();vi.unstubAllGlobals()}
 })
 

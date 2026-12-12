@@ -40,6 +40,7 @@ export function mountRolePeers(ctx:Context,profile:string,lookup:(id:string)=>Ag
   const tls=(files:z.infer<typeof cert>)=>({key:resource(files.key,32768),cert:resource(files.cert,131072),ca:resource(files.ca,131072)})
   const runtime:RoleRuntime={
     protocol:1,
+    embeddedSkills:project=>Object.keys(settings().projects[project]?.capabilities.skills??{}),
     capabilities:(_parent,role)=>{
       try{return settings().projects[role.project]?.capabilities??empty}
       catch(error){

@@ -97,7 +97,7 @@ import { createDshExecutor, createDshPlanningCallback } from './executor/dsh-hos
 import { createDshPrivateNotes } from './executor/dsh-private-notes.ts'
 import { createDshTaskRequirements } from './executor/dsh-task-requirements.ts'
 import { fixedRoleForNode } from './service/fixed-role-attempt.ts'
-import { roleWait, type RoleJob } from './executor/fixed-role-runtime.ts'
+import { installedRoleRuntime, roleWait, type RoleJob } from './executor/fixed-role-runtime.ts'
 import { readNativeExecutionPolicy } from './service/native-execution-policy.ts'
 import { recordRoleHumanDecision, recordNativeReview, recordToolScope } from './service/native-review-receipt.ts'
 import { createCollaborationHost, type CollaborationHost } from './service/collaboration.ts'
@@ -277,6 +277,10 @@ export async function serveDshOrchestra(options: Omit<Parameters<typeof serveOrc
         generateWorkflow({ ...input, tools: registry.list().filter(tool=>tool.capability==='read_only').map(tool=>tool.name) },signal,onProgress)
       return {
         ...(sourceScope&&{localSourceScope:()=>sourceScope}), ...(assertSource&&{assertCurrentSource:assertSource}),
+        embeddedRoleSkills: project => {
+          try { return installedRoleRuntime(dsh.context)?.embeddedSkills?.(project) ?? [] }
+          catch { return [] }
+        },
         propose:createDshPlanningCallback(selected),
         ...(serviceOptions.phase==='S6'&&dsh.executionPermissionMode?{
           developmentPlanningGuide:brief=>developmentPlanningGuide(projectContext,brief),
@@ -582,7 +586,7 @@ export function createOrchestra(opts: OrchestraOptions & { db?: Db }, proof?: sy
         try{
           if(!executor?.roleExecution||p.standaloneTool)roleWait('此执行器尚未提供固定角色隔离能力')
           const run=makeTx(db.raw).get<{run_id:string;task_id:string;workflow_id:string;workflow_version:string}>('SELECT run_id,task_id,workflow_id,CAST(workflow_version AS TEXT) AS workflow_version FROM runs WHERE run_id=?',[role.run_id])!
-          const planSpecs=resolveApprovedPlanNodeSpecs(db,catalog,resources?.registry??executorDeps.registry,run)
+          const planSpecs=resolveApprovedPlanNodeSpecs(db,catalog,resources?.registry??executorDeps.registry,run,opts.planning?.embeddedRoleSkills)
           const pinnedNode = resolvePinnedNodeId(makeTx(db.raw), p.nodeRunId)
           const spec=planSpecs?.[pinnedNode]
           if(!spec)roleWait('无法核验角色步骤的已批准输入')
@@ -742,14 +746,14 @@ export function createOrchestra(opts: OrchestraOptions & { db?: Db }, proof?: sy
       if (opts.phase !== 'S6' || !executorDeps) throw new OrchError('RESOLUTION_NOT_AVAILABLE', '当前执行服务暂不可用')
       return withReadTx(db, ({ tx, as_of_seq }) => ({
         as_of_seq, preview: previewRecovery(tx, {
-          runtime, registryForRun: id => localExecutionResourceRouter?.forRun(id).registry ?? registry,
+          runtime, embeddedRoleSkills: opts.planning?.embeddedRoleSkills, registryForRun: id => localExecutionResourceRouter?.forRun(id).registry ?? registry,
         }, request, actor, scope, now),
       }))
     },
     controlTask: (body, actor, now) => {
       requireCapability(opts.phase, 'panel')
       return controlTask(db, body, actor, now, opts.phase === 'S6' && executorDeps ? {
-        runtime, registryForRun: id => localExecutionResourceRouter?.forRun(id).registry ?? registry,
+        runtime, embeddedRoleSkills: opts.planning?.embeddedRoleSkills, registryForRun: id => localExecutionResourceRouter?.forRun(id).registry ?? registry,
       } : undefined)
     },
     setTaskArchive: (body, actor, now) => {
@@ -1071,7 +1075,7 @@ export async function serveOrchestra(opts: OrchestraOptions & {
   const registry = opts.executor?.registry
   const runRegistry=(runId:string)=>orchestra.localExecutionResourceRouter?.forRun(runId).registry??registry
   const planResolver = registry && (opts.phase === 'S5' || opts.phase === 'S6')
-    ? (run: Parameters<typeof resolveApprovedPlanNodeSpecs>[3]) => resolveApprovedPlanNodeSpecs(orchestra.db, orchestra.catalog, runRegistry(run.run_id)!, run)
+    ? (run: Parameters<typeof resolveApprovedPlanNodeSpecs>[3]) => resolveApprovedPlanNodeSpecs(orchestra.db, orchestra.catalog, runRegistry(run.run_id)!, run, opts.planning?.embeddedRoleSkills)
     : undefined
   const manualResolver = registry && ['S5','S6'].includes(opts.phase)
     ? (run: Parameters<typeof resolveManualReworkSpecs>[4]) => resolveManualReworkSpecs(orchestra.db, opts.secret, orchestra.catalog, runRegistry(run.run_id)!, run)

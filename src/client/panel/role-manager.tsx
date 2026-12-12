@@ -220,10 +220,10 @@ export function RoleManager({openTask}:{openTask:(origin:TaskLedgerOrigin,task:s
       </div>
     </header>:<>
       <button className="role-detail-back" type="button" disabled={busy} onClick={()=>manualChanges?setDiscard(true):returnToList()}><RoleIcon name="back"/>返回角色列表</button>
-      {discard&&<div className="role-delete-confirm" role="group" aria-label="放弃未保存的修改">
+      {discard&&manualChanges&&<div className="role-delete-confirm" role="group" aria-label="放弃未保存的修改">
         <p>角色设定还没有保存。离开会丢失这次修改。</p>
         <div className="role-actions"><button type="button" autoFocus onClick={()=>setDiscard(false)}>继续编辑</button>
-          <button type="button" className="role-danger" onClick={returnToList}>放弃修改并返回</button></div>
+          <button type="button" className="role-danger" disabled={busy} onClick={returnToList}>放弃修改并返回</button></div>
       </div>}
       <header className={'role-detail-header role-frame '+(entry?.grade??'R')}>
         <div className="role-monogram" aria-hidden="true">{Array.from(draft.name)[0]?.toUpperCase()||<RoleIcon name="user"/>}</div>
@@ -308,7 +308,7 @@ export function RoleManager({openTask}:{openTask:(origin:TaskLedgerOrigin,task:s
       {manualChanges&&suggestions.length>0&&<small>请先保存角色设定中的修改，再处理建议。</small>}
       {!suggestions.length?<p>暂无建议记录。</p>:<div className="role-proposals">
         {suggestions.map(proposal=><RoleProposalRecord key={proposal.proposal_id} proposal={proposal} projects={data.projects}
-          createsRole={!proposal.role_id&&!data.roles.some(role=>role.id===proposal.proposal_id)} disabled={busy||manualChanges}
+          createsRole={!proposal.role_id&&!(data.targets??data.roles).some(role=>role.id===proposal.proposal_id)} disabled={busy||manualChanges}
           vote={(action,fields)=>{
             const generation=editor.current
             void submit({action,proposal_id:proposal.proposal_id,fields},(_version,latest)=>{
