@@ -1075,7 +1075,7 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
                 assertRoleOwner(engine,signal);requireProfileActivation(ctx.tx,owner,engine.secret)
                 const sources=profileReadSources(ctx,owner,host.workspaceRegistry)
                 const origins=new Map([...sources.values()].filter(s=>!project||roleProjectKey(s.origin.workspaceId,s.origin.workspacePath)===project).map(s=>[s.origin.identity,profilePublicOrigin(owner,s.origin,s.state)]))
-                return roleDirectory(ctx.tx,origins,host.workspaceRegistry.list(),false).roles.find(r=>r.id===id)
+                return roleDirectory(ctx.tx,origins,host.workspaceRegistry.list(),false,true).roles.find(r=>r.id===id)
               }),
               models:async()=>localModelsFor(chatCatalog=await host.sessionController.modelCatalog(),undefined).map(m=>m.ref),
               complete:async(data,check)=>{

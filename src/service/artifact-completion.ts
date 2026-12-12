@@ -58,6 +58,24 @@ export function verifyArtifactCompletion(tx: Tx, secret: string, row: NodeRunRow
   if (row.status !== 'verifying' || row.node_type !== 'agent' || row.side_effect_policy !== 'pure'
     || tx.get('SELECT 1 FROM tool_executions WHERE node_run_id=? AND attempt=? LIMIT 1', [row.node_run_id, row.attempt])) return null
   materializeReworkPreserved(tx, row, now, (name, receipt) => recordArtifactPublication(tx,secret,row,row,name,receipt))
+  return verifyPublishedArtifacts(tx, secret, row, now)
+}
+
+/** A restart can reuse only a completed attempt carrying the original signed pass proof. */
+export function verifiedCompletedArtifacts(tx: Tx, secret: string, row: NodeRunRow, now: string) {
+  if (row.status !== 'done' || row.node_type !== 'agent' || row.side_effect_policy !== 'pure') return null
+  const result = verifyPublishedArtifacts(tx, secret, row, now)
+  if (!result) return null
+  const accepted = readChain(tx, row.node_run_id).some(event => {
+    if (event.type !== 'report_applied') return false
+    const data = JSON.parse(event.payload)
+    return data.next_status === 'done'
+      && data.evidence_digest === result.digest && data.artifact_proof && canonicalJson(data.artifact_proof) === canonicalJson(result.proof)
+  })
+  return accepted ? result.proof.artifacts : null
+}
+
+function verifyPublishedArtifacts(tx: Tx, secret: string, row: NodeRunRow, now: string) {
   const approved = approvedArtifactRequirements(tx, row.run_id, row.node_id)
   if (!approved) return null
   assertChainIntact(tx, secret, row.node_run_id)

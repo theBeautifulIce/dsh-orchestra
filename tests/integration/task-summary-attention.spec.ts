@@ -192,6 +192,7 @@ it('任务摘要分页后保留精确待裁决聚合、风险、心跳与归档�
   expect(selected.items).toEqual([getTaskSummary(db, 'decision', NOW_MS)])
   expect(selected.items[0]).toMatchObject({
     task_id: 'decision', open_decision_count: 2, oldest_open_decision_age_seconds: 240,
+    next_action: { kind: 'decision', decision_id: 'first', run_id: 'r2' },
     unverified_count: 1, max_side_effect_level: 'irreversible', max_heartbeat_age_ms: 15_000,
   })
   expect(selected.next_cursor).toBeNull()

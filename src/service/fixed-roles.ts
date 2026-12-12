@@ -335,17 +335,27 @@ export function roleDirectory(tx:ReadTx,sources:Map<string,TaskLedgerOrigin>,wor
   }
   const histories=byRole(history), assignedRoles=byRole(assignments), reviewedRoles=byRole(reviews), counts=byRole(completedByRole)
   const now = Date.now()
+  // Filter before counting a page, and reuse the already verified definitions
+  // for every comparison in the page (including partially visible roles).
+  const directoryRows = tx.all<Row & {art:string|null;has_art:number;art_position:number;art_revision:number;framing:string|null}>(listedSQL.replace('v.*',`v.*,${includeArt?'r.art':'NULL AS art'},(r.art IS NOT NULL) has_art,r.art_position,r.art_revision,r.framing`)+' ORDER BY r.role_id')
+  const visibleRoles = new Map<string, FixedRole>()
+  for (const row of directoryRows) {
+    const definition = decode(row)
+    if (canManage(definition, projectKeys)) visibleRoles.set(row.role_id, definition)
+  }
   const suggestions=summary&&!focus?[]:tx.all<{proposal_id:string;role_id:string|null;project:string|null;task_id:string;task_title:string|null;changes:string;created_at:string}>(
     `SELECT p.proposal_id,p.role_id,p.project,p.task_id,t.title AS task_title,p.changes,p.created_at
     FROM fixed_role_proposals p
+    LEFT JOIN fixed_roles owner ON owner.role_id=COALESCE(p.role_id,p.proposal_id)
     LEFT JOIN local_task_sources s ON s.task_id=p.task_id AND s.source_scope=p.source_scope
     LEFT JOIN tasks t ON t.task_id=s.task_id
     WHERE p.source_scope IN (SELECT value FROM json_each(?))
+    AND ((p.role_id IS NULL AND owner.role_id IS NULL) OR owner.role_id IN (SELECT value FROM json_each(?)))
     ${focus==='new'?'AND p.role_id IS NULL':focus?'AND (p.role_id=? OR p.proposal_id=?)':''}
     AND (p.project IS NULL OR p.project IN (SELECT value FROM json_each(?))) ORDER BY p.created_at DESC,p.proposal_id ${summary?'LIMIT 21 OFFSET ?':''}`,
-    [visible,...(focus&&focus!=='new'?[focus,focus]:[]),JSON.stringify([...projectKeys]),...(summary?[proposalOffset]:[])])
+    [visible,JSON.stringify([...visibleRoles.keys()]),...(focus&&focus!=='new'?[focus,focus]:[]),JSON.stringify([...projectKeys]),...(summary?[proposalOffset]:[])])
   return {compact:summary,proposal_next:summary&&suggestions.length>20?proposalOffset+20:null,evidenceTasks,projects:roleProjects(workspaces),
-    roles:tx.all<Row & {art:string|null;has_art:number;art_position:number;art_revision:number;framing:string|null}>(listedSQL.replace('v.*',`v.*,${includeArt?'r.art':'NULL AS art'},(r.art IS NOT NULL) has_art,r.art_position,r.art_revision,r.framing`)+' ORDER BY r.role_id').filter(row=>canManage(decode(row),projectKeys)).map(row=>{
+    roles:directoryRows.filter(row=>visibleRoles.has(row.role_id)).map(row=>{
       const tasks=(histories.get(row.role_id)??[]).map(({source_scope,...h})=>({...h,origin:sources.get(source_scope)!}))
       const totals:Record<string,number>=Object.create(null),entries=counts.get(row.role_id)??[]
       for(const c of entries){const ws=sources.get(c.source_scope)!.workspace_id;totals[ws]=(totals[ws]??0)+c.total}
@@ -359,16 +369,16 @@ export function roleDirectory(tx:ReadTx,sources:Map<string,TaskLedgerOrigin>,wor
       const queued=assigned.filter(a=>a.status==='queued'&&!a.wait_reason).length
       const waiting=assigned.filter(a=>a.wait_reason||['waiting','blocked_pre','blocked_post'].includes(a.status)).length
       const reviewsForRole = firstReviewCounts(reviewedRoles.get(row.role_id)??[], now)
-      const stored=decode(row),def=visibleDefinition(stored,projectKeys),compact=summary&&focus!==row.role_id
+      const stored=visibleRoles.get(row.role_id)!,def=visibleDefinition(stored,projectKeys),compact=summary&&focus!==row.role_id
       const reasons=compact?[]:assigned.flatMap(a=>a.wait_reason?[a.wait_reason]:[])
       const waits=summary?[...new Set(reasons)].slice(0,20):reasons
       const definition=compact?{...defaultRole,name:def.name,brief:def.brief,tags:def.tags,enabled:def.enabled,projects:def.projects}:def
       return {summary,compact,workspace_completed:totals,has_art:Boolean(row.has_art),auto_suggest:autoEnabled.has(row.role_id),
         partial_membership:stored.projects.length!==def.projects.length,
         ...reviewsForRole,active,queued,waiting,waits,id:row.role_id,version:row.version,definition,image:row.art,position:row.art_position,framing:row.framing?framing.parse(JSON.parse(row.framing)):null,art_revision:row.art_revision,tasks,completed,grade:roleGrade(completed)}
-    }),proposals:(summary?suggestions.slice(0,20):suggestions).filter(p=>{if(p.project&&!projectKeys.has(p.project))return false;const id=p.role_id??p.proposal_id;const row=tx.get<Row>(currentSQL+' WHERE r.role_id=?',[id]);return row?!row.deleted_at&&canManage(decode(row),projectKeys):!p.role_id}).map(p=>{
-      const row=tx.get<Row>(currentSQL+' WHERE r.role_id=?',[p.role_id??p.proposal_id])
-      const visibleRole=row?visibleDefinition(decode(row),projectKeys):defaultRole
+    }),proposals:(summary?suggestions.slice(0,20):suggestions).map(p=>{
+      const stored=visibleRoles.get(p.role_id??p.proposal_id)
+      const visibleRole=stored?visibleDefinition(stored,projectKeys):defaultRole
       const current=fieldsOf(p.project?{...visibleRole,...effectiveRole(visibleRole,p.project)}:visibleRole)
       const changes=(JSON.parse(p.changes) as Change[]).filter(c=>!['projects','overrides'].includes(c.field)||[c.before,c.after].every(v=>!v||(Array.isArray(v)?v:Object.keys(v)).every(k=>projectKeys.has(k))))
       return {...p,changes:changes.map(c=>({...c,current:current[c.field],conflict:c.state==='pending'&&canonicalJson(current[c.field])!==canonicalJson(c.before)}))}

@@ -388,7 +388,7 @@ export async function serveDshOrchestra(options: Omit<Parameters<typeof serveOrc
     throw error
   }
 }
-import type { HostAgentFactory } from './executor/session.ts'
+import { resolveToolSet, type HostAgentFactory } from './executor/session.ts'
 import { ExecutionCancels } from './service/execution-cancels.ts'
 import {
   createExecutionScheduler, createExecutionSchedulerFromConfig, runThroughScheduler, type ExecutionScheduler,
@@ -582,10 +582,15 @@ export function createOrchestra(opts: OrchestraOptions & { db?: Db }, proof?: sy
           if(!executor?.roleExecution||p.standaloneTool)roleWait('此执行器尚未提供固定角色隔离能力')
           const run=makeTx(db.raw).get<{run_id:string;task_id:string;workflow_id:string;workflow_version:string}>('SELECT run_id,task_id,workflow_id,CAST(workflow_version AS TEXT) AS workflow_version FROM runs WHERE run_id=?',[role.run_id])!
           const planSpecs=resolveApprovedPlanNodeSpecs(db,catalog,resources?.registry??executorDeps.registry,run)
-          const spec=planSpecs?.[resolvePinnedNodeId(makeTx(db.raw),p.nodeRunId)]
+          const pinnedNode = resolvePinnedNodeId(makeTx(db.raw), p.nodeRunId)
+          const spec=planSpecs?.[pinnedNode]
           if(!spec)roleWait('无法核验角色步骤的已批准输入')
           admitted={...p,input:spec.input??{},tools:spec.tools,outputSchema:spec.outputSchema??{}}
-          const bridge=await executor.roleExecution({role,node_run_id:p.nodeRunId,attempt:p.attempt,action_generation:current.action_generation+1},admitted.tools.map(t=>t.command),AbortSignal.any([signal,roleLifetime.signal]))
+          // Match createExecutorAgent's registered command names. The actual
+          // calls remain constrained by admitted.tools and the workflow policy.
+          const policy = catalog.toolPolicyFor(run.workflow_id, run.workflow_version, pinnedNode)
+          const commands = resolveToolSet(resources?.registry ?? executorDeps.registry, policy).map(tool => tool.name)
+          const bridge=await executor.roleExecution({role,node_run_id:p.nodeRunId,attempt:p.attempt,action_generation:current.action_generation+1},commands,AbortSignal.any([signal,roleLifetime.signal]))
           if(bridge)roleExecution={bridge,agents:bridgeHostAgentFactory(bridge)}
           withTx(db,tx=>tx.run('DELETE FROM fixed_role_waits WHERE node_run_id=?',[p.nodeRunId]))
         }catch(error){
@@ -733,7 +738,9 @@ export function createOrchestra(opts: OrchestraOptions & { db?: Db }, proof?: sy
     }),
     controlTask: (body, actor, now) => {
       requireCapability(opts.phase, 'panel')
-      return controlTask(db, body, actor, now)
+      return controlTask(db, body, actor, now, opts.phase === 'S6' && executorDeps ? {
+        runtime, registryForRun: id => localExecutionResourceRouter?.forRun(id).registry ?? registry,
+      } : undefined)
     },
     setTaskArchive: (body, actor, now) => {
       requireCapability(opts.phase, 'panel')

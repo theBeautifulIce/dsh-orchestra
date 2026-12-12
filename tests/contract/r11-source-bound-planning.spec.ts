@@ -19,6 +19,19 @@ import { sha256Hex } from '../../src/core/canonical.ts'
 import { materialGrant,readMaterial } from '../../src/service/plan-materials.ts'
 import { defaultRole } from '../../src/core/fixed-role.ts'
 import { uuidv7 } from '../../src/core/ids.ts'
+import { transitionNode } from '../../src/service/commands/node-state.ts'
+import { acquireNodeRunInTx } from '../../src/service/commands/runtime.ts'
+import { releaseLease, loadNodeRun } from '../../src/service/commands/lease.ts'
+import { appendNodeRunEvent } from '../../src/infra/db/ledger.ts'
+import { closeRun } from '../../src/service/commands/run-close.ts'
+import { applyReport } from '../../src/service/commands/apply-report.ts'
+import { registerRunArtifactInTx } from '../../src/service/artifact-store.ts'
+import { recordArtifactPublication } from '../../src/service/artifact-completion.ts'
+import { readBoundText, textTarget } from '../../src/service/text-result.ts'
+import { readApprovedTaskPlanForRun } from '../../src/service/task-planning.ts'
+import { controlTask, type TaskControlInput } from '../../src/service/commands/task-control.ts'
+import { withLocalProfileOperation } from '../../src/service/local-profile-operations.ts'
+import { ScriptedClock } from '../../src/core/clock.ts'
 import { mutateRole } from '../../src/service/fixed-roles.ts'
 
 const now='2026-11-28T00:00:00.000Z', actor='local-dsh:operator'
@@ -26,7 +39,7 @@ const text='计算 10000−7600，只在聊天中交付结果。'
 const contract=requirementsContractSchema.parse({version:1,start_policy:'plan_only',sources:[{message_id:'m',text}],constraints:[]})
 const input={goal:'计算余额',requirements:[],workflow_id:'review',workflow_version:'1',requirements_contract:contract}
 const ir={title:'余额核验',workflow_id:'review',workflow_version:'1',steps:[{node_id:'calc',source_fragment_ids:['s1.1'],goal_ids:['goal'],tools:[],complexity:'routine',model_reason:'简单算术'}],deliverables:[{title:'计算结果',node_id:'calc',goal_ids:['goal'],acceptance:{kind:'chat/text_result'}}],open_conditions:[]}
-async function fixture(propose:TaskPlanningOptions['propose'], run:(f:{host:ReturnType<typeof createTaskPlanningHost>;registry:ToolRegistry;db:ReturnType<typeof openDb>;catalog:WorkflowCatalog;sourceScope:string})=>Promise<void>, definition?:WorkflowDoc){
+async function fixture(propose:TaskPlanningOptions['propose'], run:(f:FixtureContext)=>Promise<void>, definition?:WorkflowDoc){
   const dir=mkdtempSync(join(tmpdir(),'orch-source-bound-'))
   const authority=localProfileAuthority(join(dir,'profile'),actor), secret=deriveLedgerSecret('a'.repeat(64),authority.identity), file=join(dir,localProfileLedgerName(authority))
   try {
@@ -43,7 +56,7 @@ async function fixture(propose:TaskPlanningOptions['propose'], run:(f:{host:Retu
       })
       catalog.adopt(published.definition,published.definition_hash)
       const host=createTaskPlanningHost(db,catalog,registry,{propose,localSourceScope:()=>origin.identity,timeoutMs:30000})
-      await run({host,db,catalog,registry,sourceScope:origin.identity})
+      await run({host,db,catalog,registry,sourceScope:origin.identity,secret})
     } finally {db.raw.close()}
   } finally {rmSync(dir,{recursive:true,force:true})}
 }
@@ -73,13 +86,13 @@ it('profile plan with a real open condition persists as blocked and never starts
     expect(db.raw.prepare('SELECT COUNT(*) AS n FROM runs').get()).toMatchObject({n:0})
   })
 })
-it('保留步骤的固定命令，纠正缺少该命令授权的角色分派', async () => {
+it.each([true, false])('流程授权和执行会话校验相同的固定命令，步骤显式选用命令 %s', async (selected) => {
   const workflowId = 'review-fixed-command'
   const command = 'read_registered_sample'
-  const localRole = uuidv7(), remoteRole = uuidv7()
+  const localRole = uuidv7(), remoteRole = uuidv7(), capableRole = uuidv7()
   let calls = 0
   await fixture(async offered => {
-    expect(offered.fixed_roles).toMatchObject([{ role_id: localRole, version: 1, tools: [] }])
+    expect(offered.fixed_roles).toMatchObject([{ role_id: capableRole, version: 1, tools: [command] }])
     expect(offered.workflows[0]?.nodes[0]).toMatchObject({ id:'calc', allowsIndependentRole:false, toolAllow:[command] })
     calls++
     if (calls === 2) {
@@ -87,16 +100,16 @@ it('保留步骤的固定命令，纠正缺少该命令授权的角色分派', a
     }
     return {
       ...ir, workflow_id: workflowId,
-      steps: [{ ...ir.steps[0], tools: [command], ...(calls===1 && {
-        fixed_role_id: localRole, fixed_role_version: 1, fixed_role_reason: '熟悉余额核验',
+      steps: [{ ...ir.steps[0], tools: selected ? [command] : [], ...((calls===1 || !selected) && {
+        fixed_role_id: calls===1 ? localRole : capableRole, fixed_role_version: 1, fixed_role_reason: '熟悉余额核验',
       }) }],
     }
   }, async ({ host, db, catalog, registry, sourceScope }) => {
     registry.register({ name:command, capability:'read_only', command:{ bin:process.execPath, args:[] } })
     const published = withTx(db, tx => {
-      for (const [id, endpoint] of [[localRole, 'local'], [remoteRole, 'independent']] as const) {
+      for (const [id, endpoint] of [[localRole, 'local'], [remoteRole, 'independent'], [capableRole, 'local']] as const) {
         mutateRole(tx, { action:'save', role_id:id, base:0,
-          definition:{ ...defaultRole, name:endpoint, brief:'熟悉余额核验', endpoint, tools:endpoint==='independent'?[command]:[] },
+          definition:{ ...defaultRole, name:endpoint, brief:'熟悉余额核验', endpoint, tools:id===localRole?[]:[command] },
         }, new Set(), new Set([sourceScope]))
       }
       createWorkflow(tx, { workflowId, name:'登记数据核验', actor, now, localSourceScope:sourceScope, definition:{
@@ -114,10 +127,11 @@ it('保留步骤的固定命令，纠正缺少该命令授权的角色分派', a
     const { view } = await host.propose({ ...input, workflow_id:workflowId }, actor, now)
     expect(calls).toBe(2)
     expect(view.quality.ready).toBe(true)
-    expect(view.proposal.steps[0]).not.toHaveProperty('role_binding')
+    if (selected) expect(view.proposal.steps[0]).not.toHaveProperty('role_binding')
+    else expect(view.proposal.steps[0]?.role_binding?.role_id).toBe(capableRole)
     const launched=host.confirm({plan_id:view.plan_id,content_hash:view.content_hash,confirmed:true},actor,now)
     expect(resolveApprovedPlanNodeSpecs(db,catalog,registry,{...launched,workflow_id:workflowId,workflow_version:'1'})?.calc?.tools)
-      .toMatchObject([{command}])
+      .toEqual(selected ? [expect.objectContaining({command})] : [])
   })
 })
 it('同一句双来源交办可纠正并行职责，确认后两个来源和汇总依赖各自可复核',async()=>{
@@ -309,4 +323,115 @@ it('含审批要求的新会话材料只向主脑提供元数据，确认后才�
     const pin=view.brief.materials![0]!
     expect(withTx(db,tx=>readMaterial(tx,materialGrant(actor,pin.draft),launched.run_id,'calc',pin,Date.now()))).toBe(body)
   })
+})
+
+type FixtureContext = {host:ReturnType<typeof createTaskPlanningHost>;registry:ToolRegistry;db:ReturnType<typeof openDb>;catalog:WorkflowCatalog;sourceScope:string;secret:string}
+function recoveryFor(f:FixtureContext) {
+  const {db,secret,catalog,registry}=f
+  const runtime={db,secret,catalog,phase:'S6' as const,clock:new ScriptedClock('restart',{wallClockMs:Date.parse(now)})}
+  const recovery={runtime,registryForRun:()=>registry}
+  const run=(input:TaskControlInput,by=actor)=>withLocalProfileOperation(db,f.sourceScope,input.operation_id,
+    ()=>controlTask(db,input,by,now,recovery))
+  return {runtime,recovery,run}
+}
+function failRemaining(f:FixtureContext,launch:{task_id:string;run_id:string},action:'retry_failed'|'restart'):TaskControlInput {
+  const {db,secret}=f
+  withTx(db,tx=>{
+    for(const {node_run_id} of tx.all<{node_run_id:string}>("SELECT node_run_id FROM node_runs WHERE run_id=? AND status='queued'",[launch.run_id])){
+      appendNodeRunEvent(tx,secret,node_run_id,'dispatch.failed',{reason:'upstream failure',error_code:'RESOLUTION_NOT_AVAILABLE'})
+      tx.run("UPDATE node_runs SET status='failed' WHERE node_run_id=?",[node_run_id])
+    }
+    expect(closeRun(tx,secret,launch.run_id,now)).toBe('failed')
+  })
+  return {task_id:launch.task_id,expected_revision:0,expected_run_id:launch.run_id,expected_archived_at:null,operation_id:uuidv7(),action}
+}
+it('从头重跑保留原记录，只认当前项目和原创建者，重试请求不多开运行',async()=>{
+  await fixture(async()=>ir,async f=>{
+    const {host,db,catalog,registry}=f
+    const {view}=await host.propose(input,actor,now)
+    const launched=host.confirm({plan_id:view.plan_id,content_hash:view.content_hash,confirmed:true},actor,now)
+    const request=failRemaining(f,launched,'restart')
+    const {run,recovery}=recoveryFor(f)
+    expect(()=>controlTask(db,request,actor,now,recovery)).toThrow()
+    expect(()=>run(request,'other')).toThrow()
+    expect(()=>run({...request,expected_revision:1})).toThrow()
+    const result=run(request)
+    expect(result).toMatchObject({task_id:launched.task_id,action:'restart',revision:1,reused:0})
+    expect(run(request)).toEqual(result)
+    expect(()=>run({...request,operation_id:uuidv7()})).toThrow()
+    const rows=db.raw.prepare('SELECT run_id,status FROM runs WHERE task_id=? ORDER BY rowid').all(launched.task_id)
+    expect(rows).toEqual([{run_id:launched.run_id,status:'failed'},{run_id:expect.any(String),status:'running'}])
+    const next=rows[1] as {run_id:string}
+    expect(resolveApprovedPlanNodeSpecs(db,catalog,registry,{...launched,...next,workflow_id:'review',workflow_version:'1'})?.calc?.input)
+      .toMatchObject({step:text,source_bound_execution:true})
+    expect(host.confirm({plan_id:view.plan_id,content_hash:view.content_hash,confirmed:true},actor,now).run_id).toBe(launched.run_id)
+  })
+})
+it.each(['unsigned','side_effect','unknown_stop'])('重跑拒绝不安全的旧记录 %s',async kind=>{
+  await fixture(async()=>ir,async f=>{
+    const {db,host,secret}=f
+    const {view}=await host.propose(input,actor,now)
+    const launched=host.confirm({plan_id:view.plan_id,content_hash:view.content_hash,confirmed:true},actor,now)
+    const request=failRemaining(f,launched,'restart')
+    withTx(db,tx=>{
+      const id=tx.get<{node_run_id:string}>('SELECT node_run_id FROM node_runs WHERE run_id=?',[launched.run_id])!.node_run_id
+      if(kind==='unsigned')appendNodeRunEvent(tx,'untrusted signer',id,'dispatch.failed',{reason:'broken proof'})
+      if(kind==='side_effect')appendNodeRunEvent(tx,secret,id,'bridge.tool.start',{payload:{tool:'send_message'}})
+      if(kind==='unknown_stop')tx.run("UPDATE node_runs SET executor_agent_id='unconfirmed' WHERE node_run_id=?",[id])
+    })
+    expect(()=>recoveryFor(f).run(request)).toThrow()
+    expect(db.raw.prepare('SELECT count(*) AS n FROM runs').get()).toEqual({n:1})
+  })
+})
+it.each(['valid','expired','restart'])('完整重验已完成的并行步骤并保持后续依赖 %s',async mode=>{
+  const goal='从aihot和B站汇总今天的ai热点'
+  const ids=['collect_a','collect_b','merge']
+  const definition:WorkflowDoc={name:'核验',
+    nodes:[{node_id:'start',type:'trigger',title:'开始',position:{x:0,y:0}},
+      ...ids.map((node_id,i)=>({node_id,type:'agent' as const,title:node_id,position:{x:100+i*100,y:0},config:{side_effect_policy:'pure' as const}}))],
+    edges:[{from:'start',to:'collect_a'},{from:'start',to:'collect_b'},{from:'collect_a',to:'merge'},{from:'collect_b',to:'merge'}]}
+  const steps=ids.map((node_id,i)=>({...ir.steps[0],node_id,...(i<2&&{source_fragment_ids:[],source_quotes:[{fragment_id:'s1.1',quote:i===0?'aihot':'B站'}]})}))
+  await fixture(async()=>({...ir,steps,deliverables:steps.map(({node_id})=>({...ir.deliverables[0],node_id}))}),async f=>{
+    const {host,db,secret,catalog}=f
+    const {run,runtime}=recoveryFor(f)
+    const {view}=await host.propose({...input,goal,requirements_contract:{...contract,sources:[{message_id:'m',text:goal}]}},actor,now)
+    const launched=host.confirm({plan_id:view.plan_id,content_hash:view.content_hash,confirmed:true},actor,now)
+    const targetId=withTx(db,tx=>{
+      const nodeRunId=tx.get<{node_run_id:string}>("SELECT node_run_id FROM node_runs WHERE run_id=? AND node_id='collect_a'",[launched.run_id])!.node_run_id
+      const lease=acquireNodeRunInTx(tx,runtime,{nodeRunId,ownerEpoch:db.epoch,leaseTtlMs:30000,now})
+      const row=loadNodeRun(tx,nodeRunId)
+      const args={nodeRunId,attempt:1,now,reason:'test'}
+      transitionNode(tx,secret,{...args,from:'dispatched',to:'started',revision:row.revision})
+      const target=textTarget(view.plan_id,view.content_hash,0,row)
+      const file=registerRunArtifactInTx(tx,{...target,runId:launched.run_id,nodeRunId,bytes:Buffer.from('已核验的热点条目'),
+        retainUntil:new Date(Date.parse(now)+60000).toISOString()},now)
+      recordArtifactPublication(tx,secret,row,row,target.fileName,file)
+      transitionNode(tx,secret,{...args,from:'started',to:'verifying',revision:loadNodeRun(tx,nodeRunId).revision,verifyAnchor:runtime.clock.sample()})
+      expect(applyReport(tx,secret,{nodeRunId,attempt:1,generation:lease.action_generation,expectedStatus:'verifying',now,
+        report:{report_id:uuidv7(),node_run_id:nodeRunId,attempt:1,status:'done',output:{summary:'热点',completion:{outcome:'completed'}}}},catalog,true)).toMatchObject({accepted:true})
+      releaseLease(tx,{nodeRunId,now})
+      return file.artifact_id
+    })
+    const request=failRemaining(f,launched,mode==='restart'?'restart':'retry_failed')
+    if(mode==='expired'){
+      db.raw.prepare('UPDATE artifacts SET retain_until=? WHERE artifact_id=?').run(now,targetId)
+      expect(()=>run(request)).toThrow('无法重新核验')
+      expect(db.raw.prepare('SELECT count(*) AS n FROM runs').get()).toEqual({n:1})
+      expect(db.raw.prepare('SELECT count(*) AS n FROM task_plans').get()).toEqual({n:1})
+      expect(db.raw.prepare('SELECT status,current_run_id,control_revision FROM tasks').get()).toMatchObject({status:'failed',current_run_id:launched.run_id,control_revision:0})
+      return
+    }
+    const result=run(request) as {run_id:string;reused:number}
+    expect(result.reused).toBe(mode==='valid'?1:0)
+    const state=db.raw.prepare('SELECT node_id,status FROM node_runs WHERE run_id=? ORDER BY node_id').all(result.run_id)
+    expect(state).toEqual(ids.map((node_id,i)=>({node_id,status:i===0&&mode==='valid'?'done':'queued'})))
+    const plan=withTx(db,tx=>readApprovedTaskPlanForRun(tx,result.run_id))!
+    expect(plan.plan_id).not.toBe(view.plan_id)
+    expect(plan.content_hash).toBe(view.content_hash)
+    if(mode==='valid'){
+      expect(withTx(db,tx=>readBoundText(tx,result.run_id,'collect_a',plan.plan_id,plan.content_hash,0,now))).toMatchObject({sha256:sha256Hex('已核验的热点条目')})
+      expect(withTx(db,tx=>readBoundText(tx,result.run_id,'collect_a',plan.plan_id,plan.content_hash,0,new Date(Date.parse(now)+60001).toISOString()))).toBeNull()
+    }
+    expect(withTx(db,tx=>readBoundText(tx,launched.run_id,'collect_a',view.plan_id,view.content_hash,0,now))?.artifact_id).toBe(targetId)
+  },definition)
 })

@@ -64,6 +64,80 @@ it.each([
   }
 })
 
+it.each(['progress','stalled','unavailable','no-evidence','cancelled','repeated','stale','late-progress'] as const)(
+  '复查原步骤的进展，不重新派发、不越过取消或代次 %s', async scenario => {
+    const {db,dir}=freshLedger()
+    try {
+      seed(db)
+      const lease = withTx(db, tx => {
+        tx.run("UPDATE node_runs SET status='queued',attempt=1 WHERE node_run_id='nr1'")
+        const result = acquireLease(tx, TEST_SECRET, {nodeRunId:'nr1',ownerEpoch:db.epoch,leaseTtlMs:120_000,now:NOW})
+        tx.run("UPDATE node_runs SET status='started',executor_agent_id='agent_1',executor_session_id='sess_1' WHERE node_run_id='nr1'")
+        return result
+      })
+      vi.useFakeTimers({toFake:['performance']})
+      const binding = { nodeRunId:'nr1',attempt:1,actionGeneration:lease.actionGeneration,executorAgentId:'agent_1',executorSessionId:'sess_1' }
+      const abort = new AbortController()
+      let completed = scenario==='progress' ? 2 : 0
+      const review = vi.fn<NonNullable<BridgeTransport['reviewProgress']>>(async (_binding, facts) => {
+        expect(facts).not.toHaveProperty('arguments')
+        if (scenario==='unavailable') throw Error('provider offline')
+        if (scenario==='stalled'||scenario==='late-progress') return {decision:'stalled',reason:'no_progress'}
+        return {decision:'continue',reason:'tool_progress',model:'fixture'}
+      })
+      const bridge = new BridgeClient({
+        async request() { throw Error('should not dispatch') }, async *listen(){}, fenceAttemptTools:()=>true,
+        observeAttempt:()=>({observedRunning:true,hasToolCall:true,
+          progress:{chunks:0,completed,failed:0,repeated:scenario==='repeated'?4:0,in_flight:0}}),
+        reviewProgress:review,
+      })
+      const supervision=superviseOrdinaryAttempt({db,secret:TEST_SECRET,bridge,binding,signal:abort.signal,
+        clock:new ScriptedClock('fixture-boot',{wallClockMs:Date.parse(NOW)}),leaseId:lease.leaseId,
+        ownerEpoch:db.epoch,nowAt:()=>NOW,timeoutMs:1000,unknownWatchdogMs:120_000})
+      bridge.installAttemptMonitor({binding,budget:supervision.budget,actionTimeoutMs:1000},supervision.mayUseTools,abort.signal)
+      const tick=async(ms:number)=>{
+        vi.advanceTimersByTime(ms)
+        supervision.poll()
+        await new Promise<void>(resolve=>setImmediate(resolve))
+        return supervision.poll()
+      }
+      expect(await tick(999)).toBe(true)
+      expect(review).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(2)
+      expect(supervision.poll()).toBe(true)
+      expect(supervision.mayUseTools()).toBe(true)
+      await new Promise<void>(resolve=>setImmediate(resolve))
+      expect(review).toHaveBeenCalledTimes(1)
+      if(scenario==='cancelled')abort.abort()
+      if(scenario==='late-progress')completed++
+      if(scenario==='stale')db.raw.exec("UPDATE node_runs SET action_generation=action_generation+1 WHERE node_run_id='nr1'")
+      const receipts=()=>db.raw.prepare("SELECT json_extract(payload,'$.outcome') AS outcome FROM node_run_events WHERE type='executor.progress_review' ORDER BY seq").all()
+      if(scenario==='stale'||scenario==='cancelled'){
+        expect(supervision.poll()).toBe(false)
+        expect(supervision.mayUseTools()).toBe(false)
+        expect(receipts()).toHaveLength(0)
+        return
+      }
+      expect(supervision.poll()).toBe(true)
+      if(scenario==='stalled'||scenario==='repeated'){
+        expect(receipts()).toEqual([{outcome:'observe'}])
+      }else{
+        expect(supervision.mayUseTools()).toBe(true)
+        expect(receipts()).toEqual([{outcome:scenario==='progress'?'extended':'grace'}])
+        expect(db.raw.prepare("SELECT status,lease_id,action_generation FROM node_runs WHERE node_run_id='nr1'").get())
+          .toMatchObject({status:'started',lease_id:lease.leaseId,action_generation:binding.actionGeneration})
+        await tick(30001)
+        if(scenario==='progress')await tick(30001)
+      }
+      expect(supervision.mayUseTools()).toBe(false)
+      expect(supervision.lateStatus()).toMatchObject({status:'stopping'})
+    } finally {
+      vi.useRealTimers()
+      db.raw.close()
+      rmSync(dir,{recursive:true,force:true})
+    }
+  })
+
 it.each([true, false])('bounds signed final receipt intake while the resident native agent is idle (in grace: %s)', (inGrace) => {
   const { db, dir } = freshLedger()
   try {

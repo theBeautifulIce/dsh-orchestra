@@ -16,6 +16,7 @@ const TITLES: Record<string, string> = {
   'report.stale': '忽略过期报告', 'report.contradicted': '检测到报告冲突',
   'bridge.step': '智能体执行步骤', 'bridge.turn': '智能体提交报告', 'bridge.tool.call': '智能体请求调用工具',
   'bridge.tool.start': '宿主开始调用工具', 'bridge.tool.result': '宿主返回工具结果',
+  'executor.result_reused':'已重新核验并复用原成果', 'executor.progress_review':'执行进度复查', 'executor.observation_only':'已停止发起新操作，等待原步骤回报',
   'executor.model_selected': '选择执行模型', 'executor.model_confirmed': '宿主确认模型',
   'executor.model_used': '记录模型调用与用量', 'executor.model_rejected': '模型选择未获确认',
   [NATIVE_REVIEW_EVENT]: '原生工具审核回执', 'approval.role_human':'独立角色人工裁决',
@@ -84,6 +85,24 @@ export function describeEvent(type: string, payload: string | null): Detail[] {
       }
     }
     if(Array.isArray(body.tools)&&Number(body.tool_count)>body.tools.length)add(details,'名单范围',`记录前 ${body.tools.length} 个工具名称`)
+  }
+  if (type === 'executor.result_reused') {
+    add(details,'原运行',body.previous_run_id)
+    add(details,'原步骤',body.previous_node_run_id)
+    add(details,'复用成果数',Array.isArray(body.artifacts) ? body.artifacts.length : undefined)
+  }
+  if (type === 'executor.progress_review') {
+    const reasons: Record<string,string> = { producing:'仍在生成内容', tool_progress:'有新工具结果', tool_pending:'工具仍在执行',
+      no_progress:'没有新进展', repeated_failure:'重复调用或连续失败', insufficient:'进展证据不足' }
+    add(details, '处理', body.outcome === 'extended' ? '主脑判断有进展，继续执行' :
+      body.outcome === 'grace' ? '给一次额外观察时间' : '停止发起新操作，核验原步骤')
+    add(details, '依据', body.waiting_approval ? '正在等待权限确认' : body.looping ? '相同调用连续返回相同结果' :
+      body.decision === 'unavailable' ? '未能取得主脑判断' : reasons[String(body.reason)])
+    add(details, '下次复查', Number(body.next_ms) > 0 ? Math.ceil(Number(body.next_ms)/1000) + ' 秒后' : undefined)
+    add(details, '主脑模型', body.model)
+    add(details, '本轮输出片段', body.chunks)
+    add(details, '工具成功次数', body.completed)
+    add(details, '工具失败次数', body.failed)
   }
   if(type==='decision.resolved'){
     const actors:Record<string,string>={human:'人工',agent:'核验代理',system:'系统'}

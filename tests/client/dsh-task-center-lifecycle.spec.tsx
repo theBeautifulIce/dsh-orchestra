@@ -240,3 +240,33 @@ it('removing source stores exits and cancels only the source surface while globa
     expect(sourceCalls).toHaveLength(before)
   } finally { view.unmount(); await sources?.dispose(); await test.plugin.dispose(); vi.unstubAllGlobals() }
 })
+
+it('只有失败的当前任务可以确认重跑，继续和从头开始使用不同的操作并绑定原账本',async()=>{
+  const item=row('failed-task','alpha')
+  item.task={...item.task,trigger_kind:'manual',autonomy:'supervised',status:'failed',current_run_status:'failed',
+    current_run_id:'old-run',trigger_enabled:null,step_done:1,step_total:3,unverified_count:0,open_decision_count:0,
+    max_side_effect_level:'pure',controls:{revision:7,paused_at:null,deleted_at:null}}
+  const requests:unknown[]=[]
+  vi.stubGlobal('fetch',vi.fn(async(input:RequestInfo|URL,init?:RequestInit)=>{
+    const query=new URL(String(input),'http://localhost').searchParams
+    const path=new URL(query.get('path')!,'http://orchestra.invalid').pathname
+    if(init?.method==='POST'){
+      requests.push({path,scope:query.get('scope'),ledger:query.get('ledgerId'),body:JSON.parse(String(init.body))})
+      return response({})
+    }
+    if(path==='/v1/local-task-center')return response({...result(new URLSearchParams()),engine_state:'active',management_available:true,items:[item],next_cursor:null})
+    if(path==='/health')return response({ok:true,scope:'task-center',management_available:true})
+    return response(page([]))
+  }))
+  const test=await fixture(),view=test.view
+  const button=(text:string)=>Array.from(view.container.querySelectorAll('button')).find(b=>b.textContent===text)!
+  try{
+    await view.flush();await view.click(button('列表'))
+    await view.click(button('从头重跑'));await view.click(button('取消'))
+    expect(requests).toHaveLength(0)
+    await view.click(button('从失败步骤继续'));await view.click(button('确认继续'));await view.flush()
+    await view.click(button('从头重跑'));await view.click(button('确认重跑'));await view.flush()
+    expect(requests).toEqual(['retry_failed','restart'].map(action=>({path:'/v1/tasks/control',ledger:item.origin.ledger_id,scope:'task-manage',
+      body:expect.objectContaining({task_id:item.task_id,action,expected_run_id:'old-run',expected_revision:7,operation_id:expect.any(String)})})))
+  }finally{view.unmount();await test.plugin.dispose();vi.unstubAllGlobals()}
+})

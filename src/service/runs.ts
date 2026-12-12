@@ -110,6 +110,8 @@ export function createRun(db: Db, catalog: WorkflowCatalog, p: CreateRunParams):
 export type TrustedTaskLocalAuthority = {
   // 必须与 workflows.owner_task_id 一致的预留任务号
   ownerTaskId: string
+  /** Server-only, after validating the human request and the previous execution. */
+  restartFrom?: string
 }
 
 /** 自动化只能通过已登记触发器取得重复启动同一任务的上下文。 */
@@ -209,7 +211,13 @@ export function createRunInTx(
       'SELECT task_id, status, current_run_id FROM tasks WHERE task_id = ?', [p.taskId],
     )
     if (!reserved) throw new OrchError('NOT_FOUND', '预留任务不存在', { task_id: p.taskId })
-    if (reserved.status !== 'reserved' || reserved.current_run_id !== null) {
+    if (trusted?.restartFrom) {
+      if (triggerId || p.nodeIds || !p.localSourceScope || p.triggerKind !== 'manual'
+        || p.taskId !== trusted.ownerTaskId || p.ownerTaskId !== p.taskId
+        || reserved.status !== 'failed' || reserved.current_run_id !== trusted.restartFrom) {
+        throw new OrchError('STALE_GENERATION', '原任务或运行已变化，请刷新后再试')
+      }
+    } else if (reserved.status !== 'reserved' || reserved.current_run_id !== null) {
       throw new OrchError('STALE_GENERATION', '预留任务已被占用或不在可绑定状态', {
         task_id: p.taskId,
         status: reserved.status,
@@ -247,6 +255,15 @@ export function createRunInTx(
         [runIdValue, p.now, taskIdValue],
       )
       if (bound.changes !== 1) throw new OrchError('STALE_GENERATION', '触发任务已暂停、已归档或不存在')
+    } else if (trusted?.restartFrom && p.taskId) {
+      if (!effectiveScope) throw new OrchError('FORBIDDEN', '无法确认原任务来源')
+      assertLocalBoundSource(tx, 'task', taskIdValue, effectiveScope)
+      const bound = tx.run(`UPDATE tasks SET status='running',display_status=NULL,current_run_id=?,updated_at=?,
+        revision=revision+1,control_revision=control_revision+1
+        WHERE task_id=? AND status='failed' AND current_run_id=? AND workflow_id=? AND CAST(workflow_version AS TEXT)=?
+        AND archived_at IS NULL AND deleted_at IS NULL AND operator_paused_at IS NULL AND trigger_kind='manual'`,
+      [runIdValue, p.now, taskIdValue, trusted.restartFrom, workflowId, version])
+      if (bound.changes !== 1) throw new OrchError('STALE_GENERATION', '原任务或流程已变化')
     } else if (p.taskId !== undefined) {
       if(effectiveScope)assertLocalBoundSource(tx,'task',taskIdValue,effectiveScope)
       // 预留任务行已存在：绑定 run，不新建任务。CAS 带 status/current_run_id 谓词，一个预留只能被消费一次
@@ -285,7 +302,7 @@ export function createRunInTx(
     const nodes = insertNodeRunsInTx(tx, runIdValue, picked.map((n) =>
       ({ node_id: n.node_id, node_type: n.type, effect: catalog.initialAgentEffect(n) })), p.now)
     appendEvent(tx, {
-      type: triggerId ? 'task.run_started' : 'task.created',
+      type: triggerId || trusted?.restartFrom ? 'task.run_started' : 'task.created',
       runId: runIdValue,
       payload: {
         task_id: taskIdValue, workflow_id: workflowId, workflow_version: version,

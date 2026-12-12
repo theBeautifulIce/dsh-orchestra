@@ -162,7 +162,9 @@ function roleFitsStep(workflow: WorkflowCandidate, node: WorkflowCandidate['node
   role: Pick<EffectiveRole, 'endpoint' | 'tools' | 'mcp'>, tools: readonly string[], restricted: boolean): boolean {
   return !workflow.workflowId.startsWith(DEV_PREFIX) && node?.type === 'agent' &&
     (role.endpoint === 'local' || node.allowsIndependentRole === true) &&
-    tools.every(tool => role.tools.includes(tool)) &&
+    // The session registers the entire workflow allow list after deny, even if
+    // the approved step will actually call only a subset of those commands.
+    [...node.declaredTools, ...tools].every(tool => role.tools.includes(tool)) &&
     ![...role.tools, ...role.mcp].some(genericRoleTool) &&
     !(restricted && role.tools.includes(AI_HOT_ROLE_TOOL))
 }
@@ -1384,20 +1386,7 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
       if (!current || current.hash !== row.workflow_hash) {
         throw new OrchError('CONFIRMATION_MISMATCH', '固定流程版本或工具授权已变化，请重新规划')
       }
-      const assigned = proposal.steps.filter(step => step.role_binding)
-      if (assigned.length) {
-        if (!scope) throw new OrchError('FORBIDDEN', '无法核验角色分派的原项目')
-        const { restricted } = taskAccess(brief.requirements_contract)
-        withReadTx(db, ({ tx }) => {
-          for (const step of assigned) {
-            const role = resolveRole(tx, step.role_binding!, scope)
-            const node = current.workflow.nodes.find(node => node.id === step.node_id)
-            if (!roleFitsStep(current.workflow, node, role, step.tools, restricted)) {
-              throw new OrchError('CONFIRMATION_MISMATCH', '计划中的角色无法执行「' + (node?.title ?? step.node_id) + '」，请重新准备计划', { node_id: step.node_id })
-            }
-          }
-        })
-      }
+      withReadTx(db, ({ tx }) => assertRoleAssignments(tx, current.workflow, brief, proposal, scope))
       const frozenForms = withReadTx(db, ({ tx }) => readFrozenFormSources(tx, planId, actor, scope, brief))
       if (!evaluateTaskPlanQuality(brief, proposal, current.workflow, false, frozenForms).ready) {
         throw new OrchError('CONFIRMATION_MISMATCH', '这份计划已不符合启动要求，请从原请求重新准备并核对计划。')
@@ -1607,6 +1596,64 @@ export function readApprovedTaskPlanForRun(tx: Pick<Tx, 'get'>, runId: string): 
     throw new OrchError('CONFIRMATION_MISMATCH', '运行与已批准计划的流程哈希不符')
   }
   return assertApprovedPlan(row, bound.workflow_id, bound.workflow_version,tx)
+}
+
+function assertRoleAssignments(tx: ReadTx, workflow: WorkflowCandidate, brief: PlanInput, proposal: TaskPlanProposal, scope?: string) {
+  const assigned = proposal.steps.filter(step => step.role_binding)
+  if (!assigned.length) return
+  if (!scope) throw new OrchError('FORBIDDEN', '无法核验角色分派的原项目')
+  const { restricted } = taskAccess(brief.requirements_contract)
+  for (const step of assigned) {
+    const role = resolveRole(tx, step.role_binding!, scope)
+    const node = workflow.nodes.find(node => node.id === step.node_id)
+    if (!roleFitsStep(workflow, node, role, step.tools, restricted)) {
+      throw new OrchError('CONFIRMATION_MISMATCH', '计划中的角色无法执行「' + (node?.title ?? step.node_id) + '」，请重新准备计划', { node_id: step.node_id })
+    }
+  }
+}
+
+/** The panel supplies no plan fields. Only a confirmed, still executable plan can be repeated. */
+export function prepareTaskRestart(tx: Tx, catalog: WorkflowCatalog, registry: ToolRegistry | undefined,
+  runId: string, taskId: string, actor: string, scope: string, now: string) {
+  const view = readApprovedTaskPlanForRun(tx, runId)
+  if (!view || view.launch?.task_id !== taskId || view.contract_version !== 2
+    || view.proposal.planning_protocol !== CURRENT_SOURCE_BOUND_PLANNING || view.brief.materials?.length
+    || !requirementsContractSchema.safeParse(view.brief.requirements_contract).success
+    || view.brief.requirements_contract?.sources.some(s => s.message_id.startsWith('legacy-form-'))
+    || view.proposal.workflow_id.startsWith(DEV_PREFIX) || (view.owner_task_id && view.owner_task_id !== taskId)) {
+    throw new OrchError('RESOLUTION_NOT_AVAILABLE', '此任务需要重新准备原始需求、材料或专用执行环境')
+  }
+  const { brief, proposal } = view
+  assertLocalBoundSource(tx, 'plan', view.plan_id, scope)
+  const source = tx.get<{workflow_hash: string}>('SELECT workflow_hash FROM task_plans WHERE plan_id=? AND created_by=?', [view.plan_id, actor])
+  if (!source) throw new OrchError('FORBIDDEN', '只允许原任务的创建人重跑')
+  catalog.requireWorkflowCapability(proposal.workflow_id)
+  const pinned = tx.get<PublishedRow>(PINNED_VERSION_SELECT
+    + " WHERE w.status='active' AND v.published_by IS NOT NULL AND w.workflow_id=? AND v.version=?",
+    [proposal.workflow_id, proposal.workflow_version])
+  const choice = pinned && readChoice(catalog, registry, pinned, tx, view.owner_task_id ?? null, scope)
+  if (!choice || choice.hash !== source.workflow_hash || !evaluateTaskPlanQuality(brief, proposal, choice.workflow, false).ready) {
+    throw new OrchError('CONFIRMATION_MISMATCH', '固定流程版本或工具授权已变化，请重新准备计划')
+  }
+  const definition = catalog.get(proposal.workflow_id, proposal.workflow_version)
+  if (definition.nodes.some(n => n.type !== 'agent' || n.parallel || catalog.initialAgentEffect(n) !== 'pure')) {
+    throw new OrchError('RESOLUTION_NOT_AVAILABLE', '仅能原地重跑只读智能体任务，审批、写入和专用流程请重新规划')
+  }
+  assertRolesAcceptNewRun(tx, proposal.steps)
+  assertRoleAssignments(tx, choice.workflow, brief, proposal, scope)
+  if (proposal.steps.some(step => step.role_binding)) {
+    const roles = roleCandidates(tx, scope)
+    if (proposal.steps.some(({ role_binding: b }) => b && !roles.some(role => role.role_id === b.role_id && role.version === b.version))) {
+      throw new OrchError('WORKFLOW_REVISION_CONFLICT', '原角色已更新，请重新准备计划')
+    }
+  }
+  const planId = uuidv7(), operationId = uuidv7()
+  tx.run(`INSERT INTO task_plans(plan_id,created_by,input_json,proposal_json,quality_json,workflow_hash,content_hash,
+      launch_operation_id,created_at,owner_task_id,auto_workflow_id,contract_version)
+    SELECT ?,created_by,input_json,proposal_json,quality_json,workflow_hash,content_hash,?,?,owner_task_id,auto_workflow_id,contract_version
+    FROM task_plans WHERE plan_id=? AND created_by=?`, [planId, operationId, now, view.plan_id, actor])
+  bindLocalPlanSource(tx, planId, scope)
+  return { view, planId, operationId }
 }
 
 /** The executor calls this inside its dispatch transaction, after the plan was confirmed and started. */

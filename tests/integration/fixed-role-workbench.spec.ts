@@ -260,6 +260,38 @@ it('preserves hidden project overrides, blocks unavailable evidence and compares
   } finally { await f.close() }
 })
 
+it('paginates only visible suggestions and does not reload each role per proposal', async () => {
+  const f = await setup()
+  try {
+    const old = uuidv7()
+    f.change({ action:'save', role_id:old, base:0, definition:roleDefinition })
+    const ids = withTx(f.db, tx => {
+      originalTask(tx, f.alpha, 'reviewed', [{ node:'check', role:old, status:'done', reported:true, assessment:'passed' }])
+      return Array.from({length:22}, (_, i) => {
+        const proposal = proposeRole(tx, f.alpha, 'reviewed', null, 0, {
+          definition: { ...roleDefinition, name:'审阅员 ' + i }, reasons: { name:'名称', brief:'简介' },
+        })
+        tx.run('UPDATE fixed_role_proposals SET created_at=? WHERE proposal_id=?',[new Date(Date.parse(now)+i*1000).toISOString(),proposal])
+        return proposal
+      })
+    })
+    const removed = ids.at(-1)!
+    f.change({ action:'accept', proposal_id:removed, fields:['name','brief'] })
+    f.change({ action:'delete', role_id:removed, base:1 })
+    const tx = makeTx(f.db.raw)
+    const sources = [...profileReadSources({tx,as_of_seq:0}, f.authority, f.registry).values()]
+    const origins = new Map(sources.map(s => [s.origin.identity, profilePublicOrigin(f.authority, s.origin, s.state)]))
+    const get = vi.spyOn(tx, 'get')
+    const page = (offset:number) => roleDirectory(tx, origins, f.workspaces, false, true, 'new', offset)
+    const first = page(0), last = page(20)
+    expect(first.proposal_next).toBe(20)
+    expect(first.proposals.map(p=>p.proposal_id)).toEqual(ids.slice(1,21).reverse())
+    expect(last.proposals.map(p=>p.proposal_id)).toEqual([ids[0]])
+    expect(last.proposal_next).toBeNull()
+    expect(get.mock.calls.filter(([sql]) => String(sql).includes('FROM fixed_roles r JOIN fixed_role_versions'))).toHaveLength(0)
+  } finally { await f.close() }
+})
+
 it('withdraws historical proposals when the original role is wholly outside the remaining projects', async () => {
   const f = await setup()
   try {

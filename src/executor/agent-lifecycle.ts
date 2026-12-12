@@ -30,6 +30,7 @@ export type AttemptSupervision = {
   mayUseTools(): boolean
   budget(rearmGeneration: number): number
   poll(finalReport?: BridgeEvent): boolean
+  close?(): void
 }
 
 export type AgentLifecycleDeps = {
@@ -145,7 +146,11 @@ export class AgentLifecycle {
     const closeToolAuthority = (): void => {
       this.toolAuthority.abort(new OrchError('STALE_GENERATION', '执行授权已结束，继续观察原尝试'))
     }
-    const timeout = setTimeout(() => { if (this.monitored) closeToolAuthority(); else expire() }, this.deps.timeoutMs)
+    const timeout = setTimeout(() => {
+      if (!this.monitored) expire()
+      // A resident attempt is polled against its current review window.
+      // Non-resident subscription and send still have the original hard bound.
+    }, this.deps.timeoutMs)
     const onAbort = (): void => { this.toolAuthority.abort(signal.reason); this.controller.abort(signal.reason) }
     if (signal.aborted) onAbort()
     else signal.addEventListener('abort', onAbort, { once: true })
@@ -213,6 +218,7 @@ export class AgentLifecycle {
       throw err
     } finally {
       clearTimeout(timeout)
+      this.deps.supervision?.close?.()
       if (pollTimer) clearInterval(pollTimer)
       this.toolAuthority.abort()
       removeMonitor?.()

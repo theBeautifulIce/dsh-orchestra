@@ -41,6 +41,7 @@ function fixture(mode: ExecutionPermissionMode, review: unknown = { decision: 'a
   const reviewRoutes: unknown[] = []
   let idle = Promise.withResolvers<void>()
   let markIdle = () => {}
+  let stream: ((event:unknown)=>void) | undefined
   let publicSkill = false
   const listSkills = vi.fn(async () => publicSkill
     ? [{ name: 'aihot', description: '读取公开资讯', invocation: { modelInvocable: true } }] : [])
@@ -84,6 +85,7 @@ function fixture(mode: ExecutionPermissionMode, review: unknown = { decision: 'a
         append: (type: string, data: unknown) => appendSessionEvent(session, type, data) }
       childSession = session
       const ctx = { get, tools: toolRegistry, on(name: string, fn: any) {
+        if (name === 'agent/assistant-stream') stream = fn
         if (name === 'agent/pre-step' && reviewOptions?.onToolScope) observe = fn
         if (name === 'tools/pre-execute') pre = fn
         if (name === 'tools/execute') around = fn
@@ -170,6 +172,7 @@ function fixture(mode: ExecutionPermissionMode, review: unknown = { decision: 'a
       } })
     },
     stepEnd(step=1) { appendSessionEvent(childSession!, 'step/end', { turn: 1, step }) },
+    delta: (text:string,foreign=false) => stream?.({agent:foreign?{}:agent,frame:{type:'chunk',chunk:{type:'text-delta',text}}}),
     revokeSource: () => { authorized = false },
     replaceSource: () => { live.set('source', {}) },
     parent: parent as unknown as Agent,
@@ -343,6 +346,32 @@ it('账本登记失败不能将主脑批准转成执行，来源撤权阻止已�
   const missing=fixture('brain',undefined,undefined,undefined,undefined,{onNativeReview:()=>{throw Error('ledger failure')}})
   try{await missing.start();const c=missing.call('read');expect((await missing.pre(c)).kind).toBe('deny');const body=vi.fn();await expect(missing.run(c,body)).rejects.toMatchObject({code:'FORBIDDEN'});expect(body).not.toHaveBeenCalled()}finally{await missing.host.close()}
   const live=fixture('brain');try{await live.start();const c=live.call('read');expect((await live.pre(c)).kind).toBe('allow');live.revokeSource();const body=vi.fn();await expect(live.run(c,body)).rejects.toMatchObject({code:'FORBIDDEN'});expect(body).not.toHaveBeenCalled()}finally{await live.host.close()}
+})
+
+it('进度复查仅统计本次执行的新增片段，复用主脑路由并拒绝已撤权的来源',async()=>{
+  const selected={provider:'planner',model:'observer'}
+  const f=fixture('full',{decision:'continue',reason:'producing'},undefined,undefined,undefined,{resolveNativeReviewModel:()=>selected})
+  try {
+    const bridge=f.host.bridge
+    const spawned=await bridge.spawn({nodeRunId:'node',attempt:1,actionGeneration:1,input:{},outputSchema:{},
+      toolPolicy:{allow:[]},inheritHistory:false,modelRef:'p/m'})
+    const binding={nodeRunId:'node',attempt:1,actionGeneration:1,executorAgentId:spawned.agentId,executorSessionId:spawned.sessionId}
+    const signal=new AbortController().signal
+    const detach=bridge.installAttemptMonitor({binding,budget:()=>30000,actionTimeoutMs:1000},()=>true,signal)
+    await bridge.send({executorAgentId:spawned.agentId,attempt:1,attemptId:'node:1',instruction:'读取公开资讯。'})
+    f.delta('另一个执行',true)
+    f.delta('')
+    f.delta('不传给判断模型的内容')
+    const observation=bridge.liveAttempt({...binding,rearmGeneration:0})
+    expect(observation?.progress).toEqual({chunks:1,completed:0,failed:0,repeated:0,in_flight:0})
+    const facts={...observation!.progress!,round:1,window_ms:120000,waiting_approval:false}
+    await expect(bridge.progressReviewer!(binding,facts,signal)).resolves.toMatchObject({...selected,decision:'continue'})
+    expect(f.reviewRoutes).toEqual([expect.objectContaining(selected)])
+    f.revokeSource()
+    await expect(bridge.progressReviewer!(binding,facts,signal)).rejects.toMatchObject({code:'STALE_GENERATION'})
+    expect(f.reviewRoutes).toHaveLength(1)
+    detach?.()
+  }finally{await f.host.close()}
 })
 
 it('取消围栏覆盖原生工具与子会话转授权，已关闭的尝试不能启动新读取', async () => {

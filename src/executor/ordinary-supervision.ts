@@ -1,5 +1,6 @@
 import { deadlineFromAnchors, deadlineFromRow, deadlineFromSample, type ClockProvider } from '../core/clock.ts'
-import { appendNodeRunEvent } from '../infra/db/ledger.ts'
+import { progressWindow } from './progress-review.ts'
+import { appendNodeRunEvent, assertChainIntact } from '../infra/db/ledger.ts'
 import { withTx, type Db } from '../infra/sqlite/driver.ts'
 import { releaseLease, type NodeRunRow } from '../service/commands/lease.ts'
 import { applyTransition } from '../service/commands/nodes.ts'
@@ -33,8 +34,8 @@ export function superviseOrdinaryAttempt(deps: {
   signal?: AbortSignal
 }): AttemptSupervision & { lateStatus(): { status: 'startup_unknown' | 'stopping' | 'abandoned_unverified'; rearmGeneration: number } | undefined } {
   const { db, secret, clock, bridge, binding, nowAt } = deps
-  const initialDeadline = performance.now() + deps.timeoutMs
-  const finalDeadline = initialDeadline + MAX_OBSERVATION_MS
+  const review = progressWindow(deps.timeoutMs, binding, bridge.progressReviewer)
+  const finalDeadline = () => review.cutoff() + MAX_OBSERVATION_MS
   let abandonment: { rearm: number; cutoff: number } | undefined
   let unconfirmedSince: number | undefined
   const readNode = db.raw.prepare(`SELECT n.*,r.cancel_requested_at AS run_cancel_requested_at,r.status AS run_status
@@ -72,7 +73,7 @@ export function superviseOrdinaryAttempt(deps: {
   }
 
   function mayUse(row: ExecutionRow | undefined): boolean {
-    return performance.now() < initialDeadline && row?.status === 'started' && leaseCurrent(row)
+    return !review.closed() && performance.now() < review.cutoff() && row?.status === 'started' && leaseCurrent(row)
   }
 
   function retainedAfterAbandon(row: ExecutionRow): number {
@@ -83,7 +84,7 @@ export function superviseOrdinaryAttempt(deps: {
   }
 
   function remaining(row: ExecutionRow): number {
-    if (row.status === 'started') return initialDeadline + DECISION_GRACE_MS - performance.now()
+    if (row.status === 'started') return review.cutoff() + DECISION_GRACE_MS - performance.now()
     if (row.status === 'abandoned_unverified') return retainedAfterAbandon(row)
     const deadline = row.status === 'startup_unknown' ? deadlineFromAnchors({
       deadlineAt: row.startup_unknown_deadline_at, bootId: row.startup_unknown_boot_id, monotonicNs: row.startup_unknown_monotonic_ns,
@@ -97,13 +98,28 @@ export function superviseOrdinaryAttempt(deps: {
     if (!row || row.rearm_generation !== rearmGeneration) return 0
     // Observer liveness and the future budget are separate: an overdue observer
     // has a bounded period in which a human may rearm it.
-    return remaining(row) > 0 ? Math.max(0, finalDeadline - performance.now()) : 0
+    return remaining(row) > 0 ? Math.max(0, finalDeadline() - performance.now()) : 0
   }
 
   function poll(finalReport?: BridgeEvent): boolean {
     const row = current()
-    if (!row || finalDeadline <= performance.now() || remaining(row) <= 0) return false
+    if (!row || finalDeadline() <= performance.now() || remaining(row) <= 0) return false
+    if (!finalReport && review.enabled() && mayUse(row) && performance.now() >= review.due()) {
+      const observation = bridge.liveAttempt({ ...binding, rearmGeneration: row.rearm_generation })
+      if (observation?.progress && (observation.observedRunning || observation.hasToolCall)) {
+        review.check({ ...observation, progress: observation.progress }, row.rearm_generation, data => {
+          withTx(db, tx => {
+            assertChainIntact(tx, secret, binding.nodeRunId)
+            appendNodeRunEvent(tx, secret, binding.nodeRunId, 'executor.progress_review', {
+              attempt: binding.attempt, action_generation: binding.actionGeneration, rearm_generation: row.rearm_generation,
+              ...data,
+            })
+          })
+        })
+      }
+    }
     if (row.status !== 'started' || mayUse(row)) return true
+    review.close()
     const host = bridge.liveAttempt({ ...binding, rearmGeneration: row.rearm_generation })
     if (!host && unconfirmedSince !== undefined && performance.now() - unconfirmedSince >= FINAL_RECEIPT_GRACE_MS) return false
     const receipt = finalReport?.type === 'turn' && finalReport.attempt === binding.attempt
@@ -144,7 +160,7 @@ export function superviseOrdinaryAttempt(deps: {
       appendNodeRunEvent(tx, secret, binding.nodeRunId, 'executor.observation_only', {
         attempt: binding.attempt, action_generation: binding.actionGeneration, executor_agent_id: binding.executorAgentId,
         rearm_generation: row.rearm_generation + 1,
-        reason: performance.now() >= initialDeadline ? 'action_timeout' : 'lease_lost',
+        reason: performance.now() >= review.due() ? 'action_timeout' : 'lease_lost',
         timeout_ms: deps.timeoutMs, observed_running: observedRunning, has_tool_call: hasToolCall,
       })
     })
@@ -153,6 +169,7 @@ export function superviseOrdinaryAttempt(deps: {
 
   return {
     binding,
+    close: review.close,
     mayUseTools: () => mayUse(current()),
     budget,
     poll,

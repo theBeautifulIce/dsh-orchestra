@@ -1,3 +1,4 @@
+import { restartTaskInTx, type TaskRecovery } from './task-restart.ts'
 import { OrchError } from '../../core/errors.ts'
 import { canPauseTask, terminalRunStatuses, type TaskControlAction } from '../../core/task-controls.ts'
 import { appendEvent } from '../../infra/db/ledger.ts'
@@ -13,7 +14,7 @@ export type TaskControlInput = {
 
 const events = { pause: 'task.paused', resume: 'task.resumed', trash: 'task.deleted', recover: 'task.recovered' } as const
 
-export function controlTask(db: Db, input: TaskControlInput, actor: string, now: string) {
+export function controlTask(db: Db, input: TaskControlInput, actor: string, now: string, recovery?: TaskRecovery) {
   const { operation_id, ...request } = input
   const { task_id, action } = request
   const kind = 'task.' + action
@@ -30,6 +31,15 @@ export function controlTask(db: Db, input: TaskControlInput, actor: string, now:
     if (task.control_revision !== request.expected_revision || task.current_run_id !== request.expected_run_id
       || task.archived_at !== request.expected_archived_at) throw new OrchError('STALE_GENERATION', '任务已经变化，请刷新后再操作')
     if (Boolean(task.deleted_at) !== (action === 'recover')) throw new OrchError('RESOLUTION_NOT_AVAILABLE', '任务所在列表已经变化')
+    if (action === 'restart' || action === 'retry_failed') {
+      if (!recovery || !task.current_run_id || task.run_status !== 'failed' || task.cancel_requested_at
+        || task.archived_at || task.operator_paused_at || task.enabled !== null) {
+        throw new OrchError('RESOLUTION_NOT_AVAILABLE', '只可重跑已结束、未归档的手动失败任务')
+      }
+      const result = restartTaskInTx(tx, recovery, { taskId: task_id, previousRunId: task.current_run_id,
+        action, actor, operationId: operation_id, now })
+      return { task_id, action, revision: task.control_revision + 1, ...result }
+    }
     if (action === 'pause' || action === 'resume') {
       if ((action === 'resume') !== Boolean(task.operator_paused_at)) throw new OrchError('STALE_GENERATION', '暂停状态已经变化')
       if (action === 'pause' && ((task.cancel_requested_at && !terminalRunStatuses.some(status=>status===task.run_status)) || !canPauseTask(task.workflow_id, task.run_status, task.enabled === 1))) {

@@ -57,6 +57,8 @@ type RunRead = { api: ResourcesApi; taskId: string; runId: string; revision: num
 const RUN_TABS = ['步骤', '结果', '证据', '事件', '协作', '便条'] as const
 type RunTab = (typeof RUN_TABS)[number]
 
+import { TaskRecoveryActions } from './task-quick-actions.tsx'
+
 export function TaskDetailScreen({
   api, taskId, initialRunId, initialAction, onBack, reloadVersion = 0, onSnapshot, rework, modelEscalation, reworkPlannerEnabled, taskCommands, triggerCommands, onArchiveChanged, onOpenMemory, onOpenDecision, notesClient, stopRun,
 }: TaskDetailScreenProps) {
@@ -66,6 +68,7 @@ export function TaskDetailScreen({
   const data = loaded?.api === api && loaded.taskId === taskId ? loaded.data : undefined
   const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState(false)
+  const [followCurrent, setFollowCurrent] = useState(false)
   const [reload, setReload] = useState(0)
   const [tab, setTab] = useState<RunTab | '任务资料' | '运行历史'>()
   const [visitedHistory, setVisitedHistory] = useState(false)
@@ -88,6 +91,7 @@ export function TaskDetailScreen({
     setTab(undefined)
     setRunSelection(undefined)
     setVisitedHistory(false)
+    setFollowCurrent(false)
     setReviewRunId(actionIsReview ? actionRunId : undefined)
   }, [actionRunId, actionIsReview, taskId, api])
 
@@ -113,7 +117,7 @@ export function TaskDetailScreen({
   const taskState = task ? taskCardStatus(task) : null
   const latest = data?.runs.find((item) => item.run_id === task?.current_run_id) ?? data?.runs[0]
   const selection = runSelection?.api === api && runSelection.taskId === taskId ? runSelection.run : undefined
-  const selectedRunId = selection?.run_id ?? actionRunId ?? task?.current_run_id ?? latest?.run_id
+  const selectedRunId = selection?.run_id ?? (followCurrent ? undefined : actionRunId) ?? task?.current_run_id ?? latest?.run_id
   const detail = runRead?.api === api && runRead.taskId === taskId && runRead.runId === selectedRunId ? runRead : undefined
   const detailFailed = detail?.failed && detail.revision === reloadVersion && detail.retry === reload
   const summary = data?.runs.find((item) => item.run_id === selectedRunId) ?? selection
@@ -164,6 +168,8 @@ export function TaskDetailScreen({
         key={stopTarget.run_id} run={stopTarget} title={task.title} stopRun={stopRun}
         decisionId={task.next_action?.kind === 'decision' && task.next_action.run_id === stopTarget.run_id ? task.next_action.decision_id ?? undefined : undefined}
         onOpenDecision={onOpenDecision} onRefresh={() => setReload((n) => n + 1)} />}
+      {task && selectedRunId === task.current_run_id && <TaskRecoveryActions task={task} commands={taskCommands}
+        onChanged={()=>{setRunSelection(undefined);setFollowCurrent(true);setReviewRunId(undefined);setTab('步骤');setReload(n=>n+1)}} />}
       <div className="task-inspector-tabs" role="group" aria-label="任务详情视图">
         {([...(selectedRunId ? RUN_TABS.filter(label => (label !== '便条' && label !== '协作') || notesClient) : []),
           '任务资料', ...(data && (data.runs.length > 1 || data.next || data.task.run_count > 1) ? ['运行历史' as const] : [])] as const).map(label =>

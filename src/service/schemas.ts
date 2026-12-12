@@ -221,7 +221,7 @@ export const taskArchiveSchema = z.strictObject({
 })
 
 export const taskControlSchema = z.strictObject({
-  task_id: identifier, action: z.enum(['pause','resume','trash','recover']),
+  task_id: identifier, action: z.enum(['pause','resume','trash','recover','restart','retry_failed']),
   expected_run_id: identifier.nullable(), expected_revision: z.number().int().nonnegative(),
   expected_archived_at: z.iso.datetime().nullable(), operation_id: z.string().regex(UUID_V7_RE),
 })

@@ -10,7 +10,7 @@ const path = '/v1/settings/execution-capacity'
 const fields = [
   { key: 'concurrency', label: '同时执行名额', unit: '个', scale: 1, help: '最多同时执行多少个工作流节点。提高后会立即从等待队列补位。' },
   { key: 'max_waiting', label: '可排队上限', unit: '个', scale: 1, help: '最多有多少个节点可以等待执行。队列满时，无法直接开跑的新节点会被拒绝。' },
-  { key: 'action_timeout_ms', label: '单步执行时限', unit: '秒', scale: 1000, help: '节点执行阶段可用的时间。排队、规划、启动与核验分别计时。' },
+  { key: 'action_timeout_ms', label: '单步执行时限', unit: '秒', scale: 1000, help: '本机智能体到时由主脑复查进展。仍在推进就继续，疑似卡住则停止新增操作并核验。判断不明时最多宽限一次。排队、启动、工具自身和核验仍单独计时。' },
 ] as const
 type Field = keyof ExecutionCapacityValues
 type Draft = Record<Field, string>

@@ -146,6 +146,8 @@ function taskSummary(row: TaskRow, now: number): TaskSummary {
     session_id: nullableString(row.session_id),
     run_count: Number(row.run_count ?? 0),
     open_decision_count: openDecisionCount,
+    ...(row.first_decision_id && row.decision_run_id ? { next_action: { kind:'decision' as const, label:'查看待批准事项',
+      run_id:String(row.decision_run_id), decision_id:String(row.first_decision_id) } } : {}),
     oldest_open_decision_age_seconds: oldestDecisionAge,
     delivery_review_count: deliveryReviewCount,
     rework_count: reworkCount,
@@ -177,7 +179,21 @@ const CURRENT_TREE = `(WITH RECURSIVE tree(run_id) AS (
     SELECT t.current_run_id WHERE t.current_run_id IS NOT NULL
     UNION SELECT c.run_id FROM tree CROSS JOIN runs c ON c.parent_run_id = tree.run_id AND c.task_id = t.task_id
   ) SELECT run_id FROM tree)`
-const OPEN_DECISIONS = `FROM human_decision_inbox d WHERE d.run_id IN ${CURRENT_TREE}`
+// Anchor the inbox lookup on the visible runs. Two correlated IN subqueries let
+// SQLite walk the whole human queue twice for every task on a page. Count and
+// pick the actionable item in the same pass, including nested runs and ties.
+const PAGE_INBOX = `, page_runs(task_id,run_id) AS (
+  SELECT p.task_id,t.current_run_id FROM task_page p CROSS JOIN tasks t ON t.task_id=p.task_id
+    WHERE t.current_run_id IS NOT NULL
+  UNION
+  SELECT parent.task_id,c.run_id FROM page_runs parent CROSS JOIN runs c
+    ON c.parent_run_id=parent.run_id AND c.task_id=parent.task_id
+), ranked_inbox AS MATERIALIZED (
+  SELECT s.task_id,d.run_id,d.decision_id,d.created_at,
+    COUNT(*) OVER (PARTITION BY s.task_id) AS total,
+    ROW_NUMBER() OVER (PARTITION BY s.task_id ORDER BY d.created_at,d.decision_id) AS position
+  FROM page_runs s CROSS JOIN human_decision_inbox d ON d.run_id=s.run_id
+) `
 // 与实际办理入口一致：当前有效尝试和本轮返工成果都要进入待验收计数。
 const DELIVERY_REVIEWS = `FROM (
   SELECT hn.node_run_id FROM delivery_review_holds h
@@ -210,7 +226,7 @@ const RUN_ACCEPTANCE = `FROM run_acceptance_results a WHERE a.run_id = t.current
 const CURRENT_RUN_JOINS = `LEFT JOIN runs r ON r.run_id = t.current_run_id
   LEFT JOIN task_triggers tr ON tr.task_id = t.task_id`
 // Hydrate only the materialized page while keeping the rank, counts and event waterline in the same read snapshot.
-const taskSummarySelect = (tx: ReadTx) => `SELECT ${hasTaskControls(tx) ? 't.control_revision,t.operator_paused_at,t.deleted_at,' : ''} t.task_id, t.title, t.workflow_id, t.workflow_version, t.status, t.display_status,
+const taskSummarySelect = (tx: ReadTx) => PAGE_INBOX + `SELECT ${hasTaskControls(tx) ? 't.control_revision,t.operator_paused_at,t.deleted_at,' : ''} t.task_id, t.title, t.workflow_id, t.workflow_version, t.status, t.display_status,
   t.current_run_id, t.session_id, t.updated_at, t.archived_at, t.trigger_kind, t.autonomy,
   tr.next_fire_at AS next_trigger_at, tr.enabled AS trigger_enabled, r.status AS current_run_status, p.lane, p.sort_at, p.sort_weight,
   CASE WHEN r.status='cancelled' THEN EXISTS (
@@ -231,8 +247,8 @@ const taskSummarySelect = (tx: ReadTx) => `SELECT ${hasTaskControls(tx) ? 't.con
     AND EXISTS(SELECT 1 ${RUN_ACCEPTANCE} AND a.kind='chat/text_result' AND a.outcome='passed'
       AND CASE WHEN json_valid(a.evidence_json) THEN json_extract(a.evidence_json,'$.evidence.content_verified') END IS NOT 1)
     THEN 1 ELSE 0 END AS text_content_unverified,
-  (SELECT COUNT(*) ${OPEN_DECISIONS}) AS open_decision_count,
-  (SELECT MIN(d.created_at) ${OPEN_DECISIONS}) AS oldest_open_decision_at,
+  inbox.total AS open_decision_count,inbox.created_at AS oldest_open_decision_at,
+  inbox.run_id AS decision_run_id,inbox.decision_id AS first_decision_id,
   (SELECT COUNT(*) ${DELIVERY_REVIEWS}) AS delivery_review_count,
   (SELECT COUNT(*) ${REWORK_ITEMS}) AS rework_count,
   (SELECT COUNT(*) ${UNVERIFIED_NODES}) AS unverified_count,
@@ -249,7 +265,8 @@ const taskSummarySelect = (tx: ReadTx) => `SELECT ${hasTaskControls(tx) ? 't.con
     AND n.heartbeat_at IS NOT NULL AND n.status NOT IN ('done','failed','timeout','abandoned_unverified',
       'failed_with_unverified','orphaned','superseded','cancelled')) AS oldest_active_heartbeat_at
 FROM task_page p
-JOIN tasks t ON t.task_id = p.task_id ${CURRENT_RUN_JOINS}`
+JOIN tasks t ON t.task_id = p.task_id ${CURRENT_RUN_JOINS}
+LEFT JOIN ranked_inbox inbox ON inbox.task_id=p.task_id AND inbox.position=1`
 const TASK_PAGE_START = `WITH task_page AS MATERIALIZED (
   SELECT task_id, sort_at, sort_weight, lane FROM task_attention_order WHERE `
 const TASK_PAGE_ORDER = ' ORDER BY sort_weight DESC, sort_at DESC, task_id DESC'
@@ -437,15 +454,6 @@ function attachNextActions(tx: ReadTx, items: TaskSummary[], actor: string | und
       file_name: file?.file_name ?? null, request_id: target.request_id,
     })
   }
-  const decisions = tx.all<{ task_id: string; run_id: string; decision_id: string }>(
-    `SELECT t.task_id,d.run_id,d.decision_id FROM ${tree} t CROSS JOIN human_decision_inbox d ON d.run_id=t.run_id
-     ORDER BY d.created_at,d.decision_id`, ids)
-  const decisionByTask = new Map<string, TaskNextAction>()
-  for (const decision of decisions) {
-    if (decisionByTask.has(decision.task_id)) continue
-    decisionByTask.set(decision.task_id, { kind: 'decision', label: '查看待批准事项', run_id: decision.run_id,
-      decision_id: decision.decision_id })
-  }
   const reworks = tx.all<{ task_id: string; run_id: string; request_id: string }>(
     `SELECT t.task_id,q.run_id,q.request_id FROM ${tree} t CROSS JOIN rework_requests q ON q.run_id=t.run_id
      JOIN runs qr ON qr.run_id=q.run_id AND qr.status='running' AND qr.cancel_requested_at IS NULL
@@ -454,8 +462,7 @@ function attachNextActions(tx: ReadTx, items: TaskSummary[], actor: string | und
   return items.map((item) => {
     const review = reviewByTask.get(item.task_id)
     if (review) return { ...item, next_action: review }
-    const decision = decisionByTask.get(item.task_id)
-    if (decision) return { ...item, next_action: decision }
+    if (item.next_action?.kind === 'decision') return item
     const rework = reworks.find(row => row.task_id === item.task_id)
     if (rework) return { ...item, next_action: { kind: 'rework', label: '处理返工待办', run_id: rework.run_id, request_id: rework.request_id } }
     if ((item.open_decision_count > 0 || item.unverified_count > 0) && item.current_run_id) {

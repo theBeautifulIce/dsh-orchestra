@@ -3,6 +3,7 @@ import { appendFileSync, readdirSync, readFileSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { canonicalJson } from '../core/canonical.ts'
 import { OrchError, proposedError } from '../core/errors.ts'
+import type { ProgressSample, ReviewProgress } from './progress-review.ts'
 import type { HostAgentFactory } from './session.ts'
 
 // 宿主侧事件流：长生命周期的 AsyncIterable，AbortSignal 负责取消/释放
@@ -21,7 +22,8 @@ export type BridgeTransport = BridgeEventSource & {
   /** Optional local host snapshot before disposal. Never comes from an agent report. */
   snapshotAttemptModelUse?(params: { executorAgentId: string; attempt: number }): unknown
   /** Available only on a local host that can inspect the same resident child. */
-  observeAttempt?(binding: ResidentAttemptBinding): Pick<LiveAttemptObservation, 'hasToolCall' | 'observedRunning' | 'lastToolCallId'> | undefined
+  reviewProgress?: ReviewProgress
+  observeAttempt?(binding: ResidentAttemptBinding): Omit<LiveAttemptObservation, 'observationBudgetMs' | 'actionTimeoutMs'> | undefined
   fenceAttemptTools?(binding: ResidentAttemptBinding, mayUseTools: () => boolean, signal: AbortSignal): boolean
 }
 
@@ -76,6 +78,8 @@ export type LiveAttemptObservation = {
   hasToolCall: boolean
   observedRunning: boolean
   lastToolCallId?: string
+  progress?: ProgressSample
+  waitingApproval?: boolean
   observationBudgetMs: number
   actionTimeoutMs: number
 }
@@ -114,6 +118,8 @@ export class BridgeClient {
   // 已经确认订阅的 executor；没进这个集合就不许 send（规格 7.2 行 584）
   private readonly subscribed = new Set<string>()
   private readonly monitors = new Map<string, LiveAttemptMonitor>()
+
+  get progressReviewer(): ReviewProgress | undefined { return this.transport.reviewProgress }
 
   constructor(transport: BridgeTransport) {
     this.transport = transport
