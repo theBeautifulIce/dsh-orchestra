@@ -250,6 +250,14 @@ it('只有失败的当前任务可以确认重跑，继续和从头开始使用�
   vi.stubGlobal('fetch',vi.fn(async(input:RequestInfo|URL,init?:RequestInit)=>{
     const query=new URL(String(input),'http://localhost').searchParams
     const path=new URL(query.get('path')!,'http://orchestra.invalid').pathname
+    if(path==='/v1/tasks/recovery-preview'){
+      expect(query.get('ledgerId')).toBe(item.origin.ledger_id)
+      const p=new URL(query.get('path')!,'http://orchestra.invalid').searchParams
+      const action=p.get('action')
+      return response({task_id:item.task_id,run_id:'old-run',revision:7,action,allowed:true,steps:[
+        {name:'核对资料',status:action==='restart'?'rerun':'reuse',reason:'已核验',id:'a',depends_on:[]},
+        {name:'整理记录',status:'rerun',reason:'未完成',id:'b',depends_on:['a']}]})
+    }
     if(init?.method==='POST'){
       requests.push({path,scope:query.get('scope'),ledger:query.get('ledgerId'),body:JSON.parse(String(init.body))})
       return response({})
@@ -264,8 +272,8 @@ it('只有失败的当前任务可以确认重跑，继续和从头开始使用�
     await view.flush();await view.click(button('列表'))
     await view.click(button('从头重跑'));await view.click(button('取消'))
     expect(requests).toHaveLength(0)
-    await view.click(button('从失败步骤继续'));await view.click(button('确认继续'));await view.flush()
-    await view.click(button('从头重跑'));await view.click(button('确认重跑'));await view.flush()
+    await view.click(button('从失败步骤继续'));await view.flush();expect(view.container.querySelector('dialog')?.textContent).toContain('复用 1 步，重做 1 步');await view.click(button('确认继续'));await view.flush()
+    await view.click(button('从头重跑'));await view.flush();await view.click(button('确认重跑'));await view.flush()
     expect(requests).toEqual(['retry_failed','restart'].map(action=>({path:'/v1/tasks/control',ledger:item.origin.ledger_id,scope:'task-manage',
       body:expect.objectContaining({task_id:item.task_id,action,expected_run_id:'old-run',expected_revision:7,operation_id:expect.any(String)})})))
   }finally{view.unmount();await test.plugin.dispose();vi.unstubAllGlobals()}

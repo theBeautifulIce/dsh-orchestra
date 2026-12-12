@@ -12,7 +12,8 @@ import { ordinaryHostStop } from '../decision/ordinary-recovery.ts'
 import { currentProfileOperationScope } from '../local-profile-operations.ts'
 import { assertLocalBoundSource } from '../local-task-authority.ts'
 import { createRunInTx } from '../runs.ts'
-import { approvedArtifactRequirements, prepareTaskRestart, readApprovedTaskPlanForRun, type TaskPlanView } from '../task-planning.ts'
+import type { ReadTx } from '../queries/read-tx.ts'
+import { approvedArtifactRequirements, inspectTaskRestart, prepareTaskRestart, readApprovedTaskPlanForRun, type TaskPlanView } from '../task-planning.ts'
 import { readBoundText, textTarget } from '../text-result.ts'
 import { applyReport } from './apply-report.ts'
 import { loadNodeRun, releaseLease, type NodeRunRow } from './lease.ts'
@@ -28,7 +29,7 @@ type Restart = {
 const unavailable = (message: string): never => { throw new OrchError('RESOLUTION_NOT_AVAILABLE', message) }
 function noReuse(): never { return unavailable('无法重新核验全部已完成步骤，未发起运行。请检查成果或选择从头重跑') }
 
-function verifyStoppedRun(tx: Tx, secret: string, taskId: string, runId: string) {
+function verifyStoppedRun(tx: ReadTx, secret: string, taskId: string, runId: string) {
   if (!tx.get(`SELECT 1 FROM runs r JOIN tasks t USING(task_id) WHERE r.task_id=? AND r.run_id=?
       AND r.root_run_id=r.run_id AND r.status='failed' AND r.cancel_requested_at IS NULL
       AND t.current_run_id=r.run_id AND t.status='failed' AND t.trigger_kind='manual' AND t.autonomy='supervised'`, [taskId, runId])
@@ -66,9 +67,9 @@ function verifyStoppedRun(tx: Tx, secret: string, taskId: string, runId: string)
  * then require a fresh normal report against the new attempt and dependencies. */
 function restoreResult(tx: Tx, runtime: RuntimeDeps, old: NodeRunRow, targetId: string, planId: string, now: string) {
   const { secret } = runtime
-  const rules = approvedArtifactRequirements(tx, old.run_id, old.node_id)
-  const prior = verifiedCompletedArtifacts(tx, secret, old, now)
-  if (!rules || !prior || rules.rules.length !== prior.length) return noReuse()
+  const proof = reuseProof(tx, secret, old, now)
+  if (!proof) return noReuse()
+  const { rules, prior } = proof
   const lease = acquireNodeRunInTx(tx, runtime, { nodeRunId: targetId, ownerEpoch: runtime.db.epoch, leaseTtlMs: 30000,
     now, attempt: 1, queuedGeneration: 0 })
   const target = loadNodeRun(tx, targetId)
@@ -76,8 +77,6 @@ function restoreResult(tx: Tx, runtime: RuntimeDeps, old: NodeRunRow, targetId: 
   transitionNode(tx, secret, { ...op, from: 'dispatched', to: 'started', revision: target.revision })
   for (const [index, rule] of rules.rules.entries()) {
     const file = prior[index]!
-    if (rule.textIndex !== undefined && readBoundText(tx, old.run_id, old.node_id, rules.planId,
-      rules.contentHash, rule.textIndex, now)?.artifact_id !== file.artifact_id) return noReuse()
     const stored = tx.get<{bytes: Uint8Array; retain_until: string | null}>(`SELECT c.bytes,a.retain_until
       FROM artifacts a JOIN artifact_contents c USING(artifact_id) WHERE a.artifact_id=? AND c.node_run_id=? AND a.run_id=?`,
     [file.artifact_id, old.node_run_id, old.run_id])
@@ -102,23 +101,83 @@ function restoreResult(tx: Tx, runtime: RuntimeDeps, old: NodeRunRow, targetId: 
   releaseLease(tx, { nodeRunId: targetId, now })
 }
 
-function restoreCompleted(tx: Tx, runtime: RuntimeDeps, request: Restart, view: TaskPlanView, planId: string,
-  old: NodeRunRow[], targets: Map<string, string>) {
-  const queue = old.filter(row => row.status === 'done')
-  if (!queue.length) return 0
-  const { results } = evaluateRunAcceptance(tx, request.previousRunId, request.now, runtime.secret)
-  const completed = new Set<string>()
-  while (queue.length) {
-    const index = queue.findIndex(row => view.proposal.steps.find(s => s.node_id === row.node_id)?.depends_on.every(id => completed.has(id)))
-    if (index === -1) return noReuse()
-    const row = queue.splice(index, 1)[0]!
-    const step = view.proposal.steps.find(s => s.node_id === row.node_id)!
-    const items = results.filter(r => r.node_id === row.node_id)
-    if (step.role_binding || step.tools.length || !items.length || items.some(item => item.outcome !== 'passed')) return noReuse()
-    restoreResult(tx, runtime, row, targets.get(row.node_id)!, planId, request.now)
-    completed.add(row.node_id)
+function reuseProof(tx: ReadTx, secret: string, old: NodeRunRow, now: string) {
+  const rules = approvedArtifactRequirements(tx, old.run_id, old.node_id)
+  const prior = verifiedCompletedArtifacts(tx, secret, old, now)
+  if (!rules || !prior || rules.rules.length !== prior.length) return
+  for (const [index, rule] of rules.rules.entries()) {
+    if (rule.textIndex !== undefined && readBoundText(tx, old.run_id, old.node_id, rules.planId,
+      rules.contentHash, rule.textIndex, now)?.artifact_id !== prior[index]!.artifact_id) return
   }
-  return completed.size
+  return { rules, prior }
+}
+
+export type PreviewRequest = {
+  task_id: string; run_id: string; revision: number; action: Restart['action']
+}
+export type RecoveryPreview = PreviewRequest & {
+  allowed: boolean
+  steps: Array<{ id: string; name: string; depends_on: string[]; status: 'reuse' | 'rerun' | 'blocked'; reason: string }>
+}
+
+// No mutations, leases, command receipts or user-provided node selection. A new
+// assessment is made in the write transaction even if a preview was successful.
+function assessRecovery(tx: ReadTx, runtime: RuntimeDeps, view: TaskPlanView, old: NodeRunRow[],
+  action: Restart['action'], now: string) {
+  const { proposal } = view
+  const prior = new Map(old.map(n => [n.node_id, n]))
+  if (prior.size !== old.length || prior.size !== proposal.steps.length ||
+    proposal.steps.some(s => !prior.has(s.node_id))) return noReuse()
+  const results = action === 'retry_failed' && old.some(n => n.status === 'done')
+    ? evaluateRunAcceptance(tx, old[0]!.run_id, now, runtime.secret).results : []
+  const order: NodeRunRow[] = []
+  const pending = [...proposal.steps]
+  const steps: RecoveryPreview['steps'] = []
+  const visited = new Map<string, RecoveryPreview['steps'][number]>()
+  while (pending.length) {
+    const i = pending.findIndex(s => s.depends_on.every(id => visited.has(id)))
+    if (i < 0) return noReuse()
+    const step = pending.splice(i, 1)[0]!
+    const row = prior.get(step.node_id)!
+    const entry: RecoveryPreview['steps'][number] = {
+      id: step.node_id, name: step.description.split('\n')[0]?.slice(0, 100) || step.node_id,
+      depends_on: step.depends_on, status: 'rerun',
+      reason: action === 'restart' ? '按原计划重新执行' : row.status === 'timeout' ? '上次超时' : '上次未完成',
+    }
+    if (action === 'retry_failed' && row.status === 'done') {
+      const items = results.filter(r => r.node_id === row.node_id)
+      const issue = step.depends_on.some(id => visited.get(id)?.status !== 'reuse') ? '依赖步骤需要重新执行'
+        : step.role_binding ? '固定角色的执行报告不能沿用'
+        : step.tools.length ? '需要重新执行固定命令'
+        : !items.length || items.some(item => item.outcome !== 'passed') ? '原成果未通过重新验收或已过期'
+        : !reuseProof(tx, runtime.secret, row, now) ? '成果内容、签名或保留期限无法核实' : undefined
+      entry.status = issue ? 'blocked' : 'reuse'
+      entry.reason = issue ?? '已通过验收和完整性核对'
+      if (!issue) order.push(row)
+    } else if (step.depends_on.some(id => visited.get(id)?.status === 'blocked')) {
+      entry.status = 'blocked'
+      entry.reason = '依赖步骤无法复用'
+    }
+    visited.set(step.node_id, entry)
+    steps.push(entry)
+  }
+  return { allowed: !steps.some(s => s.status === 'blocked'), steps, order }
+}
+
+export function previewRecovery(tx: ReadTx, { runtime, registryForRun }: TaskRecovery, request: PreviewRequest,
+  actor: string, scope: string, now: string): RecoveryPreview {
+  const { task_id: taskId, run_id: runId, revision, action } = request
+  if (runtime.phase !== 'S6' || !scope) throw new OrchError('FORBIDDEN', '请从原项目查看恢复预览')
+  assertLocalBoundSource(tx, 'task', taskId, scope)
+  if (!tx.get(`SELECT 1 FROM tasks t WHERE task_id=? AND current_run_id=? AND control_revision=?
+    AND deleted_at IS NULL AND archived_at IS NULL AND operator_paused_at IS NULL
+    AND NOT EXISTS (SELECT 1 FROM task_triggers WHERE task_id=t.task_id)`, [taskId, runId, revision])) {
+    throw new OrchError('STALE_GENERATION', '任务已经变化，请刷新后再操作')
+  }
+  const previous = verifyStoppedRun(tx, runtime.secret, taskId, runId)
+  const view = inspectTaskRestart(tx, runtime.catalog, registryForRun(runId), runId, taskId, actor, scope)
+  const { allowed, steps } = assessRecovery(tx, runtime, view, previous, action, now)
+  return { task_id: taskId, run_id: runId, revision, action, allowed, steps }
 }
 
 export function restartTaskInTx(tx: Tx, { runtime, registryForRun }: TaskRecovery, request: Restart) {
@@ -140,7 +199,10 @@ export function restartTaskInTx(tx: Tx, { runtime, registryForRun }: TaskRecover
     || new Set(previous.map(n => n.node_id)).size !== targets.size || previous.some(n => !targets.has(n.node_id))) {
     throw new OrchError('CONFIRMATION_MISMATCH', '重跑的计划或步骤与原运行不一致')
   }
-  const reused = action === 'retry_failed' ? restoreCompleted(tx, runtime, request, view, planId, previous, targets) : 0
+  const assessment = assessRecovery(tx, runtime, view, previous, action, now)
+  if (!assessment.allowed) return noReuse()
+  for (const row of assessment.order) restoreResult(tx, runtime, row, targets.get(row.node_id)!, planId, now)
+  const reused = assessment.order.length
   appendEvent(tx, { type: action === 'restart' ? 'task.restarted' : 'task.continued', runId: created.run_id,
     payload: { task_id: taskId, previous_run_id: previousRunId, plan_id: planId, previous_plan_id: view.plan_id, actor, reused } })
   return { run_id: created.run_id, reused }

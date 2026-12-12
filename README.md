@@ -25,7 +25,7 @@ Orchestra 是 DeepSeek Harness（DSH）的任务管理与工作流编排插件�
 
 **会话是工作的执行载体，任务才是工作的管理对象。** 不论一次工作只需要一个 Agent，还是需要多个 Agent 分工，管理任务的价值都成立。
 
-[下载 v0.2.3 正式版](https://github.com/theBeautifulIce/dsh-orchestra/releases/tag/v0.2.3) · [快速开始](#快速开始) · [任务协作示例](#一项任务如何组织协作) · [实机验收](#真实运行与证据) · [使用指南](#从会话交办到成果验收) · [提交 Issue](https://github.com/theBeautifulIce/dsh-orchestra/issues/new)
+[下载 v0.2.4 正式版](https://github.com/theBeautifulIce/dsh-orchestra/releases/tag/v0.2.4) · [快速开始](#快速开始) · [任务协作示例](#一项任务如何组织协作) · [实机验收](#真实运行与证据) · [使用指南](#从会话交办到成果验收) · [提交 Issue](https://github.com/theBeautifulIce/dsh-orchestra/issues/new)
 
 ### v0.1.0 的实机演示
 
@@ -35,7 +35,7 @@ Orchestra 是 DeepSeek Harness（DSH）的任务管理与工作流编排插件�
 - **用 `/orc` 交办，用计划划定边界。** 可以只要求制定计划，先检查每一步由谁执行。附件也可以限定到指定步骤。例如只允许计算步骤读取一份 CSV 时，规划时只展示附件信息，确认启动后才向该步骤提供正文。
 - **从来源会话收到结果。** 确认启动与流程中的人工审批分别处理。任务完成后可以从回执打开登记的原件。本机普通步骤到达时限时会请主脑根据本轮进展判断是否继续。仍有未核实的操作时，先核验再处理。
 - **继续失败任务。** 在任务列表或详情里选择“从失败步骤继续”或“从头重跑”。支持可验证的手动只读任务，按原计划新建一次运行，旧记录和成果保留在原任务里。[使用条件](docs/runbook.md#超时复查和恢复失败任务)。
-- **固定角色。** 在角色管理中设置工作规范、交付模板、项目范围、模型和卡面，也可让主脑通过对话提出逐项配置建议。通过 `/orc` 交办后，主脑按各步骤的职责自动选择角色，无合适角色时使用默认智能体。在角色详情可以按次展开历史建议，核对修改并一键采纳。详情支持耗时与 Token 的总量、平均和逐次调用分析，卡面可选择画幅、出框镀彩与双形态动态立绘。参见[角色管理与独立执行端](docs/runbook.md#固定角色与独立执行端)。
+- **固定角色。** 在角色管理中设置工作规范、交付模板、适用项目、模型和工具，也可让主脑通过对话提出逐项配置建议。通过 `/orc` 交办后，主脑按各步骤的职责自动选择角色，无合适角色时使用默认智能体。在角色详情可以按次展开历史建议，核对修改并一键采纳。详情支持耗时与 Token 的总量、平均和逐次调用分析，卡面可选择画幅、出框镀彩与双形态动态立绘。参见[角色管理与独立执行端](docs/runbook.md#固定角色与独立执行端)。
 - **两种工作台样式。** 经典与终末地样式可在右上角切换。开启系统“减少动态效果”后，终末地样式使用静态反馈。
 
 ## 为什么用 Orchestra
@@ -116,11 +116,11 @@ Orchestra 适用于长期使用 DSH 处理工作的人，尤其是同时推进�
 
 ### 选择版本并安装
 
-**首次安装请选择正式版 `v0.2.3`。** 下载插件包和同一发布页的 `SHA256SUMS.txt`，核对 SHA-256 后再安装。配套更新器版本为 `1.1.1`。
+**首次安装请选择正式版 `v0.2.4`。** 下载插件包和同一发布页的 `SHA256SUMS.txt`，核对 SHA-256 后再安装。配套更新器版本为 `1.1.1`。
 
 | 版本 | 获取方式 |
 | --- | --- |
-| 正式版 `v0.2.3` | 下载 [插件安装包](https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.2.3/dsh-orchestra-0.2.3.tgz) 和 [SHA256SUMS.txt](https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.2.3/SHA256SUMS.txt)。更新工具在[同一发布页](https://github.com/theBeautifulIce/dsh-orchestra/releases/tag/v0.2.3)。 |
+| 正式版 `v0.2.4` | 下载 [插件安装包](https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.2.4/dsh-orchestra-0.2.4.tgz) 和 [SHA256SUMS.txt](https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.2.4/SHA256SUMS.txt)。更新工具在[同一发布页](https://github.com/theBeautifulIce/dsh-orchestra/releases/tag/v0.2.4)。 |
 | 当前 `main` | 按[源码构建命令](#开发与验证)生成安装包，或使用同时提供对应提交和 SHA-256 的构建包。 |
 | 已安装旧预发行版 | 核对[各版本发布记录](https://github.com/theBeautifulIce/dsh-orchestra/releases)，退出 Desktop 后再更新。保留旧包和插件数据备份，便于恢复。 |
 
@@ -140,7 +140,7 @@ $DshDesktopCommand = 'D:\aboutAI\deepseekharness-desktop\resources\runtime\cli\b
 已经取得并核对过 `.tgz` 时，也可以手动安装。以下命令使用上面指定的 Desktop CLI；将包路径改为实际绝对路径，并在自定义数据目录下设置对应的 `$env:DSH_HOME`：
 
 ```powershell
-$OrchestraPackage = 'D:\packages\dsh-orchestra-0.2.3.tgz'
+$OrchestraPackage = 'D:\packages\dsh-orchestra-0.2.4.tgz'
 & $DshDesktopCommand plugin --profile desktop add $OrchestraPackage
 if ($LASTEXITCODE -ne 0) { throw 'Orchestra 安装失败，请查看命令输出。' }
 ```

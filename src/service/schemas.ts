@@ -220,6 +220,11 @@ export const taskArchiveSchema = z.strictObject({
   operation_id: z.string().regex(UUID_V7_RE),
 })
 
+export const recoveryPreviewSchema = z.strictObject({
+  task_id: identifier, run_id: identifier, action: z.enum(['restart','retry_failed']),
+  revision: z.string().regex(/^(0|[1-9][0-9]*)$/u).transform(Number).pipe(z.number().int().nonnegative()),
+})
+
 export const taskControlSchema = z.strictObject({
   task_id: identifier, action: z.enum(['pause','resume','trash','recover','restart','retry_failed']),
   expected_run_id: identifier.nullable(), expected_revision: z.number().int().nonnegative(),

@@ -1,91 +1,94 @@
-import {useEffect,useRef,useState} from 'react'
-import type {ApiClient} from '../api/client.ts'
 import type { roleDirectory } from '../../service/fixed-roles.ts'
-import { zhuangPortrait } from './role-art-assets.ts'
-import { RoleCardFace } from './role-holo-card.tsx'
 
 export type RoleDirectory = ReturnType<typeof roleDirectory>
 export type RoleEntry = RoleDirectory['roles'][number]
+export type DirectoryFilter = { search: string; project: string; tier: string; enabled: string; start: number }
+export const emptyFilter: DirectoryFilter = { search: '', project: '', tier: '', enabled: '', start: 0 }
 
-function RoleSummary({ role, workspace, onOpen,onToggle,busy,client,art }: {
-  role:RoleEntry;workspace?:string;onOpen:()=>void;onToggle?:()=>void;busy?:boolean;client?:ApiClient;art:Map<string,string|null>
+const glyphs = {
+  search:'M20 20l-5-5m2-5a7 7 0 1 1-14 0 7 7 0 0 1 14 0Z',
+  add:'M12 5v14M5 12h14',
+  arrow:'m9 5 7 7-7 7',
+  back:'m14 5-7 7 7 7',
+  folder:'M3 7V5h7l2 2h9v12H3V7Zm0 3h18',
+  suggest:'M12 3 14 10 21 12 14 14 12 21 10 14 3 12 10 10 12 3ZM19 2v5m-2.5-2.5h5',
+  history:'M4 4v6h6M4 10a8.4 8.4 0 1 1 1 7M12 8v5l3 2',
+  user:'M15.5 7.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0ZM5 20v-1a7 5 0 0 1 14 0v1',
+  edit:'m5 15 12-12 4 4-12 12-5 1 1-5ZM14 6l4 4',
+  tools:'M4 7h8m4 0h4M4 17h3m4 0h9M16 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0ZM11 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z',
+  device:'M3 4h18v12H3zM12 16v4M8 20h8',
+  result:'M5 3h14v18H5zM9 8h6M9 14l2 2 4-4',
+}
+export function RoleIcon({name}:{name:keyof typeof glyphs}) {
+  return <svg width="17" height="17" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.75"
+    fill="none" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={glyphs[name]}/></svg>
+}
+
+function RoleSummary({role,workspace,projects,onOpen,onToggle,busy}:{
+  role:RoleEntry; workspace?:string; projects:RoleDirectory['projects']
+  onOpen:()=>void; onToggle:()=>void; busy:boolean
 }) {
-  const card=useRef<HTMLElement>(null)
-  const key=role.id+'@'+role.art_revision
-  const [loaded,setLoaded]=useState<{key:string;image:string|null}>()
-  useEffect(()=>{
-    if(!client||!role.has_art||role.image||role.framing?.motion==='zhuang-fangyi')return
-    const controller=new AbortController()
-    const read=()=>{
-      if(art.has(key)){setLoaded({key,image:art.get(key)!});return}
-      void client.get<{image:string|null}>('/v1/local-role-art',{id:role.id,revision:role.art_revision,size:'thumb'},controller.signal)
-        .then(({data})=>{if(!controller.signal.aborted){art.set(key,data.image);setLoaded({key,image:data.image})}}).catch(()=>{})
-    }
-    const observer=typeof IntersectionObserver==='function'?new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting)){observer?.disconnect();read()}}):undefined
-    if(observer&&card.current)observer.observe(card.current);else read()
-    return ()=>{observer?.disconnect();controller.abort()}
-  },[key,role,client,art])
-  const { name, tags, brief, enabled } = role.definition
-  const state = !enabled ? '已停用' : role.active ? '执行中' : role.waiting ? '等待中' : role.queued ? '排队中' : '就绪'
-  const review = role.first_review_30d
-  const recent = review?.reviewed ? `${review.passed}/${review.reviewed}` : '—'
-  const projectCompleted = workspace && (role.summary ? role.workspace_completed[workspace]??0 : new Set(role.tasks.filter(t => t.accepted && t.origin.workspace_id === workspace).map(t => t.task_id)).size)
-  return <article ref={card} className={'card role-summary ' + role.grade}>
-    <RoleCardFace banner grade={role.grade} name={name} portrait={role.framing?.motion === 'zhuang-fangyi' ? zhuangPortrait : role.image??(loaded?.key===key?loaded.image:null)}
-      crop={role.framing?.card ?? { y: role.position }} roleId={role.id} onOpen={onOpen} />
-    <div className="role-summary-body">
-      <div className="role-summary-title"><h2><button type="button" onClick={onOpen}>{name}</button></h2>
-        <span className="role-state" data-state={state}><i aria-hidden="true" />{state}</span></div>
-      <p className="role-summary-brief">{brief}</p>
-      {tags.length > 0 && <ul className="role-tags" aria-label="角色标签">{tags.map(tag => <li key={tag}>{tag}</li>)}</ul>}
-      <dl className="role-summary-stats">
-        <div><dt>当前执行步骤</dt><dd>{role.active}</dd></div>
-        <div><dt>累计参与完成</dt><dd>{role.completed}</dd></div>
-        <div title={review?.unknown ? `另有 ${review.unknown} 项尚无可核验的首审结论` : '近 30 天首验通过步骤数 / 有可核验首审结论的步骤数'}><dt>30 天首验通过</dt><dd>{recent}</dd></div>
-      </dl>
-      {workspace && <small className="role-project-total">本项目完成 {projectCompleted}</small>}
-      {onToggle&&<button type="button" className="role-summary-toggle" disabled={busy}
-        aria-label={(enabled?'停用':'启用')+'角色「'+name+'」'}
-        onClick={onToggle}>{enabled?'停用':'启用'}</button>}
-    </div>
+  const {name,tags,brief,enabled,projects:scope}=role.definition
+  const state=!enabled?'已停用':role.active?'执行中':role.waiting?'等待中':role.queued?'排队中':'就绪'
+  const area=!scope.length?'不限项目':scope.length===1?projects.find(p=>p.id===scope[0])?.label:scope.length+' 个项目'
+  const total=workspace&&(role.summary?role.workspace_completed[workspace]??0:
+    new Set(role.tasks.filter(t=>t.accepted&&t.origin.workspace_id===workspace).map(t=>t.task_id)).size)
+  return <article className={'role-summary role-frame '+role.grade} data-enabled={enabled}>
+    <header>
+      <div className="role-monogram" aria-hidden="true">{Array.from(name)[0]?.toUpperCase()}</div>
+      <h2><button className="role-open" data-role-open={role.id} type="button" disabled={busy} onClick={onOpen}>{name}</button></h2>
+      <span className="role-state" data-state={state}><i aria-hidden="true"/>{state}</span>
+    </header>
+    <p className="role-summary-brief" title={brief}>{brief}</p>
+    {tags.length>0&&<ul className="role-tags" aria-label="角色标签">
+      {tags.slice(0,3).map(tag=><li key={tag} title={tag}>{tag}</li>)}
+      {tags.length>3&&<li title={tags.slice(3).join('、')}>+{tags.length-3}</li>}</ul>}
+    <dl className="role-summary-stats">
+      <div><dt>累计完成</dt><dd>{role.completed}</dd></div>
+      <div><dt>执行中</dt><dd>{role.active}</dd></div>
+      <div><dt>排队 / 等待</dt><dd>{role.queued} <span>/</span> {role.waiting??0}</dd></div>
+    </dl>
+    <footer>
+      <span title={area}><RoleIcon name="folder"/><span>{workspace?'本项目完成 '+total:area}</span></span>
+      <button className="role-summary-toggle" type="button" disabled={busy} role="switch" aria-checked={enabled}
+        aria-label={name+'接收任务'} title={enabled?'暂停接收新任务':'开始接收新任务'} onClick={onToggle}>
+        接收任务<i aria-hidden="true"/></button>
+    </footer>
   </article>
 }
 
-interface OverviewProps {
-  client?:ApiClient
-  directory: RoleDirectory
-  query: string
-  project: string
-  tier: string
-  onQuery: (value: string) => void
-  onProject: (value: string) => void
-  onTier: (value: string) => void
-  onRole: (role: RoleEntry) => void
-  onAssistant: () => void
-  onToggle?: (role:RoleEntry) => void
-  busy?: boolean
-}
-
-export function RoleOverview({ directory, query, project, tier, onQuery, onProject, onTier, onRole, onAssistant,onToggle,busy,client }: OverviewProps) {
-  const cache=useRef<{directory:RoleDirectory;art:Map<string,string|null>}>({directory,art:new Map()})
-  if(cache.current.directory!==directory)cache.current={directory,art:new Map()}
-  const search = query.trim().toLowerCase()
-  const roles = directory.roles.filter(({ definition, grade }) => (!tier || grade === tier)
-    && (!project || !definition.projects.length || definition.projects.includes(project))
-    && [definition.name, definition.brief, ...definition.tags].some(value => value.toLowerCase().includes(search)))
-  const workspace = directory.projects.find(p => p.id === project)?.workspace_id
+export function RoleOverview({directory,filter,onFilter,onRole,onToggle,busy,loading}:{
+  directory:RoleDirectory; filter:DirectoryFilter; onFilter:(next:DirectoryFilter)=>void
+  onRole:(role:RoleEntry)=>void; onToggle:(role:RoleEntry)=>void; busy:boolean; loading:boolean
+}) {
+  const {search,project,tier,enabled}=filter
+  const page=directory.page
+  const roles=page?directory.roles:directory.roles.filter(({definition:d,grade})=>
+    (!tier||grade===tier)&&(!project||!d.projects.length||d.projects.includes(project))&&(!enabled||d.enabled===(enabled==='yes'))&&
+    [d.name,d.brief,...d.tags].some(value=>value.toLowerCase().includes(search.trim().toLowerCase())))
+  const workspace=directory.projects.find(p=>p.id===project)?.workspace_id
+  const update=(patch:Partial<DirectoryFilter>)=>onFilter({...filter,start:0,...patch})
   return <>
     <div className="role-filters">
-      <label className="role-search"><span className="role-visually-hidden">查找角色</span><i aria-hidden="true" />
-        <input type="search" value={query} onChange={e => onQuery(e.target.value)} placeholder="搜索名称、标签或简介" /></label>
-      <label><span className="role-visually-hidden">项目</span><select value={project} onChange={e => onProject(e.target.value)}>
-        <option value="">全部适用项目</option>{directory.projects.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}</select></label>
-      <label><span className="role-visually-hidden">履历筛选</span><select value={tier} onChange={e => onTier(e.target.value)}>
-        <option value="">全部履历</option>{['R', 'SR', 'SSR', 'UR'].map(grade => <option key={grade}>{grade}</option>)}</select></label>
-      <button type="button" className="role-open-assistant" onClick={onAssistant}>让主脑配置</button>
+      <label className="role-search"><span className="role-visually-hidden">查找角色</span><RoleIcon name="search"/>
+        <input type="search" disabled={busy} value={search} maxLength={240} onChange={e=>update({search:e.target.value})} placeholder="搜索角色、标签或简介"/></label>
+      <label><span className="role-visually-hidden">项目</span><select disabled={busy} value={project} onChange={e=>update({project:e.target.value})}>
+        <option value="">全部项目</option>{directory.projects.map(p=><option key={p.id} value={p.id}>{p.label}</option>)}</select></label>
+      <label><span className="role-visually-hidden">接单状态</span><select disabled={busy} value={enabled} onChange={e=>update({enabled:e.target.value})}>
+        <option value="">全部状态</option><option value="yes">已启用</option><option value="no">已停用</option></select></label>
+      <label><span className="role-visually-hidden">履历筛选</span><select disabled={busy} value={tier} onChange={e=>update({tier:e.target.value})}>
+        <option value="">全部稀有度</option>{['R','SR','SSR','UR'].map(g=><option key={g}>{g}</option>)}</select></label>
     </div>
-    {roles.length ? <div className="role-grid">{roles.map(r => <RoleSummary key={r.id} role={r} client={client} art={cache.current.art}
-      workspace={workspace} onOpen={() => onRole(r)} onToggle={onToggle&&(()=>onToggle(r))} busy={busy}/>)}</div>
-      : <p className="role-list-empty">{directory.roles.length ? '没有符合筛选条件的角色。' : '还没有固定角色。可以新增角色，或让主脑根据你的描述创建。'}</p>}
+    {roles.length?<div className="role-grid" aria-busy={loading}>
+      {roles.map(r=><RoleSummary key={r.id} role={r} projects={directory.projects} workspace={workspace}
+        onOpen={()=>onRole(r)} onToggle={()=>onToggle(r)} busy={busy||loading}/>)}
+    </div>:<div className="role-list-empty">{loading?'正在筛选角色…':directory.targets?.length||!page&&directory.roles.length?
+      <><p>没有符合筛选条件的角色。</p><button type="button" onClick={()=>onFilter(emptyFilter)}>清除筛选</button></>:
+      <><RoleIcon name="user"/><h2>创建第一个角色</h2><p>可以让主脑根据描述配置，也可以自己填写工作说明和工具。</p></>}</div>}
+    {page&&page.total>page.limit&&<nav className="role-pagination" aria-label="角色分页">
+      <span>{page.start+1}–{page.start+roles.length} / {page.total}</span>
+      <button type="button" disabled={busy||loading||page.start===0} onClick={()=>update({start:Math.max(0,page.start-page.limit)})}>上一页</button>
+      <button type="button" disabled={busy||loading||page.start+page.limit>=page.total} onClick={()=>update({start:page.start+page.limit})}>下一页</button>
+    </nav>}
   </>
 }

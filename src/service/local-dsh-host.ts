@@ -61,7 +61,7 @@ import { withReadTx } from './queries/read-tx.ts'
 import { discoverLocalRoleOptions } from '../executor/fixed-role-tools.ts'
 import type { LocalRoleOptions, ProjectRoleOptions } from '../core/role-options.ts'
 import { createRoleChat, roleChatInstructions } from './fixed-role-chat.ts'
-import { mutateRole, roleConfigDirectory, roleDirectory, roleMutation, roleProjectKey } from './fixed-roles.ts'
+import { mutateRole, roleConfigDirectory, roleWorkload, roleMutation, roleProjectKey } from './fixed-roles.ts'
 import { profilePublicOrigin, profileReadSources, profileLedgerPresent } from './local-profile-reads.ts'
 import { authorizeLocalProfileHttp } from './local-profile-http.ts'
 import type { ChatOutcome } from './chat-display.ts'
@@ -120,7 +120,7 @@ const executionPermissionsPath = '/v1/settings/execution-permissions'
 const responseHeaders = ['content-type', 'content-disposition', 'cache-control', 'x-content-type-options']
 const catalog = {
   GET: new Set([
-    '/v1/local-role-options','/v1/local-roles','/v1/local-role-art','/v1/local-role-history','/v1/local-role-metrics','/v1/local-task-center', '/v1/local-task-center/origin', '/v1/local-task-center/legacy-archive', '/v1/local-memory-history', '/v1/local-memory-history/items/get',
+    '/v1/local-role-options','/v1/local-roles','/v1/local-role-history','/v1/local-role-metrics','/v1/local-task-center', '/v1/local-task-center/origin', '/v1/local-task-center/legacy-archive', '/v1/local-memory-history', '/v1/local-memory-history/items/get',
     '/v1/run-notes', '/v1/run-coordination',
     chatRoutingPath,
     taskCommandPath,
@@ -131,7 +131,7 @@ const catalog = {
     '/v1/effects/unverified', '/v1/events', '/v1/events/stream', '/v1/evidence/get', '/v1/execution-history', '/v1/ledger/verify',
     '/v1/memory/batches', '/v1/memory/items/get', '/v1/model-escalation', '/v1/node-runs', '/v1/node-runs/get', '/v1/operations/get', '/v1/rework', '/v1/rework/get',
     '/v1/rework/holds', '/v1/rework/inspections', '/v1/rework/plan', '/v1/rework/topology', '/v1/runs', '/v1/runs/get', '/v1/settings/model-routing', '/v1/settings/planning-timeouts',
-    '/v1/task-plans/by-task', '/v1/task-plans/progress', '/v1/task-plans/drafts', '/v1/task-plans/capability', '/v1/task-plans/get', '/v1/task-triggers', '/v1/tasks', '/v1/tasks/get',
+    '/v1/task-plans/by-task', '/v1/task-plans/progress', '/v1/task-plans/drafts', '/v1/task-plans/capability', '/v1/task-plans/get', '/v1/task-triggers', '/v1/tasks', '/v1/tasks/get', '/v1/tasks/recovery-preview',
     '/v1/workflows', '/v1/workflows/generate/capability', '/v1/workflows/get', '/v1/workflows/versions/get', '/v1/workspace/overview',
   ]),
   POST: new Set([
@@ -1075,7 +1075,7 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
                 assertRoleOwner(engine,signal);requireProfileActivation(ctx.tx,owner,engine.secret)
                 const sources=profileReadSources(ctx,owner,host.workspaceRegistry)
                 const origins=new Map([...sources.values()].filter(s=>!project||roleProjectKey(s.origin.workspaceId,s.origin.workspacePath)===project).map(s=>[s.origin.identity,profilePublicOrigin(owner,s.origin,s.state)]))
-                return roleDirectory(ctx.tx,origins,host.workspaceRegistry.list(),false,true).roles.find(r=>r.id===id)
+                return roleWorkload(ctx.tx,origins,host.workspaceRegistry.list(),id)
               }),
               models:async()=>localModelsFor(chatCatalog=await host.sessionController.modelCatalog(),undefined).map(m=>m.ref),
               complete:async(data,check)=>{

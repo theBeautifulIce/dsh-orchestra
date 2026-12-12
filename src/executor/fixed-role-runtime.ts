@@ -25,10 +25,5 @@ export function roleCapabilities(ctx:Context,parent:Agent,role:BoundRole){
   if(!runtime)return {tools:[] as string[],skills:{} as Record<string,string>,plugins:[] as string[],mcp:[] as string[]}
   try{return permissions.parse(runtime.capabilities(parent,role))}catch{roleWait('执行端的当前项目能力尚未核验')}
 }
-// These host facilities can reach arbitrary files, other sessions or the memory
-// database. A named project capability cannot turn them into scoped business tools.
-export function genericRoleTool(name:string){
-  return ['run_code','bash','shell','terminal','read','write','edit','glob','grep','read_image','skill','search_context','list_mcp_resources','list_mcp_resource_templates','read_mcp_resource'].includes(name)
-    || name.startsWith('memory_') || name.startsWith('mcp__fstools__') || name.startsWith('mcp_connector_')
-}
+export { genericRoleTool } from '../core/role-eligibility.ts'
 export function roleWait(message:string):never{throw new OrchError('RESOLUTION_NOT_AVAILABLE',message,{reason:'fixed_role_wait'})}

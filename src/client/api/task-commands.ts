@@ -42,6 +42,15 @@ export function createTaskCommands(client: ApiClient) {
         source_run_id: runId, reason, request_key: operationId, operation_id: operationId,
       })
     },
+    async previewRecovery(task: import('./types.ts').TaskSummary, action: 'restart' | 'retry_failed', signal: AbortSignal) {
+      if (!task.controls || !task.current_run_id) throw new Error('当前服务不支持恢复预览')
+      const {data} = await client.get<import('../../service/commands/task-restart.ts').RecoveryPreview>('/v1/tasks/recovery-preview',
+        { task_id: task.task_id, run_id: task.current_run_id, revision: task.controls.revision, action }, signal)
+      if (data.task_id !== task.task_id || data.run_id !== task.current_run_id || data.action !== action ||
+        data.revision !== task.controls.revision || !Array.isArray(data.steps) || !data.steps.length)
+        throw new Error('预览与当前任务不一致，请刷新后重试')
+      return data
+    },
     async control(task: import('./types.ts').TaskSummary, action: import('../../core/task-controls.ts').TaskControlAction, operationId: string) {
       if (!task.controls) throw new Error('当前服务不支持此操作')
       return postWithOperationReceipt(client, '/v1/tasks/control', 'task.' + action, {

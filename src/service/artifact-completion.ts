@@ -62,7 +62,7 @@ export function verifyArtifactCompletion(tx: Tx, secret: string, row: NodeRunRow
 }
 
 /** A restart can reuse only a completed attempt carrying the original signed pass proof. */
-export function verifiedCompletedArtifacts(tx: Tx, secret: string, row: NodeRunRow, now: string) {
+export function verifiedCompletedArtifacts(tx: Pick<Tx, 'all' | 'get'>, secret: string, row: NodeRunRow, now: string) {
   if (row.status !== 'done' || row.node_type !== 'agent' || row.side_effect_policy !== 'pure') return null
   const result = verifyPublishedArtifacts(tx, secret, row, now)
   if (!result) return null
@@ -75,7 +75,7 @@ export function verifiedCompletedArtifacts(tx: Tx, secret: string, row: NodeRunR
   return accepted ? result.proof.artifacts : null
 }
 
-function verifyPublishedArtifacts(tx: Tx, secret: string, row: NodeRunRow, now: string) {
+function verifyPublishedArtifacts(tx: Pick<Tx, 'all' | 'get'>, secret: string, row: NodeRunRow, now: string) {
   const approved = approvedArtifactRequirements(tx, row.run_id, row.node_id)
   if (!approved) return null
   assertChainIntact(tx, secret, row.node_run_id)

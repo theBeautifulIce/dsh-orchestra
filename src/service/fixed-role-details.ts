@@ -1,14 +1,6 @@
 import type { ReadTx } from './queries/read-tx.ts'
 import type { TaskLedgerOrigin } from '../core/local-task-center.ts'
-import { OrchError } from '../core/errors.ts'
 import { acceptedRoleContribution, assertRoleVisible } from './fixed-roles.ts'
-
-export function readRoleArt(tx:ReadTx,id:string,revision:number,thumb:boolean,workspaces:readonly {id:string;path:string}[]){
-  assertRoleVisible(tx,id,workspaces)
-  const row=tx.get<{image:string|null}>(`SELECT ${thumb?'COALESCE(thumbnail,art)':'art'} image FROM fixed_roles WHERE role_id=? AND art_revision=?`,[id,revision])
-  if(!row)throw new OrchError('WORKFLOW_REVISION_CONFLICT','立绘已更新，请刷新角色目录')
-  return row
-}
 
 export function readRoleHistory(tx:ReadTx,id:string,sources:Map<string,TaskLedgerOrigin>,workspaces:readonly {id:string;path:string}[],workspace:string|undefined,offset:number){
   assertRoleVisible(tx,id,workspaces)

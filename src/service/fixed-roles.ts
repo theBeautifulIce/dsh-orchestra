@@ -92,16 +92,11 @@ export function liveRoleScope(tx:ReadTx,r:ResolvedRole) {
 }
 const revision=z.number().int().nonnegative()
 const save=z.strictObject({action:z.literal('save'),role_id:z.uuid(),base:revision,definition:roleDefinitionSchema})
-const crop=z.strictObject({x:z.number().min(0).max(100),y:z.number().min(0).max(100),zoom:z.number().min(1).max(3),fit:z.enum(['cover','contain']),aspect:z.enum(['portrait','square','landscape']).optional()})
-const framing=z.strictObject({card:crop,detail:crop,motion:z.enum(['none','zhuang-fangyi']).optional()})
-const art=z.strictObject({action:z.literal('art'),role_id:z.uuid(),base:revision,framing:framing.optional(),position:z.number().int().min(0).max(100),
-  thumbnail:z.string().max(48000).regex(/^data:image\/webp;base64,[A-Za-z0-9+/]+={0,2}$/u).nullable().optional(),
-  image:z.string().max(900000).regex(/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/u).nullable()})
 const votes=z.strictObject({action:z.enum(['accept','undo','dismiss']),proposal_id:z.uuid(),fields:z.array(z.string().max(100)).min(1).max(40)})
 const autoSuggest=z.strictObject({action:z.literal('auto-suggest'),role_id:z.uuid(),base:revision,enabled:z.boolean()})
 const setEnabled=z.strictObject({action:z.literal('set-enabled'),role_id:z.uuid(),base:revision,enabled:z.boolean()})
 const remove=z.strictObject({action:z.literal('delete'),role_id:z.uuid(),base:revision})
-export const roleMutation=z.discriminatedUnion('action',[save,art,votes,autoSuggest,setEnabled,remove])
+export const roleMutation=z.discriminatedUnion('action',[save,votes,autoSuggest,setEnabled,remove])
 function writeRoleVersion(tx:Tx,id:string,base:number,definition:FixedRole,row?:Row,force=false) {
   const digest=hash(definition)
   if(!force&&row?.digest===digest && (row.version===base || row.version===base+1))return row.version
@@ -194,13 +189,6 @@ export function mutateRole(tx:Tx,input:z.infer<typeof roleMutation>,projects:Set
     markLedgerChanged(tx)
     return row.version
   }
-  if(input.action==='art'){
-    const current=tx.get<Row>(listedSQL+' AND r.role_id=?',[input.role_id])
-    if(!current||!canManage(decode(current),projects))throw new OrchError('NOT_FOUND','角色不可见')
-    if(!tx.run('UPDATE fixed_roles SET thumbnail=CASE WHEN ? IS NULL THEN NULL WHEN ? IS NOT NULL THEN ? WHEN art=? THEN thumbnail ELSE NULL END, art=?, art_position=?,framing=?,art_revision=art_revision+1 WHERE role_id=? AND art_revision=?',[input.image,input.thumbnail??null,input.thumbnail??null,input.image,input.image,input.position,input.framing?JSON.stringify(input.framing):null,input.role_id,input.base]).changes)
-      throw new OrchError('WORKFLOW_REVISION_CONFLICT','立绘已更新，请刷新')
-    return input.base+1
-  }
   const p=tx.get<{role_id:string|null;base_version:number;project:string|null;changes:string;source_scope:string}>('SELECT * FROM fixed_role_proposals WHERE proposal_id=?',[input.proposal_id])
   if(!p||!authorized.has(p.source_scope))throw new OrchError('NOT_FOUND','建议或任务依据不可用')
   const changes=z.array(z.custom<Change>()).parse(JSON.parse(p.changes))
@@ -215,10 +203,10 @@ export function mutateRole(tx:Tx,input:z.infer<typeof roleMutation>,projects:Set
   const values=fieldsOf(edited)
   const pending=selected.filter(c=>input.action==='undo'?c.state==='accepted':c.state==='pending')
   if(!pending.length)return row?.version??0
-  if(p.base_version===0&&input.action==='undo'&&pending.some(c=>['name','brief','projects'].includes(c.field)))throw new OrchError('FORBIDDEN','建卡必填字段需在角色设定中编辑')
+  if(p.base_version===0&&input.action==='undo'&&pending.some(c=>['name','brief','projects'].includes(c.field)))throw new OrchError('FORBIDDEN','创建角色必填字段需在角色设定中编辑')
   if(!row&&input.action==='accept'){
     const required=changes.filter(c=>['name','brief','projects'].includes(c.field))
-    if(required.some(c=>!selected.includes(c)))throw new OrchError('PAYLOAD_SCHEMA_INVALID','首次建卡请一并采纳名称、简介和原项目范围')
+    if(required.some(c=>!selected.includes(c)))throw new OrchError('PAYLOAD_SCHEMA_INVALID','首次创建角色请一并采纳名称、简介和原项目范围')
   }
   for(const c of pending){
     if(input.action==='dismiss'){c.state='dismissed';continue}
@@ -256,7 +244,7 @@ export const acceptedRoleContribution=`r.status='succeeded' AND r.run_id=t.curre
 
 const roleProjects=(workspaces:readonly {id:string;path:string}[])=>workspaces.map(w=>({id:roleProjectKey(w.id,w.path),workspace_id:w.id,label:w.path.split(/[\\/]/u).filter(Boolean).at(-1)??w.id}))
 
-/** The assistant never needs artwork, task titles or evidence to edit a definition. */
+/** The assistant never needs task titles or evidence to edit a definition. */
 export function roleConfigDirectory(tx:ReadTx,workspaces:readonly {id:string;path:string}[]){
   const projects=roleProjects(workspaces),keys=new Set(projects.map(p=>p.id))
   const roles=tx.all<Row>(listedSQL+' ORDER BY r.role_id').flatMap(row=>{
@@ -302,31 +290,94 @@ function firstReviewCounts(reviews: readonly RoleReview[], now: number) {
   return { first_review, first_review_30d }
 }
 
-export function roleDirectory(tx:ReadTx,sources:Map<string,TaskLedgerOrigin>,workspaces:readonly {id:string;path:string}[],includeArt=true,summary=false,focus?:string,proposalOffset=0){
+type DirectoryPage = {
+  start?:number; search?:string; project?:string; tier?:string; enabled?:'yes'|'no'
+}
+const pageSize = 12
+function completionTotals(tx:ReadTx,visible:string, ids:string[]) {
+  if (!ids.length) return []
+  return tx.all<{role_id:string;source_scope:string;total:number}>(`SELECT c.role_id,s.source_scope,COUNT(DISTINCT t.task_id) total
+    FROM fixed_role_contributions c JOIN node_runs n ON n.node_run_id=c.node_run_id AND n.attempt=c.attempt JOIN runs r USING(run_id) JOIN tasks t USING(task_id)
+    JOIN local_task_sources s USING(task_id) WHERE c.role_id IN (SELECT value FROM json_each(?))
+    AND s.source_scope IN (SELECT value FROM json_each(?)) AND ${acceptedRoleContribution}
+    GROUP BY c.role_id,s.source_scope`,[JSON.stringify(ids),visible])
+}
+
+function roleAssignments(tx:ReadTx,visible:string, ids:string[], summary:boolean) {
+  if (!ids.length) return []
+  return tx.all<{role_id:string;task_id:string;title:string;run_id:string;status:string;source_scope:string;wait_reason:string|null}>(`
+    SELECT json_extract(j.value,'$.role_binding.role_id') AS role_id,t.task_id,t.title,r.run_id,n.status,s.source_scope,w.reason AS wait_reason
+    FROM local_task_sources s JOIN tasks t USING(task_id) JOIN runs r ON r.run_id=t.current_run_id
+    JOIN node_runs n ON n.run_id=r.run_id
+    JOIN start_run_operations o ON o.run_id=r.run_id AND o.task_id=t.task_id JOIN task_plans p ON p.launch_operation_id=o.operation_id
+    JOIN json_each(p.proposal_json,'$.steps') j ON n.node_id=json_extract(j.value,'$.node_id')
+    LEFT JOIN fixed_role_waits w ON w.node_run_id=n.node_run_id AND w.attempt=n.attempt AND n.status='queued'
+    WHERE s.source_scope IN (SELECT value FROM json_each(?)) AND n.replacement_node_run_id IS NULL
+    AND json_extract(j.value,'$.role_binding.role_id') IN (SELECT value FROM json_each(?))
+    ${summary?"AND n.status IN ('queued','started','leased','dispatched','verifying','waiting','blocked_pre','blocked_post')":''}`,[visible,JSON.stringify(ids)])
+}
+
+function workloadOf(assigned:ReturnType<typeof roleAssignments>) {
+  const active=assigned.filter(a=>['started','leased','dispatched','verifying'].includes(a.status)).length
+  const queued=assigned.filter(a=>a.status==='queued'&&!a.wait_reason).length
+  const waiting=assigned.filter(a=>a.wait_reason||['waiting','blocked_pre','blocked_post'].includes(a.status)).length
+  return {active,queued,waiting}
+}
+
+export function roleWorkload(tx:ReadTx, sources:Map<string,TaskLedgerOrigin>, workspaces:readonly {id:string;path:string}[], id:string) {
+  assertRoleVisible(tx,id,workspaces)
+  const visible=JSON.stringify([...sources.keys()])
+  const completed=completionTotals(tx,visible,[id]).reduce((n,c)=>n+c.total,0)
+  return {completed,...workloadOf(roleAssignments(tx,visible,[id],true))}
+}
+
+export function roleDirectory(tx:ReadTx,sources:Map<string,TaskLedgerOrigin>,workspaces:readonly {id:string;path:string}[],
+  summary=false,focus?:string,proposalOffset=0,page:DirectoryPage={}){
   const visible=JSON.stringify([...sources.keys()])
   const projectKeys=new Set(workspaces.map(w=>roleProjectKey(w.id,w.path)))
-  if(focus&&focus!=='new')assertRoleVisible(tx,focus,workspaces)
-  const autoEnabled=new Set(tx.get("SELECT 1 FROM sqlite_master WHERE type='table' AND name='fixed_role_auto_preferences'")
-    ?tx.all<{role_id:string}>('SELECT role_id FROM fixed_role_auto_preferences').map(row=>row.role_id):[])
-  const completedByRole=summary?tx.all<{role_id:string;source_scope:string;total:number}>(`SELECT c.role_id,s.source_scope,COUNT(DISTINCT t.task_id) total
-    FROM fixed_role_contributions c JOIN node_runs n ON n.node_run_id=c.node_run_id AND n.attempt=c.attempt JOIN runs r USING(run_id) JOIN tasks t USING(task_id)
-    JOIN local_task_sources s USING(task_id) WHERE s.source_scope IN (SELECT value FROM json_each(?)) AND ${acceptedRoleContribution}
-    GROUP BY c.role_id,s.source_scope`,[visible]):[]
+  const allRows=tx.all<Row>(listedSQL+' ORDER BY r.role_id')
+  const visibleRoles=new Map<string,FixedRole>()
+  const targets=allRows.flatMap(row=>{
+    const role=decode(row)
+    if(!canManage(role,projectKeys))return []
+    visibleRoles.set(row.role_id,role)
+    return [{id:row.role_id,definition:{name:role.name,brief:role.brief,projects:role.projects.filter(p=>projectKeys.has(p))}}]
+  })
+  const detail=focus && focus!=='new' ? focus : undefined
+  if(detail&&!visibleRoles.has(detail))throw new OrchError('NOT_FOUND','角色不可见')
+  const search=page.search?.trim().toLowerCase()
+  let filtered=allRows.filter(({role_id:id})=>{
+    const role=visibleRoles.get(id)
+    if(!role)return false
+    if(detail)return id===detail
+    return (!page.enabled || role.enabled===(page.enabled==='yes')) &&
+      (!page.project || (projectKeys.has(page.project)&&inProject(role,page.project))) &&
+      (!search || [role.name,role.brief,...role.tags].some(value=>value.toLowerCase().includes(search)))
+  })
+  // Only a grade filter needs completion counts outside the displayed page.
+  const graded=page.tier&&!detail?completionTotals(tx,visible,filtered.map(row=>row.role_id)):undefined
+  if(graded){
+    const totals=new Map<string,number>()
+    for(const c of graded)totals.set(c.role_id,(totals.get(c.role_id)??0)+c.total)
+    filtered=filtered.filter(row=>roleGrade(totals.get(row.role_id)??0)===page.tier)
+  }
+  const start=summary?Math.min(page.start??0,Math.max(0,Math.ceil(filtered.length/pageSize)-1)*pageSize):0
+  const directoryRows=summary?filtered.slice(start,start+pageSize):filtered
+  const ids=directoryRows.map(row=>row.role_id)
+  const pageIds=JSON.stringify(ids)
+  const autoEnabled=new Set(ids.length&&tx.get("SELECT 1 FROM sqlite_master WHERE type='table' AND name='fixed_role_auto_preferences'")
+    ?tx.all<{role_id:string}>('SELECT role_id FROM fixed_role_auto_preferences WHERE role_id IN (SELECT value FROM json_each(?))',[pageIds]).map(row=>row.role_id):[])
+  const completedByRole=summary?(graded??completionTotals(tx,visible,ids)):[]
   const history=summary?[]:tx.all<{role_id:string;task_id:string;title:string;run_id:string;source_scope:string;accepted:number}>(`SELECT c.role_id,t.task_id,t.title,r.run_id,s.source_scope,MAX(CASE WHEN ${acceptedRoleContribution} THEN 1 ELSE 0 END) AS accepted
     FROM fixed_role_contributions c JOIN node_runs n ON n.node_run_id=c.node_run_id AND n.attempt=c.attempt JOIN runs r USING(run_id) JOIN tasks t USING(task_id)
     JOIN local_task_sources s USING(task_id) WHERE s.source_scope IN (SELECT value FROM json_each(?))
     GROUP BY c.role_id,t.task_id,r.run_id ORDER BY r.created_at DESC`,[visible])
-  const assignments=tx.all<{role_id:string;task_id:string;title:string;run_id:string;status:string;source_scope:string;wait_reason:string|null}>(`SELECT json_extract(j.value,'$.role_binding.role_id') AS role_id,t.task_id,t.title,r.run_id,n.status,s.source_scope,w.reason AS wait_reason
-    FROM local_task_sources s JOIN tasks t USING(task_id) JOIN runs r ON r.run_id=t.current_run_id JOIN start_run_operations o ON o.run_id=r.run_id AND o.task_id=t.task_id
-    JOIN task_plans p ON p.launch_operation_id=o.operation_id JOIN json_each(p.proposal_json,'$.steps') j JOIN node_runs n ON n.run_id=r.run_id AND n.node_id=json_extract(j.value,'$.node_id')
-    LEFT JOIN fixed_role_waits w ON w.node_run_id=n.node_run_id AND w.attempt=n.attempt AND n.status='queued'
-    WHERE s.source_scope IN (SELECT value FROM json_each(?)) AND json_type(j.value,'$.role_binding')='object' AND n.replacement_node_run_id IS NULL
-    ${summary?"AND n.status IN ('queued','started','leased','dispatched','verifying','waiting','blocked_pre','blocked_post')":''}`,[visible])
-  const reviews=tx.all<RoleReview>(`SELECT c.role_id,n.node_run_id,a.evidence_json,a.evaluated_at
+  const assignments=roleAssignments(tx,visible,ids,summary)
+  const reviews=summary&&!detail?[]:tx.all<RoleReview>(`SELECT c.role_id,n.node_run_id,a.evidence_json,a.evaluated_at
     FROM fixed_role_contributions c JOIN node_runs n ON n.node_run_id=c.node_run_id AND n.attempt=c.attempt JOIN runs r USING(run_id) JOIN local_task_sources s USING(task_id)
     JOIN run_acceptance_results a ON a.run_id=r.run_id AND (json_extract(a.evidence_json,'$.evidence.node_run_id')=n.node_run_id OR EXISTS(SELECT 1 FROM tool_executions e
     WHERE e.node_run_id=n.node_run_id AND e.attempt=c.attempt AND e.execution_id=json_extract(a.evidence_json,'$.evidence.matched_execution_id')))
-    WHERE s.source_scope IN (SELECT value FROM json_each(?))`,[visible])
+    WHERE c.role_id IN (SELECT value FROM json_each(?)) AND s.source_scope IN (SELECT value FROM json_each(?))`,[pageIds,visible])
   const evidenceTasks=summary&&!focus?[]:tx.all<{task_id:string;title:string}>('SELECT t.task_id,t.title FROM tasks t JOIN local_task_sources s USING(task_id) WHERE s.source_scope IN (SELECT value FROM json_each(?)) AND EXISTS(SELECT 1 FROM run_acceptance_results a WHERE a.run_id=t.current_run_id) ORDER BY t.created_at DESC LIMIT 100',[visible])
   const byRole=<T extends {role_id:string}>(items:T[])=>{
     const grouped=new Map<string,T[]>()
@@ -335,14 +386,6 @@ export function roleDirectory(tx:ReadTx,sources:Map<string,TaskLedgerOrigin>,wor
   }
   const histories=byRole(history), assignedRoles=byRole(assignments), reviewedRoles=byRole(reviews), counts=byRole(completedByRole)
   const now = Date.now()
-  // Filter before counting a page, and reuse the already verified definitions
-  // for every comparison in the page (including partially visible roles).
-  const directoryRows = tx.all<Row & {art:string|null;has_art:number;art_position:number;art_revision:number;framing:string|null}>(listedSQL.replace('v.*',`v.*,${includeArt?'r.art':'NULL AS art'},(r.art IS NOT NULL) has_art,r.art_position,r.art_revision,r.framing`)+' ORDER BY r.role_id')
-  const visibleRoles = new Map<string, FixedRole>()
-  for (const row of directoryRows) {
-    const definition = decode(row)
-    if (canManage(definition, projectKeys)) visibleRoles.set(row.role_id, definition)
-  }
   const suggestions=summary&&!focus?[]:tx.all<{proposal_id:string;role_id:string|null;project:string|null;task_id:string;task_title:string|null;changes:string;created_at:string}>(
     `SELECT p.proposal_id,p.role_id,p.project,p.task_id,t.title AS task_title,p.changes,p.created_at
     FROM fixed_role_proposals p
@@ -354,7 +397,8 @@ export function roleDirectory(tx:ReadTx,sources:Map<string,TaskLedgerOrigin>,wor
     ${focus==='new'?'AND p.role_id IS NULL':focus?'AND (p.role_id=? OR p.proposal_id=?)':''}
     AND (p.project IS NULL OR p.project IN (SELECT value FROM json_each(?))) ORDER BY p.created_at DESC,p.proposal_id ${summary?'LIMIT 21 OFFSET ?':''}`,
     [visible,JSON.stringify([...visibleRoles.keys()]),...(focus&&focus!=='new'?[focus,focus]:[]),JSON.stringify([...projectKeys]),...(summary?[proposalOffset]:[])])
-  return {compact:summary,proposal_next:summary&&suggestions.length>20?proposalOffset+20:null,evidenceTasks,projects:roleProjects(workspaces),
+  return {compact:summary,targets,enabled_count:[...visibleRoles.values()].filter(role=>role.enabled).length,
+    page:summary?{start,total:filtered.length,limit:pageSize}:undefined,proposal_next:summary&&suggestions.length>20?proposalOffset+20:null,evidenceTasks,projects:roleProjects(workspaces),
     roles:directoryRows.filter(row=>visibleRoles.has(row.role_id)).map(row=>{
       const tasks=(histories.get(row.role_id)??[]).map(({source_scope,...h})=>({...h,origin:sources.get(source_scope)!}))
       const totals:Record<string,number>=Object.create(null),entries=counts.get(row.role_id)??[]
@@ -365,17 +409,15 @@ export function roleDirectory(tx:ReadTx,sources:Map<string,TaskLedgerOrigin>,wor
         const runs=new Set(tasks.map(t=>t.run_id))
         for(const a of assigned)if(!runs.has(a.run_id)){runs.add(a.run_id);tasks.push({role_id:a.role_id,task_id:a.task_id,title:a.title,run_id:a.run_id,accepted:0,origin:sources.get(a.source_scope)!})}
       }
-      const active=assigned.filter(a=>['started','leased','dispatched','verifying'].includes(a.status)).length
-      const queued=assigned.filter(a=>a.status==='queued'&&!a.wait_reason).length
-      const waiting=assigned.filter(a=>a.wait_reason||['waiting','blocked_pre','blocked_post'].includes(a.status)).length
+      const {active,queued,waiting}=workloadOf(assigned)
       const reviewsForRole = firstReviewCounts(reviewedRoles.get(row.role_id)??[], now)
       const stored=visibleRoles.get(row.role_id)!,def=visibleDefinition(stored,projectKeys),compact=summary&&focus!==row.role_id
       const reasons=compact?[]:assigned.flatMap(a=>a.wait_reason?[a.wait_reason]:[])
       const waits=summary?[...new Set(reasons)].slice(0,20):reasons
       const definition=compact?{...defaultRole,name:def.name,brief:def.brief,tags:def.tags,enabled:def.enabled,projects:def.projects}:def
-      return {summary,compact,workspace_completed:totals,has_art:Boolean(row.has_art),auto_suggest:autoEnabled.has(row.role_id),
+      return {summary,compact,workspace_completed:totals,auto_suggest:autoEnabled.has(row.role_id),
         partial_membership:stored.projects.length!==def.projects.length,
-        ...reviewsForRole,active,queued,waiting,waits,id:row.role_id,version:row.version,definition,image:row.art,position:row.art_position,framing:row.framing?framing.parse(JSON.parse(row.framing)):null,art_revision:row.art_revision,tasks,completed,grade:roleGrade(completed)}
+        ...reviewsForRole,active,queued,waiting,waits,id:row.role_id,version:row.version,definition,tasks,completed,grade:roleGrade(completed)}
     }),proposals:(summary?suggestions.slice(0,20):suggestions).map(p=>{
       const stored=visibleRoles.get(p.role_id??p.proposal_id)
       const visibleRole=stored?visibleDefinition(stored,projectKeys):defaultRole

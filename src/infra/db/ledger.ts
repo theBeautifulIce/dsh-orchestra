@@ -106,7 +106,7 @@ export function chainIsIntact(secret: string, rows: ChainRow[], head: ChainPosit
  * 断链闸门：任何要往这条链上追加事件的入口都先验链。
  * 链断就是账本已经被改过，继续写只会把断链事实洗掉（S3 r19 P1-1 / S2 r68 P1-1）。
  */
-export function assertChainIntact(tx: Tx, secret: string, nodeRunIdValue: string): void {
+export function assertChainIntact(tx: Pick<Tx, 'all' | 'get'>, secret: string, nodeRunIdValue: string): void {
   const brk = verifyChain(secret, readChain(tx, nodeRunIdValue))
   if (brk) {
     throw new OrchError('FORBIDDEN', '节点哈希链已断，拒绝写入，等人工核账', {

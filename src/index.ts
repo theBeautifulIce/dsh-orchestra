@@ -31,6 +31,7 @@ export { createIntakeControl, type IntakeOptions } from './service/trial-access.
 import { bindTrialHost, trialAllowsMemoryApply, type TrialOptions } from './service/trial-circles.ts'
 export type { TrialOptions, TrialScope } from './service/trial-circles.ts'
 import { startRun } from './service/commands/start-run.ts'
+import { previewRecovery } from './service/commands/task-restart.ts'
 import { controlTask } from './service/commands/task-control.ts'
 import { setTaskArchive } from './service/commands/task-archive.ts'
 import { createTaskTriggerHost } from './service/task-triggers.ts'
@@ -736,6 +737,15 @@ export function createOrchestra(opts: OrchestraOptions & { db?: Db }, proof?: sy
       startedBy: opts.phase === 'S6' ? b.startedBy : undefined,
       now: b.now,
     }),
+    previewRecovery: (request, actor, scope, now) => {
+      requireCapability(opts.phase, 'panel')
+      if (opts.phase !== 'S6' || !executorDeps) throw new OrchError('RESOLUTION_NOT_AVAILABLE', '当前执行服务暂不可用')
+      return withReadTx(db, ({ tx, as_of_seq }) => ({
+        as_of_seq, preview: previewRecovery(tx, {
+          runtime, registryForRun: id => localExecutionResourceRouter?.forRun(id).registry ?? registry,
+        }, request, actor, scope, now),
+      }))
+    },
     controlTask: (body, actor, now) => {
       requireCapability(opts.phase, 'panel')
       return controlTask(db, body, actor, now, opts.phase === 'S6' && executorDeps ? {

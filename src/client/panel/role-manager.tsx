@@ -4,11 +4,8 @@ import { centerClient, createCenterFetcher, localPanelBase } from '../dsh-task-c
 import { defaultRole, type FixedRole, type EffectiveRole } from '../../core/fixed-role.ts'
 import type { TaskLedgerOrigin } from '../../core/local-task-center.ts'
 import {roleRead} from './role-reads.ts'
-import { RoleOverview, type RoleDirectory as Directory, type RoleEntry as Entry } from './role-overview.tsx'
+import { RoleIcon, RoleOverview, emptyFilter, type DirectoryFilter, type RoleDirectory as Directory, type RoleEntry as Entry } from './role-overview.tsx'
 import { ROLE_OVERVIEW_CSS } from './role-overview-styles.ts'
-import { RoleCardFace, type RoleCardGrade, type RoleCrop } from './role-holo-card.tsx'
-import { AnimatedRoleArt, zhuangPortrait } from './animated-role-art.tsx'
-import { ROLE_HOLO_CSS } from './role-holo-styles.ts'
 import { RoleMetrics } from './role-metrics.tsx'
 import { RoleAssistant } from './role-assistant.tsx'
 import { RoleProposalRecord } from './role-proposal-history.tsx'
@@ -16,26 +13,16 @@ import type { RoleOptions } from '../../core/role-options.ts'
 import { RoleSettings } from './role-settings.tsx'
 import { ROLE_SETTINGS_CSS } from './role-settings-styles.ts'
 
-const grades:RoleCardGrade[]=['R','SR','SSR','UR']
-const tabs=[['settings','角色设定'],['art','卡面'],['history','履历与任务'],['suggestions','主脑建议']] as const
-const css=`[data-orchestra-role-workbench]{container-type:inline-size;padding:20px;max-width:1120px;margin:auto;color:inherit}
-.role-toolbar,.role-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.role-toolbar{justify-content:space-between}
-.role-preview{width:min(100%,460px);margin:16px 0}.role-art-controls{display:grid;gap:12px;align-content:start}.role-art-editor{display:grid;grid-template-columns:minmax(240px,460px) minmax(200px,1fr);gap:24px;align-items:start}.role-art-controls label{display:grid;gap:5px}.role-art-controls small{line-height:1.7;color:var(--orchestra-inkMuted,#607066)}
-.role-field{display:grid;gap:5px}
-[data-orchestra-role-workbench] :is(textarea,input:not([type=checkbox]),select){padding:7px;border:1px solid color-mix(in srgb,currentColor 30%,transparent);border-radius:4px;background:Canvas;color:CanvasText;max-width:100%;box-sizing:border-box}
-[data-orchestra-role-workbench] button{cursor:pointer}
-.role-diff{padding:10px 0;border-top:1px solid color-mix(in srgb,currentColor 18%,transparent)}.role-diff :is(del,ins){display:block;padding:4px 8px;white-space:pre-wrap;overflow-wrap:anywhere}
-.role-diff del{background:#ac3b4120}.role-diff ins{background:#38915e20;text-decoration:none}
-.role-assistant{max-width:800px}.role-assistant textarea{width:100%;resize:vertical}.role-assistant form button{margin-top:8px}
-.role-chat-history{display:grid;gap:12px;margin-block:16px;max-height:min(40vh,380px);overflow:auto}.role-chat-history p{margin:4px 0;white-space:pre-wrap;overflow-wrap:anywhere}.role-assistant .role-diff p{margin:6px 0}
-@container(max-width:640px){.role-art-editor{grid-template-columns:minmax(0,1fr)}}`
+const tabs=[['settings','角色设定'],['history','履历与任务'],['suggestions','主脑建议']] as const
+const css=ROLE_OVERVIEW_CSS+ROLE_SETTINGS_CSS
+
 export function RoleManager({openTask}:{openTask:(origin:TaskLedgerOrigin,task:string,run:string)=>void}){
   const client=useMemo(()=>centerClient(),[]),writer=useMemo(()=>createApiClient(localPanelBase,createCenterFetcher('role-manager')),[])
   const [choices,setChoices]=useState<RoleOptions>()
   const [optionsError,setOptionsError]=useState('')
   const choicesRead=useRef<AbortController|undefined>(undefined)
   const [data,setData]=useState<Directory>(),[error,setError]=useState(''),[busy,setBusy]=useState(false)
-  const [id,setId]=useState(''),[draft,setDraft]=useState<FixedRole>(),[base,setBase]=useState(0),[project,setProject]=useState(''),[preview,setPreview]=useState<RoleCardGrade>()
+  const [id,setId]=useState(''),[draft,setDraft]=useState<FixedRole>(),[base,setBase]=useState(0),[project,setProject]=useState('')
   const [tab,setTab]=useState<typeof tabs[number][0]>('settings')
   const [restricted,setRestricted]=useState(false)
   const [deleteConfirm,setDeleteConfirm]=useState(false)
@@ -59,32 +46,71 @@ export function RoleManager({openTask}:{openTask:(origin:TaskLedgerOrigin,task:s
     return ()=>choicesRead.current?.abort()
   },[id,tab,loadChoices])
   const [assistant,setAssistant]=useState<{role:string|null;project:string|null}>()
-  const [source,setSource]=useState(''),[image,setImage]=useState<string|null>(null),[position,setPosition]=useState(50)
-  const [artBase,setArtBase]=useState(0),[fullArtReady,setFullArtReady]=useState(true)
-  const [thumbnail,setThumbnail]=useState<string|null>(null)
+  const [source,setSource]=useState('')
+  const [filter,setFilter]=useState(emptyFilter)
+  const projectFilter=filter.project
+  const latestFilter=useRef(emptyFilter)
+  const [loading,setLoading]=useState(false)
+  const root=useRef<HTMLElement>(null)
+  const restoreFocus=useRef<string|undefined>(undefined)
+  const [notice,setNotice]=useState('')
+  const [discard,setDiscard]=useState(false)
+  const delayed=useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const [history,setHistory]=useState<{items:Entry['tasks'];next:number|null}>({items:[],next:null}),[historyOffset,setHistoryOffset]=useState(0)
-  const artRead=useRef<AbortController|undefined>(undefined)
   const directoryRead=useRef<AbortController|undefined>(undefined)
   const focus=useRef<string|undefined>(undefined),compact=useRef(false)
   const [proposalPage,setProposalPage]=useState(0)
-  const initialCrop={x:50,y:50,zoom:1,fit:'contain' as 'cover'|'contain',aspect:'portrait' as NonNullable<RoleCrop['aspect']>}
-  const [motionPaused,setMotionPaused]=useState(false)
-  const [framing,setFraming]=useState<{card:typeof initialCrop;detail:typeof initialCrop;motion?:'none'|'zhuang-fangyi'}>({card:initialCrop,detail:initialCrop}),[frame,setFrame]=useState<'card'|'detail'>('detail')
-  function updateCrop(value:Partial<typeof initialCrop>){setFraming(f=>({...f,[frame]:{...f[frame],...value}}));if(value.y!==undefined)setPosition(value.y)}
   const seq=useRef(0),lock=useRef(false),editor=useRef(0)
   const refresh=useCallback(async(selected:string|null|undefined=focus.current,offset=0)=>{
     directoryRead.current?.abort()
     const cancel=new AbortController();directoryRead.current=cancel;const n=++seq.current
-    const params=compact.current&&selected?{role:selected,offset}:undefined
-    const res=await roleRead(()=>client.get<Directory>('/v1/local-roles',params,cancel.signal),client,cancel.signal)
-    if(n===seq.current){compact.current=!!res.data.compact;setData(res.data);setProposalPage(offset);setError('')}
-    return res.data
+    clearTimeout(delayed.current)
+    const f=latestFilter.current
+    const params={
+      ...(compact.current&&selected?{role:selected,offset}:{}),
+      ...(f.project&&{project:f.project}),...(f.tier&&{tier:f.tier}),
+      ...(f.search&&{search:f.search}),...(f.start&&{start:f.start}),...(f.enabled&&{enabled:f.enabled}),
+    }
+    setLoading(true)
+    try {
+      const res=await roleRead(()=>client.get<Directory>('/v1/local-roles',params,cancel.signal),client,cancel.signal)
+      if(n!==seq.current)throw new DOMException('已切换角色','AbortError')
+      compact.current=!!res.data.compact
+      setData(res.data);setProposalPage(offset);setError('')
+      return res.data
+    } finally { if(n===seq.current)setLoading(false) }
   },[client])
-  useEffect(()=>{let active=true;void refresh().catch(e=>{if(active)setError(String(e))});return ()=>{active=false;seq.current++;directoryRead.current?.abort();choicesRead.current?.abort();artRead.current?.abort()}},[refresh])
-  const [filter,setFilter]=useState(''),[projectFilter,setProjectFilter]=useState(''),[gradeFilter,setGradeFilter]=useState('')
+  useEffect(()=>{
+    let active=true
+    void refresh().catch(e=>{if(active)setError(String(e))})
+    return ()=>{active=false;clearTimeout(delayed.current);seq.current++;directoryRead.current?.abort();choicesRead.current?.abort()}
+  },[refresh])
+  function changeFilter(next:DirectoryFilter){
+    const changedSearch=next.search!==latestFilter.current.search
+    latestFilter.current=next;setFilter(next)
+    if(!data?.page)return
+    focus.current=undefined
+    seq.current++;directoryRead.current?.abort();clearTimeout(delayed.current)
+    setLoading(true)
+    const run=()=>void refresh().catch(e=>{if(e?.name!=='AbortError')setError(String(e))})
+    if(changedSearch)delayed.current=setTimeout(run,180)
+    else run()
+  }
+  useEffect(()=>{
+    if (assistant) return
+    if (id) root.current?.querySelector<HTMLElement>('.role-detail-back')?.scrollIntoView?.({block:'nearest'})
+  },[id,assistant])
+  useEffect(()=>{
+    if (!restoreFocus.current || id || busy || loading) return
+    const previous=[...(root.current?.querySelectorAll<HTMLButtonElement>('[data-role-open]')??[])]
+      .find(button=>button.dataset.roleOpen===restoreFocus.current)
+    const target=previous??root.current?.querySelector<HTMLButtonElement>('.role-primary')
+    target?.focus({preventScroll:true})
+    target?.scrollIntoView?.({block:'nearest'})
+    restoreFocus.current=undefined
+  },[id,busy,loading,data])
   const filteredWorkspace=data?.projects.find(p=>p.id===projectFilter)?.workspace_id
   const entry=data?.roles.find(r=>r.id===id)
-  const animatedPreview=frame==='detail'&&!!entry&&(preview??entry.grade)==='UR'&&framing.motion==='zhuang-fangyi'
   useEffect(()=>{
     if(!id||!entry?.summary||tab!=='history')return
     const cancel=new AbortController()
@@ -92,38 +118,34 @@ export function RoleManager({openTask}:{openTask:(origin:TaskLedgerOrigin,task:s
       .then(({data})=>{if(!cancel.signal.aborted)setHistory(data)}).catch(e=>{if(!cancel.signal.aborted)setError(String(e))})
     return ()=>cancel.abort()
   },[client,id,entry,filteredWorkspace,historyOffset,tab])
-  const artRevision=entry?.art_revision
-  useEffect(()=>{
-    if(tab!=='art'||fullArtReady||!id||artRevision===undefined)return
-    const cancel=new AbortController()
-    artRead.current=cancel
-    void client.get<{image:string|null}>('/v1/local-role-art',{id,revision:artRevision,size:'full'},cancel.signal)
-      .then(({data})=>{if(!cancel.signal.aborted){setImage(data.image);setFullArtReady(true)}})
-      .catch(e=>{if(!cancel.signal.aborted)setError(String(e))})
-    return ()=>cancel.abort()
-  },[artRevision,client,fullArtReady,id,tab])
   function edit(row?:Entry,nextTab:typeof tabs[number][0]='settings'){
-    const generation=++editor.current;artRead.current?.abort();choicesRead.current?.abort()
+    const generation=++editor.current;setNotice('');setDiscard(false);choicesRead.current?.abort()
     focus.current=row?.id??'new'
     if(row?.compact){
       void refresh(row.id).then(latest=>{if(generation!==editor.current)return;const full=latest.roles.find(r=>r.id===row.id)
         if(!full||full.compact)throw Error('角色配置已变化，请刷新后重试');edit(full,nextTab)
-      }).catch(e=>{if(generation===editor.current)setError(String(e))});return
+      }).catch(e=>{
+        if(generation!==editor.current)return
+        focus.current=undefined
+        if(e?.name!=='AbortError')setError(String(e))
+      });return
     }
-    setHistoryOffset(0);setHistory({items:[],next:null});setThumbnail(null);setTab(nextTab);setDeleteConfirm(false);setSource('')
+    setHistoryOffset(0);setHistory({items:[],next:null});setTab(nextTab);setDeleteConfirm(false);setSource('')
     setRestricted(!!row?.definition.projects.length||!!row?.partial_membership)
-    setFullArtReady(!row?.has_art||!!row.image)
-    setId(row?.id??crypto.randomUUID());setDraft(structuredClone(row?.definition??defaultRole));setBase(row?.version??0);setProject('');setImage(row?.image??null);setPosition(row?.position??50);setFraming({card:{...initialCrop,fit:'cover',y:row?.position??50,...row?.framing?.card},detail:{...initialCrop,y:row?.position??50,...row?.framing?.detail},motion:row?.framing?.motion??'none'});setMotionPaused(false);setFrame('detail');setArtBase(row?.art_revision??0);setPreview(undefined);setError('')}
+    setId(row?.id??crypto.randomUUID());setDraft(structuredClone(row?.definition??defaultRole))
+    setBase(row?.version??0);setProject('');setError('')
+  }
   function closeEditor(){
     editor.current++
     choicesRead.current?.abort()
-    artRead.current?.abort()
+    setDiscard(false);setNotice('')
+    restoreFocus.current=id
     focus.current=undefined
     setDraft(undefined);setId('');setDeleteConfirm(false);setSource('')
   }
   async function submit(payload:{action:string;role_id?:string|null;[key:string]:unknown},after?:(version:number,latest:Directory)=>void,offset=0){
     if(lock.current)return
-    lock.current=true;setBusy(true);setError('')
+    lock.current=true;setBusy(true);setError('');setNotice('')
     try{
       const r=await writer.post<number>('/v1/local-roles',payload)
       if(payload.action==='save')focus.current=id
@@ -133,6 +155,7 @@ export function RoleManager({openTask}:{openTask:(origin:TaskLedgerOrigin,task:s
       }
       const latest=await refresh(focus.current,offset)
       after?.(r.data,latest)
+      if(payload.action==='save')setNotice('已保存 · 第 '+r.data+' 版')
     }catch(e){setError(e instanceof Error?e.message:'操作失败')}
     finally{lock.current=false;setBusy(false)}
   }
@@ -164,45 +187,55 @@ export function RoleManager({openTask}:{openTask:(origin:TaskLedgerOrigin,task:s
     set('overrides',overrides)
   }
   function label(field:keyof EffectiveRole){return project&&draft?.overrides[project]&&Object.hasOwn(draft.overrides[project],field)?<button className="role-restore" type="button" onClick={()=>inherit(field)}>恢复全局设置</button>:null}
-  const chooseFile=async(file?:File)=>{if(!file)return;const version=editor.current
-    try{if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>12*1024*1024)throw Error('请选择小于 12 MB 的 JPG、PNG 或 WebP 图片')
-      const bitmap=await createImageBitmap(file);try{const scale=Math.min(1,900/Math.max(bitmap.width,bitmap.height)),canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(bitmap.width*scale));canvas.height=Math.max(1,Math.round(bitmap.height*scale));const ctx=canvas.getContext('2d');if(!ctx)throw Error('浏览器无法处理图片');ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);const src=canvas.toDataURL('image/webp',.82);if(src.length>900000)throw Error('请缩小图片后重试');if(version===editor.current){const factor=Math.min(1,240/Math.max(bitmap.width,bitmap.height));canvas.width=Math.max(1,Math.round(bitmap.width*factor));canvas.height=Math.max(1,Math.round(bitmap.height*factor));ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);const preview=canvas.toDataURL('image/webp',.62);setThumbnail(preview.length<=48000?preview:null);setImage(src);setFullArtReady(true);setPosition(50);setFraming(old=>({...old,motion:'none',card:{...old.card,x:50,y:50,zoom:1,fit:'cover'},detail:{...old.detail,x:50,y:50,zoom:1,fit:'contain'}}))}}finally{bitmap.close()}
-    }catch(e){setError(String(e))}}
   const suggestions=(data?.proposals??[]).filter(p=>draft?p.role_id===id||p.proposal_id===id:!p.role_id)
   function syncEditedRole(row:Entry){
     setDraft(structuredClone(row.definition));setBase(row.version)
     setRestricted(!!row.definition.projects.length||row.partial_membership)
     if(project&&row.definition.projects.length&&!row.definition.projects.includes(project))setProject('')
   }
-  if(assistant&&data)return <section data-orchestra-role-workbench=""><style>{css+ROLE_SETTINGS_CSS}</style><RoleAssistant writer={writer} roles={data.roles} projects={data.projects}
+  if(assistant&&data)return <section data-orchestra-role-workbench=""><style>{css}</style><RoleAssistant writer={writer} roles={data.targets??data.roles} projects={data.projects}
     initialRole={assistant.role} initialProject={assistant.project} onClose={()=>setAssistant(undefined)} onApplied={async(roleId)=>{
       const latest=await refresh()
       const row=latest.roles.find(r=>r.id===roleId)
       if(id===roleId&&draft&&row)syncEditedRole(row)
     }}/></section>
-  const manualChanges=!!entry&&!!draft&&JSON.stringify(entry.definition)!==JSON.stringify(draft)
+  const manualChanges=!!draft&&JSON.stringify(entry?.definition??defaultRole)!==JSON.stringify(draft)
   const chooseMissingProjects=!!draft&&restricted&&!draft.projects.length
   const statusLocked=busy||manualChanges||chooseMissingProjects
   const returnToList=()=>{
     closeEditor()
     if(compact.current)void refresh().catch(e=>setError(String(e)))
   }
-  return <section data-orchestra-role-workbench="" data-role-overview={!draft?'':undefined} data-role-detail={draft?'':undefined}>
-    <style>{ROLE_HOLO_CSS+css+ROLE_OVERVIEW_CSS+ROLE_SETTINGS_CSS}</style>
-    {!draft?<div className="role-toolbar">
-      <div><h1>角色管理</h1>{data&&<p className="role-directory-count">已启用 <b>{data.roles.filter(row=>row.definition.enabled).length}</b> 位角色 · {data.projects.length} 个项目</p>}</div>
-      <button className="role-new" disabled={!data||busy} onClick={()=>edit()}>新增角色</button>
-    </div>:<>
-      <button className="role-detail-back" type="button" disabled={busy} onClick={returnToList}>← 返回角色列表</button>
-      <header className="role-detail-header">
+  return <section ref={root} data-orchestra-role-workbench="" data-role-overview={!draft?'':undefined} data-role-detail={draft?'':undefined}>
+    <style>{css}</style>
+    {!draft?<header className="role-toolbar">
+      <div><h1>角色管理</h1>{data&&<p className="role-directory-count">已启用 <b>{data.enabled_count??data.roles.filter(row=>row.definition.enabled).length}</b> 位角色 · {data.projects.length} 个项目</p>}</div>
+      <div className="role-actions">
+        {data?.compact&&<button type="button" disabled={busy||loading} aria-pressed={focus.current==='new'} onClick={()=>{
+          focus.current=focus.current==='new'?undefined:'new'
+          setSource('');void refresh().catch(e=>setError(String(e)))
+        }}><RoleIcon name="history"/>{focus.current==='new'?'返回目录':'查看主脑建议'}</button>}
+        <button type="button" disabled={!data||busy||loading} onClick={()=>setAssistant({role:null,project:projectFilter||null})}><RoleIcon name="suggest"/>让主脑配置</button>
+        <button className="role-primary" disabled={!data||busy||loading} onClick={()=>edit()}><RoleIcon name="add"/>新增角色</button>
+      </div>
+    </header>:<>
+      <button className="role-detail-back" type="button" disabled={busy} onClick={()=>manualChanges?setDiscard(true):returnToList()}><RoleIcon name="back"/>返回角色列表</button>
+      {discard&&<div className="role-delete-confirm" role="group" aria-label="放弃未保存的修改">
+        <p>角色设定还没有保存。离开会丢失这次修改。</p>
+        <div className="role-actions"><button type="button" autoFocus onClick={()=>setDiscard(false)}>继续编辑</button>
+          <button type="button" className="role-danger" onClick={returnToList}>放弃修改并返回</button></div>
+      </div>}
+      <header className={'role-detail-header role-frame '+(entry?.grade??'R')}>
+        <div className="role-monogram" aria-hidden="true">{Array.from(draft.name)[0]?.toUpperCase()||<RoleIcon name="user"/>}</div>
         <div className="role-detail-title">
+          <h1>{draft.name||'新增角色'}</h1>
           {entry&&<div className="role-detail-caption"><span className="role-status-pill" data-enabled={entry.definition.enabled}>
             <i aria-hidden="true"/>{entry.definition.enabled?'接收新任务':'已停用'}
           </span><span>第 {base} 版</span></div>}
-          <h1>{draft.name||'新增角色'}</h1>{draft.brief&&<p>{draft.brief}</p>}
+
         </div>
         {entry&&<div className="role-detail-actions">
-          <button type="button" disabled={busy||manualChanges||chooseMissingProjects} onClick={()=>setAssistant({role:entry.id,project:project||null})}>让主脑配置</button>
+          <button type="button" disabled={statusLocked} onClick={()=>setAssistant({role:entry.id,project:project||null})}><RoleIcon name="suggest"/>让主脑配置</button>
           <button type="button" disabled={statusLocked} onClick={()=>toggleRole(entry)}>{entry.definition.enabled?'停用角色':'启用角色'}</button>
           <button ref={deleteButton} className="role-danger" type="button" disabled={statusLocked||deleteConfirm} onClick={()=>setDeleteConfirm(true)}>删除角色</button>
         </div>}
@@ -211,17 +244,17 @@ export function RoleManager({openTask}:{openTask:(origin:TaskLedgerOrigin,task:s
         <p>删除「{entry.definition.name}」后，它会从角色列表移除，已有任务和执行记录仍可查看。</p>
         <div className="role-actions">
           <button type="button" autoFocus disabled={busy} onClick={()=>{setDeleteConfirm(false);requestAnimationFrame(()=>deleteButton.current?.focus())}}>取消</button>
-          <button className="role-danger" type="button" disabled={busy} onClick={()=>void submit({action:'delete',role_id:entry.id,base:entry.version})}>确认删除</button>
+          <button className="role-danger" type="button" disabled={statusLocked} onClick={()=>void submit({action:'delete',role_id:entry.id,base:entry.version})}>确认删除</button>
         </div>
       </div>}
       {entry&&<nav className="role-detail-nav" aria-label="角色详情">
-        {tabs.map(([value,text])=><button type="button" key={value} aria-pressed={tab===value} disabled={busy}
+        {tabs.map(([value,text])=><button className="role-tab" type="button" key={value} aria-pressed={tab===value} disabled={busy}
           onClick={()=>setTab(value)}>{text}</button>)}
       </nav>}
     </>}
     {error&&<p role="alert">{error} <button onClick={()=>{
       const selectedTab=tab
-      void refresh(focus.current===id&&id?null:focus.current).then(latest=>{
+      void refresh(focus.current).then(latest=>{
         const current=latest.roles.find(r=>r.id===id)
         if(current)edit(current,selectedTab)
         else if(entry)closeEditor()
@@ -229,13 +262,18 @@ export function RoleManager({openTask}:{openTask:(origin:TaskLedgerOrigin,task:s
       }).catch(e=>setError(String(e)))
     }}>刷新</button></p>}
     {!data&&!error&&<p role="status">正在读取角色…</p>}
-    {!draft&&data&&<RoleOverview client={client} directory={data} query={filter} project={projectFilter} tier={gradeFilter}
-      onQuery={setFilter} onProject={setProjectFilter} onTier={setGradeFilter} onRole={role=>edit(role)}
-      onAssistant={()=>setAssistant({role:null,project:projectFilter||null})} onToggle={toggleRole} busy={busy}/>}
-    {draft&&settings&&tab==='settings'&&<form className="role-settings-form" onSubmit={e=>{e.preventDefault();if(chooseMissingProjects)return
+    {!draft&&data&&(!data.compact||focus.current!=='new')&&<RoleOverview directory={data} filter={filter} onFilter={changeFilter}
+      onRole={role=>edit(role)} onToggle={toggleRole} busy={busy} loading={loading}/>}
+    {draft&&settings&&tab==='settings'&&<form className="role-settings-form" onKeyDown={e=>{
+      if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'&&!e.nativeEvent.isComposing){
+        e.preventDefault()
+        if(!busy&&!chooseMissingProjects)e.currentTarget.requestSubmit()
+      }
+    }} onSubmit={e=>{e.preventDefault();if(chooseMissingProjects)return
       void submit({action:'save',role_id:id,base,definition:draft},(version,latest)=>{
       const saved=latest.roles.find(row=>row.id===id)
-      if(saved)setDraft(structuredClone(saved.definition))
+      if(saved){syncEditedRole(saved);setTab('settings')}
+      setDiscard(false)
       setBase(saved?.version??version)
     })}}>
       <fieldset className="role-settings-form role-settings-fields" disabled={busy}>
@@ -244,26 +282,17 @@ export function RoleManager({openTask}:{openTask:(origin:TaskLedgerOrigin,task:s
           setProject={setProject} setRestricted={setRestricted} set={set} setting={setting} templateRule={templateRule} inherit={label}/>
       </fieldset>
       <footer className="role-savebar">
+        <span className="role-save-scope"><RoleIcon name="folder"/>{data?.projects.find(p=>p.id===project)?.label??'全局默认'}</span>
         {chooseMissingProjects?<small>选择至少一个项目，或将范围设为「不限项目」。</small>:manualChanges&&<small>设定有未保存的修改</small>}
-        <button type="submit" disabled={busy||chooseMissingProjects}>保存角色设定</button>
+        {!manualChanges&&!chooseMissingProjects&&notice&&<small role="status">{notice}</small>}
+        <button className="role-primary" type="submit" title="Ctrl / ⌘ + S" aria-keyshortcuts="Control+s Meta+s" disabled={busy||chooseMissingProjects}>{busy?'正在保存…':'保存角色设定'}</button>
       </footer>
     </form>}
-    {draft&&entry&&tab==='art'&&<section className="role-tab-page" aria-label="卡面"><div className="role-art-editor"><div className={'role-preview role-hero '+(preview??entry.grade)}><RoleCardFace roleId={entry.id} banner={frame==='card'} detail={frame==='detail'} grade={preview??entry.grade} name={draft.name} portrait={framing.motion==='zhuang-fangyi'?zhuangPortrait:image} animated={animatedPreview?<AnimatedRoleArt active={!motionPaused}/>:undefined} crop={framing[frame]}/></div>
-      <div className="role-art-controls"><div className="role-actions">{grades.map(g=><button key={g} onClick={()=>setPreview(g)} aria-pressed={(preview??entry.grade)===g}>{g}</button>)}</div><label>上传立绘 <input disabled={!fullArtReady} type="file" accept="image/png,image/webp,image/jpeg" onChange={e=>void chooseFile(e.target.files?.[0])}/></label>
-      <label>取景位置 <select value={frame} onChange={e=>setFrame(e.target.value as typeof frame)}><option value="card">列表横幅</option><option value="detail">详情立绘</option></select></label>
-      {frame==='detail'&&<label>画幅 <select value={framing[frame].aspect} onChange={e=>updateCrop({aspect:e.target.value as NonNullable<RoleCrop["aspect"]>})}><option value="portrait">竖幅 · 4∶5</option><option value="square">方形 · 1∶1</option><option value="landscape">横幅 · 4∶3</option></select></label>}
-      <label>适配 <select disabled={animatedPreview} value={framing[frame].fit} onChange={e=>updateCrop({fit:e.target.value as 'cover'|'contain'})}><option value="cover">铺满裁切</option><option value="contain">完整显示</option></select></label>
-      <label>水平取景 <input disabled={animatedPreview} type="range" min="0" max="100" value={framing[frame].x} onChange={e=>updateCrop({x:Number(e.target.value)})}/></label>
-      <label>垂直取景 <input disabled={animatedPreview} type="range" min="0" max="100" value={framing[frame].y} onChange={e=>updateCrop({y:Number(e.target.value)})}/></label>
-      <label>缩放 <input disabled={animatedPreview} type="range" min="1" max="3" step=".05" value={framing[frame].zoom} onChange={e=>updateCrop({zoom:Number(e.target.value)})}/></label><button disabled={!fullArtReady} onClick={()=>{setImage(null);setThumbnail(null);setFraming(old=>({...old,motion:'none'}))}}>移除立绘</button>
-      <label>卡面动画 <select value={framing.motion??'none'} onChange={e=>{setFraming(old=>({...old,motion:e.target.value as 'none'|'zhuang-fangyi'}));setMotionPaused(false)}}><option value="none">静态立绘</option><option value="zhuang-fangyi">庄方宜 · 双形态</option></select></label>
-      <small>列表横幅采用独立取景。打开完整卡面可查看 SSR、UR 的出框效果和庄方宜 UR 的动态变身。{animatedPreview&&' 动态预设完整显示，取景控制用于静态立绘。'}</small>
-      {animatedPreview&&<button onClick={()=>setMotionPaused(v=>!v)} aria-pressed={motionPaused}>{motionPaused?'播放动画':'暂停动画'}</button>}
-      <button disabled={busy||!fullArtReady} onClick={()=>void submit({action:'art',role_id:id,base:artBase,image,...(thumbnail&&{thumbnail}),position,framing},v=>setArtBase(v))}>保存卡面</button></div></div></section>}
     {entry&&tab==='history'&&<section className="role-tab-page" aria-label="履历与任务">
       <RoleMetrics key={entry.id} client={client} roleId={entry.id} projects={data?.projects??[]} initialProject={projectFilter} openTask={openTask}/>
       <div className="role-section">
         <h2>关联任务</h2>
+        {entry.first_review_30d&&<p>30 天首验通过 {entry.first_review_30d.reviewed?entry.first_review_30d.passed+' / '+entry.first_review_30d.reviewed:'暂无可核验记录'}</p>}
         {entry.first_review&&<p>首次验收通过 {entry.first_review.reviewed?entry.first_review.passed+' / '+entry.first_review.reviewed:'暂无可核验的首审记录'}{entry.first_review.unknown?' · 待核实 '+entry.first_review.unknown:''}</p>}
         <p>完成 {entry.completed} · 执行中 {entry.active} · 排队 {entry.queued} · 等待 {entry.waiting??0}</p>{entry.waits?.map((w,i)=><p key={i}>{w}</p>)}
         <ul className="role-history-list">{(entry.summary?history.items:entry.tasks.filter(t=>!filteredWorkspace||t.origin.workspace_id===filteredWorkspace)).map(t=><li key={t.run_id}>
@@ -272,7 +301,6 @@ export function RoleManager({openTask}:{openTask:(origin:TaskLedgerOrigin,task:s
         {entry.summary&&(historyOffset>0||history.next!==null)&&<nav aria-label="关联任务分页"><button disabled={!historyOffset} onClick={()=>setHistoryOffset(n=>Math.max(0,n-20))}>上一页</button> <button disabled={history.next===null} onClick={()=>setHistoryOffset(history.next??historyOffset)}>下一页</button></nav>}
       </div>
     </section>}
-    {data?.compact&&!draft&&focus.current!=='new'&&<button type="button" onClick={()=>{focus.current='new';void refresh('new').catch(e=>setError(String(e)))}}>查看主脑建议</button>}
     {data&&((entry&&tab==='suggestions')||(!draft&&(focus.current==='new'||data.evidenceTasks.length>0||suggestions.length>0)))&&<section className="role-tab-page" aria-label="主脑建议"><h2>主脑建议</h2>{entry&&<p><label><input type="checkbox" checked={entry.auto_suggest??false} disabled={busy}
       onChange={e=>void submit({action:'auto-suggest',role_id:entry.id,base:entry.version,enabled:e.target.checked})}/> 任务验收后自动生成优化建议</label><br/><small>适用于开启时可见的项目。建议只进入待采纳列表。</small></p>}<div className="role-actions"><label>任务依据 <select value={source} onChange={e=>setSource(e.target.value)}><option value="">选择已有验收记录的任务</option>{data.evidenceTasks.map(t=><option value={t.task_id} key={t.task_id}>{t.title}</option>)}</select></label>
       <button disabled={busy||!source} onClick={()=>void submit({action:'suggest',task_id:source,role_id:entry?.id??null,base:entry?.version??0,...(entry&&project&&{project})})}>{entry?'生成优化建议':'从任务提炼角色'}</button></div>

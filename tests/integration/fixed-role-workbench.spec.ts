@@ -15,7 +15,7 @@ import { bumpEpoch } from '../../src/infra/db/open.ts'
 import { makeTx, openDb, withTx, type Tx } from '../../src/infra/sqlite/driver.ts'
 import { prepareProfileCutover } from '../../src/service/engine-v2-cutover.ts'
 import { generateRoleSuggestion } from '../../src/service/fixed-role-suggestions.ts'
-import { assertRolesAcceptNewRun, liveRoleScope, mutateRole, pinRoles, proposeRole, resolveRole, roleCandidates, roleDirectory, roleProjectKey } from '../../src/service/fixed-roles.ts'
+import { assertRolesAcceptNewRun, liveRoleScope, mutateRole, pinRoles, proposeRole, resolveRole, roleCandidates, roleDirectory, roleMutation, roleWorkload, roleProjectKey } from '../../src/service/fixed-roles.ts'
 import { installLocalDshHost, localDshHostConfig } from '../../src/service/local-dsh-host.ts'
 import { claimLocalProfileLedgerStartup, localProfileAuthority, localProfileLedgerName } from '../../src/service/local-profile-authority.ts'
 import { profilePublicOrigin, profileReadSources } from '../../src/service/local-profile-reads.ts'
@@ -282,7 +282,7 @@ it('paginates only visible suggestions and does not reload each role per proposa
     const sources = [...profileReadSources({tx,as_of_seq:0}, f.authority, f.registry).values()]
     const origins = new Map(sources.map(s => [s.origin.identity, profilePublicOrigin(f.authority, s.origin, s.state)]))
     const get = vi.spyOn(tx, 'get')
-    const page = (offset:number) => roleDirectory(tx, origins, f.workspaces, false, true, 'new', offset)
+    const page = (offset:number) => roleDirectory(tx, origins, f.workspaces, true, 'new', offset)
     const first = page(0), last = page(20)
     expect(first.proposal_next).toBe(20)
     expect(first.proposals.map(p=>p.proposal_id)).toEqual(ids.slice(1,21).reverse())
@@ -596,4 +596,42 @@ it('runs the role conversation through the registered owner writer and pinned to
     expect(stream).toHaveBeenCalledTimes(streamsBefore)
     expect(makeTx(f.db.raw).get('SELECT (SELECT COUNT(*) FROM tasks) AS tasks,(SELECT COUNT(*) FROM fixed_role_proposals) AS evidence')).toEqual({tasks:2,evidence:0})
   }finally{await plugin.dispose();await f.close()}
+})
+
+it('pages after visibility and filtering, reads only the selected role’s reviews, never reads old art', async () => {
+  const f=await setup()
+  try {
+    const ids=Array.from({length:25},()=>uuidv7()).sort()
+    for(const [i,id] of ids.entries())f.change({action:'save',role_id:id,base:0,definition:{
+      ...roleDefinition,name:'审核 '+i,enabled:i!==20,projects:i===8?[f.projects[1]!]:[]}})
+    withTx(f.db,tx=>{
+      for(let i=0;i<5;i++)originalTask(tx,f.alpha,'passed'+i,[{node:'check',role:ids[20]!,status:'done',reported:true,assessment:'passed'}])
+      tx.run("UPDATE fixed_roles SET art='opaque-old-data',framing='{}' WHERE role_id=?",[ids[20]])
+    })
+    const tx=makeTx(f.db.raw)
+    const sources=[...profileReadSources({tx,as_of_seq:0}, f.authority, f.registry).values()]
+    const origins=new Map(sources.map(s=>[s.origin.identity,profilePublicOrigin(f.authority,s.origin,s.state)]))
+    const spaces=f.workspaces.slice(0,1)
+    const read=vi.spyOn(tx,'all')
+    const first=roleDirectory(tx,origins,spaces,true)
+    const second=roleDirectory(tx,origins,spaces,true,undefined,0,{start:12})
+    expect(first.page).toEqual({start:0,limit:12,total:24})
+    expect([...first.roles,...second.roles].map(r=>r.id)).toEqual(ids.filter(id=>id!==ids[8]))
+    expect(second.roles.find(r=>r.id===ids[20])).toMatchObject({grade:'SR',completed:5})
+    expect(first.targets.map(r=>r.id)).not.toContain(ids[8])
+    expect(first.enabled_count).toBe(23)
+    const visible=roleDirectory(tx,origins,spaces,true,undefined,0,{tier:'SR',search:'核 2',enabled:'no'})
+    expect(visible.roles.map(r=>r.id)).toEqual([ids[20]])
+    expect(JSON.stringify(visible)).not.toContain('opaque-old-data')
+    expect(read.mock.calls.some(([sql])=>sql.includes('a.evidence_json,a.evaluated_at'))).toBe(false)
+    expect(roleWorkload(tx,origins,spaces,ids[20]!)).toMatchObject({completed:5})
+    expect(()=>roleWorkload(tx,origins,spaces,ids[8]!)).toThrow('角色不可见')
+    const detail=roleDirectory(tx,origins,spaces,true,ids[20]!)
+    expect(detail.roles).toHaveLength(1)
+    expect(detail.roles[0]).not.toHaveProperty('image')
+    const review=read.mock.calls.filter(([sql])=>sql.includes('a.evidence_json,a.evaluated_at'))
+    expect(review).toHaveLength(1)
+    expect(review[0]![1]?.[0]).toBe(JSON.stringify([ids[20]]))
+    expect(roleMutation.safeParse({action:'art',role_id:ids[20],base:0,image:null,position:50}).success).toBe(false)
+  }finally{await f.close()}
 })

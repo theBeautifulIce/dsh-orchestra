@@ -47,7 +47,7 @@ it('creates a source-free private draft, revises the same review, then accepts r
   const revised=await f.ask(draft(item('template.max_results',2)),null,a,first)
   expect(revised.draft_id).toBe(first.draft_id)
   await expect(f.adopt(first)).rejects.toThrow('草稿已更新')
-  await expect(f.adopt(revised,['instructions'])).rejects.toThrow('首次建卡')
+  await expect(f.adopt(revised,['instructions'])).rejects.toThrow('首次创建角色')
   const partial=await f.adopt(revised,revised.required)
   expect(partial.kind).toBe('draft')
   expect(partial.changes.map(c=>c.field)).toEqual(['instructions','template.max_results'])
@@ -61,7 +61,7 @@ it('creates a source-free private draft, revises the same review, then accepts r
 it('requires an explicit scope acceptance even when creating for all projects; preserves project-specific siblings and supports deleting a pending change',async()=>{
   const f=fixture(),first=await f.ask(create)
   expect(first.changes.find(c=>c.field==='projects')).toMatchObject({before:null,after:[]})
-  await expect(f.adopt(first,['name','brief'])).rejects.toThrow('首次建卡')
+  await expect(f.adopt(first,['name','brief'])).rejects.toThrow('首次创建角色')
   const id=(await f.adopt(first)).role_id!
   const edit=await f.ask(draft(item('template.max_results',2),item('template.require_attachment',true)),id,a)
   const revised=await f.ask(draft(item('template.require_attachment',false)),id,a,edit)

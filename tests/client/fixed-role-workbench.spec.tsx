@@ -81,7 +81,7 @@ function host() {
   return { calls, writes, editExternally() { definition = { ...definition, instructions: '另一位编辑者已确认的规范' }; version++ } }
 }
 
-it('enters roles without a selected session, previews ranks without a write and follows history through its original ledger', async () => {
+it('enters roles without a selected session, keeps rarity on the frame without reading artwork and follows history through its original ledger', async () => {
   const backend = host()
   const view = await renderPanel(<DshLocalPanel />)
   try {
@@ -90,9 +90,9 @@ it('enters roles without a selected session, previews ranks without a write and 
     await view.flush()
     expect(backend.calls.filter(c => c.path === '/v1/local-roles')).toEqual([{ scope: 'task-center', ledger: null, path: '/v1/local-roles', method: 'GET', source: false }])
     await view.click(button(view, '核验员'))
-    await view.click(button(view, '卡面'))
-    await view.click(button(view, 'UR'))
-    expect(view.findAll('.role-hero.UR canvas.dust')).toHaveLength(1)
+    expect(view.text()).not.toContain('卡面')
+    expect(view.findAll('.role-detail-header.role-frame.SR')).toHaveLength(1)
+    expect(view.findAll('input[type=file],.role-detail-header img,canvas.dust')).toHaveLength(0)
     expect(backend.writes).toHaveLength(0)
     await view.click(button(view, '履历与任务'))
     await view.click(button(view, '第一次核验'))
@@ -167,7 +167,7 @@ it('keeps the all-project grade and filters the visible task history when the op
     await view.flush()
     const selected = control<HTMLSelectElement>(view, '项目')
     await act(async () => { selected.value = project; selected.dispatchEvent(new Event('change', { bubbles: true })) })
-    expect(view.findAll('.role-grid .card.SR')).toHaveLength(1)
+    expect(view.findAll('.role-grid .role-frame.SR')).toHaveLength(1)
     expect(view.text()).toContain('本项目完成 1')
     await view.click(button(view, '核验员'))
     await view.click(button(view, '履历与任务'))
@@ -211,54 +211,26 @@ it('enables automatic suggestions only on an explicit role action and can turn t
   } finally {view.unmount();vi.unstubAllGlobals()}
 })
 
-it('saves independent card framing and the optional animation preset only on an explicit art save', async () => {
-  const backend = host(), view = await renderPanel(<DshLocalPanel />)
-  try {
-    await view.click(button(view, '角色管理')); await view.flush(); await view.click(button(view, '核验员'))
-    await view.click(button(view, '卡面'))
-    expect(control<HTMLSelectElement>(view, '适配').value).toBe('contain')
-    const aspect = control<HTMLSelectElement>(view, '画幅')
-    await act(async () => { aspect.value = 'landscape'; aspect.dispatchEvent(new Event('change', { bubbles: true })) })
-    const frame = control<HTMLSelectElement>(view, '取景位置')
-    await act(async () => { frame.value = 'card'; frame.dispatchEvent(new Event('change', { bubbles: true })) })
-    expect(view.findAll('.role-hero .role-banner')).toHaveLength(1)
-    expect(view.findAll('label').some(label=>label.firstChild?.textContent?.trim()==='画幅')).toBe(false)
-    const motion = control<HTMLSelectElement>(view, '卡面动画')
-    await act(async () => { motion.value = 'zhuang-fangyi'; motion.dispatchEvent(new Event('change', { bubbles: true })) })
-    expect(backend.writes).toHaveLength(0)
-    expect(view.findAll('.role-hero .role-portrait')).toHaveLength(1)
-    expect(view.findAll('.role-animated-art')).toHaveLength(0)
-    await view.click(button(view, '保存卡面'))
-    await view.flush()
-    expect(backend.writes).toEqual([{ action: 'art', role_id: role, base: 0, image: null, position: 50, framing: {
-      card: { x: 50, y: 50, zoom: 1, fit: 'cover', aspect: 'portrait' },
-      detail: { x: 50, y: 50, zoom: 1, fit: 'contain', aspect: 'landscape' }, motion: 'zhuang-fangyi',
-    } }])
-    expect(backend.calls.filter(c => c.method === 'POST').every(c => c.scope === 'role-manager' && !c.source)).toBe(true)
-  } finally { view.unmount(); vi.unstubAllGlobals() }
-})
-
-it('opens a horizontal role banner, filters by earned rank and shows the measured 30-day first review', async () => {
+it('exposes a compact frame with no illustration, filterable by earned grade, and moves evidence to history', async () => {
   host()
   const view = await renderPanel(<DshLocalPanel />)
   try {
     await view.click(button(view, '角色管理')); await view.flush()
     expect(view.findAll('.role-directory-count')[0]?.textContent).toContain('已启用 1 位角色 · 2 个项目')
-    expect(view.findAll('.role-summary-stats dd').map(x => x.textContent)).toEqual(['0', '5', '2/3'])
-    expect(view.findAll('.role-summary-stats dt').at(-1)?.textContent).toBe('30 天首验通过')
-    expect(view.findAll('.role-banner :is(.corner,.rank,.levelmarks)')).toHaveLength(0)
-    expect(view.findAll('.role-banner .opencard')[0]?.textContent).toBe('')
+    expect(view.findAll('.role-summary-stats dd').map(x => x.textContent)).toEqual(['5','0','0 / 0'])
+    expect(view.findAll('.role-summary img,.role-summary canvas,.role-banner')).toHaveLength(0)
+    expect(view.text()).not.toContain('30 天首验通过')
     expect(view.findAll('h2').some(h=>h.textContent==='主脑建议')).toBe(false)
     const rank = control<HTMLSelectElement>(view, '履历筛选')
     await act(async () => { rank.value='UR'; rank.dispatchEvent(new Event('change', {bubbles:true})) })
     expect(view.findAll('.role-summary')).toHaveLength(0)
     expect(view.text()).toContain('没有符合筛选条件的角色。')
     await act(async () => { rank.value='SR'; rank.dispatchEvent(new Event('change', {bubbles:true})) })
-    await view.click(view.findAll('button.role-banner')[0]!)
-    await view.click(button(view, '卡面'))
-    expect(view.findAll('.role-hero:not(.role-banner) .cover')).toHaveLength(1)
-    expect(view.findAll('.role-hero .cover :is(.corner,.rank,.levelmarks)')).toHaveLength(0)
+    await view.click(button(view, '核验员'))
+    expect(view.findAll('[data-section]')).toHaveLength(6)
+    expect(view.findAll('input[type=file]')).toHaveLength(0)
     await view.click(button(view, '履历与任务'))
+    expect(view.text()).toContain('30 天首验通过 2 / 3')
     expect(view.text()).toContain('执行分析')
   } finally { view.unmount(); vi.unstubAllGlobals() }
 })
@@ -292,7 +264,10 @@ it('toggles reception from the directory and requires a second click before dele
   const backend=host(),view=await renderPanel(<DshLocalPanel />)
   try{
     await view.click(button(view,'角色管理'));await view.flush()
-    await view.click(button(view,'停用'));await view.flush()
+    const toggle=view.container.querySelector<HTMLButtonElement>('[role=switch]')!
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
+    await view.click(toggle);await view.flush()
+    expect(toggle.getAttribute('aria-checked')).toBe('false')
     expect(view.text()).toContain('已停用')
     expect(backend.writes).toEqual([{action:'set-enabled',role_id:role,base:1,enabled:false}])
     await view.click(button(view,'核验员'));await view.click(button(view,'启用角色'));await view.flush()

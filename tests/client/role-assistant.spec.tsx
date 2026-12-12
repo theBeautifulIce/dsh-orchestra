@@ -77,7 +77,7 @@ it('creates from the directory without a task, shows required fields and applies
     expect(f.requests).toEqual([])
     await say(view,'给项目甲创建补丁审查员')
     expect(f.requests[0]).toEqual({action:'role-chat',role_id:null,project:a,message:'给项目甲创建补丁审查员'})
-    expect(view.text()).toContain('首次建卡一并采用名称、简介、适用项目')
+    expect(view.text()).toContain('首次创建角色一并采用名称、简介、适用项目')
     expect(view.findAll('.role-diff ins').map(e => e.textContent)).toContain('项目甲')
     const item = view.findAll('.role-diff').find(el => el.textContent?.includes('逐条附测试日志'))!
     await view.click(item.querySelector('button')!)

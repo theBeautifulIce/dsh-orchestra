@@ -29,6 +29,7 @@ import { privateNoteCaptureMaterial, type createDshPrivateNotes } from './dsh-pr
 import { decideNativeReview, NATIVE_REVIEW_TIMEOUT_MS, NATIVE_REVIEW_REASON_LABELS, type ExecutionPermissionMode, type NativeReviewReceipt, type ToolScopeReceipt } from '../core/execution-permissions.ts'
 import { taskAccess } from '../core/task-access.ts'
 import { canonicalJson, sha256Hex } from '../core/canonical.ts'
+import { roleIneligibility } from '../core/role-eligibility.ts'
 import { genericRoleTool, installedRoleRuntime, roleCapabilities, roleWait, type RoleJob } from './fixed-role-runtime.ts'
 import { createRoleCallReviewer } from './fixed-role-review.ts'
 import { roleMemoryReader, registerMemoryDelegation, readOriginMemory } from './fixed-role-memory.ts'
@@ -776,8 +777,11 @@ export function createDshExecutor(options: {
     if(role.model&&!routes.has(role.model))roleWait('角色默认模型当前不可用：'+role.model)
     const localSkills=role.endpoint==='local'&&!options.pairedAttempt
     if(job.role.plugins.some(id=>!role.plugins.includes(id)||!granted.plugins.includes(id))||job.role.skills.some(id=>!role.skills.includes(id)||(!localSkills&&!Object.hasOwn(granted.skills,id))))roleWait('角色所需插件或技能尚未获得项目与执行端授权')
-    if([...job.role.tools,...job.role.mcp].some(genericRoleTool))roleWait('固定角色仅可使用项目限域的业务工具')
-    if(commands.some(t=>!role.tools.includes(t)))roleWait('步骤固定命令超出角色工具授权')
+    const issue = roleIneligibility(job.role, {
+      commands, restricted: taskAccess(options.nativeToolPolicyForNode?.(job.node_run_id)?.requirementsContract).restricted,
+      development: !!options.development?.role(job.node_run_id), allowsIndependent: true,
+    })
+    if (issue) roleWait(issue)
     const requiresSourceTool = role.endpoint === 'local' || options.pairedAttempt
     const missingTool = job.role.tools.some(name => {
       if (!role.tools.includes(name)) return true
@@ -787,7 +791,6 @@ export function createDshExecutor(options: {
       return !(role.endpoint === 'local' && isLocalRoleReadTool(name)) && !granted.tools.includes(name)
     })
     if(missingTool||job.role.mcp.some(t=>!role.mcp.includes(t)||!granted.mcp.includes(t)||(role.endpoint==='local'||options.pairedAttempt)&&!parent.ctx.tools.get(t,parent)))roleWait('角色业务工具尚未获得来源项目或执行端授权')
-    if(options.development?.role(job.node_run_id))roleWait('受控研发步骤需要原研发执行身份')
     if(role.endpoint==='independent'&&!options.pairedAttempt&&!installedRoleRuntime(options.context)?.acquire)roleWait('独立 DSH 执行端尚未连接')
     return {parent,granted}
   }
@@ -841,8 +844,12 @@ export function createDshExecutor(options: {
     }
     const policy = params.toolPolicy as { allow?: unknown; deny?: unknown; releaseCheckCwd?: unknown; workflowHelperLimit?: unknown }
     const allowed = Array.isArray(policy?.allow) ? policy.allow.filter((name): name is string => typeof name === 'string') : []
-    if (fixedRole && allowed.some(name=>!fixedRole.tools.includes(name)))throw new OrchError('FORBIDDEN','固定命令超出角色范围')
     const access = taskAccess(nativePolicy?.requirementsContract)
+    if (fixedRole) {
+      const issue = roleIneligibility(fixedRole, { commands: allowed, restricted: access.restricted,
+        development: !!developmentRole, allowsIndependent: !!options.pairedAttempt })
+      if (issue) throw new OrchError('FORBIDDEN', issue)
+    }
     if (access.restricted && allowed.length > 0) throw new OrchError('FORBIDDEN', '任务访问约束禁止未核验的固定执行命令')
     const roleSkills=fixedRole?await selectedRoleSkills({role:fixedRole,node_run_id:params.nodeRunId,attempt:params.attempt,
       action_generation:params.actionGeneration??0},allowed,access.noWorkspaceRead):undefined

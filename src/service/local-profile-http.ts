@@ -35,6 +35,7 @@ const S=(...query:Ref[]):Rule=>({query,scopedQuery:true})
 const rules:Readonly<Record<string,Rule>>={
  'GET /v1/tasks':S(), 'GET /v1/workspace/overview':S(),
  'GET /v1/tasks/get':Q(['task_id','task']), 'POST /v1/tasks/archive':R(['task_id','task']),
+ 'GET /v1/tasks/recovery-preview':Q(['task_id','task'],['run_id','run']),
  'POST /v1/tasks/control':R(['task_id','task']),
  'GET /v1/runs':S(['task_id','task',true],['workflow_id','workflow',true]),'GET /v1/runs/get':Q(['run_id','run']),
  'POST /v1/runs/stop':R(['task_id','task'],['run_id','run']),

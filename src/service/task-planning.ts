@@ -1,7 +1,6 @@
 import { assertRolesAcceptNewRun, pinRoles, resolveRole, roleCandidates } from './fixed-roles.ts'
 import { roleBindingSchema, type EffectiveRole } from '../core/fixed-role.ts'
-import { AI_HOT_ROLE_TOOL } from '../core/role-options.ts'
-import { genericRoleTool } from '../executor/fixed-role-runtime.ts'
+import { workflowCommands, roleIneligibility } from '../core/role-eligibility.ts'
 import { PLANNING_EVIDENCE_EVENT, beginPlanningEvidence, inPlanningPhase, withPlanningEvidence } from '../core/planning-evidence.ts'
 import { createExplicitFormPreparation, assertLegacyFormSources, frozenLegacyFormSource, storedExplicitFormSources, type FormSource } from '../core/explicit-form-intake.ts'
 import { readWorkspaceFileDirective } from '../core/workspace-file-directive.ts'
@@ -160,13 +159,10 @@ type PlannerCorrection = { fields: readonly string[]; reason?: 'plan_source_scop
 
 function roleFitsStep(workflow: WorkflowCandidate, node: WorkflowCandidate['nodes'][number] | undefined,
   role: Pick<EffectiveRole, 'endpoint' | 'tools' | 'mcp'>, tools: readonly string[], restricted: boolean): boolean {
-  return !workflow.workflowId.startsWith(DEV_PREFIX) && node?.type === 'agent' &&
-    (role.endpoint === 'local' || node.allowsIndependentRole === true) &&
-    // The session registers the entire workflow allow list after deny, even if
-    // the approved step will actually call only a subset of those commands.
-    [...node.declaredTools, ...tools].every(tool => role.tools.includes(tool)) &&
-    ![...role.tools, ...role.mcp].some(genericRoleTool) &&
-    !(restricted && role.tools.includes(AI_HOT_ROLE_TOOL))
+  return node?.type === 'agent' && !roleIneligibility(role, {
+    commands: node.declaredTools, selected: tools, restricted,
+    development: workflow.workflowId.startsWith(DEV_PREFIX), allowsIndependent: node.allowsIndependentRole === true,
+  })
 }
 
 export type TaskPlanningOptions = {
@@ -331,7 +327,7 @@ function readChoice(catalog: WorkflowCatalog, registry: ToolRegistry | undefined
   if (catalog.definitionHash(row.workflow_id, row.version) !== row.content_hash || def.nodes.length > 100) return null
   const nodes = def.nodes.map((node) => {
     const policy = catalog.toolPolicyFor(row.workflow_id, row.version, node.node_id)
-    const declaredTools = [...new Set(policy.allow.filter((tool) => !policy.deny.includes(tool)))]
+    const declaredTools = workflowCommands(policy.allow, policy.deny)
     return {
       id: node.node_id, type: node.type, approvalPrompt: node.approval?.prompt, sideEffectPolicy: node.side_effect_policy,
       ...(node.type === 'agent' && { allowsIndependentRole: catalog.initialAgentEffect(node) === 'pure' }),
@@ -817,8 +813,7 @@ function buildAutoDoc(draft: unknown, registry: ToolRegistry | undefined, runtim
 function candidateFromRuntime(def: WorkflowDefinition, doc: WorkflowDoc, registry: ToolRegistry | undefined, catalog: WorkflowCatalog): WorkflowCandidate {
   const docs = new Map(doc.nodes.map((node) => [node.node_id, node]))
   const nodes = def.nodes.map((node) => {
-    const deny = node.tools?.deny ?? []
-    const allow = [...new Set((node.tools?.allow ?? []).filter((tool) => !deny.includes(tool)))]
+    const allow = workflowCommands(node.tools?.allow, node.tools?.deny)
     return {
       id: node.node_id, type: node.type,
       approvalPrompt: node.approval?.prompt,
@@ -1618,8 +1613,8 @@ function assertRoleAssignments(tx: ReadTx, workflow: WorkflowCandidate, brief: P
 }
 
 /** The panel supplies no plan fields. Only a confirmed, still executable plan can be repeated. */
-export function prepareTaskRestart(tx: Tx, catalog: WorkflowCatalog, registry: ToolRegistry | undefined,
-  runId: string, taskId: string, actor: string, scope: string, now: string) {
+export function inspectTaskRestart(tx: ReadTx, catalog: WorkflowCatalog, registry: ToolRegistry | undefined,
+  runId: string, taskId: string, actor: string, scope: string) {
   const view = readApprovedTaskPlanForRun(tx, runId)
   if (!view || view.launch?.task_id !== taskId || view.contract_version !== 2
     || view.proposal.planning_protocol !== CURRENT_SOURCE_BOUND_PLANNING || view.brief.materials?.length
@@ -1652,6 +1647,12 @@ export function prepareTaskRestart(tx: Tx, catalog: WorkflowCatalog, registry: T
       throw new OrchError('WORKFLOW_REVISION_CONFLICT', '原角色已更新，请重新准备计划')
     }
   }
+  return view
+}
+
+export function prepareTaskRestart(tx: Tx, catalog: WorkflowCatalog, registry: ToolRegistry | undefined,
+  runId: string, taskId: string, actor: string, scope: string, now: string) {
+  const view = inspectTaskRestart(tx, catalog, registry, runId, taskId, actor, scope)
   const planId = uuidv7(), operationId = uuidv7()
   tx.run(`INSERT INTO task_plans(plan_id,created_by,input_json,proposal_json,quality_json,workflow_hash,content_hash,
       launch_operation_id,created_at,owner_task_id,auto_workflow_id,contract_version)
@@ -1698,6 +1699,7 @@ export function resolveApprovedPlanNodeSpecs(
       }
       throw new OrchError('CONFIRMATION_MISMATCH', '已批准计划的固定流程或工具授权已变化')
     }
+    assertRoleAssignments(tx, choice.workflow, brief, proposal, scope)
     return Object.fromEntries(proposal.steps.map((step) => [step.node_id, {
       tools: step.tools.map((command) => ({ command, args: [], cwd: '.', timeoutMs: 15_000 })),
       input: {

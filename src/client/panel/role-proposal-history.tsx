@@ -36,7 +36,7 @@ export function RoleProposalRecord({ proposal, projects, createsRole, disabled, 
       </span>
     </summary>
     <div className="role-proposal-body">
-      {cannotCreate && <p>建卡所需字段已被忽略。</p>}
+      {cannotCreate && <p>创建角色所需字段已被忽略。</p>}
       {!!pending.length && !cannotCreate && <div className="role-proposal-actions">
         <button type="button" disabled={disabled} onClick={() => vote('accept', pending)}>采纳全部 {pending.length} 项</button>
       </div>}
@@ -57,7 +57,7 @@ export function RoleProposalRecord({ proposal, projects, createsRole, disabled, 
           {change.state === 'pending' && <div className="role-proposal-actions">
             {!cannotCreate && <button type="button" disabled={disabled}
               onClick={() => vote('accept', [...new Set([...required.map(item => item.field), field])])}>
-              {createsRole ? '建卡并采纳此项' : '采纳此项'}
+              {createsRole ? '创建角色并采纳此项' : '采纳此项'}
             </button>}
             <button type="button" disabled={disabled} onClick={() => vote('dismiss', [field])}>忽略</button>
           </div>}

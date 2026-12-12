@@ -64,7 +64,9 @@ it('upcasts v92 artwork once, preserves existing v3 choices and all immutable ex
       ...beforeRoles[i], thumbnail:null, deleted_at:null, framing: null, art_revision: 0,
     })
     assertChainIntact(makeTx(db.raw), TEST_SECRET, 'nr1')
-    expect(roleDirectory(makeTx(db.raw), new Map(), []).roles.find(r => r.id === ids[3])).toMatchObject({ framing: null, image, art_revision: 5 })
+    const retained = roleDirectory(makeTx(db.raw), new Map(), []).roles.find(r => r.id === ids[3])
+    expect(retained).toBeDefined()
+    for (const key of ['image','thumbnail','framing','art_revision','has_art']) expect(retained).not.toHaveProperty(key)
 
     db.raw.close(); db = openDb(file)
     expect(applySteps(db, steps)).toEqual([])

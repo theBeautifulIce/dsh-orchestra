@@ -1,3 +1,4 @@
+import { workflowCommands } from '../core/role-eligibility.ts'
 // src/executor/session.ts —— agent 节点执行器（规格 5.2 行 442-449、4.1 行 272）
 import { OrchError } from '../core/errors.ts'
 import { ORCHESTRA_COMMUNICATION_GUIDE } from '../core/communication.ts'
@@ -27,10 +28,8 @@ export type OutputTriplet = {
 export function resolveToolSet(registry: ToolRegistry, policy: ToolPolicy): ToolDescriptor[] {
   const allow = policy.allow ?? []
   assertNoMemoryWriteTool(allow)
-  const deny = new Set(policy.deny ?? [])
   const chosen: ToolDescriptor[] = []
-  for (const name of allow) {
-    if (deny.has(name)) continue
+  for (const name of workflowCommands(allow, policy.deny)) {
     // allow 里出现没注册的工具，加载期就要拒（规格 4.7 行 399）
     chosen.push(registry.require(name))
   }

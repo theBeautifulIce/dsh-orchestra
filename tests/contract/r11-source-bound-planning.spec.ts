@@ -327,6 +327,9 @@ it('含审批要求的新会话材料只向主脑提供元数据，确认后才�
 })
 
 type FixtureContext = {host:ReturnType<typeof createTaskPlanningHost>;registry:ToolRegistry;db:ReturnType<typeof openDb>;catalog:WorkflowCatalog;sourceScope:string;secret:string}
+import { startServer, type NodeCommands, type ServerQueries } from '../../src/service/server.ts'
+import { previewRecovery } from '../../src/service/commands/task-restart.ts'
+import { withReadTx as restartSnapshot } from '../../src/service/queries/read-tx.ts'
 function recoveryFor(f:FixtureContext) {
   const {db,secret,catalog,registry}=f
   const runtime={db,secret,catalog,phase:'S6' as const,clock:new ScriptedClock('restart',{wallClockMs:Date.parse(now)})}
@@ -353,6 +356,36 @@ it('从头重跑保留原记录，只认当前项目和原创建者，重试请�
     const launched=host.confirm({plan_id:view.plan_id,content_hash:view.content_hash,confirmed:true},actor,now)
     const request=failRemaining(f,launched,'restart')
     const {run,recovery}=recoveryFor(f)
+    const inspect = (scope=f.sourceScope, owner=actor, revision=0) => restartSnapshot(db,({tx})=>previewRecovery(tx,recovery,
+      {task_id:launched.task_id,run_id:launched.run_id,action:'restart',revision},owner,scope,now))
+    expect(()=>inspect('other')).toThrow()
+    expect(()=>inspect(f.sourceScope,'other')).toThrow()
+    expect(()=>inspect(f.sourceScope,actor,1)).toThrow()
+    expect(inspect()).toMatchObject({allowed:true,steps:[{status:'rerun'}]})
+    const commands: Pick<NodeCommands,'previewRecovery'> = {
+      previewRecovery:(q,by,scope,at)=>restartSnapshot(db,({tx,as_of_seq})=>({
+        preview:previewRecovery(tx,recovery,q,by,scope,at),as_of_seq,
+      })),
+    }
+    const server=await startServer({
+      secret:f.secret,phase:'S6',epoch:db.epoch,now:()=>now,asOfSeq:()=>0,listTasks:()=>[],listEvents:()=>[],
+      resolveHttpHuman:()=>({id:actor,sourceScope:f.sourceScope}),localProfileHttp:{db,assertCurrent:scope=>expect(scope).toBe(f.sourceScope)},
+      planningForSource:()=>host,queries:{} as ServerQueries,commands:commands as NodeCommands,
+      appendLedgerEvent:()=>{throw Error('preview may not write')},
+    })
+    try {
+      const url=new URL('/v1/tasks/recovery-preview',server.endpoint)
+      url.search=new URLSearchParams({task_id:launched.task_id,run_id:launched.run_id,action:'restart',revision:'0'}).toString()
+      const headers={'x-orchestra-secret':f.secret}
+      expect((await fetch(url)).ok).toBe(false)
+      const preview=await fetch(url,{headers})
+      expect(await preview.json()).toMatchObject({ok:true,data:inspect()})
+      url.searchParams.append('revision','0')
+      expect((await fetch(url,{headers})).ok).toBe(false)
+      url.searchParams.set('revision','0')
+      url.searchParams.set('run_id','unrelated')
+      expect((await fetch(url,{headers})).ok).toBe(false)
+    } finally {await server.close()}
     expect(()=>controlTask(db,request,actor,now,recovery)).toThrow()
     expect(()=>run(request,'other')).toThrow()
     expect(()=>run({...request,expected_revision:1})).toThrow()
@@ -415,8 +448,19 @@ it.each(['valid','expired','restart'])('完整重验已完成的并行步骤并�
     })
     const targetId=publish(launched.run_id,view.plan_id,'collect_a',0)
     const request=failRemaining(f,launched,mode==='restart'?'restart':'retry_failed')
+    const inspect = () => restartSnapshot(db,({tx})=>previewRecovery(tx,recoveryFor(f).recovery,
+      {task_id:launched.task_id,run_id:launched.run_id,action:mode==='restart'?'restart':'retry_failed',revision:0},actor,f.sourceScope,now))
+    const before = db.raw.prepare('SELECT total_changes() n').get()
+    const preview = inspect()
+    expect(preview.allowed).toBe(true)
+    expect(preview.steps.map(s=>s.status)).toEqual([mode==='restart'?'rerun':'reuse','rerun','rerun'])
+    expect(preview.steps.at(-1)?.depends_on.sort()).toEqual(['collect_a','collect_b'])
+    expect(db.raw.prepare('SELECT total_changes() n').get()).toEqual(before)
     if(mode==='expired'){
       db.raw.prepare('UPDATE artifacts SET retain_until=? WHERE artifact_id=?').run(now,targetId)
+      const blocked = inspect()
+      expect(blocked.allowed).toBe(false)
+      expect(blocked.steps.map(s=>s.status)).toEqual(['blocked','rerun','blocked'])
       expect(()=>run(request)).toThrow('无法重新核验')
       expect(db.raw.prepare('SELECT count(*) AS n FROM runs').get()).toEqual({n:1})
       expect(db.raw.prepare('SELECT count(*) AS n FROM task_plans').get()).toEqual({n:1})

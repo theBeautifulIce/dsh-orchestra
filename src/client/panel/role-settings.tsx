@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import type { EffectiveRole, FixedRole } from '../../core/fixed-role.ts'
 import { ROLE_CAPABILITY_FIELDS, roleCapabilityChoices, roleToolChoice, type RoleOptions } from '../../core/role-options.ts'
-import type { RoleDirectory, RoleEntry } from './role-overview.tsx'
+import { RoleIcon, type RoleDirectory, type RoleEntry } from './role-overview.tsx'
 import { RoleChoicePicker } from './role-choice-picker.tsx'
 
 export const roleCapabilityLabels = {tools:'工具',skills:'技能',plugins:'执行端插件',mcp:'MCP 工具'} as const
@@ -33,18 +33,30 @@ export function RoleSettings({
     set('projects',ids)
     if (project&&!ids.includes(project))setProject('')
   }
+  const jump = (section:string, source:HTMLButtonElement)=>{
+    const target=source.closest('fieldset')?.querySelector<HTMLElement>('[data-section="'+section+'"]')
+    target?.focus({preventScroll:true})
+    target?.scrollIntoView?.({block:'start',behavior:'instant'})
+  }
   return <>
-    <div className="role-settings-grid">
-      <section className="role-section">
+    <nav className="role-section-nav" aria-label="设置分区">
+      {([['user','基本资料'],['folder','适用范围'],['edit','工作说明'],['tools','可用能力'],['device','执行与记忆'],['result','交付要求']] as const)
+        .map(([key,label])=><button className="role-jump" type="button" key={key} onClick={e=>jump(key,e.currentTarget)}><RoleIcon name={key}/>{label}</button>)}
+    </nav>
+    <div className="role-sections">
+      <section className="role-section" data-section="user" tabIndex={-1}>
         <h2>基本资料</h2>
-        <label>角色名称<input required maxLength={64} value={draft.name} onChange={e=>set('name',e.target.value)}/></label>
-        <label>给主脑的简介<input required maxLength={240} value={draft.brief} onChange={e=>set('brief',e.target.value)}/></label>
-        <label>标签<input key={entry?.version} defaultValue={draft.tags.join('，')} placeholder="多个标签用逗号分隔"
-          onBlur={e=>{const tags=[...new Set(e.currentTarget.value.split(/[,，\n]/u).map(value=>value.trim()).filter(Boolean))];set('tags',tags)}}/></label>
+        <div className="role-settings-grid">
+          <label>角色名称<input required maxLength={64} value={draft.name} onChange={e=>set('name',e.target.value)}/></label>
+          <label>标签<input key={entry?.version} defaultValue={draft.tags.join('，')} placeholder="多个标签用逗号分隔"
+            onChange={e=>{const tags=[...new Set(e.currentTarget.value.split(/[,，\n]/u).map(value=>value.trim()).filter(Boolean))];set('tags',tags)}}/></label>
+        </div>
+        <label>给主脑的简介<textarea required maxLength={240} rows={2} value={draft.brief} placeholder="描述擅长的任务，帮助主脑自动分派" onChange={e=>set('brief',e.target.value.replace(/[\r\n]+/gu,' '))}/></label>
         {!entry&&<label className="role-checkbox"><input type="checkbox" checked={draft.enabled} onChange={e=>set('enabled',e.target.checked)}/> 创建后接收新任务</label>}
       </section>
-      <section className="role-section">
+      <section className="role-section" data-section="folder" tabIndex={-1}>
         <h2>适用范围</h2>
+        <div className="role-settings-grid">
         <label>适用项目<select value={restricted?'selected':'all'} onChange={e=>{
           const selected=e.currentTarget.value==='selected'
           setRestricted(selected)
@@ -53,22 +65,22 @@ export function RoleSettings({
           <option value="all" disabled={entry?.partial_membership}>不限项目</option>
           <option value="selected">仅指定项目</option>
         </select></label>
-        {restricted&&<RoleChoicePicker label="项目" values={draft.projects} options={projects}
-          onChange={chooseMembership} limit={64} empty="当前没有可管理的项目。"/>}
-        {entry?.partial_membership && <small>部分适用项目当前不可见。此处只编辑可见项目。</small>}
         <label>当前配置<select value={project} onChange={e=>setProject(e.target.value)}>
           <option value="">全局默认</option>{scopeProjects.map(p=><option key={p.id} value={p.id}>{p.label} · 项目覆盖</option>)}
         </select></label>
-        <small>全局默认会被所有适用项目继承。为某个项目调整时，先选该项目。</small>
+        </div>
+        {restricted&&<RoleChoicePicker label="项目" values={draft.projects} options={projects}
+          onChange={chooseMembership} limit={64} empty="当前没有可管理的项目。"/>}
+        {entry?.partial_membership && <small>部分适用项目当前不可见。此处只编辑可见项目。</small>}
+        <small>{project?'以下设置只覆盖所选项目，其他项目沿用原配置。':'适用项目默认共用以下设置。需要单独调整时，在「当前配置」选择项目。'}</small>
       </section>
-    </div>
-    <section className="role-section role-instructions">
-      <h2>角色设定</h2>
-      <label>工作说明<textarea value={settings.instructions} maxLength={6000} rows={10}
+    <section className="role-section role-instructions" data-section="edit" tabIndex={-1}>
+      <div className="role-section-head"><h2>工作说明</h2><small>{settings.instructions.length} / 6000</small></div>
+      <label><span className="role-visually-hidden">工作说明</span><textarea value={settings.instructions} maxLength={6000} rows={10}
         placeholder="写清职责、工作顺序和遇到例外时的处理方式" onChange={e=>setting('instructions',e.target.value)}/></label>
       {inherit('instructions')}
     </section>
-    <section className="role-section">
+    <section className="role-section" data-section="tools" tabIndex={-1}>
       <div className="role-section-head"><h2>可用能力</h2><button type="button" onClick={reloadOptions}>刷新能力目录</button></div>
       {optionsError&&<p className="role-options-error" role="status">{optionsError}</p>}
       {matchingOptions?.project_catalog_error&&<p className="role-help" role="status">{matchingOptions.project_catalog_error}。仍可选择本机能力。</p>}
@@ -85,7 +97,7 @@ export function RoleSettings({
         </div>)}
       </div>
     </section>
-    <section className="role-section">
+    <section className="role-section" data-section="device" tabIndex={-1}>
       <h2>执行与项目记忆</h2>
       <div className="role-settings-grid">
         <div className="role-section-column">
@@ -120,7 +132,7 @@ export function RoleSettings({
         </div>
       </div>
     </section>
-    <section className="role-section">
+    <section className="role-section" data-section="result" tabIndex={-1}>
       <h2>交付要求</h2>
       <div className="role-settings-grid role-delivery-grid">
         <div className="role-section-column">
@@ -134,5 +146,6 @@ export function RoleSettings({
       <small>摘要最多 60 字。每项结果最多 80 字，并引用本次证据。部分完成或阻塞时填写缺口和下一步。</small>
       {inherit('template')}
     </section>
+    </div>
   </>
 }

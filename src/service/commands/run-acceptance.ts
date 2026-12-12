@@ -1,3 +1,4 @@
+import type { ReadTx } from '../queries/read-tx.ts'
 import { developmentRule } from '../../core/development-contract.ts'
 import { currentDevelopmentNode, readDevelopmentPlan, validDevelopmentResult } from '../development-ledger.ts'
 // src/service/commands/run-acceptance.ts —— 交付验收阶段（审计 P1-05）
@@ -166,7 +167,7 @@ function parseDeliverables(proposalJson: string): { items: ParsedDeliverable[] |
 }
 
 function evaluateArtifact(
-  tx: Tx,
+  tx: ReadTx,
   runId: string,
   now: string,
   item: ParsedDeliverable,
@@ -247,7 +248,7 @@ function evaluateArtifact(
 }
 
 function evaluateToolEvidence(
-  tx: Tx,
+  tx: ReadTx,
   runId: string,
   item: ParsedDeliverable,
   deliverableKey: string,
@@ -298,7 +299,7 @@ function evaluateToolEvidence(
 }
 
 function evaluateDeliverable(
-  tx: Tx,
+  tx: ReadTx,
   runId: string,
   now: string,
   item: ParsedDeliverable,
@@ -350,7 +351,7 @@ function evaluateDeliverable(
  * 只读地评一遍交付物：不做任何写入。
  * 没有已确认计划的任务（通用 Workflow Run）判 not_applicable，plan_id / content_hash 为空。
  */
-export function evaluateRunAcceptance(tx: Tx, runId: string, now: string, secret?: string): RunAcceptanceReport {
+export function evaluateRunAcceptance(tx: ReadTx, runId: string, now: string, secret?: string): RunAcceptanceReport {
   const plan = tx.get<PlanRow>(PLAN_LOOKUP, [runId])
   if (!plan) return { outcome: 'not_applicable', plan_id: null, content_hash: null, results: [] }
   const parsed = parseDeliverables(plan.proposal_json)

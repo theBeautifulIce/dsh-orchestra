@@ -1,4 +1,6 @@
-import { useRef, useState } from 'react'
+import { RecoveryDialog } from './recovery-preview.tsx'
+import type { RecoveryPreview } from '../../service/commands/task-restart.ts'
+import { useEffect, useRef, useState } from 'react'
 import { canPauseTask, terminalRunStatuses, type TaskControlAction } from '../../core/task-controls.ts'
 import type { TaskCommands } from '../api/task-commands.ts'
 import type { TaskSummary } from '../api/types.ts'
@@ -9,21 +11,38 @@ type RestartAction = 'restart' | 'retry_failed'
 type Action = Exclude<TaskControlAction, RestartAction> | 'archive' | 'unarchive'
 
 export function TaskRecoveryActions({task, commands, onChanged}: {
-  task: TaskSummary; commands?: Pick<TaskCommands, 'control'>; onChanged: (message:string) => void
+  task: TaskSummary; commands?: Pick<TaskCommands, 'control' | 'previewRecovery'>; onChanged: (message:string) => void
 }) {
   const [choice,setChoice] = useState<{ snapshot:string; action:RestartAction; id:string }>()
   const [busy,setBusy] = useState(false)
   const [error,setError] = useState('')
   const lock = useRef(false)
+  const [preview, setPreview] = useState<RecoveryPreview>()
+  const read = useRef<AbortController | undefined>(undefined)
   const {controls} = task
+  const snapshot = JSON.stringify([task.task_id, task.current_run_id, controls?.revision])
+  useEffect(() => {
+    setChoice(undefined)
+    return () => read.current?.abort()
+  }, [snapshot])
   if (!commands || !controls || !task.current_run_id || task.current_run_status !== 'failed'
     || task.status !== 'failed' || task.trigger_kind !== 'manual' || task.trigger_enabled != null || task.autonomy !== 'supervised'
     || controls.deleted_at || controls.paused_at || task.archived_at || task.open_decision_count || task.unverified_count
     || (task.max_side_effect_level && task.max_side_effect_level !== 'pure')) return null
-  const snapshot = JSON.stringify([task.task_id, task.current_run_id, controls.revision])
-  const choose = (action:RestartAction) => { setError(''); setChoice({ snapshot, action, id:newOperationId() }) }
+  const cancel = () => { read.current?.abort(); setChoice(undefined); setPreview(undefined); setError('') }
+  const choose = (action:RestartAction) => {
+    cancel()
+    const controller = new AbortController()
+    read.current = controller
+    setChoice({ snapshot, action, id:newOperationId() })
+    void commands.previewRecovery(task, action, controller.signal).then(data => {
+      if (!controller.signal.aborted) setPreview(data)
+    }).catch(cause => {
+      if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : '恢复预览暂不可用')
+    })
+  }
   async function confirm() {
-    if (!commands || !choice || choice.snapshot !== snapshot || lock.current) return
+    if (!commands || !choice || !preview?.allowed || preview.action !== choice.action || choice.snapshot !== snapshot || lock.current) return
     lock.current = true
     setBusy(true)
     setError('')
@@ -39,14 +58,8 @@ export function TaskRecoveryActions({task, commands, onChanged}: {
     }
   }
   return <div role="group" aria-label="恢复失败任务" className="task-quick-actions">
-    {choice?.snapshot === snapshot ? <div className="task-trash-confirm">
-      <span>{choice.action === 'restart' ? '重新执行全部步骤，可能再次消耗模型额度。'
-        : '重新核验已完成的成果，只执行失败及未完成的步骤。若成果不可复用，本次不会启动。'}
-        将按原计划在本任务下新建一次运行，保留原记录。仅支持能确认安全停止的只读任务。</span>
-      <PanelCommandButton disabled={busy} onClick={()=>void confirm()}>{busy ? '正在核验…' : choice.action==='restart'?'确认重跑':'确认继续'}</PanelCommandButton>
-      <button type="button" disabled={busy} onClick={()=>{setChoice(undefined);setError('')}}>取消</button>
-      {error && <span role="alert">{error}</span>}
-    </div> : <>
+    {choice?.snapshot === snapshot ? <RecoveryDialog title={task.title} restart={choice.action==='restart'} preview={preview}
+      error={error} busy={busy} confirm={()=>void confirm()} cancel={cancel}/> : <>
       {!!task.step_done && <PanelCommandButton disabled={busy} onClick={()=>choose('retry_failed')}>从失败步骤继续</PanelCommandButton>}
       <PanelCommandButton disabled={busy} onClick={()=>choose('restart')}>从头重跑</PanelCommandButton>
     </>}
@@ -54,7 +67,7 @@ export function TaskRecoveryActions({task, commands, onChanged}: {
 }
 
 export function TaskQuickActions({ task, commands, filing, onChanged }: {
-  task: TaskSummary; commands?: Pick<TaskCommands, 'setArchived' | 'control'>
+  task: TaskSummary; commands?: Pick<TaskCommands, 'setArchived' | 'control' | 'previewRecovery'>
   filing?: { folder:0|1|2; revision:number; move:(folder:0|1|2)=>Promise<unknown> }
   onChanged: (message: string) => void
 }) {

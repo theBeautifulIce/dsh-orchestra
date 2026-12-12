@@ -6,6 +6,7 @@ import { timingSafeEqual } from 'node:crypto'
 import { OrchError, failEnvelope, okEnvelope, toOrchError } from '../core/errors.ts'
 import { sha256Hex } from '../core/canonical.ts'
 import { TASK_LANES, TASK_ORIGINS, type TaskLane, type TaskOrigin } from '../core/task-workspace.ts'
+import type { PreviewRequest, RecoveryPreview } from './commands/task-restart.ts'
 import type { TaskControlInput, controlTask } from './commands/task-control.ts'
 import type { SetTaskArchive } from './commands/task-archive.ts'
 import { taskTriggerCreateSchema, taskTriggerEnabledSchema, taskTriggerEventSchema, type TaskTriggerHost } from './task-triggers.ts'
@@ -43,7 +44,7 @@ import {
   acknowledgeDecisionSchema, cancelRunSchema, cancelSchema, compensateSettleSchema, compensateStartSchema, confirmStartSchema, createRunSchema, dispatchSchema, effectResolveSchema,
   ledgerEventSchema, leaseSchema, memoryInspectSchema, memoryRecoverySchema, memoryStartSchema, parseBody, recoveryResolveSchema,
   renewSchema, reportSchema, resolveDecisionSchema, runNodeSchema, startRunSchema, waitEventSchema, workflowLoadSchema,
-  taskReserveSchema, taskArchiveSchema, taskControlSchema, workflowCreateCommandSchema, workflowOpenDraftCommandSchema, workflowUpdateCommandSchema, workflowPublishCommandSchema,
+  taskReserveSchema, taskArchiveSchema, taskControlSchema, recoveryPreviewSchema, workflowCreateCommandSchema, workflowOpenDraftCommandSchema, workflowUpdateCommandSchema, workflowPublishCommandSchema,
   workflowTestSchema, workflowGenerateSchema, workflowStatusSchema,
 } from './schemas.ts'
 import type { ApplyResult } from '../core/report.ts'
@@ -201,6 +202,7 @@ export type NodeCommands = {
     startedBy?: string
     now: string
   }) => StartRunResult
+  previewRecovery?: (request: PreviewRequest, actor: string, scope: string, now: string) => { preview: RecoveryPreview; as_of_seq: number }
   controlTask?: (input: TaskControlInput, actor: string, now: string) => ReturnType<typeof controlTask>
   setTaskArchive?: (body: SetTaskArchive, actor: string, now: string) => { task_id: string; archived_at: string | null }
   // 裁决收口：批准人、confirm_required 与 revision 都由服务层判
@@ -747,6 +749,15 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
         const limit = Math.min(intParam(url, 'limit', 50), 200)
         sendJson(res, 200, okEnvelope(deps.asOfSeq(), { items: deps.listTasks(limit) }))
       }
+      return
+    }
+    if (req.method === 'GET' && url.pathname === '/v1/tasks/recovery-preview' && deps.commands?.previewRecovery) {
+      if (!localSourceScope) throw new OrchError('FORBIDDEN', '请从原项目查看恢复预览')
+      if ([...url.searchParams.keys()].some(k => url.searchParams.getAll(k).length !== 1))
+        throw new OrchError('PAYLOAD_SCHEMA_INVALID', '恢复预览参数重复')
+      const input = parseBody(recoveryPreviewSchema, Object.fromEntries(url.searchParams), '恢复预览')
+      const result = deps.commands.previewRecovery(input, human().id, localSourceScope, requestNow)
+      sendJson(res, 200, okEnvelope(result.as_of_seq, result.preview))
       return
     }
     if (req.method === 'POST' && url.pathname === '/v1/tasks/control' && deps.commands?.controlTask) {

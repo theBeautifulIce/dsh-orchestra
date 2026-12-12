@@ -1,4 +1,4 @@
-import { readRoleArt,readRoleHistory } from './fixed-role-details.ts'
+import { readRoleHistory } from './fixed-role-details.ts'
 import { roleDirectory } from './fixed-roles.ts'
 import { roleMetrics } from './queries/role-metrics.ts'
 import { z } from 'zod'
@@ -111,7 +111,7 @@ export function createLocalTaskCenterRead(options: Options) {
           // never resolve a Session, create credentials or start a writer.
           return json({ ok: true, scope: 'task-center', read_only: true, ...status })
         }
-        if (request.method==='GET' && ['/v1/local-roles','/v1/local-role-art','/v1/local-role-history'].includes(target.pathname)) {
+        if (request.method==='GET' && ['/v1/local-roles','/v1/local-role-history'].includes(target.pathname)) {
           const master=await requireMaster()
           if(!profile||!activated(master))throw new OrchError('SERVICE_UNAVAILABLE','角色目录等待统一任务账本就绪')
           if(query.has('ledgerId')||query.has('workspaceId')||query.has('sessionId'))throw new OrchError('FORBIDDEN','角色目录只接受全局面板读取')
@@ -120,19 +120,17 @@ export function createLocalTaskCenterRead(options: Options) {
             const origins=new Map([...sources].map(([key,v])=>[v.origin.identity,{ledger_id:key,workspace_id:v.origin.workspaceId,session_id:v.origin.sessionId,source_state:v.state}] as const))
             const params=Object.fromEntries(target.searchParams)
             if([...target.searchParams.keys()].some(k=>target.searchParams.getAll(k).length!==1))throw new OrchError('PAYLOAD_SCHEMA_INVALID','重复的角色查询参数')
-            if(target.pathname==='/v1/local-role-art'){
-              const p=z.strictObject({id:z.uuid(),revision:z.coerce.number().int().nonnegative(),size:z.enum(['thumb','full'])}).safeParse(params)
-              if(!p.success)throw new OrchError('PAYLOAD_SCHEMA_INVALID','立绘查询无效')
-              return readRoleArt(ctx.tx,p.data.id,p.data.revision,p.data.size==='thumb',registry.list())
-            }
             if(target.pathname==='/v1/local-role-history'){
               const p=z.strictObject({id:z.uuid(),workspace:z.string().min(1).max(256).optional(),offset:z.coerce.number().int().min(0).max(1000000).default(0)}).safeParse(params)
               if(!p.success)throw new OrchError('PAYLOAD_SCHEMA_INVALID','角色历史查询无效')
               return readRoleHistory(ctx.tx,p.data.id,origins,registry.list(),p.data.workspace,p.data.offset)
             }
-            const p=z.strictObject({role:z.union([z.literal('new'),z.uuid()]).optional(),offset:z.coerce.number().int().min(0).max(1000000).default(0)}).safeParse(params)
+            const p=z.strictObject({role:z.union([z.literal('new'),z.uuid()]).optional(),
+              offset:z.coerce.number().int().min(0).max(1000000).default(0),start:z.coerce.number().int().min(0).max(1000000).optional(),
+              search:z.string().max(240).optional(),tier:z.enum(['R','SR','SSR','UR']).optional(),
+              project:z.string().regex(/^[\da-f]{64}$/u).optional(),enabled:z.enum(['yes','no']).optional()}).safeParse(params)
             if(!p.success||!p.data.role&&p.data.offset)throw new OrchError('FORBIDDEN','角色目录查询无效')
-            return roleDirectory(ctx.tx,origins,registry.list(),false,true,p.data.role,p.data.offset)
+            return roleDirectory(ctx.tx,origins,registry.list(),true,p.data.role,p.data.offset,p.data)
           })
           check(request)
           return json(result)
