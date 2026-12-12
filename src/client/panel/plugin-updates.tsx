@@ -11,6 +11,7 @@ const progress = {
   installing: '正在安装，请稍后再启动 DSH。',
   installed: '上次安装已完成。',
   failed: '更新未完成，请重试。',
+  uncertain: '更新状态暂时无法读取。',
   idle: '',
 }
 
@@ -56,7 +57,7 @@ export function PluginUpdates() {
     return () => clearTimeout(timeout)
   }, [view, saving, error, running])
   const target = view?.latest
-  const ready = view?.phase === 'ready'
+  const ready = view?.phase === 'ready' || view?.phase === 'uncertain'
   const available = target && view && view.phase === 'idle' && newerRelease(target.version, view.current)
   return <section className="ops-surface" aria-labelledby="plugin-update-title" data-orchestra-motion="block">
     <header className="ops-surface-head" style={{ ...row, justifyContent: 'space-between' }}>
@@ -85,7 +86,7 @@ export function PluginUpdates() {
         </div>
         {view.supported && <div style={{display: 'grid', gap: 5}}>
           <label style={{ ...row, width: 'fit-content', cursor: 'pointer' }}>
-            <input type="checkbox" role="switch" style={{ width: 18, height: 18, margin: 0 }} checked={view.automatic}
+            <input type="checkbox" role="switch" style={{ margin: 0, flexShrink: 0 }} checked={view.automatic}
               disabled={saving || !!error || (running && !view.automatic) || view.phase === 'installing'}
               onChange={e => void refresh({ action: 'automatic', enabled: e.target.checked })}/>
             自动更新正式版

@@ -45,7 +45,7 @@ function fixture(t) {
 function seedPackage(target) {
   const staging = join(dirname(target), 'unpack');
   mkdirSync(staging, { recursive: true });
-  execFileSync('tar', ['-xzf', candidate, '-C', staging], { env: { ...process.env, TAR_OPTIONS: '' } });
+  execFileSync('tar', ['-xzf', '-'], { cwd: staging, input: readFileSync(candidate), windowsHide: true, env: { ...process.env, TAR_OPTIONS: '' } });
   mkdirSync(dirname(target), { recursive: true });
   renameSync(join(staging, 'package'), target);
   rmSync(staging, { recursive: true });

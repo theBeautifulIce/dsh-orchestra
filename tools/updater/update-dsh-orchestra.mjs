@@ -181,8 +181,8 @@ function backupInstallation(profileDir, operationDir) {
     const metadata = jsonFile(join(previousRoot, 'package.json'))
     if (metadata.name !== PACKAGE) throw new Error('Installed package identity mismatch')
     const files = snapshotTree(previousRoot, join(backup, 'previous', 'package'))
-    const tar = execFileSync('tar', ['-cf', '-', '-C', join(backup, 'previous'), ...files.map(file => 'package/' + file.path.replaceAll('\\', '/'))],
-      { windowsHide: true, maxBuffer: 68 * 1024 * 1024, env: { ...process.env, TAR_OPTIONS: '' } })
+    const tar = execFileSync('tar', ['-cf', '-', ...files.map(file => 'package/' + file.path.replaceAll('\\', '/'))],
+      { cwd: join(backup, 'previous'), windowsHide: true, maxBuffer: 68 * 1024 * 1024, env: { ...process.env, TAR_OPTIONS: '' } })
     const bytes = gzipSync(tar)
     const archive = join(backup, 'previous-plugin.tgz')
     writeFileSync(archive, bytes, { flag: 'wx', mode: 0o600 })

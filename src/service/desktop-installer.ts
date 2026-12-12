@@ -69,6 +69,7 @@ export function desktopInstaller(profile: Profile | undefined): DesktopInstaller
       }
       writeFileSync(join(cwd, 'candidate.tgz'), data, { mode: 0o600, flag: 'wx' })
       const input = { home, command, owner: process.pid, desktop: process.ppid, dependency,
+        executable: process.execPath, ticket, automatic,
         from: pluginVersion, version: release.version, sha256: release.sha256 }
       const child = spawn(node, ['exit-install.mjs', JSON.stringify(input)], {
         cwd, detached: true, windowsHide: true, shell: false, stdio: 'ignore', env: childEnvironment(),
@@ -82,13 +83,24 @@ export function desktopInstaller(profile: Profile | undefined): DesktopInstaller
     },
     phase(job) {
       const phase = jobFile(job, 'phase')
-      const state = existsSync(phase) ? readFileSync(phase, 'utf8') : 'verifying'
+      let state = 'verifying'
+      try { state = readFileSync(phase, 'utf8') } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      }
       if (state === 'installed' || state === 'failed') return state
-      try { process.kill(job.pid, 0) } catch { return 'failed' }
+      try { process.kill(job.pid, 0) } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ESRCH') return 'failed'
+        throw error
+      }
       return state === 'ready' || state === 'installing' ? state : 'verifying'
     },
     cancel(job) {
-      renameSync(jobFile(job, 'armed'), jobFile(job, 'cancelled'))
+      const cancelled = jobFile(job, 'cancelled')
+      try { renameSync(jobFile(job, 'armed'), cancelled) } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+        if (existsSync(cancelled) || ['installed', 'failed'].includes(this.phase(job))) return
+        throw error
+      }
     },
   }
 }

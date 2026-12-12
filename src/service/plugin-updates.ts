@@ -8,11 +8,12 @@ import { jobSchema, type DesktopInstaller } from './desktop-installer.ts'
 import { downloadRelease, latestRelease, releaseRef } from './plugin-releases.ts'
 
 const day = 86_400_000
+const digest = z.string().regex(/^[0-9a-f]{64}$/)
 const stateSchema = z.object({
   automatic: z.boolean(),
   checkedAt: z.number().int().nonnegative().optional(),
   latest: releaseRef.optional(),
-  skipped: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+  skipped: z.union([digest, z.array(digest)]).transform(value => typeof value === 'string' ? [value] : value).optional(),
   job: jobSchema.optional(),
 }).strict()
 type State = z.infer<typeof stateSchema>
@@ -55,7 +56,9 @@ export function createPluginUpdates(options: {
     if (problem) return { ...view, phase: 'failed', message: problem }
     if (state.job && installer) {
       let phase: UpdateStatus['phase']
-      try { phase = installer.phase(state.job) } catch { phase = 'failed' }
+      try { phase = installer.phase(state.job) } catch {
+        return { ...view, phase: 'uncertain', ticket: state.job.ticket, message: '暂时无法确认更新状态。已保留原安排，可取消或稍后重试。' }
+      }
       if (phase === 'failed') return { ...view, phase, message: '安装未完成。请重新检查更新，或从发布页下载并用离线更新器安装。' }
       return { ...view, phase, ticket: state.job.ticket }
     }
@@ -63,7 +66,7 @@ export function createPluginUpdates(options: {
   }
 
   function pending() {
-    return ['verifying', 'ready', 'installing'].includes(status().phase)
+    return ['verifying', 'ready', 'installing', 'uncertain'].includes(status().phase)
   }
 
   function begin(intent: 'check' | 'auto' | Extract<UpdateAction, { action: 'schedule' }>) {
@@ -81,7 +84,7 @@ export function createPluginUpdates(options: {
         if (!live()) return
         commit({ latest, checkedAt: Date.now(), job: undefined })
         if (intent === 'check' || !newerRelease(latest.version, current)) return
-        if (intent === 'auto' && state.skipped === latest.sha256) return
+        if (intent === 'auto' && state.skipped?.includes(latest.sha256)) return
         if (intent !== 'auto' && (intent.version !== latest.version || intent.sha256 !== latest.sha256)) {
           problem = '发布版本已变化，请核对新版后再安排更新。'
           return
@@ -89,7 +92,8 @@ export function createPluginUpdates(options: {
         busy = 'downloading'
         const data = await downloadRelease(latest, stop, request)
         if (!live()) return
-        installer.stage(latest, data, intent === 'auto', job => commit({ job, skipped: undefined }))
+        installer.stage(latest, data, intent === 'auto', job => commit({ job,
+          skipped: state.skipped?.filter(hash => hash !== latest.sha256) }))
       } catch {
         if (live()) problem = busy === 'checking'
           ? '暂时无法确认 GitHub 最新正式版，请检查网络或稍后重试。'
@@ -100,12 +104,13 @@ export function createPluginUpdates(options: {
     })()
   }
 
-  function cancel() {
+  function cancel(disable = false) {
     if (!installer || !state.job || !state.latest) throw new OrchError('OPERATION_EXPIRED', '待安装版本已变化，请刷新。')
     try { installer.cancel(state.job) } catch {
       throw new OrchError('COMMAND_BUSY', '安装已开始或状态已变化，请刷新查看。')
     }
-    commit({ job: undefined, skipped: state.latest.sha256 })
+    commit({ job: undefined, skipped: [...new Set([...(state.skipped ?? []), state.latest.sha256])],
+      ...(disable ? { automatic: false } : {}) })
   }
 
   function act(input: UpdateAction): UpdateStatus {
@@ -118,8 +123,9 @@ export function createPluginUpdates(options: {
         active?.abort()
         active = undefined
         busy = undefined
-        if (state.job?.automatic && pending()) cancel()
-        commit({ automatic: false })
+        // Revoke the actual ticket even if the progress file is unreadable.
+        if (state.job?.automatic) cancel(true)
+        else commit({ automatic: false })
       } else {
         if (active) throw new OrchError('COMMAND_BUSY', '正在检查或下载，请稍后操作。')
         commit({ automatic: true })

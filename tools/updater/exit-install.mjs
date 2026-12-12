@@ -1,7 +1,8 @@
 // Runs only under the Desktop's bundled Node, outside the host process.
 // All paths and the expected identity are supplied by the installed plugin, never by the release.
+import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { inspectArchive } from './inspect-package.mjs'
@@ -9,6 +10,31 @@ import { update } from './update-dsh-orchestra.mjs'
 
 function alive(pid) {
   try { process.kill(pid, 0); return true } catch (error) { return error.code !== 'ESRCH' }
+}
+
+export function stillAuthorized(job) {
+  const path = join(job.home, 'orchestra-updater', 'desktop-releases', 'settings.json')
+  const state = JSON.parse(readFileSync(path, 'utf8'))
+  return state.job?.ticket === job.ticket && state.job.pid === process.pid && state.job.automatic === job.automatic
+    && (!job.automatic || state.automatic === true)
+    && state.latest?.version === job.version && state.latest.sha256 === job.sha256
+}
+
+export function desktopReopened(executable, processes, platform) {
+  const name = basename(executable)
+  return processes.split('\n').some(row => {
+    const command = basename(row.trim())
+    return command === name || (platform === 'linux' && command === name.slice(0, 15))
+  })
+}
+
+function confirm(job) {
+  if (!stillAuthorized(job) || !sameInstallation(job)) throw Error('authorization or installation changed')
+  // The shared updater checks tasklist on Windows. A relaunched shell has a different PID.
+  if (process.platform !== 'win32') {
+    const processes = execFileSync('/bin/ps', ['-A', '-ww', '-o', 'comm='], { encoding: 'utf8', timeout: 5000 })
+    if (!processes.trim() || desktopReopened(job.executable, processes, process.platform)) throw Error('desktop must be closed')
+  }
 }
 
 export function sameInstallation({ home, from, dependency }) {
@@ -39,11 +65,9 @@ export async function installOnExit(job) {
     // Cancellation and the install claim compete for the same ticket. Only one can win.
     renameSync('armed', 'claimed')
     progress('installing')
-    if (!sameInstallation(job)) throw Error('changed installation')
+    confirm(job)
     const receipt = await update({ package: archive, sha256, profile: 'desktop', 'dsh-home': home, dsh: command, json: true }, {
-      beforeInstall() {
-        if (!sameInstallation(job)) throw Error('installation changed during backup')
-      },
+      beforeInstall() { confirm(job) },
     })
     if (!receipt.ok || receipt.version !== version || receipt.sha256 !== sha256) throw Error('install incomplete')
     progress('installed')

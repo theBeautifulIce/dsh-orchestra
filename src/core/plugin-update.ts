@@ -15,7 +15,7 @@ export type UpdateStatus = {
   checkedAt?: number
   latest?: ReleaseRef
   ticket?: string
-  phase: 'idle' | 'checking' | 'downloading' | 'verifying' | 'ready' | 'installing' | 'installed' | 'failed'
+  phase: 'idle' | 'checking' | 'downloading' | 'verifying' | 'ready' | 'installing' | 'installed' | 'failed' | 'uncertain'
   message?: string
 }
 

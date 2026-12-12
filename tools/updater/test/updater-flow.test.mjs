@@ -24,7 +24,7 @@ appendFileSync(join(process.env.DSH_HOME,'calls.jsonl'),JSON.stringify({args,hom
 if(process.env.ORCHESTRA_FAKE_INSTALL_FAILURE==='1') process.exit(19);
 if(process.env.ORCHESTRA_FAKE_KEEP_OLD!=='1') {
  const stage=join(profile,'fake-unpack'); mkdirSync(stage);
- execFileSync('tar',['-xzf',args[4],'-C',stage],{env:{...process.env,TAR_OPTIONS:''}});
+ execFileSync('tar',['-xzf','-'],{cwd:stage,input:readFileSync(args[4]),windowsHide:true,env:{...process.env,TAR_OPTIONS:''}});
  mkdirSync(join(profile,'node_modules'),{recursive:true});
  rmSync(join(profile,'node_modules','dsh-orchestra'),{recursive:true,force:true});
  renameSync(join(stage,'package'),join(profile,'node_modules','dsh-orchestra')); rmSync(stage,{recursive:true});
@@ -45,7 +45,7 @@ function fixture(t) {
   writeFileSync(join(profile, 'package.json'), JSON.stringify({ name: 'test-profile', dependencies: { 'dsh-orchestra': 'file:old.tgz', unrelated: '1.2.3' }, dsh: { profile: { bundles: ['base', 'dsh-orchestra', 'other'] } } }))
   writeFileSync(join(profile, 'pnpm-lock.yaml'), 'saved old lock\n')
   const unpack = join(dir, 'unpack'); mkdirSync(unpack)
-  execFileSync('tar', ['-xzf', archive, '-C', unpack], { env: { ...process.env, TAR_OPTIONS: '' } })
+  execFileSync('tar', ['-xzf', '-'], { cwd: unpack, input: readFileSync(archive), windowsHide: true, env: { ...process.env, TAR_OPTIONS: '' } })
   const installed = join(profile, 'node_modules', 'dsh-orchestra')
   return { dir, home, profile, unpack, installed }
 }
@@ -176,7 +176,7 @@ test('source inspection failure records the rejected candidate and never invokes
   const f = prepared(t)
   const beforeProfile = readFileSync(join(f.profile, 'package.json'))
   const stage = join(f.dir, 'invalid-package'); mkdirSync(stage)
-  execFileSync('tar', ['-xzf', archive, '-C', stage], { env: { ...globalThis.process.env, TAR_OPTIONS: '' } })
+  execFileSync('tar', ['-xzf', '-'], { cwd: stage, input: readFileSync(archive), windowsHide: true, env: { ...globalThis.process.env, TAR_OPTIONS: '' } })
   const manifestPath = join(stage, 'package', 'package.json')
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
   // This is also exactly the legacy nine-entry set: never infer a legacy role.
@@ -184,7 +184,9 @@ test('source inspection failure records the rejected candidate and never invokes
   writeFileSync(manifestPath, JSON.stringify(manifest))
   const badArchive = join(f.dir, 'missing-workbench-clients.tgz')
   const entries = inspectArchive(archive).files.map(file => 'package/' + file.path)
-  execFileSync('tar', ['-czf', badArchive, '-C', stage, ...entries], { env: { ...globalThis.process.env, TAR_OPTIONS: '' } })
+  writeFileSync(badArchive, execFileSync('tar', ['-czf', '-', ...entries], {
+    cwd: stage, maxBuffer: 68 * 1024 * 1024, windowsHide: true, env: { ...globalThis.process.env, TAR_OPTIONS: '' },
+  }))
   const source = join(f.dir, 'checkout'); mkdirSync(source)
   writeFileSync(join(source, 'package.json'), JSON.stringify({ name: 'dsh-orchestra', version: manifest.version }))
   writeFileSync(join(source, 'pnpm-lock.yaml'), 'lockfileVersion: 9.0\n')

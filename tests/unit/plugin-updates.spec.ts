@@ -162,6 +162,57 @@ it('关闭自动更新可撤销待安装版本，关停宿主或授权丢失后�
   expect(stage).toHaveBeenCalledTimes(1)
 })
 
+it('取消多个版本后，旧正式版重新成为 Latest 时仍需手动排队', async () => {
+  vi.useFakeTimers()
+  const { start, request, stage, ticket } = setup()
+  const app = start()
+  app.act({ action: 'automatic', enabled: true })
+  await vi.advanceTimersByTimeAsync(600)
+  app.act({ action: 'cancel', ticket })
+  const nextData = 'another'
+  const nextRelease = JSON.parse(JSON.stringify(release).replaceAll('0.2.10', '0.2.11'))
+  nextRelease.assets[0].digest = 'sha256:' + createHash('sha256').update(nextData).digest('hex')
+  request.mockResolvedValueOnce(Response.json(nextRelease)).mockResolvedValueOnce(new Response(nextData))
+  stage.mockImplementationOnce((_, __, automatic, record) => record({ ticket, pid: 12, automatic }))
+  await vi.advanceTimersByTimeAsync(90_000_000)
+  expect(app.status().phase).toBe('ready')
+  app.act({ action: 'cancel', ticket })
+  app.stop.abort()
+  const next = start()
+  await vi.advanceTimersByTimeAsync(90_000_000)
+  expect(next.status()).toMatchObject({phase:'idle', latest:ref})
+  expect(stage).toHaveBeenCalledTimes(2)
+  next.act(schedule(ref))
+  await vi.advanceTimersByTimeAsync(100)
+  expect(next.status().phase).toBe('ready')
+  expect(stage).toHaveBeenCalledTimes(3)
+})
+
+it('进度文件读取异常时不能覆盖排队记录，关闭自动更新仍撤销实际票据', async () => {
+  const { start, installer, request, ticket } = setup()
+  const app = start()
+  app.act({ action: 'automatic', enabled: true })
+  await expect.poll(() => app.status().phase).toBe('ready')
+  installer.phase = () => { throw Error('sharing violation') }
+  expect(app.status()).toMatchObject({ phase: 'uncertain', ticket })
+  expect(() => app.act({ action: 'check' })).toThrow()
+  expect(request).toHaveBeenCalledTimes(2)
+  expect(app.act({ action: 'automatic', enabled: false })).toMatchObject({automatic:false, phase:'idle'})
+  expect(installer.cancel).toHaveBeenCalledWith({ ticket, automatic:true, pid:12 })
+  app.stop.abort()
+  expect(start().status()).toMatchObject({automatic:false, phase:'idle'})
+})
+
+it('未能撤销真实票据时不能显示已关闭', async () => {
+  const { start, installer, ticket } = setup()
+  const app = start()
+  app.act({ action: 'automatic', enabled: true })
+  await expect.poll(() => app.status().phase).toBe('ready')
+  installer.cancel = () => { throw Error('already claimed') }
+  expect(() => app.act({action:'automatic',enabled:false})).toThrow()
+  expect(app.status()).toMatchObject({ automatic:true, ticket })
+})
+
 it.each(['0.2.10', '0.3.0'])('同版或新版 %s 不会下载旧版，损坏的设置不会开启更新', async current => {
   const { start, directory, stage, request } = setup(current)
   const app = start()
