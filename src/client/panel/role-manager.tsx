@@ -294,7 +294,10 @@ export function RoleManager({openTask}:{openTask:(origin:TaskLedgerOrigin,task:s
       </fieldset>
       <footer className="role-savebar">
         <span className="role-save-scope"><RoleIcon name="folder"/>{section==='user'||section==='folder'?'角色通用设置':data?.projects.find(p=>p.id===project)?.label??'全局默认'}</span>
-        {chooseMissingProjects?<button type="button" className="role-fix-scope" onClick={()=>setSection('folder')}>请选项目或改为不限项目</button>
+        {chooseMissingProjects?<button type="button" className="role-fix-scope" onClick={()=>{
+          setSection('folder')
+          requestAnimationFrame(()=>root.current?.querySelector<HTMLSelectElement>('[data-section=folder] select')?.focus())
+        }}>请选项目或改为不限项目</button>
           :manualChanges&&<small role="status">有未保存的修改</small>}
         {!manualChanges&&!chooseMissingProjects&&notice&&<small role="status">{notice}</small>}
         <button className="role-primary" type="submit" title="保存本角色所有分区的改动（Ctrl / ⌘ + S）" aria-keyshortcuts="Control+s Meta+s" disabled={busy||chooseMissingProjects}>{busy?'正在保存…':'保存角色设定'}</button>

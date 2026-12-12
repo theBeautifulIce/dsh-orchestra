@@ -272,6 +272,9 @@ it('allows explicit project selection, groups tools by source, and saves the sel
     expect(scope.selectedOptions[0]?.textContent).toBe('不限项目')
     await act(async()=>{scope.value='selected';scope.dispatchEvent(new Event('change',{bubbles:true}))})
     expect((button(view,'保存角色设定') as HTMLButtonElement).disabled).toBe(true)
+    await view.click(button(view,'工作说明'))
+    await view.click(button(view,'请选项目或改为不限项目'))
+    await vi.waitFor(()=>expect(document.activeElement).toBe(scope))
     const choose=async(label:string,text:string)=>{
       const group=view.findAll('.role-picker').find(el=>el.querySelector('.role-picker-title strong')?.textContent===label)!
       const details=group.querySelector('details')
