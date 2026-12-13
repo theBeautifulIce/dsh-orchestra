@@ -1,3 +1,4 @@
+import { listenSamples, type Sample } from '../../src/service/diagnostic-collector.ts'
 import { expect, it } from 'vitest'
 import { sha256Hex } from '../../src/core/canonical.ts'
 import { uuidv7 } from '../../src/core/ids.ts'
@@ -64,8 +65,13 @@ it('freezes every original and attachment, enforces native publication, resumes 
     const binding=start(db,scheduled)
     expect(()=>publish(db,host,binding,'unexpected.md','unapproved attachment')).toThrow(/未在本轮/)
     expect(()=>publish(db,host,binding,'data.csv','changed kept file')).toThrow(/未在本轮/)
+    const seen:Sample[]=[]
+    const detach=listenSamples(db,s=>seen.push(s))
     expect(()=>callDshRework(db,host,binding,{action:'read',artifact_id:removed.artifact_id,artifact_hash:removed.sha256},NOW)).toThrow(/输入范围/)
     expect(callDshRework(db,host,binding,{action:'read',artifact_id:preserved.artifact_id,artifact_hash:preserved.sha256},NOW)).toMatchObject({text:'name,value\nA,1'})
+    detach()
+    expect(seen).toEqual([expect.objectContaining({kind:'upstream',outcome:'ok',subject:preserved.artifact_id})])
+    expect(JSON.stringify(seen)).not.toContain('name,value')
     publish(db,host,binding,'report.md','corrected report')
     publish(db,host,binding,'audit.md','checked every row')
     done(db,scheduled)

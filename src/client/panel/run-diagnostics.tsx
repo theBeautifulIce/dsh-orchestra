@@ -3,7 +3,7 @@ import { diagnosticLabels, diagnosticsPath, outcomeLabels, reasonLabels,
   type DiagnosticQuery, type DiagnosticReport, type DiagnosticRow } from '../../core/run-diagnostics.ts'
 import { createApiClient } from '../api/client.ts'
 import { createCenterFetcher, localPanelBase } from '../dsh-task-center-api.ts'
-import { THEMED_COLOR as color } from './tokens.ts'
+import { THEMED_COLOR as color, FONT_PX } from './tokens.ts'
 
 const flex = { display:'flex', alignItems:'center', flexWrap:'wrap', gap:'8px 12px' } as const
 const spread = {...flex,justifyContent:'space-between'} as const
@@ -75,7 +75,7 @@ export function RunDiagnostics(){
         <div style={{display:'grid',gap:8,gridTemplateColumns:'repeat(auto-fit,minmax(min(124px,100%),1fr))'}}>
           {([['成功 / 已结束',stats.success+' / '+stats.runs],['异常与待处理',stats.problems],['慢请求 ≥ 1 秒',stats.slow],['记忆命中',stats.memory],['读取原件',stats.reused]] as const)
             .map(([name,value])=><div key={name} style={{...grid,gap:4,background:color.sidebar,padding:'10px 12px',borderRadius:5}}>
-              <span className="ops-meta">{name}</span><strong style={{fontSize:19,fontVariantNumeric:'tabular-nums',color:name==='异常与待处理'&&stats.problems?color.warning:color.ink}}>{value}</strong></div>)}
+              <span className="ops-meta">{name}</span><strong style={{fontSize:FONT_PX.section,fontVariantNumeric:'tabular-nums',color:name==='异常与待处理'&&stats.problems?color.warning:color.ink}}>{value}</strong></div>)}
         </div>
         {view.dropped>0&&<div role="status">本次启动有 {view.dropped} 次记录缺失或写入异常，统计可能不完整。</div>}
         <div style={spread}>
@@ -122,7 +122,7 @@ export function RunDiagnostics(){
                   {r.amount>1&&<span className="ops-meta">× {r.amount}</span>}
                   {r.outcome!=='info'&&<span style={{color:tint[r.outcome]}}>{outcomeLabels[r.outcome]}</span>}
                 </div>
-                {r.trace&&<button className="ops-button" type="button" disabled={busy} title={r.trace} style={{fontSize:12,minHeight:28,padding:'2px 8px'}}
+                {r.trace&&<button className="ops-button" type="button" disabled={busy} title={r.trace} style={{fontSize:FONT_PX.helper,minHeight:28,padding:'2px 8px'}}
                   onClick={()=>{setFilter(r.trace!);void load({...fresh,days:query.days,trace:r.trace!})}}>运行 {r.trace.slice(0,8)}</button>}
               </div>
               {describe(r)&&<span className="ops-meta" style={{overflowWrap:'anywhere'}}>{describe(r)}</span>}

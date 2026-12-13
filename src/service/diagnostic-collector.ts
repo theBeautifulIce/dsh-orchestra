@@ -30,8 +30,8 @@ const toolKind = (tool: unknown): DiagnosticKind => {
 const outcome = (value: unknown): DiagnosticOutcome => {
   if (typeof value !== 'string') return 'info'
   if (['ok','done','success','succeeded','completed','approved','passed','allow','returned','resolved','accepted','allowed'].includes(value)) return 'ok'
-  if (['failed','error','denied','rejected','expired','deny','aborted','timeout','threw','unavailable'].includes(value)) return 'failed'
-  if (['blocked','blocked_pre','blocked_post','paused','waiting','pending','requested'].includes(value)) return 'wait'
+  if (['failed_with_unverified','orphaned','failed','error','denied','rejected','expired','deny','aborted','timeout','threw','unavailable'].includes(value)) return 'failed'
+  if (['succeeded_with_unverified','blocked','blocked_pre','blocked_post','paused','waiting','pending','requested'].includes(value)) return 'wait'
   return value === 'cancelled' ? 'cancelled' : 'info'
 }
 type Row = { n:number; t:string; at:string; run:string|null; node:string|null; data:string|null; start:string|null }
@@ -69,14 +69,24 @@ export function ledgerTail(db: Db) {
           if (p.event === 'call_started' || p.event === 'call_settled') send({...base,
             kind:p.phase==='handoff'?'handoff':p.phase==='workflow_generation'?'workflow':'plan',
             outcome:outcome(p.outcome),reason:p.event==='call_started'?'started':'finished',ms:p.elapsed_ms,subject:p.request_key})
-        } else if (r.t === 'chat.planning_failed') emit('plan_failed','failed',undefined,p.request_key)
+        } else if (r.t === 'chat.planning_failed') send({...base,kind:'plan_failed',outcome:'failed',reason:p.phase,detail:p.code,subject:p.request_key})
         else if (r.t === 'run.created') {
           const link=tx.get<{request_key:string}>('SELECT c.request_key FROM start_run_operations o '+
             'JOIN task_plans p ON p.launch_operation_id=o.operation_id JOIN chat_task_receipts c ON c.plan_id=p.plan_id '+
             'WHERE o.run_id=? LIMIT 1',[r.run])
           emit('run','info',undefined,link?.request_key)
         }
-        else if (r.t === 'run.terminal') emit('end',outcome(p.status),duration(at,r.start))
+        else if (r.t === 'run.terminal') {
+          // Stopping successfully and completing the business action are separate facts.
+          const attention=[p.outcome,p.status].find(x=>['failed','failed_with_unverified','succeeded_with_unverified','orphaned'].includes(x))
+          send({...base,kind:'end',ms:duration(at,r.start),outcome:outcome(attention??p.status),
+            reason:p.status==='cancelled'?'cancelled':undefined,detail:attention})
+        }
+        else if (r.t==='task.trigger_skipped')send({...base,kind:'trigger',outcome:'wait',reason:'skipped'})
+        else if (r.t==='task.trigger_fired')emit('trigger','ok')
+        else if (r.t==='memory.apply.outcome_unknown')send({...base,kind:'memory_event',outcome:'wait',reason:'unknown'})
+        else if (r.t==='rework.dispatch_blocked'||r.t==='rework.recovery_blocked')send({...base,kind:'recovery',outcome:'wait',reason:'blocked'})
+        else if (r.t==='executor.model_rejected')emit('model_refused','failed')
         else if (r.t === 'task.created') emit('task')
         else if (r.t === 'artifact.registered') emit('artifact','ok',undefined,p.artifact_id)
         else if (r.t==='artifact.published_for_attempt') emit('publication','ok',undefined,p.artifact_id)
@@ -124,7 +134,10 @@ export function ledgerTail(db: Db) {
         } else if (r.t === 'executor.model_selected' || r.t === 'executor.model_confirmed') {
           emit(r.t==='executor.model_selected'?'model_selected':'model_confirmed','info',undefined,p.model)
         } else if (r.t === 'executor.model_used') {
-          emit(p.model==='deepseek-flash'?'flash':p.model==='deepseek-v4-pro'?'pro':'model','info',undefined,p.model)
+          const model=p.usage?.model
+          if(p.usage?.execution_started===false)emit('model_auxiliary')
+          else if(typeof model!=='string'||!model)emit('model_unknown')
+          else emit(model==='deepseek-flash'?'flash':model==='deepseek-v4-pro'?'pro':'model','info',undefined,model)
         } else if (r.t === 'bridge.tool.start' || r.t === 'bridge.tool.result') {
           const b = p.payload ?? {}
           const key = r.node + '/' + b.call_id

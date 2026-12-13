@@ -455,6 +455,10 @@ it.each([
       expect(stored.tool_count).toBe(stored.tools.length)
       if(review){
         expect(actualCalls).toHaveLength(useTool?1:0);expect(memoryCalls).toEqual(useTool?[session]:[])
+        const snapshot=await (await request('plugin-diagnostics','/v1/settings/run-diagnostics',
+          {action:'query',query:{trace:start.run_id}})).json()
+        expect(snapshot.data.counts.memory).toBe(useTool?1:0)
+        expect(JSON.stringify(snapshot)).not.toContain('mother-only')
         const decisions=chain.filter(e=>e.type==='approval.native_review').map(e=>JSON.parse(e.payload))
         expect(decisions).toHaveLength(useTool?1:0)
         if(useTool)expect(decisions[0]).toMatchObject({assigned_role:name+' · v1',call_id:actualCalls[0],actor:review==='brain'?'brain':'policy',executor_session_id:session})

@@ -533,7 +533,7 @@ async function openLocalProfileService(host:LocalHost,options:LocalOptions,direc
 }
 
 type LocalCenterRead = ReturnType<typeof createLocalTaskCenterRead>
-type LocalRequestHandler = (request: Request) => Promise<Response>
+type LocalRequestHandler = (request: Request, link?:(run:string)=>void) => Promise<Response>
 type LocalEngineStatus = { engine_state: 'starting' | 'draining' | 'active' | 'blocked'; engine_message: string }
 
 /** Read discovery belongs to the authenticated Desktop profile. Execution
@@ -579,6 +579,7 @@ export function installLocalDshHost(ctx: Context, options: LocalOptions, serve: 
             : failure(503,'SERVICE_UNAVAILABLE','运行诊断暂不可用。任务与交付不受影响。')
         }
       }
+      let observedRun:string|undefined
       const serveRequest=async ():Promise<Response>=>{
       // An operator-only Desktop setting, independent of the task engine, session and ledger routes.
       if (query.get('scope') === 'plugin-update' || query.get('path') === updatePath) {
@@ -610,7 +611,7 @@ export function installLocalDshHost(ctx: Context, options: LocalOptions, serve: 
         return reader.fetch(request, target, { ...status, management_available: canManage })
       }
       if (!execution) return failure(503, 'SERVICE_UNAVAILABLE', '执行组件尚未就绪；可先在全局工作台查看任务，操作仍需原任务来源授权。')
-      return execution.fetch(request)
+      return execution.fetch(request,run=>{observedRun=run})
       }
       const start=performance.now()
       const kind=pageKind(path??'')
@@ -621,7 +622,7 @@ export function installLocalDshHost(ctx: Context, options: LocalOptions, serve: 
       try {
         const response=await serveRequest()
         const s=response.status
-        diagnostics.record({kind,outcome:response.ok?'ok':'failed',reason:write?'write':'read',ms:performance.now()-start,
+        diagnostics.record({kind,run:observedRun,outcome:response.ok?'ok':'failed',reason:write?'write':'read',ms:performance.now()-start,
           detail:response.ok?route??'finished':s===403||s===401?'denied':s===409?'conflict':s>=500?'unavailable':'invalid'})
         return response
       } catch(error) {
@@ -984,7 +985,8 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
         trace: diagnostics.record,
         recordCommandFailure(diagnostic) {
           if(!diagnostics.listening()) return false
-          diagnostics.record({kind:'command_failure',outcome:'failed',subject:diagnostic.request_key})
+          diagnostics.record({kind:'command_failure',outcome:'failed',reason:diagnostic.phase,
+            detail:diagnostic.planning_timeout?'timeout':diagnostic.code as import('../core/run-diagnostics.ts').Reason,subject:diagnostic.request_key})
           if(!profileDir||!isAbsolute(profileDir))throw new Error('Orchestra diagnostic profile unavailable')
           const directory=join(profileDir,'orchestra')
           mkdirOrcDiagnostic(directory,{recursive:true})
@@ -1102,7 +1104,7 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
       installMemoryDelegation(host)
       if(profileDir)projectRoleOptions=mountRolePeers(host,profileDir,id=>{const a=host.agents.get(id as Agent['session']['id']);return a&&bindingFor(a)?a:undefined},async()=>({profiles:localModelsFor(await desktopModelCatalog(host),undefined)}),stop.signal)
     }
-    register(host, async request => {
+    register(host, async (request,link) => {
       if (stop.signal.aborted || request.signal.aborted) return failure(503, 'SERVICE_UNAVAILABLE', '编排请求已取消')
       if (!localAuthority(request) || !localListener(host)) {
         return failure(403, 'FORBIDDEN', '此面板仅供本机 DSH 操作人使用')
@@ -1252,6 +1254,7 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
           || binding.identity !== identityFor(workspace, sessionId))
           return failure(403, 'FORBIDDEN', '成果需要此工作区的本机用户会话授权。')
         try {
+          link?.(location.data.runId)
           const content = target.pathname === artifactDownloadPath ? await readChatArtifact(location.data, binding.identity) : undefined
           const result = content ? { kind: 'download', file_name: content.fileName, sha256: content.sha256,
             size_bytes: content.bytes.byteLength, base64: Buffer.from(content.bytes).toString('base64') }

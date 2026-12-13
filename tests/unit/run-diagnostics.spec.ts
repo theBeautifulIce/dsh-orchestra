@@ -52,7 +52,7 @@ it('tracks new committed facts only and links a pre-run request, mailbox, superv
     put('run.coordination',{state:'expired',id:secret})
     put('run.note_created',{body:secret});put('run.note_evicted')
     step('executor.tool_scope',{assigned_role:secret})
-    step('executor.model_used',{model:'deepseek-flash'})
+    step('executor.model_used',{model:'deepseek-v4-pro',usage:{model:'deepseek-flash'}})
     step('bridge.tool.start',{payload:{tool:'bili_search',call_id:secret}})
     f.step(31)
     step('bridge.tool.result',{payload:{tool:'bili_search',succeeded:true,call_id:secret}})
@@ -164,4 +164,65 @@ it('observes live supervisor wakes, timers and scan failures without changing di
     expect(pageKind('/v1/local-roles?query=memory')).toBe('role_page')
     expect(pageKind('/v1/run-coordination')).toBe('task_inbox')
   }finally{job.close();vi.useRealTimers();f.close()}
+})
+
+it('keeps cancellation visible while surfacing unresolved failures, host reviews, and auxiliary-only model calls',()=>{
+  const f=fixture()
+  try {
+    f.log.watch(f.source)
+    const now=new Date(f.clock()).toISOString()
+    const put=(type:string,data:object={})=>f.tx.run('INSERT INTO events VALUES(NULL,?,?,?,?,?,NULL)',[type,now,'run_1',null,JSON.stringify(data)])
+    const step=(type:string,p:object)=>f.tx.run('INSERT INTO node_run_events VALUES(NULL,?,?,?,?)',[type,now,'node_1',JSON.stringify(p)])
+    for(const outcome of ['failed','failed_with_unverified','succeeded_with_unverified','orphaned']){
+      put('run.terminal',{status:outcome,outcome})
+      put('run.terminal',{status:'cancelled',outcome})
+    }
+    put('run.terminal',{status:'cancelled',outcome:'succeeded'})
+    for(const event of ['task.trigger_skipped','memory.apply.outcome_unknown','rework.dispatch_blocked','rework.recovery_blocked'])put(event)
+    step('executor.model_used',{model:'deepseek-flash',usage:{model:'deepseek-flash',execution_started:false}})
+    step('executor.model_used',{model:'deepseek-flash'})
+    step('executor.model_used',{model:'deepseek-flash',usage:{model:'deepseek-v4-pro'}})
+    for(const [actor,decision] of [['host','ask'],['brain','allow'],['human','deny']]){
+      const label=actor==='human'?'approval.role_human':'approval.native_review'
+      put(label,{actor,decision});step(label,{actor,decision})
+    }
+    const view=f.log.request({action:'query',query:{trouble:true}})
+    expect(view.counts).toMatchObject({runs:9,problems:14,success:0})
+    expect(view.rows.filter(x=>x.kind==='end'&&x.reason==='cancelled')).toHaveLength(4)
+    expect(view.rows.filter(x=>x.detail==='succeeded_with_unverified'&&x.outcome==='wait')).toHaveLength(2)
+    expect(view.groups.filter(g=>['brain','human','policy'].includes(g.kind)).map(g=>g.total)).toEqual([1,1,1])
+    const kinds=view.groups.map(g=>g.kind)
+    expect(kinds).toContain('pro')
+    expect(kinds).not.toContain('flash')
+    expect(kinds).toContain('model_unknown')
+    expect(kinds).toContain('model_auxiliary')
+  }finally{f.close()}
+})
+
+it('bounds legacy journal reads and keeps the newest valid receipt past a truncated prefix',()=>{
+  const f=fixture()
+  try{
+    const path=join(f.dir,'orc-command-failures.jsonl')
+    const keep=JSON.stringify({at:new Date(f.clock()).toISOString(),version:1})+'\n'
+    const expired=JSON.stringify({at:new Date(f.clock()-16*86400000).toISOString()})+'\n'
+    writeFileSync(path,'x'.repeat(17*1024*1024)+'\n'+expired+keep)
+    f.step(3600001)
+    expect(f.log.request(query).dropped).toBe(0)
+    expect(readFileSync(path,'utf8')).toBe(keep)
+  }finally{f.close()}
+})
+
+it('a second live instance cannot flush pending activity across clear or keep a stale switch',()=>{
+  const f=fixture()
+  const secondary=f.open()
+  try{
+    secondary.record({kind:'receipt',run:'run_private'})
+    f.log.request({action:'clear',revision:0})
+    expect(secondary.request(query)).toMatchObject({retained:0,revision:1})
+    f.log.request({action:'set',enabled:false,revision:1})
+    expect(secondary.listening()).toBe(false)
+    secondary.record({kind:'task'})
+    expect(secondary.request(query)).toMatchObject({enabled:false,retained:0,revision:2})
+    expect(()=>secondary.request({action:'set',enabled:true,revision:1})).toThrow()
+  }finally{secondary.close();f.close()}
 })

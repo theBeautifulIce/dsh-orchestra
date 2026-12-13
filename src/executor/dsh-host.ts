@@ -1859,16 +1859,24 @@ export function createDshExecutor(options: {
           permission_mode: options.executionPermissionMode?.(),
           session_model_ref: nodeSessionModelRef(job.node_run_id) ?? null,
         }),
-        readMemory: (query: unknown, session: string, live: () => void) => {
+        readMemory: async (query: unknown, session: string, live: () => void) => {
           const binding = { role_id:job.role.role_id, task_id:job.role.task_id, run_id:job.role.run_id,
             node_run_id:job.node_run_id, attempt:job.attempt, action_generation:job.action_generation, executor_session_id:session }
-          return readOriginMemory(options.context,parent,binding,query,()=>{
-            live()
-            const policy=options.nativeToolPolicyForNode?.(job.node_run_id)
-            if(policy?.role?.memory!=='project'||taskAccess(policy.requirementsContract).restricted)throw new OrchError('FORBIDDEN','原项目记忆未获授权')
-            const workspace=parent.session.header.cwd!
-            return {...binding,mode:'project',workspace,project_id:workspace,profile:(parent.session.header as {profile?: string}).profile??'default',expires_at_ms:Date.now()+5000}
-          })
+          const start=performance.now()
+          let status:unknown
+          try {
+            const result=await readOriginMemory(options.context,parent,binding,query,()=>{
+              live()
+              const policy=options.nativeToolPolicyForNode?.(job.node_run_id)
+              if(policy?.role?.memory!=='project'||taskAccess(policy.requirementsContract).restricted)throw new OrchError('FORBIDDEN','原项目记忆未获授权')
+              const workspace=parent.session.header.cwd!
+              return {...binding,mode:'project',workspace,project_id:workspace,profile:(parent.session.header as {profile?: string}).profile??'default',expires_at_ms:Date.now()+5000}
+            })
+            status=(result as {status?:unknown})?.status
+            return result
+          } finally {
+            try { options.onProjectRead?.(binding.run_id,binding.node_run_id,status,performance.now()-start) } catch { /* optional */ }
+          }
         },
         ...(options.rework && { rework: (input: unknown) => options.rework!(binding, input) }),
       }

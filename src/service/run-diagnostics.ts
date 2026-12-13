@@ -1,6 +1,6 @@
 import { createHmac, randomBytes } from 'node:crypto'
 import { join } from 'node:path'
-import { existsSync, readFileSync, writeFileSync, renameSync, lstatSync, unlinkSync } from 'node:fs'
+import { existsSync, openSync, readSync, closeSync, writeFileSync, renameSync, lstatSync, unlinkSync } from 'node:fs'
 import { z } from 'zod'
 import { diagnosticGroup, diagnosticLabels, outcomeLabels, reasonLabels, type DiagnosticKind,
   type DiagnosticReport, type DiagnosticRow, type DiagnosticQuery, type Reason } from '../core/run-diagnostics.ts'
@@ -89,6 +89,15 @@ export function createRunDiagnostics(directory:string|undefined, authorized:()=>
       ? createHmac('sha256',pref.salt).update(value).digest('hex').slice(0,16) : null
   }
   function listening(){ return Boolean(pref?.enabled && db && allowed()) }
+  function refreshPreferences(){
+    if(!db||!pref||!allowed())return false
+    const state=makeTx(db.raw).get<Settings>('SELECT * FROM diagnostics_preferences WHERE id=1')
+    if(!state)return false
+    if(state.revision!==pref.revision||state.salt!==pref.salt){
+      pref=state;queue.length=0;aggregates.clear();resetTail()
+    }
+    return true
+  }
   function missed() { dropped=Math.min(1_000_000_000,dropped+1) }
   function record(s:Sample) {
     try {
@@ -126,14 +135,26 @@ export function createRunDiagnostics(directory:string|undefined, authorized:()=>
   function trimJournal(clear=false) {
     if (!journal || !existsSync(journal)) return
     const file=lstatSync(journal)
-    if (!file.isFile() || file.nlink!==1 || (!clear && file.size>16*1024*1024)) throw offline()
-    const text=clear?'':readFileSync(journal,'utf8')
+    if (!file.isFile() || file.nlink!==1) throw offline()
+    // A legacy journal can be arbitrarily large. Read only the newest 2 MiB,
+    // discard the partial first line and replace atomically after validation.
+    const start=Math.max(0,file.size-2*1024*1024)
+    let text=''
+    if(!clear&&file.size){
+      const bytes=Buffer.alloc(file.size-start)
+      const fd=openSync(journal,'r')
+      try {
+        if(readSync(fd,bytes,0,bytes.length,start)!==bytes.length)throw offline()
+      } finally {closeSync(fd)}
+      const first=bytes.indexOf(10)
+      text=start&&first<0?'':bytes.toString('utf8',start?first+1:0)
+    }
     const kept=text.split('\n').slice(-2001).filter(l=>{
       if(!l||l.length>16384)return false
       try {const at=Date.parse(JSON.parse(l).at);return at>=clock()-KEEP&&at<=clock()}catch{return false}
     })
     const next=kept.length?kept.join('\n')+'\n':''
-    if (!clear && next===text) return
+    if (!clear && !start && next===text) return
     const temp=journal+'.'+randomBytes(8).toString('hex')+'.tmp'
     try {
       writeFileSync(temp,next,{flag:'wx',mode:0o600})
@@ -150,7 +171,7 @@ export function createRunDiagnostics(directory:string|undefined, authorized:()=>
     const state=pref
     withTx(db,tx=>{
       const current=tx.get<Settings>('SELECT * FROM diagnostics_preferences WHERE id=1')!
-      if(current.revision!==state.revision){pref=current;queue.length=0;aggregates.clear();resetTail();return}
+      if(current.revision!==state.revision||current.salt!==state.salt){pref=current;queue.length=0;aggregates.clear();resetTail();return}
       if(due)tx.run('DELETE FROM diagnostic_events WHERE at<? OR at>?',[now-KEEP,now])
       if(current.enabled&&payload.length) {
         const insert=tx.raw.prepare('INSERT INTO diagnostic_events('+columns+',category) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
@@ -237,7 +258,7 @@ export function createRunDiagnostics(directory:string|undefined, authorized:()=>
       retained:tx.get<{n:number}>('SELECT count(*) n FROM diagnostic_events')!.n}
   }
   function request(raw:unknown) {
-    if(!allowed()||!pref||!db)throw offline()
+    if(!pref||!db||!refreshPreferences())throw offline()
     const parsed=diagnosticRequest.safeParse(raw)
     if(!parsed.success)throw new OrchError('PAYLOAD_SCHEMA_INVALID','请检查诊断筛选条件或操作编号。')
     const input=parsed.data
@@ -283,6 +304,6 @@ export function createRunDiagnostics(directory:string|undefined, authorized:()=>
     closed=true
     try{ db?.raw.close() }catch{}
   }
-  return {watch,record,request,close,listening}
+  return {watch,record,request,close,listening:()=>{try{return refreshPreferences()&&listening()}catch{return false}}}
 }
 export type RunDiagnostics=ReturnType<typeof createRunDiagnostics>
