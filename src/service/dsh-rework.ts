@@ -1,3 +1,5 @@
+import { reviewResult } from '../core/result-review.ts'
+import { readResultReview } from './result-review-settings.ts'
 import { DEV_PREFIX, reservedDevelopmentArtifact } from '../core/development-contract.ts'
 import { z } from 'zod'
 import { materialGrant, readMaterial } from './plan-materials.ts'
@@ -57,13 +59,17 @@ function bindPublication(tx: Tx, binding: ReworkBinding, runId: string, nodeId: 
       && tx.get<{workflow_id:string|null}>('SELECT workflow_id FROM runs WHERE run_id=?',[runId])?.workflow_id?.startsWith(DEV_PREFIX)) {
       throw new OrchError('FORBIDDEN', '研发回执、补丁和测试日志只能由宿主研发工具登记')
     }
-    const plan = tx.get<{workflow_id:string|null}>('SELECT workflow_id FROM runs WHERE run_id=?',[runId])?.workflow_id?.startsWith(DEV_PREFIX) ? readApprovedTaskPlanForRun(tx, runId) : null
+    const plan = readApprovedTaskPlanForRun(tx, runId)
     const managed = plan?.proposal.deliverables.some(d=>d.node_id===nodeId&&d.acceptance.kind==='artifact'&&d.acceptance.development!==undefined)
     if(managed&&!plan?.proposal.deliverables.some(d=>d.node_id===nodeId&&d.acceptance.kind==='artifact'&&!d.acceptance.development&&d.acceptance.file_name===data.file_name)){
       throw new OrchError('FORBIDDEN','研发节点仅可发布已确认的额外普通交付文件；宿主回执无需重复登记')
     }
     const artifactId = 'out_' + sha256Hex(JSON.stringify([binding.node_run_id, data.file_name]))
-    return { data, target: { artifactId, fileName: data.file_name }, managedDevelopment: Boolean(managed) }
+    const items = plan?.proposal.deliverables.filter(item => item.node_id === nodeId)
+    const item = items?.find(d => d.acceptance.kind === 'artifact' && d.acceptance.file_name === data.file_name)
+    const description = items?.length === 1 && item ? plan?.proposal.steps.find(s => s.node_id === nodeId)?.description : undefined
+    return { data, target: { artifactId, fileName: data.file_name }, managedDevelopment: Boolean(managed),
+      requirement: [data.file_name,item?.title,description].join(' ') }
   }
   const { file_name: suppliedName, ...data } = publishText.parse(body)
   const plan = readApprovedTaskPlanForRun(tx, runId)
@@ -78,7 +84,9 @@ function bindPublication(tx: Tx, binding: ReworkBinding, runId: string, nodeId: 
   if (suppliedName !== undefined && suppliedName !== item.title && suppliedName !== target.fileName) {
     throw new OrchError('CONFIRMATION_MISMATCH', '正文名称与该交付项编号不一致，请核对本步骤的交付清单')
   }
-  return { data, target, managedDevelopment: false }
+  const step = plan.proposal.deliverables.filter(d => d.node_id === nodeId).length === 1
+    ? plan.proposal.steps.find(s => s.node_id === nodeId) : undefined
+  return { data, target, managedDevelopment: false, exact: Boolean(assigned), requirement: [item.title,step?.description].join(' ') }
 }
 
 /** The host owns the session binding. No run, producer, evidence or filename comes from an agent-supplied path. */
@@ -121,7 +129,8 @@ export function callDshRework(db: Db, host: ReworkHost, binding: ReworkBinding, 
         [binding.node_run_id, binding.attempt, binding.action_generation],
       )
       if (!producer || producer.run_id !== runId) throw new OrchError('STALE_GENERATION', '成果提交对应的执行尝试已失效')
-      const { data, target, managedDevelopment } = bindPublication(tx, binding, runId, producer.node_id, action, body)
+      const publication = bindPublication(tx, binding, runId, producer.node_id, action, body)
+      const { data, target, managedDevelopment } = publication
       const receipt = runIdempotentCommand(tx, { kind: 'rework.artifact', operationId: data.operation_id,
         requestHash: requestHashOf('rework.artifact', { binding, ...data }), now }, () => {
         const bytes = 'deliverable_index' in data ? Buffer.from(data.text) : nativeTextBytes(data.file_name, data.text)
@@ -131,13 +140,21 @@ export function callDshRework(db: Db, host: ReworkHost, binding: ReworkBinding, 
           throw new OrchError('STALE_GENERATION', '正文提交租约已失效')
         }
         assertReworkPublication(tx, binding.node_run_id, target.fileName)
+        // Check new prose only, after binding, before materialization. Never re-grade
+        // a replay, a deterministic expression or a host-generated development receipt.
+        const firstPublication = !tx.get('SELECT 1 FROM artifacts WHERE artifact_id=?', [target.artifactId])
+        if (firstPublication && !managedDevelopment && !publication.exact
+          && ('deliverable_index' in data || /\.(md|markdown|txt)$/iu.test(target.fileName))) {
+          const issues = reviewResult(data.text,readResultReview(tx).mode,publication.requirement ?? target.fileName)
+          if (issues.length) throw new OrchError('VERDICT_POLICY_UNMET',
+            '成果尚未登记。' + issues.join('。') + '。请修正后只重交本项，原验收要求不变。',{reason:'result_review_failed'})
+        }
         materializeReworkPreserved(tx, {...binding,...producer}, now, (name, receipt) => {
           if (secret && producer.lease_id && producer.lease_expires_at && Date.parse(producer.lease_expires_at)>Date.parse(now)) {
             recordArtifactPublication(tx, secret, binding, producer, name, receipt)
           }
         })
         const count = countNativePublications(tx,binding.node_run_id,'deliverable_index' in data,managedDevelopment)
-        const firstPublication = !tx.get('SELECT 1 FROM artifacts WHERE artifact_id=?', [target.artifactId])
         if (firstPublication && count >= nativeTextLimits.files) throw new OrchError('RANGE_TOO_LARGE',
           'deliverable_index' in data ? '每次执行最多提交八段会话正文' : '每次执行最多提交八份文本文件')
         const artifact = registerRunArtifactInTx(tx, { ...target,
@@ -172,6 +189,7 @@ export function callDshRework(db: Db, host: ReworkHost, binding: ReworkBinding, 
     if (data.offset > text.length) throw new OrchError('PAYLOAD_SCHEMA_INVALID', '读取位置超过成果长度')
     const end = Math.min(text.length, data.offset + 8192)
     return { file_name: row.file_name, artifact_hash: data.artifact_hash, text: text.slice(data.offset, end),
-      next_offset: end < text.length ? end : null }
+      next_offset: end < text.length ? end : null,
+      next_action: end < text.length ? '按 next_offset 续读本件原文。' : '原件已读完。优先复用本件事实和出处，补齐其余原件后直接办理本次分工。仅对明确缺口或独立核验要求补查，不重复采集。' }
   })
 }

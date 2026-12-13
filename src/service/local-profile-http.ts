@@ -76,6 +76,7 @@ const rules:Readonly<Record<string,Rule>>={
  'POST /v1/workflows/status':R(['workflow_id','workflow']), 'POST /v1/workflows/publish':R(['workflow_id','workflow']),
  'GET /v1/operations/get':Q(['operation_id','operation']),
  // Explicit profile-level operator settings; per-workflow settings remain workspace scoped.
+ 'GET /v1/settings/result-review':R(), 'POST /v1/settings/result-review':R(),
  'GET /v1/settings/planning-timeouts':R(), 'POST /v1/settings/planning-timeouts':R(),
  'GET /v1/settings/execution-capacity':R(), 'POST /v1/settings/execution-capacity':R(),
  'GET /v1/settings/workflow-concurrency':Q(['workflow_id','workflow',true]), 'POST /v1/settings/workflow-concurrency':R(['workflow_id','workflow',true]),

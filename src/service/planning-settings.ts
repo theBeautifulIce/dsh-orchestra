@@ -1,3 +1,4 @@
+import { createResultReviewSettings } from './result-review-settings.ts'
 import { z } from 'zod'
 import { OrchError } from '../core/errors.ts'
 import type { PlanningStage } from '../core/diagnostic-fields.ts'
@@ -53,6 +54,7 @@ export function createPlanningSettingsHost(db: Db, branches: PlanningBranches, l
     })
   }
   return {
+    resultReview: createResultReviewSettings(db),
     snapshot,
     get() {
       return withReadTx(db, ({ tx, as_of_seq }) => {

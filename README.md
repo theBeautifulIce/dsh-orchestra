@@ -25,7 +25,7 @@ Orchestra 是 DeepSeek Harness（DSH）的任务管理与工作流编排插件�
 
 **会话是工作的执行载体，任务才是工作的管理对象。** 不论一次工作只需要一个 Agent，还是需要多个 Agent 分工，管理任务的价值都成立。
 
-[下载 v0.2.7 正式版](https://github.com/theBeautifulIce/dsh-orchestra/releases/tag/v0.2.7) · [快速开始](#快速开始) · [任务协作示例](#一项任务如何组织协作) · [实机验收](#真实运行与证据) · [使用指南](#从会话交办到成果验收) · [提交 Issue](https://github.com/theBeautifulIce/dsh-orchestra/issues/new)
+[下载 v0.2.8 正式版](https://github.com/theBeautifulIce/dsh-orchestra/releases/tag/v0.2.8) · [快速开始](#快速开始) · [任务协作示例](#一项任务如何组织协作) · [实机验收](#真实运行与证据) · [使用指南](#从会话交办到成果验收) · [提交 Issue](https://github.com/theBeautifulIce/dsh-orchestra/issues/new)
 
 ### v0.1.0 的实机演示
 
@@ -116,13 +116,13 @@ Orchestra 适用于长期使用 DSH 处理工作的人，尤其是同时推进�
 
 ### 安装到 DSH Desktop
 
-**打开「插件 → 添加插件」，将下面这行粘贴到「包名或地址」，点击「安装 → 立即启用」。** 这是已构建的 [Orchestra v0.2.7 正式版](https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.2.7/dsh-orchestra-0.2.7.tgz)。
+**打开「插件 → 添加插件」，将下面这行粘贴到「包名或地址」，点击「安装 → 立即启用」。** 这是已构建的 [Orchestra v0.2.8 正式版](https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.2.8/dsh-orchestra-0.2.8.tgz)。
 
 ```text
-https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.2.7/dsh-orchestra-0.2.7.tgz
+https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.2.8/dsh-orchestra-0.2.8.tgz
 ```
 
-- 已下载文件时，直接粘贴安装包的完整路径，保留文件供 DSH 后续使用。可用 [SHA256SUMS.txt](https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.2.7/SHA256SUMS.txt) 核对内容。无需解压，也不要选 GitHub 的源码 ZIP。
+- 已下载文件时，直接粘贴安装包的完整路径，保留文件供 DSH 后续使用。可用 [SHA256SUMS.txt](https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.2.8/SHA256SUMS.txt) 核对内容。无需解压，也不要选 GitHub 的源码 ZIP。
 - 从 v0.2.4 等旧版过渡时，先等任务停稳，再使用上面的新版地址。若宿主提示已安装或不支持替换，请使用[离线更新器](tools/updater/README.md)。保留原来的数据目录。
 - Windows Desktop `0.2.2-rc.5` 和 `0.3.0-rc.1` 可使用同一个插件包。若启用后仍看到旧面板，请从应用菜单退出，再打开 DSH。
 
@@ -154,7 +154,7 @@ $DshDesktopCommand = 'D:\aboutAI\deepseekharness-desktop\resources\runtime\cli\b
 已经取得并核对过 `.tgz` 时，也可以手动安装。以下命令使用上面指定的 Desktop CLI；将包路径改为实际绝对路径，并在自定义数据目录下设置对应的 `$env:DSH_HOME`：
 
 ```powershell
-$OrchestraPackage = 'D:\packages\dsh-orchestra-0.2.7.tgz'
+$OrchestraPackage = 'D:\packages\dsh-orchestra-0.2.8.tgz'
 & $DshDesktopCommand plugin --profile desktop add $OrchestraPackage
 if ($LASTEXITCODE -ne 0) { throw 'Orchestra 安装失败，请查看命令输出。' }
 ```
@@ -178,6 +178,13 @@ if ($LASTEXITCODE -ne 0) { throw 'Orchestra 安装失败，请查看命令输出
 收到 Orchestra 接单回执后，可在 **任务 → 本次运行 → 结果**打开已登记文件；当前构建也可直接点击原会话中的成果名称。预期净额为 **109.50**。在同一会话点名询问这个任务，即可查询状态。
 
 ## 从会话交办到成果验收
+
+### 自动分工与成果复核
+
+- 用普通话描述任务即可。主脑先看每一步必须用哪些工具，再参考角色专长。单一来源的检索优先交给对应角色，多来源合并优先交给综合角色。找不到合适角色时使用默认智能体。
+- 汇总角色优先读取上游原件，复用事实、日期和出处。资料过期、缺漏、冲突或任务要求独立复查时，才针对相应内容补查。
+- 在「设置 → 成果复核」选择检查方式。默认的「标准复核」检查新提交正文和文本报告中的榜单编号、脚注、同表数字冲突及明确要求的出处。「加查来源」还要求新闻和调研类报告列出来源。检查不能证明外部事实正确。发现问题会让执行角色修正该项，已登记的原件保持不变。关闭内容复核后仍需通过原有的审批和交付验收。
+- 仅当角色开启项目记忆且记忆插件已授权时，角色可检索任务原项目中已核验的事实。角色无法借此写入记忆或切换到其他项目。
 
 同一件工作的目标、执行状态与交付物应有可查的任务记录。以下操作围绕 Orchestra 接管的任务进行；恢复操作以实际保留记录及宿主状态为准。
 

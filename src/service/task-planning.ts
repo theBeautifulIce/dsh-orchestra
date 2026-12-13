@@ -1,3 +1,4 @@
+import { roleFitHints } from '../core/role-fit-hints.ts'
 import { assertRolesAcceptNewRun, pinRoles, resolveRole, roleCandidates, roleProjectKey } from './fixed-roles.ts'
 import { roleBindingSchema } from '../core/fixed-role.ts'
 import { workflowCommands, roleIneligibility, rolePlanIneligibility } from '../core/role-eligibility.ts'
@@ -951,7 +952,10 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
         workflow.nodes.some(node => roleFitsStep(workflow, node, role, [], access))))
       return { access, roles }
     })
+    const hints = roleFitHints(workflows, roles, (workflow, step, role) =>
+      roleFitsStep(workflow, step, role, [], access))
     const offered = structuredClone({ ...brief, workflows, ...(roles.length&&{fixed_roles:roles}),
+      ...(hints.length && { role_fit_hints: hints }),
       ...(materials?.length&&{planning_materials:materials}), ...(engine_v2&&{engine_v2_contract:true as const}), ...(sourceFragments && {source_fragments:sourceFragments,source_spans:planningSourceSpans(sourceFragments)}), ...(development_roles && { development_roles }), ...(profiles.length > 0 ? { model_profiles: profiles } : {}),
       ...(tiers && { available_model_tiers: tiers }) })
     const candidate = await callPlanningStage(

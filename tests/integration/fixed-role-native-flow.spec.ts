@@ -63,6 +63,7 @@ it.each([
   { correctDraft: false, paired: false, denyWorker: false, revokeOwner:true, auxFailure: false },
   { correctDraft: false, paired: true, denyWorker: false, revokeOwner:false, auxFailure: false }, { correctDraft: false, paired: true, denyWorker: true, revokeOwner:false, auxFailure: false },
   { correctDraft: false, paired: false, denyWorker: false, revokeOwner:false, auxFailure: true },
+  { correctDraft: false, paired: false, denyWorker: false, revokeOwner:false, auxFailure: false, quota: true },
   ...(['user','brain'] as const).flatMap(review=>[false,true].map(useTool=>({correctDraft:false,paired:true,denyWorker:false,revokeOwner:false,auxFailure:false,review,useTool}))),
 ])('credits one native /orc publication (report correction $correctDraft, tool name $wrongEvidence, default agent $defaultAgent, paired worker $paired, denied $denyWorker, suggestion owner revoked $revokeOwner, skill revoked $revokeSkill)', async scenario => {
   const {correctDraft,paired,denyWorker,revokeOwner,auxFailure}=scenario
@@ -177,6 +178,10 @@ it.each([
               executionParents.push(options.meta.parentSession)
               executionSessions.push(options.sessionId)
               executorPrompts.push(prompt)
+              if ('quota' in scenario) {
+                append('turn/end', { turn, reason: { kind: 'error', error: { status: 402, code: 'ACCOUNT_QUOTA' } } })
+                return
+              }
               if (!receipts.length) {
                 if(useTool){
                   const args={id:'A-21'}
@@ -194,6 +199,12 @@ it.each([
                 const args = { action: 'publish', file_name: fileName, text: statement }
                 const context = { agent: child, name: 'orchestra_rework', arguments: args, callId: uuidv7(), signal: AbortSignal.timeout(10000) } as unknown as Execution
                 const invoke = toolHooks.reduceRight<() => Promise<unknown>>((next, hook) => () => hook(context, next), async () => publish.execute(args, context))
+                if ('wrongEvidence' in scenario) {
+                  const invalid = { ...args, text: '## 今日热点榜 Top 10\n热点榜第 2、11 条未确认' }
+                  await expect(publish.execute(invalid, { ...context, arguments: invalid, callId: uuidv7() as Execution['callId'] }))
+                    .rejects.toThrow('超出 Top 10')
+                  expect(receipts).toHaveLength(0)
+                }
                 const raw = await invoke() as { text: string }
                 receipts.push(JSON.parse(raw.text))
               } else {
@@ -382,6 +393,14 @@ it.each([
       expect(detail.data.roles.find((role: { id: string }) => role.id === roleId)).toMatchObject({
         waiting: 1, waits: [db.prepare('SELECT reason FROM fixed_role_waits').get()!.reason],
       })
+      return
+    }
+    if ('quota' in scenario) {
+      await expect.poll(() => db.prepare("SELECT json_extract(payload,'$.reason') reason FROM node_run_events WHERE type='verify_human'").get()?.reason,
+        { timeout: 5000 }).toBe('execution_model_quota')
+      expect(receipts).toHaveLength(0)
+      expect(db.prepare('SELECT count(*) n FROM artifacts WHERE run_id=?').get(start.run_id)?.n).toBe(0)
+      expect(executorPrompts).toHaveLength(1)
       return
     }
     if (auxFailure) {

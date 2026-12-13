@@ -57,6 +57,7 @@ const REASON: Readonly<Record<Lowercase<AnyOrchErrorCode>, string> & Record<stri
   development_receipt_missing_or_stale: '研发回执缺失、失效或结果不确定，需要核对当前执行证据。',
   development_constraint_conflict: '研发授权与任务访问限制冲突。',
   development_constraint_unproven: '不能证明保护范围与隔离研发相容。',
+  execution_model_quota: '执行模型的账户额度不足。请先核对已登记成果，补充额度或改用可用模型后，从受阻步骤重试。',
   execution_report_invalid: '执行会话返回了正文，但缺少可核验的完成报告。可在成果中查看已登记内容。',
   execution_preset_unavailable: '当前 DSH 没有插件所选的全权限预设。可在 Orchestra 设置中选择「跟随来源会话」后重试。',
   evidence_missing: '现有记录缺少完成核验所需的执行证据。',

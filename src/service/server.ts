@@ -16,6 +16,7 @@ import { authorizeLocalProfileHttp, type LocalProfileHttpGateway } from './local
 import { withLocalProfileOperation } from './local-profile-operations.ts'
 import { profileCursorFilter } from './local-query-scope.ts'
 import { callPlanningStage } from './task-planning.ts'
+import { resultReviewSchema } from './result-review-settings.ts'
 import { planningSettingsSchema, planningTimeoutDefaults, withPlanningBudget, type PlanningSettingsHost } from './planning-settings.ts'
 import { executionCapacitySettingsSchema, type ExecutionCapacitySettingsHost } from './execution-capacity-settings.ts'
 import { workflowConcurrencySchema, type WorkflowConcurrencyHost } from './workflow-concurrency-settings.ts'
@@ -542,6 +543,21 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
       return
     }
 
+    if (url.pathname === '/v1/settings/result-review' && deps.planningSettings?.resultReview) {
+      const editor = human().id
+      const settings = deps.planningSettings.resultReview
+      if (req.method === 'GET') {
+        const {item,as_of_seq} = settings.get()
+        sendJson(res,200,okEnvelope(as_of_seq,item))
+        return
+      }
+      if (req.method === 'POST') {
+        const body = parseBody(resultReviewSchema,await requestBody(),'保存成果复核')
+        const result = await runWrite(()=>settings.save(body,editor,requestNow))
+        sendJson(res,200,okEnvelope(deps.asOfSeq(),result))
+        return
+      }
+    }
     if (req.method === 'GET' && url.pathname === '/v1/settings/planning-timeouts' && deps.planningSettings) {
       human()
       const { item, as_of_seq } = deps.planningSettings.get()

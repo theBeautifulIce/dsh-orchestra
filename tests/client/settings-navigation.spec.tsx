@@ -13,6 +13,7 @@ it('设置子菜单跳到对应标题，重复点击仍能聚焦，并保留未�
   const defaults = { task_seconds: 30, workflow_seconds: 45, idle_seconds: 30, stage_seconds: 120, request_seconds: 180 }
   const limits = { task_seconds: 600, workflow_seconds: 600, idle_seconds: 300, stage_seconds: 600, request_seconds: 900 }
   const client = createApiClient('http://panel.test', async (input) => {
+    if (new URL(String(input)).pathname === '/v1/settings/result-review') return success({ revision: 0, mode: 'standard' })
     if (new URL(String(input)).pathname === '/v1/settings/planning-timeouts') {
       return success({ revision: 0, values: defaults, defaults, limits, overridden: false, legacy_timeout_ms: null,
         branches: { task: 'streaming', automatic_workflow: 'streaming', standalone_workflow: 'streaming' } })
@@ -29,8 +30,14 @@ it('设置子菜单跳到对应标题，重复点击仍能聚焦，并保留未�
     await view.flush()
     expect(settings.getAttribute('aria-expanded')).toBe('true')
     expect(view.findAll('.ops-settings-menu button').map((button) => button.textContent)).toEqual([
-      '规划时限', '显示偏好', '服务状态', '任务记忆',
+      '成果复核', '规划时限', '显示偏好', '服务状态', '任务记忆',
     ])
+    const review = navButton('成果复核')
+    await view.click(review)
+    expect(document.activeElement?.id).toBe('result-review-title')
+    expect(review.getAttribute('aria-current')).toBe('location')
+    const strict = view.container.querySelector<HTMLInputElement>('input[name="result-review"][value="sources"]')!
+    await view.click(strict)
     const planning = navButton('规划时限')
     await view.click(planning)
     expect(document.activeElement?.id).toBe('planning-timeouts-title')
@@ -49,6 +56,10 @@ it('设置子菜单跳到对应标题，重复点击仍能聚焦，并保留未�
       expect(document.activeElement?.id).toBe('planning-timeouts-title')
       expect(input.value).toBe('31')
     }
+    await view.click(review)
+    expect(document.activeElement?.id).toBe('result-review-title')
+    expect(strict.checked).toBe(true)
+    expect(input.value).toBe('31')
     expect(window.location.hash).toBe('')
     await view.click(navButton('任务'))
     expect(view.findAll('[aria-label="设置子菜单"]')).toHaveLength(0)

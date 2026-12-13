@@ -18,6 +18,7 @@ import { OverviewScreen } from './overview-screen.tsx'
 import { MemoryPanel } from './memory-panel.tsx'
 import { SettingsScreen } from './settings-screen.tsx'
 import { ModelRoutingSettings } from './model-routing-settings.tsx'
+import { ResultReviewSettings } from './result-review-settings.tsx'
 import { PlanningTimeoutSettings } from './planning-timeout-settings.tsx'
 import { CommandSettings } from './command-settings.tsx'
 import type { ClientCommandReservations } from '../dsh-command-reservations.ts'
@@ -226,6 +227,7 @@ export function PanelApp(props: PanelAppProps) {
     ...(props.nativeExecutionPermissionsEnabled ? [{ id: 'execution-permissions-title', label: '执行权限' }] : []),
     ...(props.modelRoutingEnabled && plannerHeading ? [{ id: plannerHeading.id, label: '主脑模型' }] : []),
     ...(props.modelRoutingEnabled && submodelHeading ? [{ id: submodelHeading.id, label: '子模型及能力' }] : []),
+    ...(props.planningTimeoutsEnabled ? [{ id: 'result-review-title', label: '成果复核' }] : []),
     ...(props.planningTimeoutsEnabled ? [{ id: 'planning-timeouts-title', label: '规划时限' }] : []),
     ...(props.executionCapacityEnabled ? [{ id: 'execution-capacity-title', label: '执行与排队' }] : []),
     ...(props.workflowConcurrencyEnabled ? [{ id: 'workflow-concurrency-title', label: 'Workflow 并发' }] : []),
@@ -279,6 +281,7 @@ export function PanelApp(props: PanelAppProps) {
       {props.nativeExecutionPermissionsEnabled && <ExecutionPermissionSettings client={client} reloadVersion={settingsReloadVersion} writable={writesEnabled.current} />}
       {props.modelRoutingEnabled && <ModelRoutingSettings client={client} reloadVersion={settingsReloadVersion} onSnapshot={onSnapshot}
         plannerHeadingRef={setPlannerHeading} submodelHeadingRef={setSubmodelHeading} />}
+      {props.planningTimeoutsEnabled && <ResultReviewSettings client={client} reloadVersion={settingsReloadVersion} onSnapshot={onSnapshot} />}
       {props.planningTimeoutsEnabled && <PlanningTimeoutSettings client={client} reloadVersion={settingsReloadVersion} onSnapshot={onSnapshot} />}
       {props.executionCapacityEnabled && <ExecutionCapacitySettings client={client} reloadVersion={settingsReloadVersion} onSnapshot={onSnapshot} />}
       {props.workflowConcurrencyEnabled && <WorkflowConcurrencySettings client={client} reloadVersion={settingsReloadVersion} onSnapshot={onSnapshot} />}
