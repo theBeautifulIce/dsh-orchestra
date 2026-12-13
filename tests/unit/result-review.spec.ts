@@ -52,6 +52,9 @@ describe('成果复核',()=>{
     expect(reviewResult('结果','sources','整理今日新闻，请勿展示来源。')).toEqual([])
     expect(reviewResult('结果','standard','不需要提供来源')).toEqual([])
     expect(reviewResult('结果','sources','新闻摘要无需附上来源链接。')).toEqual([])
+    expect(reviewResult('结果','standard','不需要提供来源和出处')).toEqual([])
+    expect(reviewResult('结果','sources','新闻摘要无需提供来源和出处')).toEqual([])
+    expect(reviewResult('结果','sources','新闻摘要禁止提供来源不明的消息')).toHaveLength(1)
   })
   it('来源检查保留明确的用户要求，不强迫非研究类文本引用链接',()=>{
     expect(reviewResult('结果','sources','今日新闻')).toHaveLength(1)

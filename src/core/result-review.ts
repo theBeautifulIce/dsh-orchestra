@@ -70,8 +70,8 @@ export function reviewResult(text: string, mode: ReviewMode, requirement = ''): 
   if ([...citations].some(id=>!definitions.has(id))) issues.add('存在没有对应出处的数字脚注')
   // "不得编造来源" prohibits fabrication. Only waive the source check when
   // the request explicitly omits, or forbids displaying, a citation.
-  const skipSource = /(?:无需|不必|不需要|不用|不要|免于|不得|禁止|请勿)\s*(?:再|单独|额外|逐[条项])?\s*(?:附上?|标明|标注|提供|列[出明]|写[明出]|注明|保留|展示|显示|包含|给出)?\s*(?:原始|信息|数据|每条)?(?:来源(?:链接)?|出处|引用链接)(?![\p{L}\d])/u.test(requirement)
-  const required = /(?:必须|务必|每[条项]|请|需要|要求)[^。\n]{0,12}(?:附上|标明|标注|提供|列出)(?:原始|信息|数据|每条)?(?:来源|出处|引用链接)/u.test(requirement)
+  const skipSource = /(?:无需|不必|不需要|不用|不要|免于|不得|禁止|请勿)\s*(?:再|单独|额外|逐[条项])?\s*(?:附上?|标明|标注|提供|列[出明]|写[明出]|注明|保留|展示|显示|包含|给出)?\s*(?:原始|信息|数据|每条)?(?:来源(?:链接)?|出处|引用链接)(?:\s*(?:和|与|及|或|、)\s*(?:来源(?:链接)?|出处|引用链接)){0,2}(?![\p{L}\d])/u.test(requirement)
+  const required = /(?:必须|务必|每[条项]|请|(?<!不)需要|要求)[^。\n]{0,12}(?:附上|标明|标注|提供|列出)(?:原始|信息|数据|每条)?(?:来源|出处|引用链接)/u.test(requirement)
   const research = /(?:热点|新闻|资讯|调研|研究报告|行情|数据报告|行业报告|舆情|视频清单|检索结果)/u.test(requirement)
   if (!hasSource && !skipSource && (required || mode === 'sources' && research) && !/(?:https?:\/\/[^\s)>\]]+|BV[\da-zA-Z]{10}\b|(?:来源|出处|信源|参考资料|参考文献|引用自)\s*[:：]\s*(?!(?:无|未知|暂无|待查|待补充)(?:[。\s|]|$))[^|\s\-—])/iu.test(body)) {
     issues.add('缺少可追溯来源。请标注真实出处或原始链接，无法核实时如实说明，禁止编造')
