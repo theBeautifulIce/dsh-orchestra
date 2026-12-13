@@ -1155,7 +1155,15 @@ it('keeps off-mode DSH and historical approvals, admits only the owner slash, an
 it('installs the default bundle entry only in a supported Desktop profile and honors explicit disablement', async () => {
   const patch = await readFile('cordis.patch.yml', 'utf8')
   expect(patch).toMatch(/insert:\s*\[\{\s*id: dsh-orchestra, name: dsh-orchestra, config: \{ local: \{ enabled: desktop \} \}/u)
-  for (const options of [{ profile: 'web' }, { version: '0.2.2-rc.4' }, { enabled: false as const }]) {
+  for (const version of ['0.2.2-rc.5', '0.2.2', '0.3.0-rc.1', '0.3.0']) {
+    const test = await fixture({ version })
+    try {
+      expect(test.routes).toContain('/api/orchestra.request')
+      expect(test.registered().activation).toBeDefined()
+    } finally { await test.close() }
+  }
+  const unsupported = ['0.2.2-rc.4', '0.2.3-alpha.4', '0.3.0-alpha.1', '0.3.0-rc.0', '0.3.0-rc.01', '0.3.1', '0.4.0']
+  for (const options of [{ profile: 'web' }, ...unsupported.map(version => ({ version })), { enabled: false as const }]) {
     const test = await fixture(options)
     try {
       expect(test.routes).toEqual([])

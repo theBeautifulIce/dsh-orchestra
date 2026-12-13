@@ -260,6 +260,26 @@ it('真实AgentPresetRegistry继承原组合插件、全局工具和同cwd技能
   }
 })
 
+it('新版只认当前作用域的根工具表，空表和错误均不回退旧接口', async () => {
+  let names = ['bili_hot', 'memory_search', 'write', 'orchestra_task']
+  const parent = { session: { id: 'source', header: { cwd: process.cwd() } }, ctx: {
+    tools: {
+      getAll(scope: unknown) {
+        expect(scope).toBe(parent)
+        if (names.length === 1) throw new Error('unavailable')
+        return names.map(name => ({ name, description: name }))
+      },
+      schemas() { throw Error('retired registry access') },
+    },
+  } } as unknown as Agent
+  const read = () => dshCapabilitySnapshot(parent, 'inherit', new AbortController().signal)
+  expect((await read()).native_tools.map(tool => tool.name)).toEqual(['bili_hot', 'memory_search'])
+  names = []
+  expect((await read()).native_tools).toEqual([])
+  names = ['revoked']
+  await expect(read()).rejects.toThrow('unavailable')
+})
+
 it('大目录的规划快照有界，明确截断，并且不给未知工具伪造只读身份', async () => {
   const parent = { session: { id: 'source', header: { cwd: process.cwd() } }, ctx: {
     tools: { schemas: () => [{ name: 'bili_hot', description: 'a'.repeat(10000) },

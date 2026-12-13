@@ -3,7 +3,7 @@ import { Context, type Plugin } from '@deepseek-ai/cordis'
 import { act, createElement, type ReactElement } from 'react'
 import { expect, it, vi } from 'vitest'
 import { DshLocalPanel, isDshLocalShell, type DshLocalPanelSources } from '../../src/client/dsh-local-panel.tsx'
-import { apply, inject, type DshPanelContext } from '../../src/client/dsh-sidebar.tsx'
+import { apply, inject, registerDshOrchestraPanel, type DshPanelContext } from '../../src/client/dsh-sidebar.tsx'
 import { createFakeService, deferred, page, renderPanel } from './harness.ts'
 
 function store<T>(initial: T) {
@@ -141,6 +141,38 @@ it('sends authenticated task commands and cancels streams and planning when the 
     view.unmount()
     vi.unstubAllGlobals()
   }
+})
+
+it('uses only injected services and de-duplicates panels per slot registry on DSH 0.3', () => {
+  const mounted = new Set<string>()
+  const slots: DshPanelContext['slots'] = {
+    inject(_slot, mount) { return mount() },
+    register(slot) {
+      expect(mounted.has(slot.name)).toBe(false)
+      mounted.add(slot.name)
+      return () => mounted.delete(slot.name)
+    },
+  }
+  const host = {
+    slots,
+    get root(): never { throw Error('cannot get property "root" without inject') },
+    effect(register: () => Generator<unknown, void, unknown>) {
+      const disposers = [...register()] as Array<() => void>
+      return () => disposers.reverse().forEach(dispose => dispose())
+    },
+  }
+  const connect = () => registerDshOrchestraPanel(host, {
+    baseUrl: 'http://localhost', fetcher: createFakeService(() => ({ ok: true, data: {} })).fetcher,
+  }) as () => void
+  const first = connect()
+  const duplicate = connect()
+  duplicate()
+  expect([...mounted]).toEqual(['main', 'sidebar.panellist'])
+  first()
+  expect(mounted.size).toBe(0)
+  const reconnected = connect()
+  expect(mounted.size).toBe(2)
+  reconnected()
 })
 
 it('prefers an explicit adapter and returns to the one local panel when the adapter is removed', async () => {

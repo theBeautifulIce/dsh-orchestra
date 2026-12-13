@@ -146,10 +146,24 @@ export async function readRoleSkillGuidance(parent:Agent,names:readonly string[]
       : skill.content.slice(0,8000)}] : [])
 }
 
+// 0.3 exposes only the selected root's entries via getAll. Never expand
+// a PTC root into its underlying tools or retry an empty/rejected lookup on 0.2.
+type ToolSummary = { name: string; description?: string }
+type ScopedToolList = {
+  getAll?(scope: ScopeKey): readonly ToolSummary[]
+  schemas?(scope: ScopeKey): readonly ToolSummary[]
+}
+export function canListDshTools(registry: ScopedToolList | undefined) {
+  return typeof registry?.getAll === 'function' || typeof registry?.schemas === 'function'
+}
+export function listDshTools(registry: ScopedToolList | undefined, scope: ScopeKey): readonly ToolSummary[] {
+  if (typeof registry?.getAll === 'function') return registry.getAll(scope)
+  return registry?.schemas?.(scope) ?? []
+}
+
 function inheritedToolSchemas(parent: Agent, scope: ScopeKey) {
   const toolRegistry = typeof parent.ctx.get === 'function' ? parent.ctx.get('tools') as Context['tools'] | undefined : parent.ctx.tools
-  const sourceTools = typeof toolRegistry?.schemas === 'function' ? toolRegistry.schemas(parent)
-    .filter(tool => !governedTools.has(tool.name)) : []
+  const sourceTools = listDshTools(toolRegistry, parent).filter(tool => !governedTools.has(tool.name))
   // Identity comparison also excludes a source-only override of a preset tool with the same name.
   const tools = scope === parent ? sourceTools : sourceTools.filter(tool => {
     const definition = toolRegistry?.get(tool.name, scope)

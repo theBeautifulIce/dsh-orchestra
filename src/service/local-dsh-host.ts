@@ -181,10 +181,12 @@ function compatibleDesktop(profile: Profile | undefined): boolean {
   if (profile?.name !== 'desktop' || !profile.installAnchor) return false
   try {
     const pkg = createRequire(profile.installAnchor)('@deepseek-ai/dsh-api-session-controller/package.json') as { version?: string }
-    const match = /^0\.2\.2(?:-rc\.(\d+))?$/u.exec(pkg.version ?? '')
-    // rc.5 records non-owner principals on native prompt admission and
-    // distinguishes an empty retry from original operator input.
-    return Boolean(match && (match[1] === undefined || Number(match[1]) >= 5))
+    // Both verified controller lines retain non-owner principals and give
+    // retries a distinct source. An unknown line must not admit native prompts.
+    const match = /^0\.(2\.2|3\.0)(?:-rc\.([1-9]\d*))?$/u.exec(pkg.version ?? '')
+    if (!match) return false
+    const rc = Number(match[2])
+    return match[2] === undefined || (Number.isSafeInteger(rc) && rc >= (match[1] === '2.2' ? 5 : 1))
   } catch { return false }
 }
 

@@ -39,7 +39,7 @@ import { readExecutionCompletion, validateDshCompletionReport } from '../core/ex
 import { createDshJsonCompletion } from './dsh-json.ts'
 import { dshPlanningInput } from './planning-input.ts'
 import { applyDshPermission, captureDshPermission, dshCapabilitySnapshot, hasAihotReadCapability, inheritDshComposition,
-  nativeReviewSchema, nativeToolConstraint, nativeToolEffect, NATIVE_REVIEW_INSTRUCTIONS, readRoleSkillGuidance,
+  canListDshTools, listDshTools, nativeReviewSchema, nativeToolConstraint, nativeToolEffect, NATIVE_REVIEW_INSTRUCTIONS, readRoleSkillGuidance,
   type NativeExecutionPolicy } from './dsh-execution-capabilities.ts'
 import { isLocalRoleReadTool } from './fixed-role-tools.ts'
 import { PUBLIC_READ_TOOL, publicReadInput, publicReadParameters, readAihotPublic } from './public-read.ts'
@@ -986,12 +986,12 @@ export function createDshExecutor(options: {
           // Resolve the inherited view before OUR mask. DSH resolves a step's tool
           // set before pre-step, so refresh synchronously on the official change
           // event. Never copy definitions or weaken the execution-time guards.
-          if(typeof ctx.tools.schemas==='function'){
+          if(canListDshTools(ctx.tools)){
             let disposeMask:(()=>void)|undefined,signature:string|undefined,refreshing=false
             const refresh=()=>{
               if(refreshing||toolsDisabled)return
               const inheritedScope=scopeParentOf(agent)
-              const inherited=parent.ctx.tools.schemas(parent).filter(tool=>tool.name!=='run_code'&&!internalTools.has(tool.name)
+              const inherited=listDshTools(parent.ctx.tools, parent).filter(tool=>tool.name!=='run_code'&&!internalTools.has(tool.name)
                 &&inheritedScope&&!denial(tool.name,inheritedScope)).map(tool=>tool.name)
               const names=[...new Set(inherited)].sort(),nextSignature=JSON.stringify(names)
               if(signature===nextSignature)return
@@ -1008,7 +1008,7 @@ export function createDshExecutor(options: {
             ctx.on('tools/change',refresh)
             refresh()
           }
-          if (options.onToolScope && typeof ctx.tools.schemas==='function' && params.actionGeneration!==undefined) {
+          if (options.onToolScope && canListDshTools(ctx.tools) && params.actionGeneration!==undefined) {
             let previous:string|undefined
             ctx.on('agent/pre-step',async (step,next)=>{
               const result=await next()
@@ -1017,7 +1017,7 @@ export function createDshExecutor(options: {
               // A visibility snapshot confers no permission to execute a call.
               try {
                 if(options.parentForNode(params.nodeRunId)!==parent)return result
-                const names=[...new Set(ctx.tools.schemas(agent).map(tool=>tool.name).filter(name=>!denial(name)))].sort()
+                const names=[...new Set(listDshTools(ctx.tools, agent).map(tool=>tool.name).filter(name=>!denial(name)))].sort()
                 const signature=JSON.stringify(names)
                 if(signature!==previous){
                   await options.onToolScope!({node_run_id:params.nodeRunId,attempt:params.attempt,action_generation:params.actionGeneration!,

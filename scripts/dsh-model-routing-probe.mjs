@@ -121,9 +121,10 @@ async function executeInDsh(context) {
     assert.equal(plan.proposal.steps[1].preferred_model_ref, 'approved/custom-expert')
     const task = await call('/v1/task-plans/confirm', { plan_id: plan.plan_id, content_hash: plan.content_hash, confirmed: true })
     const nodePath = '/v1/node-runs?run_id=' + task.run_id
+    let hold
     if (phase === 'S6') {
       const holdNode = (await call(nodePath)).items.find(({ node_id }) => node_id === 'compare')
-      await call('/v1/rework/hold', { operation_id: uuidv7(), run_id: task.run_id, node_run_id: holdNode.node_run_id, action: 'hold' })
+      hold = await call('/v1/rework/hold', { operation_id: uuidv7(), run_id: task.run_id, node_run_id: holdNode.node_run_id, action: 'hold' })
     }
     let items = []
     for (let tick = 0; tick < 80; tick++) {
@@ -166,7 +167,8 @@ async function executeInDsh(context) {
       const ledgerActor = db.raw.prepare('SELECT reviewer_actor FROM rework_reviews WHERE request_id=?').get(proposal.request_id).reviewer_actor
       assert.equal(ledgerActor, operator.id)
       await call('/v1/rework/hold', { operation_id: uuidv7(), run_id: task.run_id, node_run_id: compare.node_run_id,
-        action: 'accept', artifact_id: artifact.artifact_id, sha256: artifact.sha256 })
+        action: 'accept', hold_id: hold.hold_id, expected_revision: hold.revision,
+        artifact_id: artifact.artifact_id, sha256: artifact.sha256 })
       feedback = { identity: operator.evidence, source_artifact: 'trusted host fixture', without_host_binding: denied.code,
         with_host_binding: reviewed.status, ledger_actor: ledgerActor }
     }
@@ -197,8 +199,10 @@ async function main(binPath) {
       return
     }
     const planner = request.model === PLANNER
-    const generatingWorkflow = planner && JSON.stringify(request.messages).includes('按用户目标生成可复用 Workflow 草稿')
-    if (planner && !generatingWorkflow) {
+    const payload = JSON.stringify(request.messages)
+    const preparingForm = planner && payload.includes('ORCHESTRA_FORM_PREPARATION_V1')
+    const generatingWorkflow = planner && payload.includes('先整理，再复核条目，保留只读工具回执')
+    if (planner && !generatingWorkflow && !preparingForm) {
       const inputText = request.messages.map((message) => typeof message.content === 'string' ? message.content
         : (message.content ?? []).map((item) => item.text ?? '').join('')).join('\n')
       const input = inputText.split('\n').map((line) => {
@@ -215,7 +219,7 @@ async function main(binPath) {
       deliverables: [{ title: '已核对工具回执', node_id: 'compare', goal_ids: ['goal', 'R1'],
         acceptance: { kind: 'tool_evidence', tool: 'ro.probe', exit_code: 0 } }], risks: [] }
     const final = hasToolResult || planner
-    const delta = final ? { role: 'assistant', content: planner ? JSON.stringify(generatingWorkflow ? workflowDoc : plan) : '{"status":"done","output":{"ok":true}}' }
+    const delta = final ? { role: 'assistant', content: planner ? JSON.stringify(generatingWorkflow ? workflowDoc : preparingForm ? { constraints: [], open_conditions: [] } : plan) : '{"status":"done","output":{"ok":true}}' }
       : { role: 'assistant', tool_calls: [{ index: 0, id: 'call_probe', type: 'function',
         function: { name: 'orchestra_read_tool', arguments: '{"tool":"ro.probe","args":[]}' } }] }
     for (const choice of [{ delta, finish_reason: null }, { delta: {}, finish_reason: final ? 'stop' : 'tool_calls' }]) {
@@ -252,7 +256,7 @@ async function main(binPath) {
     const line = stdout.split(/\r?\n/).find((item) => item.startsWith('ORCHESTRA_DSH_PROBE '))
     assert.ok(line, stdout + '\n' + stderr)
     assert.equal(plannerReadModelNote, true)
-    assert.deepEqual(received, [PLANNER, PLANNER, PREFERRED, PREFERRED, PREFERRED_EXPERT, PREFERRED_EXPERT])
+    assert.deepEqual(received, [PLANNER, PLANNER, PLANNER, PREFERRED, PREFERRED, PREFERRED_EXPERT, PREFERRED_EXPERT])
     console.log(line)
     console.log('Provider HTTP requests: ' + received.join(', '))
   } finally {

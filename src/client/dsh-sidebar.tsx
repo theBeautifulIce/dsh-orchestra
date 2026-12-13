@@ -10,13 +10,14 @@ import { openPanelReceipt, type OpenPanelReceipt, type PanelNavigationHost } fro
 import type { PanelReceiptLocation } from '../core/receipt-location.ts'
 
 const panelId = 'dsh-orchestra'
-const registeredRoots = new WeakSet<object>()
+// The slot registry is the injected owner of both entries. DSH 0.3 rejects
+// reads of undeclared context services, including the old ctx.root shortcut.
+const registeredSlots = new WeakSet<object>()
 type PanelSlot =
   | { name: 'main'; key: string }
   | { name: 'sidebar.panellist'; id: string; order: number; label: () => string }
 
 export type DshPanelContext = {
-  root?: object
   effect(register: () => Generator<unknown, void, unknown>, label: string): unknown
   slots: {
     inject(slot: PanelSlot['name'], register: () => unknown): unknown
@@ -171,15 +172,13 @@ function bindTransport(options: DshOrchestraPanelTransport): Panel {
 
 function registerSlots(ctx: DshPanelContext, panel: Panel) {
   const icon = () => <span aria-hidden="true">◫</span>
-  const root = ctx.root
+  const slots = ctx.slots
   return ctx.effect(function* () {
-    if (root) {
-      if (registeredRoots.has(root)) return
-      registeredRoots.add(root)
-      yield () => { registeredRoots.delete(root) }
-    }
-    yield ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: panelId }, panel))
-    yield ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
+    if (registeredSlots.has(slots)) return
+    registeredSlots.add(slots)
+    yield () => { registeredSlots.delete(slots) }
+    yield slots.inject('main', () => slots.register({ name: 'main', key: panelId }, panel))
+    yield slots.inject('sidebar.panellist', () => slots.register({
       name: 'sidebar.panellist', id: panelId, order: 20, label: () => 'Orchestra',
     }, icon))
   }, 'orchestra: authenticated workspace panel')

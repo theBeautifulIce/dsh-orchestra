@@ -152,6 +152,11 @@ function fixture(mode: ExecutionPermissionMode, review: unknown = { decision: 'a
     idle.resolve()
   }
   return { host, start, tools, pending,
+    useModernList: () => {
+      const getAll = vi.fn(toolRegistry.schemas)
+      Object.assign(toolRegistry, { getAll, schemas: () => { throw Error('retired registry access') } })
+      return getAll
+    },
     step: () => observe!({agent,signal:new AbortController().signal},async()=>({kind:'enter'})), nativeReviews, reviewRoutes, presetWrites, restrict, events, prompts, call, listSkills,concludeTurn,
     enablePublicSkill: () => { publicSkill = true },
     hasLocalTool: (name: string) => local.has(name),
@@ -891,11 +896,13 @@ it('同批有后续工具时，最终报告不提前收口且普通JSON完成仍
   }finally{await f.host.close()}
 })
 
-it('records the effective child tool list once per change, without converting a failure or a revoked source into a grant', async()=>{
+it.each(['0.2', '0.3'])('records the effective child tool list once per change without reviving a revoked grant on DSH %s', async version=>{
   const record=vi.fn<NonNullable<Options['onToolScope']>>()
   const f=fixture('brain',undefined,undefined,undefined,undefined,{onToolScope:record})
+  const getAll = version === '0.3' ? f.useModernList() : undefined
   try{
     await f.start()
+    if (getAll) expect(getAll).toHaveBeenCalledWith(f.parent)
     record.mockImplementationOnce(()=>{throw Error('observation unavailable')})
     expect(await f.step()).toEqual({kind:'enter'})
     await f.step(); await f.step()
