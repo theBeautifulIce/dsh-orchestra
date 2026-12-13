@@ -44,6 +44,15 @@ describe('成果复核',()=>{
     expect(reviewResult('说明[^2]','standard')).toHaveLength(1)
     expect(reviewResult('说明[^2]\n[^2]: 文献','standard')).toEqual([])
   })
+  it('禁止编造或省略来源不表示用户免除了标注要求',()=>{
+    expect(reviewResult('结果','standard','请提供来源，不得编造来源')).toHaveLength(1)
+    expect(reviewResult('结果','sources','整理今日新闻，禁止捏造来源')).toHaveLength(1)
+    expect(reviewResult('结果','sources','整理今日新闻，不要省略出处')).toHaveLength(1)
+    expect(reviewResult('来源：每日周报','standard','请提供来源，不得编造来源')).toEqual([])
+    expect(reviewResult('结果','sources','整理今日新闻，请勿展示来源。')).toEqual([])
+    expect(reviewResult('结果','standard','不需要提供来源')).toEqual([])
+    expect(reviewResult('结果','sources','新闻摘要无需附上来源链接。')).toEqual([])
+  })
   it('来源检查保留明确的用户要求，不强迫非研究类文本引用链接',()=>{
     expect(reviewResult('结果','sources','今日新闻')).toHaveLength(1)
     expect(reviewResult('结果','standard','请提供来源')).toHaveLength(1)
