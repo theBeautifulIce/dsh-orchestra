@@ -4,7 +4,9 @@ import { OrchError } from './errors.ts'
 export function roleReportGuide(role: EffectiveRole) {
   return '\n本步骤的角色设定：' + role.instructions + '\n交付约定：' + role.template.expression
     + '\n在原完成报告的 output.delivery 写入 {status:"完成|部分完成|阻塞",summary:"单行，最多60字",results:[{text:"单项最多80字",evidence:"本次已登记的 artifact_id、成功的 execution_id 或原生工具 call_id"}],gap?,next?}。结果最多'
-    + role.template.max_results + '项。部分完成或阻塞需写清缺口和下一步，各不超过80字。'
+    + role.template.max_results + '项。完成时省略 gap 和 next；部分完成或阻塞用 status:"failed"，写清 gap 和 next，各不超过80字。'
+    + '\n只做本节点分工。角色设定中的其他来源和交付项由对应节点办理。完成后只返回一个 JSON 对象，不附加解说。'
+    + '\n每项 evidence 只填一个本次回执原样给出的编号。优先复制本步骤成果的完整 artifact_id（含前缀），同一成果支持多项时可以复用。不要填工具名、视频号、网址、哈希或描述。不能核实的结论不得声称完成。'
     + (role.template.require_attachment ? '至少引用一份本次正式登记的附件。' : '')
 }
 

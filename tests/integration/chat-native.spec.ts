@@ -22,7 +22,7 @@ import { withTx } from '../../src/infra/sqlite/driver.ts'
 import { openDecision } from '../../src/service/commands/decisions.ts'
 import { openOrdinaryRecoveryDecision, recordOrdinaryHostStop } from '../../src/service/decision/ordinary-recovery.ts'
 import { transitionNode } from '../../src/service/commands/node-state.ts'
-import { installConfiguredLocalDshHost, localDshHostConfig } from '../../src/service/local-dsh-host.ts'
+import { desktopModelCatalog, installConfiguredLocalDshHost, localDshHostConfig } from '../../src/service/local-dsh-host.ts'
 import { planningTimeoutDefaults } from '../../src/service/planning-settings.ts'
 import { registerRunArtifact } from '../../src/service/artifact-store.ts'
 import { textTarget } from '../../src/service/text-result.ts'
@@ -1150,6 +1150,33 @@ it('keeps off-mode DSH and historical approvals, admits only the owner slash, an
     await expect(human.call({ action: 'review', decision_title: '关闭自动接管后的待审事项' })).resolves.toMatchObject({ state: 'approved', decision_id: decision })
     expect(test.approval).toHaveBeenCalledTimes(2)
   } finally { await test.close() }
+})
+
+it('reads the Desktop model catalog from the supplied generation, including 0.3 without the old Session API', async () => {
+  const result = { groups: [{ id: 'provider', models: [{ id: 'current' }] }], failures: [{ id: 'offline' }] }
+  const modelCatalog = vi.fn(async () => result)
+  const resolveAgent = vi.fn()
+  const ctx = new Context()
+  const get = ctx.get.bind(ctx)
+  expect(await desktopModelCatalog({ get, sessionController: { resolveAgent, modelCatalog } })).toBe(result)
+  expect(modelCatalog).toHaveBeenCalledTimes(1)
+  await expect(desktopModelCatalog({ get, sessionController: { resolveAgent } })).rejects.toMatchObject({ code: 'SERVICE_UNAVAILABLE' })
+  const controller = { catalog: vi.fn(async () => result) }
+  ctx.provide('modelController', controller)
+  expect(await desktopModelCatalog({ get, sessionController: { resolveAgent } })).toBe(result)
+  expect(controller.catalog).toHaveBeenCalledTimes(1)
+})
+
+it('never retries an empty or rejected modern model directory through the legacy provider', async () => {
+  const modelCatalog = vi.fn(async () => ({ groups: [{ id: 'legacy', models: [{ id: 'stale' }] }] }))
+  const ctx = new Context()
+  const catalog = vi.fn(async () => ({ groups: [], failures: [{ id: 'offline' }] }))
+  ctx.provide('modelController', { catalog })
+  const host = { get: ctx.get.bind(ctx), sessionController: { resolveAgent: vi.fn(), modelCatalog } }
+  expect(await desktopModelCatalog(host)).toEqual({ groups: [], failures: [{ id: 'offline' }] })
+  catalog.mockRejectedValueOnce(new Error('provider unavailable'))
+  await expect(desktopModelCatalog(host)).rejects.toThrow('provider unavailable')
+  expect(modelCatalog).not.toHaveBeenCalled()
 })
 
 it('installs the default bundle entry only in a supported Desktop profile and honors explicit disablement', async () => {

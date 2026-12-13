@@ -78,6 +78,8 @@ type Child = {
   finalPublication?: {callId:string;text:string;report:FinalPublicationReport}
   coordination?: true
   roleSkills?:Record<string,string>
+  // Hints for the single report-only correction. Never substitute these for ledger verification.
+  roleReceipts?: Set<string>
   fixedRole?: NativeExecutionPolicy['role']
   requestInputs?: Map<string, InputComposition | null>
   meteredRequests?: Map<string, ObservedRequest>
@@ -755,6 +757,7 @@ export function createDshExecutor(options: {
       child.tools.set(callId, { resolve: (result) => {
         signal.removeEventListener('abort', abort)
         child.tools.delete(callId)
+        if (result.exitCode === 0 && result.evidenceId) child.roleReceipts?.add(result.evidenceId)
         resolve(result)
       } })
       try {
@@ -1398,6 +1401,7 @@ export function createDshExecutor(options: {
               if (operationId) issuedPublicationIds.set(key, operationId)
               const text = JSON.stringify(receipt)
               const registered=target!==undefined&&progress?.issued(execution.callId,target,receipt,text)
+              if (registered && child?.roleReceipts) child.roleReceipts.add((receipt as { artifact_id: string }).artifact_id)
               if(final&&child&&registered&&progress?.mayFinish(execution.callId)&&solePublicationCall(agent.session.snapshotEvents(),execution)){
                 child.finalPublication={callId:execution.callId,text,report:final}
                 // DSH settles the batch and commits the success result before
@@ -1483,7 +1487,7 @@ export function createDshExecutor(options: {
       throw new OrchError('SERVICE_UNAVAILABLE', 'DSH 执行宿主正在关闭')
     }
     child = { handle, sourceParent: parent, nodeRunId: params.nodeRunId, attempt: params.attempt, actionGeneration: params.actionGeneration,
-      route, events: [], changed: new EventEmitter(), tools: new Map(), assist, disableAttemptTools, ...(fixedRole&&{fixedRole,roleSkills}),
+      route, events: [], changed: new EventEmitter(), tools: new Map(), assist, disableAttemptTools, ...(fixedRole&&{fixedRole,roleSkills,roleReceipts:new Set<string>()}),
       ...(developmentRole && { developmentRole }),
       ...(coordination ? { coordination: true as const } : {}),
       ...(access.restricted ? { restrictedAccess: true as const } : {}),
@@ -1570,7 +1574,18 @@ export function createDshExecutor(options: {
           }
         }
         if (child.nativeMode) validateDshCompletionReport(report)
-        if(child.fixedRole)readRoleDelivery(child.fixedRole,report)
+        if (child.fixedRole) {
+          const delivery = readRoleDelivery(child.fixedRole, report)
+          // Once the host has issued receipts, let the role fix a mistaken reference
+          // before settlement. The signed ledger alone decides whether it is valid.
+          if (delivery.status === '完成' && child.roleReceipts?.size) {
+            const known = new Set(child.roleReceipts)
+            for (const call of child.nativeTrace ?? []) if (call.started && call.succeeded) known.add(call.call_id)
+            const index = delivery.results.findIndex(item => !known.has(item.evidence))
+            if (index >= 0) throw new OrchError('PAYLOAD_SCHEMA_INVALID',
+              'results.' + index + '.evidence 未对应本次回执，请逐项核对。', { reason: 'execution_report_invalid' })
+          }
+        }
       } catch (error) {
         if (!(error instanceof OrchError) || error.details.reason !== 'execution_report_invalid' || !child.nativeMode
           || closing || child.retiring || child.fencedToolDenied || child.toolFence?.signal.aborted
@@ -1584,7 +1599,13 @@ export function createDshExecutor(options: {
         if(child.disableAttemptTools)child.disableAttemptTools()
         else agent.ctx.tools.restrict({ allow: [] })
         const previousLength = agent.session.snapshotEvents().length
-        prompt(agent, (child.fixedRole?roleReportGuide(child.fixedRole)+'\n需修正：'+error.message+'\n':'')+'此前执行已结束。只根据本次实际工作及已收到的登记回执补交一个 JSON 对象，不再执行任务。已完成用 {"status":"done","output":{"completion":{"outcome":"completed"},"summary":"实际完成项"}}。未完成用 status:"failed" 并在 output.completion 填写 outcome:"blocked" 或 "failed"、实际 reason、next_action 和 missing。不得把未执行的工作写成完成。')
+        const hint = child.fixedRole
+          ? roleReportGuide(child.fixedRole) + '\n需修正：' + error.message
+            + '\n本次已登记的成果或命令编号（仅在确实支持对应结果时引用）：' + JSON.stringify([...(child.roleReceipts ?? [])].slice(-32))
+            + '\n已完成时，status 为 done，output 必须同时包含 summary、completion（outcome 为 completed）和上述 delivery，完成时不写 gap 和 next。'
+          : '已完成用 {"status":"done","output":{"completion":{"outcome":"completed"},"summary":"实际完成项"}}。'
+        prompt(agent, '此前执行已结束。只根据本次实际工作及已收到的登记回执补交一个 JSON 对象，不再执行任务。' + hint
+          + '未完成用 status:"failed" 并在 output.completion 填写 outcome:"blocked" 或 "failed"、实际 reason、next_action 和 missing。不得把未执行的工作写成完成。')
         await agent.whenIdle()
         const corrected = readJsonOutput(agent.session.snapshotEvents().slice(previousLength))
         validateDshCompletionReport(corrected)

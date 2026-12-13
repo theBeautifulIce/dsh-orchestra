@@ -57,13 +57,14 @@ async function pairProfiles(source: string, worker: string, project: string, den
 
 it.each([
   { correctDraft: false, paired: false, denyWorker: false, revokeOwner:false, auxFailure: false }, { correctDraft: true, paired: false, denyWorker: false, revokeOwner:false, auxFailure: false },
+  { correctDraft: true, paired: false, denyWorker: false, revokeOwner:false, auxFailure: false, wrongEvidence: true },
   { correctDraft: false, paired: false, denyWorker: false, revokeOwner:false, auxFailure: false, defaultAgent: true },
   { correctDraft: false, paired: false, denyWorker: false, revokeOwner:false, auxFailure: false, revokeSkill: true },
   { correctDraft: false, paired: false, denyWorker: false, revokeOwner:true, auxFailure: false },
   { correctDraft: false, paired: true, denyWorker: false, revokeOwner:false, auxFailure: false }, { correctDraft: false, paired: true, denyWorker: true, revokeOwner:false, auxFailure: false },
   { correctDraft: false, paired: false, denyWorker: false, revokeOwner:false, auxFailure: true },
   ...(['user','brain'] as const).flatMap(review=>[false,true].map(useTool=>({correctDraft:false,paired:true,denyWorker:false,revokeOwner:false,auxFailure:false,review,useTool}))),
-])('credits one native /orc publication (report correction $correctDraft, default agent $defaultAgent, paired worker $paired, denied $denyWorker, suggestion owner revoked $revokeOwner, skill revoked $revokeSkill)', async scenario => {
+])('credits one native /orc publication (report correction $correctDraft, tool name $wrongEvidence, default agent $defaultAgent, paired worker $paired, denied $denyWorker, suggestion owner revoked $revokeOwner, skill revoked $revokeSkill)', async scenario => {
   const {correctDraft,paired,denyWorker,revokeOwner,auxFailure}=scenario
   const revokeSkill='revokeSkill' in scenario && scenario.revokeSkill
   const restriction='不得读取工作区文件'
@@ -198,8 +199,13 @@ it.each([
               } else {
                 expect(tools.size).toBe(0)
                 expect(prompt).toContain('results.0.evidence')
+                if ('wrongEvidence' in scenario) {
+                  expect(prompt).toContain(receipts[0]!.artifact_id)
+                  expect(prompt).toContain('完成时不写 gap 和 next')
+                }
               }
-              const evidence = correctDraft && executorPrompts.length === 1 ? undefined : receipts[0]!.artifact_id
+              const evidence = correctDraft && executorPrompts.length === 1
+                ? ('wrongEvidence' in scenario ? 'bili_video BV123' : undefined) : receipts[0]!.artifact_id
               output = {
                 status: 'done', output: {
                   completion: { outcome: 'completed' }, delivery: {
