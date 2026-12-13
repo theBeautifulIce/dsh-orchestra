@@ -1,3 +1,4 @@
+import { recordLocalSample } from './diagnostic-collector.ts'
 import { randomUUID } from 'node:crypto'
 import { SystemClock, type ClockProvider } from '../core/clock.ts'
 import { contentHash, type MemoryItemInput } from '../core/memory-canonical.ts'
@@ -45,6 +46,10 @@ export function createMemoryHost(db: Db, secret: string, options: MemoryHostOpti
     clock: runtimeOptions.clock ?? new SystemClock(randomUUID()),
     writer: {
       async writeMemory({ items, ...scope }) {
+        const start=performance.now()
+        let completed:number|undefined
+        recordLocalSample(db,{kind:'memory_write',subject:scope.batch_id,reason:'started'})
+        try {
         requireTrialMemoryApply(makeTx(db.raw))
         const approved = items.map((item) => ({ ...item, content_hash: contentHash(item) }))
         const expected = new Map(approved.map((item) => [item.client_key, item.content_hash]))
@@ -59,11 +64,16 @@ export function createMemoryHost(db: Db, secret: string, options: MemoryHostOpti
         if (!Array.isArray(entries) || entries.some((entry) => expected.get(entry.client_key) !== entry.content_hash)) {
           throw new OrchError('MEMORY_APPLY_CONFLICT', '插件回执与已批准条目的哈希不符')
         }
+        completed=entries.length
         return {
           applied_count: entries.length,
           skipped_count: 0,
           applied_item_ids: entries.map((entry) => entry.applied_item_id),
           applied: entries.map((entry) => ({ client_key: entry.client_key, item_id: entry.applied_item_id })),
+        }
+        } finally {
+          recordLocalSample(db,{kind:'memory_write',subject:scope.batch_id,completed,
+            ms:performance.now()-start,outcome:completed===undefined?'failed':'ok'})
         }
       },
       fenceAndInspect: (scope) => getWriter().fenceAndInspect(scope),
@@ -73,8 +83,11 @@ export function createMemoryHost(db: Db, secret: string, options: MemoryHostOpti
   let closing = false
   function advance(runId: string) {
     if (closing || active.has(runId)) return
+    const started=performance.now()
+    recordLocalSample(db,{kind:'memory_advance',subject:runId,reason:'started'})
     const current = Promise.resolve().then(() => runtime.advance({ memory_run_id: runId }))
-      .catch(logError).finally(() => { active.delete(runId) })
+      .then(()=>recordLocalSample(db,{kind:'memory_advance',subject:runId,reason:'finished',ms:performance.now()-started}),
+        error=>{recordLocalSample(db,{kind:'memory_advance',subject:runId,outcome:'failed',ms:performance.now()-started});logError(error)}).finally(() => { active.delete(runId) })
     active.set(runId, current)
   }
 

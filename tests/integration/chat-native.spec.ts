@@ -134,7 +134,8 @@ async function fixture(options: { profile?: string; version?: string; enabled?: 
   const flush = vi.fn(async () => true)
   ctx.provide('sessions', { flush })
   ctx.provide('approval', { request: approval, overrideOf: () => options.approvalPolicy })
-  ctx.provide('connection', { fetch: { register({ path }: { path: string }) { routes.push(path) } } })
+  let registeredFetch:((request:Request)=>Promise<Response>)|undefined
+  ctx.provide('connection', { fetch: { register({ path,fetch }: { path:string;fetch:(request:Request)=>Promise<Response> }) { registeredFetch=fetch;routes.push(path) } } })
   ctx.provide('credentials', { modifyRecord: async () => ({ kind: 'grant', payload: 'a'.repeat(64) }) })
   ctx.provide('workspaceRegistry', {
     get: (id: string) => conversations.has(id) ? { id, path: directory, sessionIds: conversations.get(id)! } : undefined,
@@ -337,7 +338,13 @@ async function fixture(options: { profile?: string; version?: string; enabled?: 
     const checkTool = (name: string, parent?: symbol) => guard?.({ agent, name, signal: signal.signal, parent } as Parameters<Guard>[0])
     return { agent, admit, admitMany, invoke, call, render, signal, checkTool, nextTurn, nextStep, events, dispatch: agentEvents(ctx, agent) }
   }
-  return { session, serve, services, serviceForSession, planningForSession, profileScopeFor, planner, workflowGenerator, routes, approval, notices, spawn, interpret, handoff, flush, directory, commandNames,
+  async function inspect(body?:unknown,extra:Record<string,string>={},suffix='') {
+    const headers={host:'127.0.0.1:3210','x-orchestra-request':'1','content-type':'application/json',...extra}
+    return registeredFetch!(new Request('http://127.0.0.1:3210/api/orchestra.request?scope=plugin-diagnostics&path=/v1/settings/run-diagnostics'+suffix,{
+      method:body?'POST':'GET',headers,body:body?JSON.stringify(body):undefined,
+    }))
+  }
+  return { inspect, session, serve, services, serviceForSession, planningForSession, profileScopeFor, planner, workflowGenerator, routes, approval, notices, spawn, interpret, handoff, flush, directory, commandNames,
     get profileService() { return profileService },
     async restart(sessionId: string) {
       const prior = services.get(sessionId)
@@ -2157,6 +2164,8 @@ it.each(['succeeded', 'succeeded_with_unverified', 'failed', 'failed_with_unveri
     await vi.advanceTimersByTimeAsync(4000)
     expect(test.notices).toHaveLength(1)
     expect(readKey()).toBe('terminal:' + status)
+    const inbox=async()=>((await (await test.inspect({action:'query',query:{group:'inbox',trace:runId}})).json()).data.rows as Array<{kind:string}>).map(r=>r.kind)
+    expect(await inbox()).not.toContain('receipt')
     human.nextStep.splice(human.nextStep.findIndex(message => message.id === first.id), 1)
     human.events.push({ type: 'agent/inbox/spliced', data: { target: 'nextStep', start: 0, removedCount: 1, inserted: [], outcome: 'canceled' } })
     human.dispatch.emit('agent/inbox/discarded', { message: first })
@@ -2166,6 +2175,9 @@ it.each(['succeeded', 'succeeded_with_unverified', 'failed', 'failed_with_unveri
     await human.admit(test.notices[1]!.message, false)
     await vi.advanceTimersByTimeAsync(4000)
     expect(readKey()).toBe('delivered:terminal:' + status)
+    const recorded=await inbox()
+    expect(recorded).toEqual(expect.arrayContaining(['mailbox_enqueue','mailbox_discard','mailbox_retry','mailbox_claim','receipt']))
+    expect(recorded.filter(k=>k==='receipt')).toHaveLength(1)
     expect(test.notices).toHaveLength(2)
     expect(count(test.serviceForSession('parent')!, 'runs')).toBe(1)
   } finally { await test.close(); vi.useRealTimers() }
@@ -3298,4 +3310,24 @@ it('正式状态结果在报告泵从未见到待办时仍记录同一来源的�
     expect(findReceipts()).toEqual(previousReceipts)
     expect(test.planner.mock.calls).toHaveLength(previousPlannerCalls)
   } finally { await test.close(); vi.useRealTimers() }
+})
+
+it('only the authenticated local settings route can inspect, toggle or clear diagnostics',async()=>{
+  const test=await fixture()
+  try {
+    const reset={action:'clear',revision:0}
+    const invalid:Record<string,string>[]=[{origin:'https://untrusted.invalid'},{'x-orchestra-request':'0'},{host:'remote.invalid'}]
+    for(const headers of invalid) {
+      expect((await test.inspect(reset,headers)).status).toBe(403)
+    }
+    expect((await test.inspect(reset,{},'&ledgerId=unknown')).status).toBe(403)
+    const first=await test.inspect()
+    expect(first.status).toBe(200)
+    expect(first.headers.get('cache-control')).toContain('no-store')
+    expect((await first.json()).data).toMatchObject({enabled:true,revision:0})
+    const stop=await test.inspect({action:'set',enabled:false,revision:0})
+    expect((await stop.json()).data).toMatchObject({enabled:false,revision:1})
+    expect((await test.inspect(reset)).status).toBe(409)
+    expect((await (await test.inspect({...reset,revision:1})).json()).data).toMatchObject({retained:0,enabled:false})
+  } finally {await test.close()}
 })

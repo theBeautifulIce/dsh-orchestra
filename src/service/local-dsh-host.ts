@@ -1,3 +1,5 @@
+import { createRunDiagnostics, pageKind, type RunDiagnostics } from './run-diagnostics.ts'
+import { diagnosticsPath,routeLabels } from '../core/run-diagnostics.ts'
 import { pinPlanningRoute, pinnedPlanningRoute } from '../core/planning-evidence.ts'
 import { readHandoffMaterials } from '../core/handoff-materials.ts'
 import { randomBytes } from 'node:crypto'
@@ -20,7 +22,7 @@ import { artifactReceiptLocation, type ArtifactReceiptLocation } from '../core/r
 import { MODEL_COMPLEXITIES, MODEL_REF_RE, validModelEffort, type ModelReasoning } from '../executor/model-routing.ts'
 import { ReadOnlyToolRunner, ToolRegistry, type ToolDescriptor } from '../executor/tools.ts'
 import { createDshCommandHandoff } from '../executor/dsh-task-requirements.ts'
-import { appendFileSync as appendOrcDiagnostic, mkdirSync as mkdirOrcDiagnostic } from 'node:fs'
+import { appendFileSync as appendOrcDiagnostic, mkdirSync as mkdirOrcDiagnostic, lstatSync as journalStat } from 'node:fs'
 import { createWindowsReadOnlyHost } from '../executor/windows-readonly-host.ts'
 import type { serveDshOrchestra } from '../index.ts'
 import { installNativeChat } from './chat-native.ts'
@@ -542,15 +544,16 @@ export function installLocalDshHost(ctx: Context, options: LocalOptions, serve: 
     const stop = new AbortController()
     const context = host.get('profileContext') as Profile | undefined
     const directory = localDataDirectory(options, context)
-    const updates = createPluginUpdates({ current: pluginVersion, signal: stop.signal,
-      authorized: () => nativeChat && localListener(host), installer: nativeChat ? desktopInstaller(context) : undefined })
     const profileDir = context?.dir
     const human = `local-dsh:${userInfo().username}`
     const profile = nativeChat && profileDir && isAbsolute(profileDir) ? localProfileAuthority(profileDir, human) : undefined
+    const diagnostics = createRunDiagnostics(profile && profileDir ? join(profileDir,'orchestra') : undefined, () => nativeChat && localListener(host))
+    const updates = createPluginUpdates({ current: pluginVersion, signal: stop.signal, trace:diagnostics.record,
+      authorized: () => nativeChat && localListener(host), installer: nativeChat ? desktopInstaller(context) : undefined })
     const reader = createLocalTaskCenterRead({ directory, human, registry: host.workspaceRegistry,
       profile, master: () => ledgerMaster(host), signal: stop.signal, isAuthorized: () => localListener(host) })
     let execution: { fetch: LocalRequestHandler; status(): LocalEngineStatus | undefined } | undefined
-    host.effect(() => async () => { stop.abort(); await reader.close() }, 'Orchestra global read services')
+    host.effect(() => async () => { stop.abort(); diagnostics.close(); await reader.close() }, 'Orchestra global read services')
     host.connection.fetch.register({ path: routePath, methods: ['GET', 'POST'], requestBody: 'buffered', async fetch(request) {
       if (stop.signal.aborted || request.signal.aborted) return failure(503, 'SERVICE_UNAVAILABLE', '编排请求已取消')
       if (!localAuthority(request) || !localListener(host)) return failure(403, 'FORBIDDEN', '此面板仅供本机 DSH 操作人使用')
@@ -559,6 +562,24 @@ export function installLocalDshHost(ctx: Context, options: LocalOptions, serve: 
         return failure(403, 'FORBIDDEN', '此操作需要已认证的编排面板请求')
       }
       const query = new URL(request.url).searchParams
+      const path = query.get('path')
+      if (path === diagnosticsPath || query.get('scope')==='plugin-diagnostics') {
+        const origin=request.headers.get('origin')
+        if (!nativeChat || !profile || query.size!==2 || path!==diagnosticsPath || query.get('scope')!=='plugin-diagnostics'
+          || request.headers.get('x-orchestra-request')!=='1'
+          || (origin && origin!=='dsh-app://app' && origin!=='http://'+request.headers.get('host') && origin!=='https://'+request.headers.get('host'))) {
+          return failure(403,'FORBIDDEN','运行诊断仅供本机桌面设置使用')
+        }
+        try {
+          const body=request.method==='GET'?{action:'query',query:{}}:await request.json().catch(()=>null)
+          if(stop.signal.aborted||request.signal.aborted||!localListener(host))return failure(403,'FORBIDDEN','操作已失效')
+          return Response.json(okEnvelope(0,diagnostics.request(body)),{headers:{'cache-control':'no-store'}})
+        } catch(error) {
+          return error instanceof OrchError ? failure(error.httpStatus,error.code,error.message)
+            : failure(503,'SERVICE_UNAVAILABLE','运行诊断暂不可用。任务与交付不受影响。')
+        }
+      }
+      const serveRequest=async ():Promise<Response>=>{
       // An operator-only Desktop setting, independent of the task engine, session and ledger routes.
       if (query.get('scope') === 'plugin-update' || query.get('path') === updatePath) {
         const origin = request.headers.get('origin')
@@ -590,8 +611,25 @@ export function installLocalDshHost(ctx: Context, options: LocalOptions, serve: 
       }
       if (!execution) return failure(503, 'SERVICE_UNAVAILABLE', '执行组件尚未就绪；可先在全局工作台查看任务，操作仍需原任务来源授权。')
       return execution.fetch(request)
+      }
+      const start=performance.now()
+      const kind=pageKind(path??'')
+      const write=request.method==='POST'
+      const name=path?.split('?',1)[0]?.slice(4)??''
+      const route=path?.startsWith('/v1/')&&Object.hasOwn(routeLabels,name)?name as keyof typeof routeLabels:undefined
+      if(write)diagnostics.record({kind,reason:'write',detail:route??'started'})
+      try {
+        const response=await serveRequest()
+        const s=response.status
+        diagnostics.record({kind,outcome:response.ok?'ok':'failed',reason:write?'write':'read',ms:performance.now()-start,
+          detail:response.ok?route??'finished':s===403||s===401?'denied':s===409?'conflict':s>=500?'unavailable':'invalid'})
+        return response
+      } catch(error) {
+        diagnostics.record({kind,outcome:'failed',reason:write?'write':'read',detail:'exception',ms:performance.now()-start})
+        throw error
+      }
     } })
-    installLocalDshRuntime(host, options, directory, serve, nativeChat, reader, (runtime, fetch, status) => {
+    installLocalDshRuntime(host, options, directory, serve, nativeChat, reader, diagnostics, (runtime, fetch, status) => {
       // The handler belongs to this execution generation, not the longer-lived
       // read route. Removing any execution dependency revokes it immediately.
       runtime.effect(() => {
@@ -604,7 +642,7 @@ export function installLocalDshHost(ctx: Context, options: LocalOptions, serve: 
 }
 
 function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: string, serve: Serve, nativeChat: boolean,
-  reader: LocalCenterRead, register: (owner: Context, fetch: LocalRequestHandler, status: () => LocalEngineStatus | undefined) => void): void {
+  reader: LocalCenterRead, diagnostics: RunDiagnostics, register: (owner: Context, fetch: LocalRequestHandler, status: () => LocalEngineStatus | undefined) => void): void {
   const dependencies = ['agents', 'llm', 'tools', 'connection', 'credentials', 'workspaceRegistry', 'sessionController']
   if (options.allowWorkspaceListing || options.sampleFile) dependencies.push('workspaceFiles')
   ctx.inject(dependencies, (ready) => {
@@ -627,6 +665,7 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
     const receiptWriters = new Map<string,Promise<void>>()
     const closing = new Map<string, Promise<void>>()
     // Physical capacity is owned by this Desktop profile instance, not its source services.
+    let stopDiagnostics: (()=>void)|undefined
     const executionPool = (()=>{try{const {execution}=loadConfig('orchestra.config.json');return createExecutionSchedulerPool({concurrency:execution.concurrency,humanSlots:execution.human_slots,maxWaiting:execution.max_waiting})}catch{return createExecutionSchedulerPool()}})()
     const stop = new AbortController()
     let chatRouting: ReturnType<typeof createNativeChatRoutingSettings> | undefined
@@ -772,6 +811,7 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
       if(!authority||!profileFile||profileEngine)return Promise.resolve()
       if(profileFlight)return profileFlight
       const running=(async()=>{
+        diagnostics.record({kind:'engine',reason:'cutover'})
         profileMode='starting';profileReason='正在核对统一任务引擎启动条件'
         let scheduler:ConfigurableExecutionScheduler|undefined
         try{
@@ -788,6 +828,7 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
             const old=scanLegacyCutover(directory,host.workspaceRegistry,human,master,true)
             if(old.blockers.length){
               profileMode=canDrainLegacyBlockers(old.blockers)?'draining':'blocked'
+              diagnostics.record({kind:'engine',reason:'legacy',outcome:profileMode==='blocked'?'failed':'wait'})
               profileReason=describeLegacyBlockers(old.blockers);return
             }
           }
@@ -795,6 +836,7 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
           // transition. Existing operations finish before a new writer is opened.
           if([...services.values()].some(lease=>lease.inflight>0||!lease.service||liveRuns(lease.service)>0)){
             if(activated)throw new OrchError('FORBIDDEN','已切换账本不允许重新打开旧写者')
+            diagnostics.record({kind:'engine',reason:'legacy',outcome:'wait'})
             profileMode='draining';profileReason='旧任务仍在办理，待收口后自动重试切换';return
           }
           await Promise.all([...services].map(([identity,lease])=>closeLease(identity,lease)))
@@ -804,6 +846,8 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
           profileEngine=await openLocalProfileService(host,options,directory,authority,master,serve,executionPermissionMode,scheduler,stop.signal)
           profileMode='active'
           const engine=profileEngine
+          stopDiagnostics=diagnostics.watch(engine.service.orchestra.db)
+          diagnostics.record({kind:'host_ready',outcome:'ok'})
           autoSuggestions=startAutoRoleSuggestions(engine.service.orchestra.db,authority,host.workspaceRegistry,
             signal=>verifyRoleOwner(engine,signal),(raw,signal,guard,version)=>requestSuggestion(engine,raw,AbortSignal.any([signal,stop.signal]),guard,version))
           profileReason=profileEngine.settlementCount
@@ -811,6 +855,7 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
             : profileEngine.archiveCount?'旧草案、重复或冲突流程及未获授权的静止账本已保留为历史；不会继承旧执行批准。':''
         }catch(error){
           await scheduler?.close({drain:false}).catch(()=>{})
+          diagnostics.record({kind:'host_blocked',outcome:'failed'})
           profileMode='blocked';profileReason=error instanceof OrchError?error.message:'统一任务引擎启动失败；禁止自动回退旧写者'
           // Only verified, pre-commit business blockers can reopen existing old
           // ledgers. Lock failure, corrupt proof or post-commit failure cannot.
@@ -926,6 +971,7 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
       await Promise.allSettled([...receiptWriters.values()])
       await profileFlight
       await autoSuggestions?.close()
+      stopDiagnostics?.()
       await profileEngine?.close()
       await executionPool.close({drain:false})
     }, 'Orchestra personal services')
@@ -935,11 +981,17 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
       installNativeChat(chatCtx, {
         operator: human,
         signal: stop.signal,
+        trace: diagnostics.record,
         recordCommandFailure(diagnostic) {
+          if(!diagnostics.listening()) return false
+          diagnostics.record({kind:'command_failure',outcome:'failed',subject:diagnostic.request_key})
           if(!profileDir||!isAbsolute(profileDir))throw new Error('Orchestra diagnostic profile unavailable')
           const directory=join(profileDir,'orchestra')
           mkdirOrcDiagnostic(directory,{recursive:true})
-          appendOrcDiagnostic(join(directory,'orc-command-failures.jsonl'),JSON.stringify({version:1,at:new Date().toISOString(),...diagnostic})+'\n',{encoding:'utf8',mode:0o600,flush:true})
+          const journal=join(directory,'orc-command-failures.jsonl')
+          const prior=journalStat(journal,{throwIfNoEntry:false})
+          if(prior&&(!prior.isFile()||prior.nlink!==1))throw new Error('Diagnostic file unavailable')
+          appendOrcDiagnostic(journal,JSON.stringify({version:1,at:new Date().toISOString(),...diagnostic})+'\n',{encoding:'utf8',mode:0o600,flush:true})
         },
         async handoff(snapshot, agent, signal, assertCurrent, budget) {
           if(!complete)throw new OrchError('SERVICE_UNAVAILABLE','当前模型服务没有可用的任务交接接口',{reason:'semantic_unavailable'})
@@ -1094,6 +1146,7 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
             return Response.json(okEnvelope(0,{models:localModelsFor(models,undefined).map(m=>({id:m.ref,label:m.name})),...projectOptions,local_tools:local.tools,local_skills:local.skills,scope_project:optionProject}),{headers:{'cache-control':'no-store'}})
           }
           if(raw?.action==='role-chat'||raw?.action==='role-chat-apply'){
+            diagnostics.record({kind:'role_chat',reason:'started'})
             const owner=authority
             const signal=AbortSignal.any([request.signal,stop.signal,AbortSignal.timeout(60_000)])
             const verify=()=>verifyRoleOwner(engine,signal)
@@ -1127,10 +1180,13 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
                   undefined,async()=>{await verify();check()})
               },
             })
+            diagnostics.record({kind:'role_chat',reason:'finished',outcome:'ok'})
             return Response.json(okEnvelope(0,result),{headers:{'cache-control':'no-store'}})
           }
           if(raw?.action==='suggest'){
+            diagnostics.record({kind:'role_advice',reason:'started'})
             const result=await requestSuggestion(engine,raw,AbortSignal.any([request.signal,stop.signal,AbortSignal.timeout(60_000)]))
+            diagnostics.record({kind:'role_advice',reason:'finished',outcome:'ok'})
             return Response.json(okEnvelope(0,result),{headers:{'cache-control':'no-store'}})
           }
           const input=roleMutation.parse(raw)
@@ -1140,6 +1196,7 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
             const allowed=profileReadSources({tx,as_of_seq:0},authority,host.workspaceRegistry)
             return mutateRole(tx,input,new Set(host.workspaceRegistry.list().map(w=>roleProjectKey(w.id,w.path))),new Set([...allowed.values()].map(s=>s.origin.identity)))
           })
+          diagnostics.record({kind:'role_change',outcome:'ok',reason:input.action,subject:'role_id' in input?input.role_id:input.proposal_id})
           return Response.json(okEnvelope(0,result),{headers:{'cache-control':'no-store'}})
         }catch(error){return error instanceof OrchError?failure(error.httpStatus,error.code,error.message):failure(422,'PAYLOAD_SCHEMA_INVALID','角色设置无效，请核对必填字段和长度')}
       }

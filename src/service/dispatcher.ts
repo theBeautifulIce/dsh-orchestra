@@ -1,3 +1,4 @@
+import { recordLocalSample } from './diagnostic-collector.ts'
 import { isLocalExecutionDenial, localPreflightDenialEligibility } from './local-execution-resources.ts'
 import { resolvePinnedNodeId } from './rework-extra-steps.ts'
 // src/service/dispatcher.ts —— 主脑派发：把 run 下排队的节点交给生产执行器（审计 F-01）
@@ -265,8 +266,22 @@ export async function dispatchRun(deps: DispatchDeps, p: DispatchParams, progres
 }
 
 async function dispatchWithParallelProgress(deps: DispatchDeps, p: DispatchParams, row: DispatchCandidate, retryOnQueueFull = false): Promise<DispatchOutcome> {
+  const start=performance.now()
+  const link={run:p.runId,node:row.node_run_id}
+  recordLocalSample(deps.db,{...link,kind:'dispatch',reason:'started'})
   try {
-    return await dispatchOne(deps, p, row, retryOnQueueFull)
+    const result=await dispatchOne(deps, p, row, retryOnQueueFull)
+    const state=result.status
+    recordLocalSample(deps.db,{...link,ms:performance.now()-start,
+      kind:state==='failed'?'dispatch_error':state==='waiting'?'dispatch_wait':'dispatch',
+      outcome:state==='done'?'ok':state==='failed'?'failed':state==='waiting'?'wait':'info',
+      reason:state==='waiting'?'fixed_role_wait':state==='skipped'?result.reason==='operator_paused'?'paused':'skipped':'finished'})
+    return result
+  } catch(error) {
+    const queued=error instanceof ExecutionQueueFullError
+    recordLocalSample(deps.db,{...link,ms:performance.now()-start,kind:queued?'dispatch_wait':'dispatch_error',
+      outcome:queued?'wait':'failed',reason:queued?'capacity':'exception'})
+    throw error
   } finally {
     if (row.parent_node_run_id) {
       const clock = deps.runtime.clock

@@ -24,6 +24,7 @@ export function createPluginUpdates(options: {
   installer?: DesktopInstaller
   signal: AbortSignal
   authorized: () => boolean
+  trace?: (sample: import('./diagnostic-collector.ts').Sample) => void
   request?: typeof fetch
 }) {
   const { current, installer, signal, authorized, request } = options
@@ -93,6 +94,8 @@ export function createPluginUpdates(options: {
     const live = () => !stop.aborted && authorized() && (intent !== 'auto' || state.automatic)
     problem = undefined
     busy = 'checking'
+    const start=performance.now()
+    options.trace?.({kind:'update',reason:'checking'})
     // The HTTP action returns immediately. No network or archive inspection on the startup/ledger path.
     void (async () => {
       try {
@@ -108,6 +111,7 @@ export function createPluginUpdates(options: {
           return
         }
         busy = 'downloading'
+        options.trace?.({kind:'update',reason:'downloading'})
         const data = await downloadRelease(latest, stop, request)
         if (!live()) return
         installer.stage(latest, data, intent === 'auto', job => commit({ job,
@@ -117,6 +121,8 @@ export function createPluginUpdates(options: {
           ? '暂时无法确认 GitHub 最新正式版，请检查网络或稍后重试。'
           : '下载、校验或准备更新失败，未安排安装。请重新检查更新。'
       } finally {
+        options.trace?.({kind:'update',ms:performance.now()-start,
+          outcome:stop.aborted?'cancelled':problem?'failed':'ok',reason:problem?busy:state.job?'staged':'finished'})
         if (active?.task === task) { active = undefined; busy = undefined }
       }
     })()

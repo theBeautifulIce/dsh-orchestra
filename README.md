@@ -25,7 +25,7 @@ Orchestra 是 DeepSeek Harness（DSH）的任务管理与工作流编排插件�
 
 **会话是工作的执行载体，任务才是工作的管理对象。** 不论一次工作只需要一个 Agent，还是需要多个 Agent 分工，管理任务的价值都成立。
 
-[下载 v0.2.8 正式版](https://github.com/theBeautifulIce/dsh-orchestra/releases/tag/v0.2.8) · [快速开始](#快速开始) · [任务协作示例](#一项任务如何组织协作) · [实机验收](#真实运行与证据) · [使用指南](#从会话交办到成果验收) · [提交 Issue](https://github.com/theBeautifulIce/dsh-orchestra/issues/new)
+[下载 v0.2.9 正式版](https://github.com/theBeautifulIce/dsh-orchestra/releases/tag/v0.2.9) · [快速开始](#快速开始) · [任务协作示例](#一项任务如何组织协作) · [实机验收](#真实运行与证据) · [使用指南](#从会话交办到成果验收) · [提交 Issue](https://github.com/theBeautifulIce/dsh-orchestra/issues/new)
 
 ### v0.1.0 的实机演示
 
@@ -116,13 +116,13 @@ Orchestra 适用于长期使用 DSH 处理工作的人，尤其是同时推进�
 
 ### 安装到 DSH Desktop
 
-**打开「插件 → 添加插件」，将下面这行粘贴到「包名或地址」，点击「安装 → 立即启用」。** 这是已构建的 [Orchestra v0.2.8 正式版](https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.2.8/dsh-orchestra-0.2.8.tgz)。
+**打开「插件 → 添加插件」，将下面这行粘贴到「包名或地址」，点击「安装 → 立即启用」。** 这是已构建的 [Orchestra v0.2.9 正式版](https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.2.9/dsh-orchestra-0.2.9.tgz)。
 
 ```text
-https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.2.8/dsh-orchestra-0.2.8.tgz
+https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.2.9/dsh-orchestra-0.2.9.tgz
 ```
 
-- 已下载文件时，直接粘贴安装包的完整路径，保留文件供 DSH 后续使用。可用 [SHA256SUMS.txt](https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.2.8/SHA256SUMS.txt) 核对内容。无需解压，也不要选 GitHub 的源码 ZIP。
+- 已下载文件时，直接粘贴安装包的完整路径，保留文件供 DSH 后续使用。可用 [SHA256SUMS.txt](https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.2.9/SHA256SUMS.txt) 核对内容。无需解压，也不要选 GitHub 的源码 ZIP。
 - 从 v0.2.4 等旧版过渡时，先等任务停稳，再使用上面的新版地址。若宿主提示已安装或不支持替换，请使用[离线更新器](tools/updater/README.md)。保留原来的数据目录。
 - Windows Desktop `0.2.2-rc.5` 和 `0.3.0-rc.1` 可使用同一个插件包。若启用后仍看到旧面板，请从应用菜单退出，再打开 DSH。
 
@@ -154,7 +154,7 @@ $DshDesktopCommand = 'D:\aboutAI\deepseekharness-desktop\resources\runtime\cli\b
 已经取得并核对过 `.tgz` 时，也可以手动安装。以下命令使用上面指定的 Desktop CLI；将包路径改为实际绝对路径，并在自定义数据目录下设置对应的 `$env:DSH_HOME`：
 
 ```powershell
-$OrchestraPackage = 'D:\packages\dsh-orchestra-0.2.8.tgz'
+$OrchestraPackage = 'D:\packages\dsh-orchestra-0.2.9.tgz'
 & $DshDesktopCommand plugin --profile desktop add $OrchestraPackage
 if ($LASTEXITCODE -ne 0) { throw 'Orchestra 安装失败，请查看命令输出。' }
 ```
@@ -238,6 +238,14 @@ if ($LASTEXITCODE -ne 0) { throw 'Orchestra 安装失败，请查看命令输出
 | 步骤正在等待 | 从队列确认是在等名额、等上游还是等人工，再打开步骤查看详情。 |
 | 规划超时，或某档没有可用模型 | 检查模型可用性、能力设置与规划时限。 |
 | DSH 关闭或电脑休眠 | 重新打开后检查原任务和恢复操作，再根据记录处理。本机执行依赖宿主持续运行。 |
+
+## 运行诊断
+
+在 **Orchestra → 设置 → 运行诊断** 里展开记录，可按最近 24 小时、7 天或 14 天筛选。点运行代号或粘贴运行编号，可以从接单、规划查到角色分工、工具调用、审批、记忆、协作信箱与便条、监督与恢复、成果登记和回执送达。未启动的请求仍会独立显示。面板操作、服务启动和更新过程也会记录。
+
+默认开启，仅在本机桌面配置目录的 `orchestra/diagnostics-v1.sqlite` 保存固定分类、时间、耗时、结果、计数和本机代号。正常巡检和快速查询合并统计。最多保留 14 天或 5 万条，先到为准。接单失败摘要 `orc-command-failures.jsonl` 同步受开关、14 天期限和清理控制。不会上传或复制对话、工具参数、记忆正文和交付内容。关闭后停止新增，清理会更换代号，不动任务账本。
+
+仅记录启用期间观测到的新活动。服务运行时清理到期记录，离线期间过期的数据在下次启动清理。异常退出可能丢失尚未写入的记录。审批和交付结论以原账本及回执为准。开发者在仓库可用 `node scripts/read-run-diagnostics.ts` 只读查看最近的异常与统计，也可追加桌面配置目录和运行编号查单次运行。无需导出会话。
 
 ## 架构
 

@@ -1,3 +1,4 @@
+import { recordLocalSample } from './diagnostic-collector.ts'
 import { createHmac } from 'node:crypto'
 import { z } from 'zod'
 import { sha256Hex } from '../core/canonical.ts'
@@ -243,7 +244,9 @@ export function createRunNotes(db: Db, secret: string) {
         const run = readRunBinding(tx, node.run_id)
         const topology = run?.workflow_definition_hash ? pinnedRunTopology(run) : null
         const predecessors = topology ? nodePredecessors(tx, node.run_id, topology, node.node_id) : []
-        return list(tx, node.run_id, { kind: 'node', nodeRun: binding.node_run_id, nodeId: node.node_id, predecessors: new Set(predecessors) }, body.before_seq)
+        const result=list(tx, node.run_id, { kind: 'node', nodeRun: binding.node_run_id, nodeId: node.node_id, predecessors: new Set(predecessors) }, body.before_seq)
+        recordLocalSample(db,{kind:'note_read',run:node.run_id,node:binding.node_run_id,outcome:'ok'})
+        return result
       })
     },
   }

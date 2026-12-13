@@ -1,3 +1,4 @@
+import { recordLocalSample } from './service/diagnostic-collector.ts'
 import { pinnedPlanningRoute, pinPlanningRoute } from './core/planning-evidence.ts'
 import { bindDevelopmentProposal, developmentPlanningGuide, createDevelopmentHost, type DevelopmentPort } from './service/development-host.ts'
 import { expireMaterials } from './service/plan-materials.ts'
@@ -163,6 +164,10 @@ export async function serveDshOrchestra(options: Omit<Parameters<typeof serveOrc
   const privateNotes = serviceOptions.phase === 'S6' && dshPlanner ? createDshPrivateNotes(dsh.context.llm) : undefined
   let reviewModel: Parameters<typeof createDshPlanningCallback>[0]['model'] | undefined
   const host = createDshExecutor({ ...dsh,
+    onProjectRead(run,node,status,ms){
+      recordLocalSample(installed?.db,{kind:status==='ok'?'memory_hit':status==='not_found'?'memory_miss':'memory_denied',
+        outcome:status==='ok'||status==='not_found'?'ok':'failed',run,node,ms})
+    },
     resolveNativeReviewModel(parent,signal) {
       const selected=reviewModel
       return selected===undefined ? parent.model.current() : typeof selected==='function' ? selected(parent,signal) : selected

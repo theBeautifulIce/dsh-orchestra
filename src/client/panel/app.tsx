@@ -1,3 +1,4 @@
+import { RunDiagnostics } from './run-diagnostics.tsx'
 import { createReworkApi } from '../api/rework.ts'
 import { createModelEscalationApi } from '../api/model-escalation.ts'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -222,7 +223,7 @@ export function PanelApp(props: PanelAppProps) {
 
   const showServiceStatus = props.additionalScreens?.settings == null
   const settingsSections = [
-    ...(props.onGlobalNavigate ? [{ id: 'plugin-update-title', label: '插件更新' }] : []),
+    ...(props.onGlobalNavigate ? [{ id: 'plugin-update-title', label: '插件更新' }, {id:'run-diagnostics-title',label:'运行诊断'}] : []),
     ...(props.nativeCommandSettingsEnabled ? [{ id: 'task-command-title', label: '任务命令' }] : []),
     ...(props.nativeExecutionPermissionsEnabled ? [{ id: 'execution-permissions-title', label: '执行权限' }] : []),
     ...(props.modelRoutingEnabled && plannerHeading ? [{ id: plannerHeading.id, label: '主脑模型' }] : []),
@@ -276,7 +277,7 @@ export function PanelApp(props: PanelAppProps) {
     screen = <section className="ops-page ops-settings-page"><header className="ops-page-header"><div>
       <h1 data-orchestra-motion="title">设置</h1><p className="ops-meta">管理会话、模型与执行方式，查看当前服务和记忆能力。</p>
     </div></header><div className="ops-settings-section">
-      {props.onGlobalNavigate && <PluginUpdates />}
+      {props.onGlobalNavigate && <><PluginUpdates /><RunDiagnostics /></>}
       {props.nativeCommandSettingsEnabled && <CommandSettings client={client} reloadVersion={settingsReloadVersion} writable={writesEnabled.current} clientCommands={props.clientCommands} />}
       {props.nativeExecutionPermissionsEnabled && <ExecutionPermissionSettings client={client} reloadVersion={settingsReloadVersion} writable={writesEnabled.current} />}
       {props.modelRoutingEnabled && <ModelRoutingSettings client={client} reloadVersion={settingsReloadVersion} onSnapshot={onSnapshot}

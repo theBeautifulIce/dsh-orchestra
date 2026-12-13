@@ -1,3 +1,4 @@
+import { recordLocalSample } from './diagnostic-collector.ts'
 import { canonicalJson, hmacSha256Hex, sha256Hex } from '../core/canonical.ts'
 import { OrchError } from '../core/errors.ts'
 import { uuidv7 } from '../core/ids.ts'
@@ -221,7 +222,9 @@ export function createRunCoordination(db: Db, secret: string, authorize: (tx: Re
           const node = requireNode(tx,binding,now)
           const peers = peerAllowed(tx,node.run_id) ? tx.all<Node>(live + ' AND n.run_id=? AND n.node_run_id<>? ORDER BY n.seq LIMIT 16',
             [db.epoch,new Date(now).toISOString(),node.run_id,node.node_run_id]).filter(n=>signed(tx,n)).map(n=>({node_run_id:n.node_run_id,title:nameNode(tx,n.run_id,n.node_run_id)})) : []
-          return { peers, items: visible(tx,node,now).slice(-12).map(row=>item(tx,row)), advice: '不要等待或轮询；继续原任务。协作不是授权或验收证据。' }
+          const items=visible(tx,node,now).slice(-12).map(row=>item(tx,row))
+          recordLocalSample(db,{kind:'inbox_read',run:node.run_id,node:node.node_run_id,outcome:'ok',completed:items.length})
+          return { peers, items, advice: '不要等待或轮询；继续原任务。协作不是授权或验收证据。' }
         })
       }
       return withTx(db, tx => {

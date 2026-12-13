@@ -1,3 +1,4 @@
+import type { Sample } from './diagnostic-collector.ts'
 import { PLANNING_EVIDENCE_EVENT, withPlanningEvidence } from '../core/planning-evidence.ts'
 import { DEV_PREFIX } from '../core/development-contract.ts'
 import { safePlanningTimeout } from '../core/diagnostic-fields.ts'
@@ -551,7 +552,8 @@ export function installNativeChat(host: Context, options: {
   assertCommandAvailable?(binding: Binding, agent: Agent, name: string, signal: AbortSignal): Promise<void>
   handoff?(snapshot:HandoffSnapshot,agent:Agent,signal:AbortSignal,assertCurrent:()=>void,budget?:PlanningTimeoutSnapshot):Promise<HandoffResult>
   readMaterials?(refs:readonly HandoffMaterialRef[],agent:Agent,signal:AbortSignal,assertCurrent:()=>void):Promise<HandoffMaterial[]>
-  recordCommandFailure?(diagnostic:OrcFailure):void
+  trace?(sample:Sample):void
+  recordCommandFailure?(diagnostic:OrcFailure):void|false
 }) {
   // Retain the local service across planner, approval and session-flush awaits.
   const acquire = async (binding: Binding) => options.acquireService
@@ -561,6 +563,7 @@ export function installNativeChat(host: Context, options: {
   const turns = new WeakMap<Agent, Turn>()
   const notices = new WeakMap<Agent, Map<Message['id'], { runId: string; digest: string }>>()
   const claimedNotices = new WeakMap<Agent, Map<Message['id'], number>>()
+  const attempted = new WeakMap<Agent, Set<string>>()
   const issued = new WeakMap<Agent, Map<string, string>>()
   const sessions = new Map<Agent, Binding>()
   const cursors = new WeakMap<Agent, Map<string,number>>()
@@ -581,7 +584,7 @@ export function installNativeChat(host: Context, options: {
       ...(outcome.reason&&{reason:outcome.reason}),...(outcome.planning_issue&&{planning_issue:outcome.planning_issue}),
       run_state:orcRunState(phase),persistence:options.recordCommandFailure?'journal':'session_only',
       ...(ledger_persistence&&{ledger_persistence})}
-    try { options.recordCommandFailure?.(diagnostic) } catch { diagnostic.persistence='write_failed' }
+    try { if(options.recordCommandFailure?.(diagnostic)===false)diagnostic.persistence='session_only' } catch { diagnostic.persistence='write_failed' }
     return {...outcome,diagnostic}
   }
   let reportPump: ReturnType<typeof createChatReportPump<Agent,Binding>> | undefined
@@ -622,17 +625,21 @@ export function installNativeChat(host: Context, options: {
     const source = message.source as { kind: string; form?: string }
     if (runId && source.kind === ORCHESTRA_MESSAGE_SOURCE && source.form === 'notice') {
       const queued = notices.get(agent) ?? new Map()
+      options.trace?.({kind:'mailbox_enqueue',run:runId,subject:message.id})
       queued.set(message.id, { runId, digest: fingerprint(message) })
       notices.set(agent, queued)
     }
   })
   host.on('agent/inbox/discarded', ({ agent, message }) => {
+    const lost = notices.get(agent)?.get(message.id)
+    if(lost)options.trace?.({kind:'mailbox_discard',outcome:'failed',run:lost.runId,subject:message.id})
     inserted.get(agent)?.delete(message.id)
     notices.get(agent)?.delete(message.id)
     claimedNotices.get(agent)?.delete(message.id)
   })
   host.on('agent/inbox/claimed', ({ agent, message, turn }) => {
     if (!notices.get(agent)?.has(message.id)) return
+    options.trace?.({kind:'mailbox_claim',run:notices.get(agent)?.get(message.id)?.runId,subject:message.id})
     const claimed = claimedNotices.get(agent) ?? new Map()
     claimed.set(message.id, turn)
     claimedNotices.set(agent, claimed)
@@ -739,6 +746,7 @@ export function installNativeChat(host: Context, options: {
       try {
         command=parseOrcCommand(text)
         if(!command)return settle(result)
+        options.trace?.({kind:'command',reason:'started',subject:commandRequestKey})
         state.commandPhase='command_check'
         assertCurrent()
         await options.assertCommandAvailable?.(binding, agent, commandName, actionSignal)
@@ -1124,7 +1132,9 @@ export function installNativeChat(host: Context, options: {
               consequence: hasApprovalStep ? '按计划启动，流程里的人工审批仍须单独处理。' : '按这份计划创建并开始本次运行。',
               plan: view,
             })
+            options.trace?.({kind:'plan_wait',subject:progress.request})
             const approved = await approveOnce(turn, view.plan_id, undefined, agent, reason, signal)
+            options.trace?.({kind:approved?'plan_confirm':'plan_declined',outcome:approved?'ok':'cancelled',subject:progress.request})
             // Both answers are bound to the plan displayed by the old popup.
             // A denial must not mark a replacement draft declined. A concurrent
             // launch of this exact plan is a receipt, never another launch.
@@ -1542,7 +1552,9 @@ export function installNativeChat(host: Context, options: {
         const scope = readChatRunScope(service.orchestra.db, receipt.run_id, binding)
         if(lease.terminalOnly)service.coordination?.sweep({runId:receipt.run_id,actor:options.operator})
         const retrying = await service.recoverChatModelAssignment?.({ actor: options.operator, sourceScope: binding.identity, runId: receipt.run_id, signal: options.signal,
-          checked, isCurrent }).catch(() => undefined)
+          checked, isCurrent }).catch(() => {
+            options.trace?.({kind:'adjustment',outcome:'failed',run:receipt.run_id});return undefined
+          })
         if (options.signal.aborted || !isCurrent()) return 'stop'
         const facts = describeRun(service, receipt.run_id, options.operator, scope, false)
         const view = retrying?.length ? { ...facts,
@@ -1553,6 +1565,7 @@ export function installNativeChat(host: Context, options: {
           || options.signal.aborted || !sameBinding(agent, binding)) return
         const { key, notify } = report
         if (!notify) {
+          options.trace?.({kind:'mailbox_quiet',run:receipt.run_id})
           reportChatRun(service.orchestra.db, options.operator, binding.identity, receipt.run_id, 'delivered:' + key)
           return
         }
@@ -1564,6 +1577,7 @@ export function installNativeChat(host: Context, options: {
           reportChatRun(service.orchestra.db,options.operator,binding.identity,receipt.run_id,'pending:'+key)
         }
         const id = reportMessageId(binding.identity, receipt.run_id, key)
+        const trace=(sample:Sample)=>options.trace?.({...sample,run:receipt.run_id,subject:id})
         const alreadyDelivered = events.some((event) => event.type === 'user/message' && event.data.id === id)
         const queuedMessage = [...agent.inbox.nextTurn, ...(agent.inbox.nextStep ?? [])].find(message => message.id === id)
         const claimedTurn = claimedNotices.get(agent)?.get(id)
@@ -1577,6 +1591,10 @@ export function installNativeChat(host: Context, options: {
           notices.set(agent, queued)
         }
         if (!alreadyDelivered && !queuedMessage && !inFlight) {
+          const attempts=attempted.get(agent) ?? new Set<string>()
+          trace({kind:attempts.has(id)||receipt.reported_key==='pending:'+key?'mailbox_retry':'mailbox_post',reason:'started'})
+          if(attempts.size>=128)attempts.delete(attempts.values().next().value!)
+          attempts.add(id);attempted.set(agent,attempts)
           const pending = issued.get(agent) ?? new Map()
           issued.set(agent, pending)
           pending.set(id, receipt.run_id)
@@ -1601,12 +1619,19 @@ export function installNativeChat(host: Context, options: {
             const notice=noticeMessage(id,display,{ artifacts:links, attentionLinks:attention, final:view.terminal,
               mailboxReceipt, directReceipt:direct, attentionOrder,
               taskLocation:{kind:'task',workspaceId:binding.workspaceId,sessionId:binding.sessionId,taskId:view.task_id,runId:receipt.run_id} })
-            if(direct)agent.session.append('user/message',notice,{surfaceOp:'append'})
-            else agent.steer(notice)
+            if(direct){
+              agent.session.append('user/message',notice,{surfaceOp:'append'})
+              trace({kind:'mailbox_direct',reason:'direct'})
+            } else agent.steer(notice)
           } finally { pending.delete(id) }
         }
         const consumedAtCheckpoint = agent.session.snapshotEvents().find(event => event.type === 'user/message' && event.data.id === id)
-        if (!await host.sessions.flush(agent.session) || options.signal.aborted || !isCurrent()) return 'stop'
+        if (!await host.sessions.flush(agent.session) || options.signal.aborted || !isCurrent()) {
+          trace({kind:'mailbox_failed',outcome:'failed',reason:'stale'})
+          return 'stop'
+        }
+        if(consumedAtCheckpoint)trace({kind:'mailbox_persist',outcome:'ok'})
+        if(!consumedAtCheckpoint)trace({kind:'mailbox_inflight',reason:inFlight?'claimed':'queued'})
         // Inbox persistence is not delivery. A queued or claimed message can be
         // discarded before user/message commits. Acknowledge the visible source
         // event only; retry the same ID when an unconsumed notice is lost.
@@ -1622,8 +1647,10 @@ export function installNativeChat(host: Context, options: {
             })
           reportChatRun(service.orchestra.db, options.operator, binding.identity, receipt.run_id, 'delivered:' + key,
             hasOriginals ? consumedAtCheckpoint.seq : undefined)
+          attempted.get(agent)?.delete(id)
+          trace({kind:view.terminal?'receipt':'notice_received',outcome:'ok',reason:'confirmed'})
         }
-      })
+      },receipt=>options.trace?.({kind:'mailbox_failed',outcome:'failed',reason:'exception',run:receipt.run_id}))
     } finally { await lease.release() }
   }
   const publish = async (agent:Agent,binding:Binding)=>{
@@ -1633,7 +1660,15 @@ export function installNativeChat(host: Context, options: {
     const settlement=await options.acquireSettlementReports?.(binding)
     if(settlement)await publishLedger(agent,binding,settlement,false)
   }
-  reportPump = createChatReportPump(sessions,publish,options.signal)
+  reportPump = createChatReportPump(sessions,async(agent,binding)=>{
+    const start=performance.now()
+    try {
+      await publish(agent,binding)
+      options.trace?.({kind:'mailbox_check',reason:'read',outcome:'ok',ms:performance.now()-start})
+    } catch(error) {
+      options.trace?.({kind:'mailbox_check',outcome:'failed',reason:'exception',ms:performance.now()-start});throw error
+    }
+  },options.signal)
   discoverReportSources()
   const interval = setInterval(() => {
     discoverReportSources()

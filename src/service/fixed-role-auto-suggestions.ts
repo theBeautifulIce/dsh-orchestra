@@ -1,3 +1,4 @@
+import { recordLocalSample } from './diagnostic-collector.ts'
 import { OrchError } from '../core/errors.ts'
 import { onLedgerCommit, withTx, type Db } from '../infra/sqlite/driver.ts'
 import { acceptedRoleContribution, roleProjectKey } from './fixed-roles.ts'
@@ -53,6 +54,7 @@ export function startAutoRoleSuggestions(db: Db, authority: LocalProfileAuthorit
       }
       current = { controller: new AbortController(), guard }
       const signal = AbortSignal.any([stopped.signal,current.controller.signal,AbortSignal.timeout(60_000)])
+      const start=performance.now()
       let claimed = false
       try {
         await verifyOwner(signal)
@@ -62,8 +64,11 @@ export function startAutoRoleSuggestions(db: Db, authority: LocalProfileAuthorit
           return tx.run('INSERT INTO fixed_role_auto_tasks(task_id,role_id,role_version) VALUES (?,?,?) ON CONFLICT DO NOTHING',
             [job.task_id,job.role_id,job.role_version]).changes === 1
         })
+        if (claimed) recordLocalSample(db,{kind:'role_auto',subject:job.role_id,reason:'started'})
         if (claimed) await generate({action:'suggest',task_id:job.task_id,role_id:job.role_id,base:job.base,project:job.project},signal,guard,job.role_version)
+        if (claimed) recordLocalSample(db,{kind:'role_auto',subject:job.role_id,outcome:'ok',ms:performance.now()-start})
       } catch {
+        recordLocalSample(db,{kind:'role_auto',subject:job.role_id,outcome:signal.aborted?'cancelled':'failed',ms:performance.now()-start})
         // An unclaimed job can be reconsidered on the next ledger wake. A failed claimed call stays manual.
         if (!claimed) return
       } finally { current = undefined }

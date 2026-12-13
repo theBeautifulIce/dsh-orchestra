@@ -1,3 +1,4 @@
+import { recordLocalSample } from './diagnostic-collector.ts'
 import { reviewResult } from '../core/result-review.ts'
 import { readResultReview } from './result-review-settings.ts'
 import { DEV_PREFIX, reservedDevelopmentArtifact } from '../core/development-contract.ts'
@@ -146,6 +147,7 @@ export function callDshRework(db: Db, host: ReworkHost, binding: ReworkBinding, 
         if (firstPublication && !managedDevelopment && !publication.exact
           && ('deliverable_index' in data || /\.(md|markdown|txt)$/iu.test(target.fileName))) {
           const issues = reviewResult(data.text,readResultReview(tx).mode,publication.requirement ?? target.fileName)
+          if (issues.length) recordLocalSample(db,{kind:'revision',run:runId,node:binding.node_run_id,outcome:'failed'})
           if (issues.length) throw new OrchError('VERDICT_POLICY_UNMET',
             '成果尚未登记。' + issues.join('。') + '。请修正后只重交本项，原验收要求不变。',{reason:'result_review_failed'})
         }
@@ -188,6 +190,7 @@ export function callDshRework(db: Db, host: ReworkHost, binding: ReworkBinding, 
     catch { throw new OrchError('RESOLUTION_NOT_AVAILABLE', '智能体文本读取支持 UTF-8 成果') }
     if (data.offset > text.length) throw new OrchError('PAYLOAD_SCHEMA_INVALID', '读取位置超过成果长度')
     const end = Math.min(text.length, data.offset + 8192)
+    if(!data.offset)recordLocalSample(db,{kind:'upstream',run:runId,node:binding.node_run_id,subject:data.artifact_id,outcome:'ok'})
     return { file_name: row.file_name, artifact_hash: data.artifact_hash, text: text.slice(data.offset, end),
       next_offset: end < text.length ? end : null,
       next_action: end < text.length ? '按 next_offset 续读本件原文。' : '原件已读完。优先复用本件事实和出处，补齐其余原件后直接办理本次分工。仅对明确缺口或独立核验要求补查，不重复采集。' }

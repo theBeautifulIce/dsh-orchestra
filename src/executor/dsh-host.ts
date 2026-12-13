@@ -570,6 +570,7 @@ export function createDshExecutor(options: {
   /** Same configured planner route; no fallback on an explicit resolver failure. */
   resolveNativeReviewModel?: (parent: DshAgent, signal: AbortSignal) => PinnedModel | undefined | Promise<PinnedModel | undefined>
   /** Trusted synchronous receipt sink. Absence/failure cannot authorize a tool. */
+  onProjectRead?: (run:string,node:string,status:unknown,ms:number)=>void
   onToolScope?: (receipt: ToolScopeReceipt) => void|Promise<void>
   onNativeReview?: (receipt: NativeReviewReceipt) => void
   onRoleHumanDecision?: (receipt: import('../core/execution-permissions.ts').RoleHumanReceipt) => void
@@ -940,10 +941,18 @@ export function createDshExecutor(options: {
                 output:{schema:{type:'object',properties:{text:{type:'string'}},required:['text']},render:(_a,v)=>[{type:'text',text:(v as {text:string}).text}]},
                 async execute(q,execution){
                   if(execution.agent!==agent)throw new OrchError('FORBIDDEN','记忆查询只能用于当前角色尝试')
-                  toolSignal(child,agent,execution.signal);authorize()
-                  const result=options.pairedAttempt ? await options.pairedAttempt.readOriginMemory(q) : await reader!.read(agent,binding,q)
-                  execution.signal.throwIfAborted();authorize()
-                  return {text:JSON.stringify(result)}
+                  const start=performance.now()
+                  let status:unknown
+                  try {
+                    toolSignal(child,agent,execution.signal);authorize()
+                    const result=options.pairedAttempt ? await options.pairedAttempt.readOriginMemory(q) : await reader!.read(agent,binding,q)
+                    execution.signal.throwIfAborted();authorize()
+                    const text=JSON.stringify(result)
+                    status=(result as {status?:unknown})?.status
+                    return {text}
+                  } finally {
+                    try { options.onProjectRead?.(binding.run_id,params.nodeRunId,status,performance.now()-start) } catch { /* optional */ }
+                  }
                 }})
             }
           }
