@@ -1,3 +1,4 @@
+import { resourceKey } from './panel/resource-picker.tsx'
 import { useMemo, useSyncExternalStore } from 'react'
 import type { FetchLike } from './api/client.ts'
 import { DshTaskCenter } from './dsh-task-center.tsx'
@@ -120,11 +121,11 @@ export function DshLocalPanel({ sessions = noSessions, workspaces = noWorkspaces
     for(const workspace of workspaceList.items)for(const id of new Set(workspace.sessionIds))owners.set(id,(owners.get(id)??0)+1)
     const archived=new Set(workspaceList.archivedSessionIds)
     return workspaceList.items.flatMap(w=>[...new Set(w.sessionIds)].filter(id=>owners.get(id)===1&&!archived.has(id)).map(id=>({
-      id:JSON.stringify([w.workspaceId,id]),sessionId:id,workspace:w.title||w.workspaceId,
+      id:resourceKey(w.workspaceId,id),sessionId:id,workspace:w.title||w.workspaceId,
       fetcher:createLocalFetcher(w.workspaceId,id,()=>workspaceForSession(id,workspaces.list.getSnapshot())===w.workspaceId),
     })))
   },[workspaceList,workspaces])
-  const resourceSources=resourceBindings.map(s=>({id:s.id,fetcher:s.fetcher,label:s.workspace+' / '+(sessionList.byId[s.sessionId]?.title||s.sessionId)}))
+  const resourceSources=resourceBindings.map(s=>({id:s.id,active:s.sessionId===sessionId,fetcher:s.fetcher,label:s.workspace+' / '+(sessionList.byId[s.sessionId]?.title||s.sessionId)}))
 
   // Selection is only the context for creating work / source tools. Global task
   // visibility and identity never depend on which conversation is open.

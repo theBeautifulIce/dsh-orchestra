@@ -8,7 +8,7 @@ import type { serveDshOrchestra } from '../../src/index.ts'
 import { applySteps, defaultMigrationsDir, loadSteps } from '../../src/infra/db/migrate.ts'
 import { appendNodeRunEvent } from '../../src/infra/db/ledger.ts'
 import { bumpEpoch } from '../../src/infra/db/open.ts'
-import { openDb, withTx } from '../../src/infra/sqlite/driver.ts'
+import { openDb, withTx, type Tx } from '../../src/infra/sqlite/driver.ts'
 import { fileHistoryTask } from '../../src/service/local-history-task-folders.ts'
 import { uuidv7 } from '../../src/core/ids.ts'
 import { scanLegacyCutover } from '../../src/service/engine-v2-legacy-inventory.ts'
@@ -16,11 +16,11 @@ import { prepareProfileCutover } from '../../src/service/engine-v2-cutover.ts'
 import { installLocalDshHost, localDshHostConfig } from '../../src/service/local-dsh-host.ts'
 import { claimLocalProfileLedgerStartup, localProfileAuthority, localProfileLedgerName } from '../../src/service/local-profile-authority.ts'
 import { profileSourceKey } from '../../src/service/local-profile-reads.ts'
-import { registerLocalExecutionSource } from '../../src/service/local-task-authority.ts'
+import { bindLocalTaskSource, registerLocalExecutionSource } from '../../src/service/local-task-authority.ts'
 import { deriveLedgerSecret, ledgerIdentity, ledgerOwnerRecord, OWNER_KEY } from '../../src/service/local-task-ownership.ts'
 import { openOrdinaryRecoveryDecision, recordOrdinaryHostStop } from '../../src/service/decision/ordinary-recovery.ts'
 import { createRun } from '../../src/service/runs.ts'
-import { createWorkflow, publishDraft } from '../../src/service/commands/workflows.ts'
+import { createWorkflow, openDraft, publishDraft } from '../../src/service/commands/workflows.ts'
 import { WorkflowCatalog } from '../../src/service/workflows.ts'
 import { freshLedger } from '../fixtures/ledger.ts'
 
@@ -123,6 +123,119 @@ async function hostFixture(directory: string, workspaces: Workspace[], nativeCha
   return { ctx, connection, plugin, serve, request, registry, profileDir, updateCredential, setCredential: (next: typeof credential) => { credential = next } }
 }
 
+function publishExample(tx: Tx, workflowId: string, name: string, localSourceScope?: string) {
+  createWorkflow(tx, { workflowId, name, localSourceScope, actor: human, now,
+    definition: { name, nodes: [
+      { node_id: 'start', type: 'trigger', title: '开始', position: { x: 0, y: 0 } },
+      { node_id: 'read', type: 'agent', title: '读取', position: { x: 100, y: 0 }, config: { side_effect_policy: 'pure' } },
+    ], edges: [{ from: 'start', to: 'read' }] } })
+  return publishDraft(tx, { workflowId, revision: 1, baseVersion: 0, note: '冻结读取夹具', localSourceScope, actor: human, now },
+    { registeredNodeTypes: new Set(['agent']), publishedVersions: () => false })
+}
+
+function addPrivateFlow(db: ReturnType<typeof openDb>, name: string, localSourceScope?: string) {
+  withTx(db, tx => {
+    tx.run("INSERT INTO tasks (task_id,title,status,revision,created_at,updated_at) VALUES ('owner',?,'reserved',0,?,?)", [name, now, now])
+    if (localSourceScope) bindLocalTaskSource(tx, 'owner', localSourceScope)
+    createWorkflow(tx, { workflowId: 'task-flow', name, localSourceScope, scope: 'task_local', ownerTaskId: 'owner', actor: human, now,
+      definition: { name, nodes: [{ node_id: 'start', type: 'trigger', title: name, position: { x: 0, y: 0 } }], edges: [] } })
+  })
+}
+
+it('lists archived and disconnected workflows independently of chat, without merging duplicate IDs or opening a writer', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'orch-flow-center-'))
+  const a = { id: 'alpha', path: join(directory, 'alpha'), sessionIds: ['first'] }
+  const b = { id: 'beta', path: join(directory, 'beta'), sessionIds: ['second'] }
+  const files = [seedLegacy(directory, a, 'first', human, 81), seedLegacy(directory, b, 'second'),
+    seedLegacy(directory, a, 'first', 'local-dsh:another-user')]
+  for (const [i, item] of files.entries()) {
+    const db = openDb(item.file)
+    try { addPrivateFlow(db, ['老流程', '新流程', '不可见'][i]!) } finally { db.raw.close() }
+  }
+  const before = files.map(f => bytes(f.file))
+  const test = await hostFixture(directory, [a, b])
+  const url = '/v1/local-workflows?scope=task_local&limit=1'
+  const get = '/v1/workflows/get?workflow_id=task-flow'
+  const read = async (path: string) => (await (await test.request(path)).json()).data
+  try {
+    test.registry.archivedSessionIds.push('first')
+    b.sessionIds.length = 0
+    const first = await read(url)
+    expect(first).toMatchObject({ counts: { task_local: 2 }, unavailable_ledgers: 1 })
+    expect(first.items).toHaveLength(1)
+    const second = await read(url + '&cursor=' + first.next_cursor)
+    expect(second.next_cursor).toBeNull()
+    const rows = [first.items[0], second.items[0]]
+    expect(rows.map(r => r.name).sort()).toEqual(['老流程', '新流程'].sort())
+    expect(rows.map(r => r.origin.source_state).sort()).toEqual(['archived', 'unavailable'])
+    expect(JSON.stringify(rows)).not.toContain('definition')
+    for (const row of rows) {
+      const detail = await (await test.request(get, { ledgerId: row.origin.ledger_id })).json()
+      expect(detail.data.draft.definition.name).toBe(row.name)
+    }
+    expect((await read(url + '&workspace=alpha&query=老&status=active')).items[0].name).toBe('老流程')
+    expect((await read(url + '&status=disabled')).items).toEqual([])
+    expect((await test.request(get, { ledgerId: files[2]!.identity })).status).toBe(403)
+    expect((await test.request(url, { source: { sessionId: 'first' } })).ok).toBe(false)
+    expect((await test.request(url + '&scope=reusable')).ok).toBe(false)
+    expect((await test.request(url + '&cursor=' + first.next_cursor + '&query=老')).ok).toBe(false)
+    expect((await test.request(url, { headers: { 'x-orchestra-request': '' } })).status).toBe(403)
+    expect((await test.request('/v1/workflows/publish', { method: 'POST', ledgerId: files[0]!.identity })).status).toBe(403)
+    a.path += '-changed'
+    expect((await read(url)).counts.task_local).toBe(1)
+    expect((await test.request(get, { ledgerId: files[0]!.identity })).status).toBe(403)
+    expect(files.map(f => bytes(f.file))).toEqual(before)
+    expect(test.serve).not.toHaveBeenCalled()
+  } finally { await test.plugin.dispose(); rmSync(directory, { recursive: true, force: true }) }
+})
+
+it('shows the imported publication once, retains the separate frozen draft and refuses changed history', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'orch-flow-history-'))
+  const workspace = { id: 'alpha', path: join(directory, 'alpha'), sessionIds: ['A'] }
+  const identity = ledgerIdentity(workspace, 'A', human)
+  const original = join(directory, identity + '.sqlite')
+  const old = freshLedger(directory).db
+  try {
+    withTx(old, tx => {
+      tx.run('INSERT INTO service_meta(key,value,updated_at) VALUES(?,?,?)', [OWNER_KEY,
+        ledgerOwnerRecord({ identity, workspaceId: 'alpha', workspacePath: workspace.path, sessionId: 'A' },
+          deriveLedgerSecret(master, identity)), now])
+      for (const workflowId of ['unchanged', 'with-draft']) {
+        publishExample(tx, workflowId, workflowId)
+      }
+      openDraft(tx, { workflowId: 'with-draft', baseVersion: 1, actor: human, now })
+    })
+  } finally { old.raw.close(); renameSync(join(directory, 'orchestra.db'), original) }
+  const test = await hostFixture(directory, [workspace])
+  const authority = localProfileAuthority(test.profileDir, human)
+  const file = join(directory, localProfileLedgerName(authority))
+  const cutover = await prepareProfileCutover({ directory, authority, master, registry: test.registry, lock: async () => async () => {} })
+  try {
+    bumpEpoch(file, tx => claimLocalProfileLedgerStartup(tx, authority, deriveLedgerSecret(master, authority.identity)))
+    const db = openDb(file)
+    try {
+      applySteps(db, loadSteps(defaultMigrationsDir()))
+      await cutover.initialize(db, () => {})
+    } finally { db.raw.close() }
+    const before = [file, original].map(bytes)
+    const get = '/v1/workflows/get?workflow_id=with-draft'
+    const catalog = async () => (await (await test.request('/v1/local-workflows')).json()).data
+    const initial = await catalog()
+    expect(initial).toMatchObject({ counts: { reusable: 3, task_local: 0 }, unavailable_ledgers: 0 })
+    expect(initial.items.filter((r: {workflow_id:string}) => r.workflow_id === 'unchanged')).toHaveLength(1)
+    expect(initial.items.find((r: {origin:{read_only:boolean}}) => r.origin.read_only)).toMatchObject({
+      workflow_id: 'with-draft', origin: { ledger_id: identity }, draft_revision: 2,
+    })
+    expect((await (await test.request(get, { ledgerId: identity })).json()).data.draft.revision).toBe(2)
+    expect((await (await test.request(get, { ledgerId: profileSourceKey(authority, identity) })).json()).data.draft).toBeNull()
+    expect([file, original].map(bytes)).toEqual(before)
+    bumpEpoch(original)
+    expect(await catalog()).toMatchObject({ counts: { reusable: 2 }, unavailable_ledgers: 1 })
+    expect((await test.request(get, { ledgerId: identity })).ok).toBe(false)
+    expect(test.serve).not.toHaveBeenCalled()
+  } finally { await cutover.release(); await test.plugin.dispose(); rmSync(directory, { recursive: true, force: true }) }
+})
+
 it('cold global route reads all workspaces without execution dependencies and isolates inaccessible sources', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'orch-cold-center-'))
   const workspaces = [{ id: 'alpha', path: join(directory, 'alpha'), sessionIds: ['A', 'unused'] },
@@ -219,6 +332,8 @@ it('fresh profile without a credential is an authenticated empty state and never
     expect(readdirSync(directory)).toEqual(before)
     expect(test.serve).not.toHaveBeenCalled()
     expect(test.updateCredential).toHaveBeenCalledTimes(1)
+    expect((await (await test.request('/v1/local-workflows')).json()).data).toMatchObject({ items: [], unavailable_ledgers: 0 })
+    expect(readdirSync(directory)).toEqual(before)
   } finally { await test.plugin.dispose(); rmSync(directory, { recursive: true, force: true }) }
 })
 
@@ -231,6 +346,7 @@ it('missing ledger credentials reports unavailable protected history instead of 
   try {
     expect(await (await test.request()).json()).toMatchObject({ ok: true, data: { total: 0, unavailable_ledgers: 1 } })
     expect(await (await test.request('/v1/local-task-center?view=overview')).json()).toMatchObject({ ok: true, data: { total: 0, unavailable_ledgers: 1, items: [] } })
+    expect((await (await test.request('/v1/local-workflows')).json()).data).toMatchObject({ items: [], unavailable_ledgers: 1 })
     const detail = await test.request('/v1/tasks/get?task_id=' + saved.task_id, { ledgerId: saved.identity })
     expect(detail.status).toBe(403)
     expect(await detail.text()).toContain('账本凭据不可用')
@@ -388,13 +504,7 @@ it('cold V2 reads verify published profile authority without attaching any sourc
         const workflowId = 'cold-history-' + workspace.id
         const published = withTx(db, tx => {
           registerLocalExecutionSource(tx, { identity, workspaceId: workspace.id, workspacePath: workspace.path, sessionId })
-          createWorkflow(tx, { workflowId, name: workspace.id, localSourceScope: identity, actor: human, now,
-            definition: { name: workspace.id, nodes: [
-              { node_id: 'start', type: 'trigger', title: '开始', position: { x: 0, y: 0 } },
-              { node_id: 'read', type: 'agent', title: '读取', position: { x: 100, y: 0 }, config: { side_effect_policy: 'pure' } },
-            ], edges: [{ from: 'start', to: 'read' }] } })
-          return publishDraft(tx, { workflowId, revision: 1, baseVersion: 0, note: '冻结读取夹具', localSourceScope: identity, actor: human, now },
-            { registeredNodeTypes: new Set(['agent']), publishedVersions: () => false })
+          return publishExample(tx, workflowId, workspace.id, identity)
         })
         definitions.adopt(published.definition, published.definition_hash)
         const run = createRun(db, definitions, { taskTitle: workspace.id, workflowId, workflowVersion: published.version, localSourceScope: identity, now })
@@ -425,7 +535,40 @@ it('cold V2 reads verify published profile authority without attaching any sourc
     expect((await test.request('/v1/tasks/get?task_id=' + refs[1]!.task_id, { ledgerId: profileSourceKey(authority, refs[0]!.identity) })).status).toBe(403)
     expect((await test.request('/v1/local-task-center/legacy-archive')).status).toBe(200)
     expect(bytes(file)).toBe(before)
+
+    const setup = openDb(file)
+    const alpha = workspaces[0]!
+    const sibling = ledgerIdentity(alpha, 'another', human)
+    alpha.sessionIds.push('another')
+    try {
+      withTx(setup, tx => registerLocalExecutionSource(tx, {
+        identity: sibling, workspaceId: alpha.id, workspacePath: alpha.path, sessionId: 'another',
+      }))
+      addPrivateFlow(setup, '任务流程', refs[0]!.identity)
+    } finally { setup.raw.close() }
+    const proof = bytes(file)
+    const library = await (await test.request('/v1/local-workflows')).json()
+    expect(library.data.counts).toEqual({ reusable: 2, task_local: 1 })
+    expect(library.data.items.map((item: {name: string}) => item.name).sort()).toEqual(['alpha', 'beta'])
+    const mine = await (await test.request('/v1/local-workflows?scope=task_local')).json()
+    const pinned = profileSourceKey(authority, refs[0]!.identity)
+    expect(mine.data.items).toMatchObject([{ workflow_id: 'task-flow', origin: { ledger_id: pinned } }])
+    const detailPath = '/v1/workflows/get?workflow_id=task-flow'
+    const detail = await (await test.request(detailPath, { ledgerId: pinned })).json()
+    expect(detail.data.draft.definition.name).toBe('任务流程')
+    const other = profileSourceKey(authority, refs[1]!.identity)
+    expect((await test.request(detailPath, { ledgerId: other })).ok).toBe(false)
+    const runs = '/v1/runs?workflow_id=cold-history-alpha'
+    expect((await (await test.request(runs, { ledgerId: pinned })).json()).data.items).toMatchObject([{ run_id: refs[0]!.run_id }])
+    expect((await test.request(runs, { ledgerId: other })).ok).toBe(false)
+    expect((await test.request('/v1/runs?workflow_id=', { ledgerId: pinned })).ok).toBe(false)
+    const siblingKey = profileSourceKey(authority, sibling)
+    expect((await test.request(detailPath, { ledgerId: siblingKey })).ok).toBe(false)
+    expect((await test.request('/v1/workflows/get?workflow_id=cold-history-alpha', { ledgerId: siblingKey })).ok).toBe(true)
+    expect((await (await test.request(runs, { ledgerId: siblingKey })).json()).data.items).toEqual([])
+    expect(bytes(file)).toBe(proof)
     test.setCredential({ kind: 'grant', payload: 'b'.repeat(64) })
+    expect((await test.request('/v1/local-workflows')).status).toBe(403)
     const denied = await test.request()
     expect(denied.status).toBe(403)
     expect(await denied.text()).toContain('签名不一致')

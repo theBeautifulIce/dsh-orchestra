@@ -70,12 +70,12 @@ export function GlobalOverview({ page, error, pending, hasSource, onRetry, onNav
         })}
       </div>
     </>}
-    {hasSource && <section className="ops-overview-section" aria-labelledby="overview-source-tools">
-      <header className="ops-overview-section-head"><h2 id="overview-source-tools">当前来源会话</h2></header>
+    <section className="ops-overview-section" aria-labelledby="overview-source-tools">
+      <header className="ops-overview-section-head"><h2 id="overview-source-tools">常用工具</h2></header>
       <div className="ops-overview-shortcuts">
-        <Shortcut title="Workflow 管理" description="查看来源流程与版本" onClick={() => onNavigate('workflows')} />
-        <Shortcut title="事件日志" description="查看来源事件和记录" onClick={() => onNavigate('activity')} />
+        <Shortcut title="Workflow 管理" description="查看全部工作区的流程与版本" onClick={() => onNavigate('workflows')} />
+        {hasSource && <Shortcut title="事件日志" description="查看来源事件和记录" onClick={() => onNavigate('activity')} />}
       </div>
-    </section>}
+    </section>
   </section>
 }

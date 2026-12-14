@@ -417,6 +417,10 @@ it('keeps a long source inside the resource page without automatically opening t
   for(const name of ['Workflow 管理','记忆','事件日志']){
    await v.click(v.findAll('button').find(b=>b.textContent===name)!)
    await v.flush()
+   if(name==='Workflow 管理'){
+     expect(v.container.querySelector('.ops-source-selector')).toBeNull()
+     await v.click(v.findAll('button').find(b=>b.textContent==='新建或编辑')!)
+   }
    const picker=v.container.querySelector<HTMLSelectElement>('.ops-resource-page .ops-source-selector select.ops-field')!
    expect(picker.value).toBe('')
    expect(picker.options[1]?.title).toBe(label)

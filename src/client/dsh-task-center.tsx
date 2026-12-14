@@ -1,3 +1,5 @@
+import { GlobalWorkflows } from './panel/global-workflows.tsx'
+import { ResourcePicker, type ResourceSource } from './panel/resource-picker.tsx'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { PluginUpdates } from './panel/plugin-updates.tsx'
 import { DisplayPreferenceSettings } from './panel/display-preference-settings.tsx'
@@ -103,7 +105,6 @@ function ManageTarget({target,backLabel,onBack,onRead,clientCommands}:{target:Ta
  const fetcher=useMemo(()=>createCenterFetcher('task-manage',target.origin.ledger_id),[target.origin.ledger_id]);const location=focusLocation(target)
  return <div className="local-center-focus" data-orchestra-style={preferences.panelStyle}><style>{css}</style><style>{PANEL_THEME_CSS}</style><div className="local-center-back"><button type="button" onClick={onBack}>{backLabel}</button><button type="button" onClick={onRead}>查看只读记录</button><span>办理指定任务 · 原执行授权不变</span></div><PanelHost key={JSON.stringify([target.origin.ledger_id,target.taskId,target.runId,target.decisionId])} baseUrl={localPanelBase} fetcher={fetcher} initialLocation={location} initialTaskId={target.taskId} initialTaskAction={target.action} focusOnly onExitFocus={onBack} workflowLaunchRequiresPlan scopeLabel="任务所属账本" clientCommands={clientCommands}/></div>
 }
-type ResourceSource={id:string;label:string;fetcher:FetchLike}
 export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,clientCommands,receiptNavigation}:{sourceFetcher?:FetchLike;resourceSources?:ResourceSource[];initialLocation?:PanelReceiptLocation;clientCommands?:ClientCommandReservations;receiptNavigation?:import('./dsh-panel-navigation.ts').ReceiptNavigationControl}){
  const client=useMemo(()=>centerClient(),[]),api=useMemo(()=>createResourcesApi(client),[client]);const [page,setPage]=useState<GlobalTaskPage>(EMPTY),[query,setQuery]=useState(''),[search,setSearch]=useState(''),[workspace,setWorkspace]=useState(''),[archived,setArchived]=useState<boolean | 2>(false),[cursor,setCursor]=useState<string>(),[decisionCursor,setDecisionCursor]=useState<string>(),[route,setRoute]=useState<GlobalTaskView>('tasks'),[pending,setPending]=useState(true),[error,setError]=useState(''),[version,setVersion]=useState(0),[readTarget,setReadTarget]=useState<Target>(),[manage,setManage]=useState<Target>(),[receiptError,setReceiptError]=useState(''),[pageNotice,setPageNotice]=useState('')
  const roleLeave=useRef<((go:()=>void,keep?:()=>void)=>void)|undefined>(undefined)
@@ -129,7 +130,7 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
  const receiptRequest=useRef<AbortController | null>(null)
  const [refreshNonce,setRefreshNonce]=useState(0),[showArchive,setShowArchive]=useState(false)
  const { preferences }=useDisplayPreferences()
- useEffect(()=>{setSourceRoute(undefined);setResourceRoute(undefined);setChosenSource('')},[sourceFetcher])
+ useEffect(()=>{setSourceRoute(undefined);setResourceRoute(old=>old==='workflows'?old:undefined);setChosenSource('')},[sourceFetcher])
  useEffect(()=>{setPage(old=>({...EMPTY,workspaces:old.workspaces}));setError('')},[search,workspace,archived,cursor,decisionCursor,route])
  const apis=useRef(new Map<string,ReturnType<typeof createResourcesApi>>())
  const apiFor=(id:string)=>{let a=apis.current.get(id);if(!a){a=createResourcesApi(centerClient(id));apis.current.set(id,a)}return a}
@@ -192,11 +193,11 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
  function decisionTarget(row:GlobalDecisionRow):Target {
   return {origin:row.origin,taskId:row.task_id,runId:row.run_id,decisionId:row.decision_id}
  }
- const backLabel = showRoles?'返回角色管理':route === 'results' ? '返回结果管理' : route === 'overview' ? '返回总览' : route === 'decisions' ? '返回审批中心' : route === 'effects' ? '返回操作核验' : '返回全部任务'
+ const backLabel = resourceRoute==='workflows'?'返回流程目录':showRoles?'返回角色管理':route === 'results' ? '返回结果管理' : route === 'overview' ? '返回总览' : route === 'decisions' ? '返回审批中心' : route === 'effects' ? '返回操作核验' : '返回全部任务'
  function openSource(next: PanelRoute) {
    dismissReceipt()
    if (sourceFetcher) setSourceRoute({route:next, fetcher:sourceFetcher})
-   else if(next==='memory'||next==='workflows'||next==='settings'||next==='activity'){setResourceRoute(next);setChosenSource('')}
+   else if(next==='memory'||next==='settings'||next==='activity'){setResourceRoute(next);setChosenSource('')}
    else setReceiptError('此来源工具需要活动会话；全局总览、任务及审批查询仍可使用。')
  }
  function navigate(next: PanelRoute) {
@@ -207,6 +208,7 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
    setFilterOpen(false)
    setReadTarget(undefined); setShowArchive(false);setResourceRoute(undefined);setManage(undefined)
    setShowRoles(next==='roles')
+   if(next==='workflows'){dismissReceipt();setSourceRoute(undefined);setResourceRoute(next);return}
    if(next==='roles'){dismissReceipt();setSourceRoute(undefined);return}
    if (!isGlobalTaskView(next)) { openSource(next); return }
    dismissReceipt()
@@ -228,15 +230,17 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
    const go=()=>read({origin,taskId,runId})
    if(roleLeave.current)roleLeave.current(go);else go()
  }}/></PanelShell>
+ if(resourceRoute==='workflows'&&!readTarget&&!manage)return <PanelShell rolesEnabled activeRoute="workflows" onNavigate={navigate} serviceConnected={confirmedIndex}>
+   <GlobalWorkflows sources={resourceSources} clientCommands={clientCommands} onOpenRun={(origin,taskId,runId)=>read({origin,taskId,runId})}/>
+ </PanelShell>
  if(resourceRoute==='settings'&&!sourceFetcher)return <PanelShell rolesEnabled activeRoute="settings" onNavigate={navigate} serviceConnected={confirmedIndex}>
    <section className="ops-page ops-settings-page"><header className="ops-page-header"><div><h1>设置</h1>
      <p className="ops-meta">打开工作区会话后可配置该会话的模型和执行方式。</p>
    </div></header><div className="ops-settings-section"><PluginUpdates/><DisplayPreferenceSettings/>{archiveLink}</div></section>
  </PanelShell>
- if(resourceRoute&&!sourceFetcher)return <PanelShell rolesEnabled activeRoute={resourceRoute} onNavigate={navigate} serviceConnected={confirmedIndex} streamStatus="polling">
-   <section className="ops-page ops-resource-page"><h1>{resourceRoute==='memory'?'记忆管理':resourceRoute==='activity'?'事件日志':'Workflow 管理'}</h1>
-     <label className="ops-source-selector">来源会话 <select className="ops-field" title={resourceSource?.label} value={resourceSource?.id??''} onChange={e=>setChosenSource(e.target.value)}><option value="">选择工作区与会话</option>
-       {resourceSources.map(s=><option key={s.id} value={s.id} title={s.label}>{s.label}</option>)}</select></label>
+ if((resourceRoute==='memory'||resourceRoute==='activity')&&!sourceFetcher)return <PanelShell rolesEnabled activeRoute={resourceRoute} onNavigate={navigate} serviceConnected={confirmedIndex} streamStatus="polling">
+   <section className="ops-page ops-resource-page"><h1>{resourceRoute==='memory'?'记忆管理':'事件日志'}</h1>
+     <ResourcePicker sources={resourceSources} selected={resourceSource} onChange={setChosenSource} />
      {!resourceSources.length&&<p>在 DSH 打开一个工作区会话后，即可查看该来源的记录。</p>}
      {resourceSource&&<PanelHost key={resourceRoute+resourceSource.id} baseUrl={localPanelBase} fetcher={resourceSource.fetcher} initialRoute={resourceRoute}
        focusOnly onExitFocus={()=>setResourceRoute(undefined)} scopeLabel={resourceSource.label} workflowLaunchRequiresPlan clientCommands={clientCommands}/>}

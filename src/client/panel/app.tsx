@@ -61,7 +61,8 @@ export type PanelAppProps = {
   taskTriggersEnabled?: boolean
   reworkPlannerEnabled?: boolean
   initialRoute?: PanelRoute
-  onGlobalNavigate?: (route: GlobalTaskView|'roles') => void
+  initialWorkflowId?: string
+  onGlobalNavigate?: (route: GlobalTaskView|'roles'|'workflows') => void
   initialLocation?: PanelReceiptLocation
   initialTaskId?: string
   initialTaskAction?: TaskDetailScreenProps['initialAction']
@@ -106,7 +107,8 @@ export function PanelApp(props: PanelAppProps) {
   const [taskRunId, setTaskRunId] = useState<string | undefined>(props.initialLocation?.kind === 'task' ? props.initialLocation.runId : undefined)
   const [taskAction, setTaskAction] = useState<TaskDetailScreenProps['initialAction']>(props.initialTaskAction)
   const taskTrigger = useRef<HTMLElement | null>(null)
-  const [workflowId, setWorkflowId] = useState<string | null>(null)
+  const focusedWorkflow = props.focusOnly && props.onExitFocus ? props.initialWorkflowId : undefined
+  const [workflowId, setWorkflowId] = useState<string | null>(focusedWorkflow ?? null)
   const [decisionId, setDecisionId] = useState<string | undefined>(props.initialLocation?.kind === 'decision' ? props.initialLocation.decisionId : undefined)
   const [reloadVersion, setReloadVersion] = useState(0)
   const [settingsReloadVersion, setSettingsReloadVersion] = useState(0)
@@ -238,7 +240,7 @@ export function PanelApp(props: PanelAppProps) {
   ]
 
   function navigate(next: PanelRoute) {
-    if (props.onGlobalNavigate && (isGlobalTaskView(next)||next==='roles')) { props.onGlobalNavigate(next); return }
+    if (props.onGlobalNavigate && (isGlobalTaskView(next)||next==='roles'||next==='workflows')) { props.onGlobalNavigate(next); return }
     setDecisionId(undefined); setRoute(next)
     if (next !== 'tasks') setTaskId(null)
     if (next !== 'workflows') setWorkflowId(null)
@@ -301,8 +303,8 @@ export function PanelApp(props: PanelAppProps) {
     </div></section>
   } else if (route === 'workflows') {
     screen = <>
-      <div hidden={workflowId !== null}><WorkflowListScreen api={api} onSelectWorkflow={setWorkflowId} reloadVersion={reloadVersion} onSnapshot={onSnapshot} commands={commands} /></div>
-      {workflowId && <WorkflowCanvas key={workflowId} api={api} workflowId={workflowId} onBack={() => setWorkflowId(null)}
+      {!focusedWorkflow && <div hidden={workflowId !== null}><WorkflowListScreen api={api} onSelectWorkflow={setWorkflowId} reloadVersion={reloadVersion} onSnapshot={onSnapshot} commands={commands} /></div>}
+      {workflowId && <WorkflowCanvas key={workflowId} api={api} workflowId={workflowId} onBack={() => focusedWorkflow ? props.onExitFocus?.() : setWorkflowId(null)}
           onOpenRun={(task, run) => { taskTrigger.current = null; setTaskAction(undefined); setTaskId(task); setTaskRunId(run) }}
           reloadVersion={reloadVersion} onSnapshot={onSnapshot} commands={commands} />}
     </>

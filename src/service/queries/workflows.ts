@@ -200,54 +200,56 @@ export function listWorkflowSummaries(db: Db, params: ListWorkflowParams = {}): 
 }
 
 export function getWorkflowSnapshot(db: Db, workflowId: string, localSourceScope?:string): { item: WorkflowView; as_of_seq: number } {
-  return withReadTx(db, (ctx) => {
-    assertLocalWorkflowAccess(ctx.tx,workflowId,localSourceScope)
-    const access=localWorkflowAccess(ctx.tx,localSourceScope)
-    const readonlyPublication=equivalentImportedWorkflow(ctx.tx,workflowId)
-    const row = ctx.tx.get<SummaryRow>(summarySelect(!!access.scope) + ' WHERE w.workflow_id = ?', [...(access.scope?[access.scope]:[]),workflowId])
-    if (!row) throw new OrchError('WORKFLOW_NOT_FOUND', '工作流不存在', { workflow_id: workflowId })
-    const workflow = summaryFromRow(row,readonlyPublication)
-    const draft = workflow.has_draft
-      ? {
-          revision: Number(row.draft_revision),
-          based_on_version: row.draft_based_on_version === null || row.draft_based_on_version === undefined
-            ? null : Number(row.draft_based_on_version),
-          definition: parseJson(row.draft_doc_json),
-          definition_hash: String(row.draft_definition_hash ?? ''),
-          updated_at: String(row.draft_updated_at ?? ''),
-          updated_by: String(row.draft_updated_by ?? ''),
-        }
-      : null
-    const currentRow = row.current_version === null || row.current_version === undefined
-      ? undefined
-      : workflowVersionRow(ctx, workflowId, String(row.current_version))
-    const current = currentRow ? versionView(currentRow,readonlyPublication) : null
-    let errors: ValidationIssue[] = []
-    let warnings: ValidationIssue[] = []
-    if (draft) {
-      const result = validateSaveLayer(draft.definition)
-      errors = result.report.errors
-      warnings = result.hints.errors
-    }
-    const versions = ctx.tx.all<Record<string, unknown>>(
-      'SELECT version, created_at, publish_note FROM workflow_versions WHERE workflow_id = ? ORDER BY CAST(version AS INTEGER) DESC LIMIT ?',
-      [workflowId, WORKFLOW_VERSIONS_MAX],
-    ).map((version) => ({
-      version: Number(version.version),
-      published_at: String(version.created_at ?? ''),
-      publish_note: readonlyPublication ? '历史等价发布定义；原始发布记录见各自历史账本' : String(version.publish_note ?? ''),
-    }))
-    return {
-      item: { workflow, draft, current, validation: { errors, warnings }, versions,
-        recent_tests: ctx.tx.all<{ test_id: number; result_json: string }>(
-          'SELECT test_id,result_json FROM workflow_draft_tests WHERE workflow_id=? ORDER BY test_id DESC LIMIT 20',
-          [workflowId],
-        ).map(({ test_id, result_json }) => ({ ...JSON.parse(result_json) as WorkflowDraftTest, test_id })),
-        critical_approval_count: countWorkflowCriticalApprovals(ctx.tx, workflowId,access.scope),
-      },
-      as_of_seq: ctx.as_of_seq,
-    }
-  })
+  return withReadTx(db, ctx => readWorkflowSnapshot(ctx, workflowId, localSourceScope))
+}
+
+export function readWorkflowSnapshot(ctx: ReadCtx, workflowId: string, localSourceScope?: string): { item: WorkflowView; as_of_seq: number } {
+  assertLocalWorkflowAccess(ctx.tx,workflowId,localSourceScope)
+  const access=localWorkflowAccess(ctx.tx,localSourceScope)
+  const readonlyPublication=equivalentImportedWorkflow(ctx.tx,workflowId)
+  const row = ctx.tx.get<SummaryRow>(summarySelect(!!access.scope) + ' WHERE w.workflow_id = ?', [...(access.scope?[access.scope]:[]),workflowId])
+  if (!row) throw new OrchError('WORKFLOW_NOT_FOUND', '工作流不存在', { workflow_id: workflowId })
+  const workflow = summaryFromRow(row,readonlyPublication)
+  const draft = workflow.has_draft
+    ? {
+        revision: Number(row.draft_revision),
+        based_on_version: row.draft_based_on_version === null || row.draft_based_on_version === undefined
+          ? null : Number(row.draft_based_on_version),
+        definition: parseJson(row.draft_doc_json),
+        definition_hash: String(row.draft_definition_hash ?? ''),
+        updated_at: String(row.draft_updated_at ?? ''),
+        updated_by: String(row.draft_updated_by ?? ''),
+      }
+    : null
+  const currentRow = row.current_version === null || row.current_version === undefined
+    ? undefined
+    : workflowVersionRow(ctx, workflowId, String(row.current_version))
+  const current = currentRow ? versionView(currentRow,readonlyPublication) : null
+  let errors: ValidationIssue[] = []
+  let warnings: ValidationIssue[] = []
+  if (draft) {
+    const result = validateSaveLayer(draft.definition)
+    errors = result.report.errors
+    warnings = result.hints.errors
+  }
+  const versions = ctx.tx.all<Record<string, unknown>>(
+    'SELECT version, created_at, publish_note FROM workflow_versions WHERE workflow_id = ? ORDER BY CAST(version AS INTEGER) DESC LIMIT ?',
+    [workflowId, WORKFLOW_VERSIONS_MAX],
+  ).map((version) => ({
+    version: Number(version.version),
+    published_at: String(version.created_at ?? ''),
+    publish_note: readonlyPublication ? '历史等价发布定义；原始发布记录见各自历史账本' : String(version.publish_note ?? ''),
+  }))
+  return {
+    item: { workflow, draft, current, validation: { errors, warnings }, versions,
+      recent_tests: ctx.tx.all<{ test_id: number; result_json: string }>(
+        'SELECT test_id,result_json FROM workflow_draft_tests WHERE workflow_id=? ORDER BY test_id DESC LIMIT 20',
+        [workflowId],
+      ).map(({ test_id, result_json }) => ({ ...JSON.parse(result_json) as WorkflowDraftTest, test_id })),
+      critical_approval_count: countWorkflowCriticalApprovals(ctx.tx, workflowId,access.scope),
+    },
+    as_of_seq: ctx.as_of_seq,
+  }
 }
 
 export function getWorkflowVersionSnapshot(db: Db, workflowId: string, version: number, localSourceScope?:string): { item: WorkflowVersionView; as_of_seq: number } {

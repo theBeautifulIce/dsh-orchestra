@@ -17,6 +17,7 @@ export type WorkflowCanvasProps = {
   api: ResourcesApi
   workflowId: string
   onBack: () => void
+  onEdit?: () => void
   onOpenRun?: (taskId: string, runId: string) => void
   reloadVersion?: number
   onSnapshot?: (asOfSeq: number) => void
@@ -24,7 +25,7 @@ export type WorkflowCanvasProps = {
   commands?: WorkflowCommandsApi | null
 }
 
-export function WorkflowCanvas({ api, workflowId, onBack, onOpenRun, reloadVersion = 0, onSnapshot, commands = null }: WorkflowCanvasProps) {
+export function WorkflowCanvas({ api, workflowId, onBack, onEdit, onOpenRun, reloadVersion = 0, onSnapshot, commands = null }: WorkflowCanvasProps) {
   const [workflow, setWorkflow] = useState<WorkflowView | null>(null)
   const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState(false)
@@ -83,6 +84,7 @@ export function WorkflowCanvas({ api, workflowId, onBack, onOpenRun, reloadVersi
           <span>{workflow.workflow.active_task_count} 个活跃任务</span>
         </div>}
       </div>
+      {onEdit && changeable && !loading && !failed && <button type="button" className="ops-button" onClick={onEdit}>编辑流程</button>}
       {commands?.setWorkflowStatus && changeable && <PanelCommandButton className="ops-button" aria-expanded={confirmStatus}
         disabled={statusBusy || loading || failed} onClick={() => setConfirmStatus((open) => !open)}>{action} Workflow</PanelCommandButton>}
     </header>

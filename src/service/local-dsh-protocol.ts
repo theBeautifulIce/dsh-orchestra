@@ -10,7 +10,7 @@ export const executionPermissionsPath = '/v1/settings/execution-permissions'
 export const responseHeaders = ['content-type', 'content-disposition', 'cache-control', 'x-content-type-options']
 const catalog = {
   GET: new Set([
-    '/v1/local-role-options','/v1/local-roles','/v1/local-role-history','/v1/local-role-metrics','/v1/local-task-center', '/v1/local-task-center/origin', '/v1/local-task-center/legacy-archive', '/v1/local-memory-history', '/v1/local-memory-history/items/get',
+    '/v1/local-workflows', '/v1/local-role-options','/v1/local-roles','/v1/local-role-history','/v1/local-role-metrics','/v1/local-task-center', '/v1/local-task-center/origin', '/v1/local-task-center/legacy-archive', '/v1/local-memory-history', '/v1/local-memory-history/items/get',
     '/v1/run-notes', '/v1/run-coordination',
     chatRoutingPath,
     taskCommandPath,

@@ -162,30 +162,32 @@ export function listRuns(db: Db, opts: RunFilters = {}): { items: RunSummary[]; 
   const limit = opts.limit ?? 50
   if (!Number.isInteger(limit) || limit < 1) throw new OrchError('PAYLOAD_SCHEMA_INVALID', 'limit 要是正整数', { limit })
   if (limit > 100) throw new OrchError('RANGE_TOO_LARGE', '一次最多要 100 条', { limit })
-  return withReadTx(db, (ctx) => {
-    const source=profileQueryScope(ctx.tx,opts.localSourceScope)
-    const clauses: string[] = []
-    const values: (string | number)[] = []
-    if(source){clauses.push(profileTaskPredicate(source,'run'));values.push(source)}
-    if (opts.task_id) { clauses.push('r.task_id = ?'); values.push(opts.task_id) }
-    if (opts.workflow_id) { clauses.push('r.workflow_id = ?'); values.push(opts.workflow_id) }
-    const scope = profileCursorFilter({ task_id: opts.task_id ?? null, workflow_id: opts.workflow_id ?? null },source)
-    if (opts.cursor) {
-      const cursor = decodeCursor(opts.cursor, 'runs', scope)
-      clauses.push('(r.created_at < ? OR (r.created_at = ? AND r.run_id < ?))')
-      values.push(cursor.last_key, cursor.last_key, cursor.last_id)
-    }
-    const where = clauses.length ? ' WHERE ' + clauses.join(' AND ') : ''
-    const runs = ctx.tx.all<RunRow>(RUN_SELECT + where + ' ORDER BY r.created_at DESC, r.run_id DESC LIMIT ?', [...values, limit + 1])
-    const page = runs.slice(0, limit)
-    const durations = observedRunDurations(ctx, page)
-    const items = page.map(run => toRunSummary(ctx, run, durations))
-    const last = items.at(-1)
-    const next = runs.length > limit && last
-      ? encodeCursor(makeCursor('runs', scope, last.created_at, last.run_id, ctx.as_of_seq))
-      : null
-    return { items, next_cursor: next, as_of_seq: ctx.as_of_seq }
-  })
+  return withReadTx(db, ctx => readRunPage(ctx, opts, limit))
+}
+
+export function readRunPage(ctx: ReadCtx, opts: RunFilters, limit: number) {
+  const source=profileQueryScope(ctx.tx,opts.localSourceScope)
+  const clauses: string[] = []
+  const values: (string | number)[] = []
+  if(source){clauses.push(profileTaskPredicate(source,'run'));values.push(source)}
+  if (opts.task_id) { clauses.push('r.task_id = ?'); values.push(opts.task_id) }
+  if (opts.workflow_id) { clauses.push('r.workflow_id = ?'); values.push(opts.workflow_id) }
+  const scope = profileCursorFilter({ task_id: opts.task_id ?? null, workflow_id: opts.workflow_id ?? null },source)
+  if (opts.cursor) {
+    const cursor = decodeCursor(opts.cursor, 'runs', scope)
+    clauses.push('(r.created_at < ? OR (r.created_at = ? AND r.run_id < ?))')
+    values.push(cursor.last_key, cursor.last_key, cursor.last_id)
+  }
+  const where = clauses.length ? ' WHERE ' + clauses.join(' AND ') : ''
+  const runs = ctx.tx.all<RunRow>(RUN_SELECT + where + ' ORDER BY r.created_at DESC, r.run_id DESC LIMIT ?', [...values, limit + 1])
+  const page = runs.slice(0, limit)
+  const durations = observedRunDurations(ctx, page)
+  const items = page.map(run => toRunSummary(ctx, run, durations))
+  const last = items.at(-1)
+  const next = runs.length > limit && last
+    ? encodeCursor(makeCursor('runs', scope, last.created_at, last.run_id, ctx.as_of_seq))
+    : null
+  return { items, next_cursor: next, as_of_seq: ctx.as_of_seq }
 }
 
 export function getRun(db: Db, runId: string, options?: { includeAcceptanceArtifactIds?: boolean }): RunSummary {

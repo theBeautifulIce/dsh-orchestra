@@ -227,6 +227,14 @@ Ordinary execution nodes run only native tools confirmed to be read-only.
 
 The current main-branch personal Desktop adapter supports local task routing, execution, and bounded same-run coordination for eligible authorized attempts. Independent cross-run checks, durable memory writes, shared trial rings, and the QQ on-call connector still require trusted host integration. Supported deferred drafts are isolated by source conversation and have a 30-minute checkpoint lifetime; recovery follows host state, recorded facts, and authorization. When memory is wired, **Organize as memory** requires review and approval of the proposal, source, and scope. Project context and task notes work independently of durable memory.
 
+### Find a workflow
+
+Open **Orchestra → Workflow management** to search authorized workspaces and inspect a workflow and its versions. You can open the catalog without a chat. Switching chats keeps your current list or detail open.
+
+- **Reusable** opens first and includes drafts and published workflows. Enabled, published workflows can be reused in their workspace.
+- **Task-specific** keeps workflows generated for individual tasks, including trial runs. They stay with their original tasks. Switching chats preserves them and never promotes them to templates.
+- **Create or edit** lets you confirm the destination. Run history is limited to the original source. Sealed history is read-only. The catalog warns when some sources cannot be verified.
+
 ### If a task needs attention
 
 | What you see | Next step |

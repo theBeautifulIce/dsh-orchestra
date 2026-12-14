@@ -1,3 +1,4 @@
+import { readWorkflowCatalog, readWorkflowResource } from './local-workflow-catalog.ts'
 import { readRoleHistory } from './fixed-role-details.ts'
 import { roleDirectory } from './fixed-roles.ts'
 import { roleMetrics } from './queries/role-metrics.ts'
@@ -92,7 +93,7 @@ export function createLocalTaskCenterRead(options: Options) {
     })
   }
   const browser = createArtifactBrowserReader({ read: readArtifact })
-  const json = (data: unknown) => Response.json(okEnvelope(0, data), { headers: { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } })
+  const json = (data: unknown, seq = 0) => Response.json(okEnvelope(seq, data), { headers: { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } })
 
   return {
     withOrigin,
@@ -110,6 +111,21 @@ export function createLocalTaskCenterRead(options: Options) {
           // Discovery reports the read port, not an execution grant. It must
           // never resolve a Session, create credentials or start a writer.
           return json({ ok: true, scope: 'task-center', read_only: true, ...status })
+        }
+        if (request.method === 'GET' && target.pathname === '/v1/local-workflows') {
+          if (query.size !== 2 || !query.has('path')) throw new OrchError('FORBIDDEN', '流程目录只接受全局面板读取')
+          const master = await options.master()
+          check(request)
+          const page = await readWorkflowCatalog(options, master ?? '', target, AbortSignal.any([signal, request.signal]))
+          check(request)
+          return json(page)
+        }
+        if (request.method === 'GET' && (target.pathname === '/v1/workflows/get'
+          || (target.pathname === '/v1/runs' && target.searchParams.has('workflow_id') && !target.searchParams.has('task_id')))) {
+          if (query.size !== 3 || !query.has('path')) throw new OrchError('FORBIDDEN', '请指定唯一的流程来源')
+          const result = readWorkflowResource(options, await requireMaster(), query.get('ledgerId') ?? '', target)
+          check(request)
+          return json(result.item, result.as_of_seq)
         }
         if (request.method==='GET' && ['/v1/local-roles','/v1/local-role-history'].includes(target.pathname)) {
           const master=await requireMaster()
