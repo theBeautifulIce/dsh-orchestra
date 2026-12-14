@@ -26,7 +26,10 @@ const error=code=>e=>e?.code===code
 const receipt=(s,id)=>({sourceScope:s,messageKey:'m-'+id,requestKey:'r-'+id,inputHash:'h-'+id,signal:new AbortController().signal,assertCurrent(){}})
 test('local source is adopted once from a signed ledger, old plan and task identities stay unchanged',t=>{
  const db=ledger(t,82);withTx(db,tx=>{setOwner(tx);task(tx,'old');plan(tx,'old-plan','old');run(tx,'old-run','old');node(tx,'old-node','old-run');launch(tx,'old-plan','old','old-run');bindChatPlan(tx,receipt(A.identity,'old'),'old-plan')});
- const old=db.raw.prepare('SELECT * FROM task_plans').all();assert.deepEqual(applySteps(db,steps),[83,84,85,86,87,88,89]);withTx(db,adopt);withTx(db,adopt);
+ const old=db.raw.prepare('SELECT * FROM task_plans').all()
+ const pending=steps.filter(step=>step.version>82).map(step=>step.version)
+ assert.deepEqual(applySteps(db,steps),pending)
+ withTx(db,adopt);withTx(db,adopt);
  assert.deepEqual(db.raw.prepare('SELECT * FROM task_plans').all(),old);assert.deepEqual(resolveLocalNodeAuthority(db,'old-node'),{...A,taskId:'old',runId:'old-run',nodeRunId:'old-node',attempt:1});assert.deepEqual(applySteps(db,steps),[]);
  assert.throws(()=>withTx(db,tx=>adoptProvenLocalLegacyAuthority(tx,B,deriveLedgerSecret(master,B.identity))),error('FORBIDDEN'));
 })
@@ -85,12 +88,18 @@ test('one ledger routes root, child and attempts to their own tools and workspac
 })
 
 test('source denial may settle only the same queued attempt and never another run or cancellation',t=>{
- const db=ledger(t);withTx(db,tx=>{registerLocalExecutionSource(tx,A);registerLocalExecutionSource(tx,B);for(const [id,source] of [['a',A],['b',B]]){task(tx,id);bindLocalTaskSource(tx,id,source.identity);run(tx,'r'+id,id);node(tx,'n'+id,'r'+id)}});
+ // Execution starts after the writer has applied the current task-control schema.
+ const db=ledger(t,steps.length);withTx(db,tx=>{registerLocalExecutionSource(tx,A);registerLocalExecutionSource(tx,B);for(const [id,source] of [['a',A],['b',B]]){task(tx,id);bindLocalTaskSource(tx,id,source.identity);run(tx,'r'+id,id);node(tx,'n'+id,'r'+id)}});
  const read=(run,node,attempt=1)=>localPreflightDenialEligibility(db,run,node,attempt);
  const gen=db.raw.prepare("SELECT action_generation FROM node_runs WHERE node_run_id='na'").get().action_generation;
  assert.deepEqual(localPreflightDenialEligibility(db,'ra','na',1,gen),{kind:'eligible'});
  assert.deepEqual(localPreflightDenialEligibility(db,'ra','na',1,gen+1),{kind:'moved',status:'queued'});
  assert.deepEqual(read('ra','na'),{kind:'eligible'});assert.deepEqual(read('rb','na'),{kind:'unbound'});assert.deepEqual(read('ra','na',2),{kind:'moved',status:'queued'});
+ db.raw.prepare('UPDATE tasks SET operator_paused_at=? WHERE task_id=?').run(now,'a')
+ assert.deepEqual(read('ra','na'),{kind:'moved',status:'queued'})
+ assert.deepEqual(read('rb','nb'),{kind:'eligible'})
+ db.raw.prepare('UPDATE tasks SET operator_paused_at=NULL WHERE task_id=?').run('a')
+ assert.deepEqual(read('ra','na'),{kind:'eligible'})
  db.raw.prepare('UPDATE runs SET cancel_requested_at=? WHERE run_id=?').run(now,'ra');assert.deepEqual(read('ra','na'),{kind:'moved',status:'queued'});assert.deepEqual(read('rb','nb'),{kind:'eligible'});
  db.raw.exec("UPDATE node_runs SET status='started' WHERE node_run_id='nb'");assert.deepEqual(read('rb','nb'),{kind:'moved',status:'started'});
  assert.equal(isLocalExecutionDenial(new Error('FORBIDDEN')),false);
