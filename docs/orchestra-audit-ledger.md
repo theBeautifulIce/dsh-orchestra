@@ -431,3 +431,7 @@ G1–G5 签署依赖的专项从 `01b3571` 开始。候选范围、默认联检�
 ### 2026-12-14 · 五阶段维护 R4
 
 第 1 轮，`95a981ed`。P0 和 P1 均为 0，P2 0，P3 0。[范围、回归、独立结论及边界](audits/S6-refactor-R4-independent-audit-round1.md)。
+
+### 2026-12-14 · 五阶段维护 R5
+
+第 1 轮，`00037684`。P0 和 P1 均为 0。原有 P2 1，P3 1。[范围、回归、独立结论及边界](audits/S6-refactor-R5-independent-audit-round1.md)。
