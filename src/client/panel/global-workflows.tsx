@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { catalogKey, type CatalogWorkflow, type WorkflowCatalogPage, type WorkflowKind } from '../../core/local-workflow-catalog.ts'
 import { ApiError } from '../api/client.ts'
 import { createResourcesApi } from '../api/resources.ts'
@@ -7,10 +7,12 @@ import { centerClient, localPanelBase } from '../dsh-task-center-api.ts'
 import { PanelHost } from '../panel-host.tsx'
 import { ResourcePicker, resourceKey, type ResourceSource } from './resource-picker.tsx'
 import { formatTaskDate } from './task-run-steps.tsx'
+import { PanelShell, type PanelRoute } from './shell.tsx'
 import { WorkflowCanvas } from './workflow-canvas.tsx'
 import { WorkflowStatusBadge } from './workflow-list.tsx'
 
 type Props = {
+  onNavigate: (route: PanelRoute) => void
   sources: ResourceSource[]
   clientCommands?: ClientCommandReservations
   onOpenRun: (origin: CatalogWorkflow['origin'], taskId: string, runId: string) => void
@@ -24,7 +26,7 @@ function sourceLabel(row: CatalogWorkflow, workspaces: WorkflowCatalogPage['work
     source_state === 'archived' ? '来源已归档' : source_state === 'unavailable' ? '来源已断开' : ''].filter(Boolean).join(' · ')
 }
 
-export function GlobalWorkflows({ sources, clientCommands, onOpenRun }: Props) {
+export function GlobalWorkflows({ onNavigate, sources, clientCommands, onOpenRun }: Props) {
   const client = useMemo(() => centerClient(), [])
   const [scope, setScope] = useState<WorkflowKind>('reusable')
   const [search, setSearch] = useState(''), [query, setQuery] = useState('')
@@ -39,7 +41,6 @@ export function GlobalWorkflows({ sources, clientCommands, onOpenRun }: Props) {
   const api = useMemo(() => ledgerId ? createResourcesApi(centerClient(ledgerId)) : undefined, [ledgerId])
   const reset = () => { setCursor(undefined); setVersion(n => n + 1) }
   useEffect(() => {
-    if (editor) return
     const abort = new AbortController()
     setPage(undefined)
     setError('')
@@ -56,13 +57,18 @@ export function GlobalWorkflows({ sources, clientCommands, onOpenRun }: Props) {
       } else setError(cause instanceof Error ? cause.message : '读取流程失败，请重试。')
     })
     return () => abort.abort()
-  }, [client, scope, query, workspace, status, cursor, version, editor])
+  }, [client, scope, query, workspace, status, cursor, version])
+
+  // The task index stops polling on this route. Only the catalog response
+  // describes this read connection. The editor has its own PanelHost.
+  const render = (content: ReactNode) => <PanelShell rolesEnabled activeRoute="workflows" onNavigate={onNavigate}
+    serviceConnected={!!page} connectionPending={!page && !error}>{content}</PanelShell>
 
   // Write tools use only an explicitly opened, independently guarded host
   // connection. A catalog request never opens an editor or resolves a session.
   if (editor) {
     const close = () => { setEditor(undefined); setSelected(undefined); reset() }
-    return <section className="ops-page ops-resource-page">
+    return render(<section className="ops-page ops-resource-page">
       <header className="ops-page-header">
         <div><h1>{editor.workflowId ? '编辑流程' : '新建或编辑流程'}</h1>
           <p className="ops-meta">更改会保存到所选工作区。发布和执行仍需原有授权。</p></div>
@@ -75,26 +81,26 @@ export function GlobalWorkflows({ sources, clientCommands, onOpenRun }: Props) {
           initialWorkflowId={editor.workflowId} focusOnly onExitFocus={close} scopeLabel={source.label}
           workflowLaunchRequiresPlan clientCommands={clientCommands} />
       </> : (!sources.length || editor.workflowId) && <p role="status">没有可用的编辑来源。请先在 DSH 恢复对应工作区的授权。</p>}
-    </section>
+    </section>)
   }
   const workspaces = page?.workspaces ?? []
   if (selected && api) {
     const { origin, workflow_id } = selected
     const binding = !origin.read_only && !selected.readonly_publication && origin.source_state === 'available'
       && sources.find(s => s.id === resourceKey(origin.workspace_id, origin.session_id))
-    return <section className="ops-page">
+    return render(<section className="ops-page">
       <div className="ops-actions">
         <span className="ops-meta">{labels[selected.scope]} · {sourceLabel(selected, workspaces)} · 运行记录仅含此来源</span>
       </div>
       <WorkflowCanvas key={catalogKey(selected)} workflowId={workflow_id} api={api} onBack={() => setSelected(undefined)}
         onEdit={binding ? () => setEditor({ sourceId: binding.id, workflowId: workflow_id }) : undefined}
         onOpenRun={(task, run) => onOpenRun(origin, task, run)} />
-    </section>
+    </section>)
   }
   const empty = page?.unavailable_ledgers ? '已读取的来源中没有匹配流程。'
     : workspace || status || query ? '没有符合条件的流程。'
     : scope === 'reusable' ? '还没有可复用流程。任务自动生成的流程保存在“任务专属”中。' : '还没有任务专属流程。'
-  return <section className="ops-page ops-resource-page" aria-labelledby="catalog-title">
+  return render(<section className="ops-page ops-resource-page" aria-labelledby="catalog-title">
     <header className="ops-page-header">
       <div><h1 id="catalog-title" data-orchestra-motion="title">Workflow 管理</h1>
         <p className="ops-meta">汇总已授权工作区的流程。切换聊天不会改变列表。</p></div>
@@ -144,5 +150,5 @@ export function GlobalWorkflows({ sources, clientCommands, onOpenRun }: Props) {
         </div>}
       </>}
     </div>
-  </section>
+  </section>)
 }

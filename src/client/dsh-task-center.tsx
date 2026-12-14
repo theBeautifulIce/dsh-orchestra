@@ -230,9 +230,8 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
    const go=()=>read({origin,taskId,runId})
    if(roleLeave.current)roleLeave.current(go);else go()
  }}/></PanelShell>
- if(resourceRoute==='workflows'&&!readTarget&&!manage)return <PanelShell rolesEnabled activeRoute="workflows" onNavigate={navigate} serviceConnected={confirmedIndex}>
-   <GlobalWorkflows sources={resourceSources} clientCommands={clientCommands} onOpenRun={(origin,taskId,runId)=>read({origin,taskId,runId})}/>
- </PanelShell>
+ if(resourceRoute==='workflows'&&!readTarget&&!manage)return <GlobalWorkflows onNavigate={navigate}
+   sources={resourceSources} clientCommands={clientCommands} onOpenRun={(origin,taskId,runId)=>read({origin,taskId,runId})}/>
  if(resourceRoute==='settings'&&!sourceFetcher)return <PanelShell rolesEnabled activeRoute="settings" onNavigate={navigate} serviceConnected={confirmedIndex}>
    <section className="ops-page ops-settings-page"><header className="ops-page-header"><div><h1>设置</h1>
      <p className="ops-meta">打开工作区会话后可配置该会话的模型和执行方式。</p>

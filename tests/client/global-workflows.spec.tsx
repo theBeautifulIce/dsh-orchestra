@@ -127,3 +127,39 @@ it('opens editing only on explicit request and pins the workflow source even whe
     expect(writes).toEqual([])
   } finally { v.unmount(); vi.unstubAllGlobals() }
 })
+
+it.each(['pending', 'ready'])('reports the catalog connection independently when the task index is %s', async state => {
+  const index = deferred<Response>(), catalog = deferred<Response>()
+  let reads = 0
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const path = new URL(String(input), 'http://host.test').searchParams.get('path')!
+    if (path.startsWith('/v1/local-task-center') && state === 'pending') return index.promise
+    if (!path.startsWith('/v1/local-workflows')) return response(empty)
+    reads++
+    if (reads === 1) return catalog.promise
+    if (reads === 2) return new Response('temporarily offline', { status: 503 })
+    return response(page([row]))
+  }))
+  const v = await renderPanel(<DshLocalPanel />)
+  const click = async (text: string) => { await v.click(v.findAll('button').find(b => b.textContent?.includes(text))!); await v.flush() }
+  try {
+    await click('Workflow 管理')
+    expect(v.text()).toContain('正在连接')
+    expect(v.text()).not.toContain('服务未连接')
+    await act(async () => catalog.resolve(response(page([row]))))
+    await v.flush()
+    expect(v.text()).toContain('每周核对')
+    expect(v.text()).toContain('服务已连接')
+    expect(v.text()).not.toContain('服务未连接')
+    await act(async () => index.resolve(response(empty)))
+    await v.flush()
+    expect(v.text()).toContain('每周核对')
+    await click('刷新')
+    expect(v.text()).toContain('服务未连接')
+    expect(v.text()).not.toContain('服务已连接')
+    await click('重试')
+    expect(v.text()).toContain('服务已连接')
+    expect(v.text()).toContain('每周核对')
+    expect(reads).toBe(3)
+  } finally { v.unmount(); vi.unstubAllGlobals() }
+})

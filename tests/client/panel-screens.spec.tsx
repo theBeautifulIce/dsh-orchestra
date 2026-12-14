@@ -516,6 +516,21 @@ describe('面板外壳', () => {
     view.unmount()
   })
 
+  it('正在确认连接时不误报断开，命令保持禁用', async () => {
+    const view = await renderPanel(
+      <PanelShell activeRoute="workflows" onNavigate={noop} serviceConnected={false} connectionPending>
+        <PanelCommandButton>执行命令</PanelCommandButton>
+      </PanelShell>,
+    )
+    try {
+      expect(view.text()).toContain('正在连接')
+      expect(view.text()).not.toContain(COPY.serviceDown)
+      expect(view.text()).not.toContain(COPY.staleNotice)
+      const button = view.findAll('button').find(item => item.textContent === '执行命令') as HTMLButtonElement
+      expect(button.disabled).toBe(true)
+    } finally { view.unmount() }
+  })
+
   it('服务没连上时显示未连接并保留过期提示', async () => {
     const view = await renderPanel(
       <PanelShell activeRoute="tasks" onNavigate={noop} serviceConnected={false}>

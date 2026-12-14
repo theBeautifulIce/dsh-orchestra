@@ -38,6 +38,7 @@ export type PanelShellProps = {
   navigationHidden?: boolean
   onNavigate: (route: PanelRoute) => void
   serviceConnected: boolean
+  connectionPending?: boolean
   protocolMismatch?: boolean
   snapshotStale?: boolean
   streamStatus?: StreamStatus
@@ -119,11 +120,11 @@ export function PanelShell(props: PanelShellProps) {
   }
 
   const isStale = props.snapshotStale || props.streamStatus === 'stale'
-  const stateLabel = !props.serviceConnected
-    ? COPY.serviceDown
+  const pending = props.connectionPending && !isStale
+  const stateLabel = pending ? '正在连接' : !props.serviceConnected ? COPY.serviceDown
     : isStale ? '数据可能已过期' : props.streamStatus === 'polling' ? '轮询更新' : props.streamStatus === 'live' ? '实时更新' : '服务已连接'
-  const commandsEnabled = props.serviceConnected && !isStale
-  const commandsUnavailableReason = !props.serviceConnected ? COPY.serviceDown : COPY.staleNotice
+  const commandsEnabled = props.serviceConnected && !isStale && !pending
+  const commandsUnavailableReason = pending || !props.serviceConnected ? stateLabel : COPY.staleNotice
   return <CommandsEnabledContext.Provider value={{ enabled: commandsEnabled, reason: commandsUnavailableReason }}>
     <div ref={viewport} className="ops-panel-viewport" data-orchestra-style={preferences.panelStyle} style={appStyle}>
       <style>{PANEL_LAYOUT_CSS}</style>
@@ -174,12 +175,12 @@ export function PanelShell(props: PanelShellProps) {
             <div className="ops-shell-header-actions">
               <PanelStyleSwitch value={preferences.panelStyle} persistent={persistent} />
               <span role="status" className="ops-connection-state"
-                data-tone={!props.serviceConnected || isStale ? 'warning' : props.streamStatus === 'polling' ? 'info' : 'success'}>
+                data-tone={pending ? 'info' : !props.serviceConnected || isStale ? 'warning' : props.streamStatus === 'polling' ? 'info' : 'success'}>
                 <span className="ops-state-dot" aria-hidden="true" />{stateLabel}
               </span>
             </div>
           </header>
-          {(!props.serviceConnected || isStale) && <div role="status" className="ops-connection-notice" data-orchestra-motion="notice">
+          {!pending && (!props.serviceConnected || isStale) && <div role="status" className="ops-connection-notice" data-orchestra-motion="notice">
             {COPY.staleNotice}。刷新成功后可继续写入。
           </div>}
           <main id="panel-content" ref={content} tabIndex={0}>
