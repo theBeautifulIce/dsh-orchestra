@@ -2,29 +2,20 @@ import { createRunDiagnostics, pageKind, type RunDiagnostics } from './run-diagn
 import { diagnosticsPath,routeLabels } from '../core/run-diagnostics.ts'
 import { pinPlanningRoute, pinnedPlanningRoute } from '../core/planning-evidence.ts'
 import { readHandoffMaterials } from '../core/handoff-materials.ts'
-import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { userInfo } from 'node:os'
-import { basename, dirname, isAbsolute, join, relative } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
-import type { AgentHandle } from '@deepseek-ai/dsh-agent'
-import { z } from 'zod'
 import { updatePath } from '../core/plugin-update.ts'
 import { desktopInstaller, pluginVersion } from './desktop-installer.ts'
 import { createPluginUpdates } from './plugin-updates.ts'
 import { updateAction } from './plugin-releases.ts'
 import { sha256Hex } from '../core/canonical.ts'
-import { ERROR_STATUS, failEnvelope, okEnvelope, OrchError } from '../core/errors.ts'
-import { MEMORY_TOOL_PREFIX } from '../core/memory-graph.ts'
+import { ERROR_STATUS, okEnvelope, OrchError } from '../core/errors.ts'
 import { artifactReceiptLocation, type ArtifactReceiptLocation } from '../core/receipt-location.ts'
-import { MODEL_COMPLEXITIES, MODEL_REF_RE, validModelEffort, type ModelReasoning } from '../executor/model-routing.ts'
-import { ReadOnlyToolRunner, ToolRegistry, type ToolDescriptor } from '../executor/tools.ts'
 import { createDshCommandHandoff } from '../executor/dsh-task-requirements.ts'
 import { appendFileSync as appendOrcDiagnostic, mkdirSync as mkdirOrcDiagnostic, lstatSync as journalStat } from 'node:fs'
-import { createWindowsReadOnlyHost } from '../executor/windows-readonly-host.ts'
-import type { serveDshOrchestra } from '../index.ts'
 import { installNativeChat } from './chat-native.ts'
 import { artifactBrowserPath, artifactDownloadPath, createArtifactBrowserReader } from './artifact-browser.ts'
 import { acceptedArtifactTitle, getArtifactContent } from './queries/artifacts.ts'
@@ -36,21 +27,31 @@ import { checkNativeTaskCommand, createNativeCommandSettings, nativeCommandCheck
 import { DEFAULT_TASK_COMMAND } from '../core/task-command.ts'
 import { createExecutionPermissionSettings, executionPermissionUpdate } from './execution-permission-settings.ts'
 import type { ExecutionPermissionMode } from '../core/execution-permissions.ts'
-import { PROJECT_CONTEXT_FILE, type ProjectContextSource } from './project-shared-context.ts'
 import { requestControlPipe } from './windows-control-pipe.ts'
 import { fileHistoryTask, historyFilingInput } from './local-history-task-folders.ts'
 import { createLocalTaskCenterRead } from './local-task-center-read.ts'
-import { assertLocalLedgerStartup, deriveLedgerSecret, getAuthorizedLedger, ledgerFile, ledgerIdentity, type LedgerOrigin } from './local-task-ownership.ts'
+import {
+  assertLocalLedgerStartup,
+  deriveLedgerSecret,
+  getAuthorizedLedger,
+  ledgerFile,
+  ledgerIdentity,
+} from './local-task-ownership.ts'
 import { createExecutionSchedulerPool, type ConfigurableExecutionScheduler } from './execution-scheduler.ts'
 import { loadConfig } from '../core/config.ts'
-import { liveSourceWorkspace, liveSourceBinding, resolveLiveLocalSource } from './local-live-authority.ts'
-import { assertLocalNodeAuthority, sameLedgerOrigin, registerLocalExecutionSource } from './local-task-authority.ts'
-import { localProfileAuthority, localProfileLedgerName, assertLocalProfileLedgerStartup, type LocalProfileAuthority } from './local-profile-authority.ts'
+import { liveSourceBinding } from './local-live-authority.ts'
+import {
+  localProfileAuthority,
+  localProfileLedgerName,
+  assertLocalProfileLedgerStartup,
+} from './local-profile-authority.ts'
 import { readModelRoutingSettings } from './model-routing-settings.ts'
-import { readPlanningSettings } from './planning-settings.ts'
-import { readExecutionCapacitySettings } from './execution-capacity-settings.ts'
-import { validatePersistedWorkflowConcurrency } from './workflow-concurrency-settings.ts'
-import { assertSettlementGeneration, prepareProfileCutover, readProfileActivation, requireProfileActivation, settlementLocation, type Activation } from './engine-v2-cutover.ts'
+import {
+  assertSettlementGeneration,
+  readProfileActivation,
+  requireProfileActivation,
+  settlementLocation,
+} from './engine-v2-cutover.ts'
 import { canDrainLegacyBlockers, describeLegacyBlockers, scanLegacyCutover, legacyFiles } from './engine-v2-legacy-inventory.ts'
 import { pendingChatReports } from './chat-task-receipts.ts'
 import { createHumanRunCoordination } from './run-coordination.ts'
@@ -70,113 +71,40 @@ import { createRoleChat, roleChatInstructions } from './fixed-role-chat.ts'
 import { mutateRole, roleConfigDirectory, roleWorkload, roleMutation, roleProjectKey } from './fixed-roles.ts'
 import { profilePublicOrigin, profileReadSources, profileLedgerPresent } from './local-profile-reads.ts'
 import type { ChatOutcome } from './chat-display.ts'
+import {
+  routePath,
+  chatRoutingPath,
+  taskCommandPath,
+  taskCommandCheckPath,
+  executionPermissionsPath,
+  responseHeaders,
+  failure,
+  validTarget,
+  localAuthority,
+  localListener,
+} from './local-dsh-protocol.ts'
+import {
+  type LocalOptions,
+  type Serve,
+  type LocalService,
+  type Agent,
+  type Workspace,
+  type Model,
+  type NativeModelCatalog,
+  type Profile,
+  type LocalHost,
+  selectedWorkspace,
+  localDataDirectory,
+  ledgerMaster,
+  ledgerSecret,
+  localModelRef,
+  desktopModelCatalog,
+  localModelsFor,
+  openLocalService,
+  openLocalProfileService,
+} from './local-dsh-service.ts'
 
-const localOptions = z.strictObject({
-  enabled: z.union([z.boolean(), z.literal('desktop')]).default(false),
-  modelCapacity: z.enum(MODEL_COMPLEXITIES).optional(),
-  dataDirectory: z.string().refine(isAbsolute, '必须为绝对路径').optional(),
-  allowWorkspaceListing: z.boolean().default(false),
-  sampleFile: z.string().refine((value) => isAbsolute(value)
-    && /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,110}\.(?:txt|md|csv|json)$/iu.test(basename(value)),
-    '只允许工作区根目录中指定的非隐藏文本文件绝对路径').optional(),
-})
-
-export const localDshHostConfig = z.strictObject({ local: localOptions.prefault({}) }).prefault({})
-
-type LocalOptions = z.output<typeof localOptions>
-type Serve = typeof serveDshOrchestra
-type LocalService = Awaited<ReturnType<Serve>>
-type Agent = AgentHandle['agent']
-type Workspace = { id: string; path: string; sessionIds: readonly string[] }
-export type TrustedLocalReadOnlyCommands = (scope: Readonly<{ workspaceId: string; workspaceRoot: string; sessionId: string }>) =>
-  Promise<{ commands: readonly ToolDescriptor[]; populate(view: string): Promise<void> } | undefined>
-type Model = { provider: string; model: string }
-type NativeModelCatalog = {
-  groups: readonly { id: string; name?: string; models: readonly { id: string; name?: string; reasoning?: ModelReasoning }[] }[]
-  failures?: readonly { id: string; name?: string }[]
-}
-type Credential = { kind: 'grant'; payload: unknown } | { kind: 'api-key'; key?: string }
-type Profile = { name?: string; installAnchor?: string; dir?: string; home?: string }
-
-type LocalHost = Context & {
-  connection: {
-    fetch: { register(route: { path: string; methods: ['GET', 'POST']; requestBody: 'buffered'; fetch(request: Request): Promise<Response> }): () => Promise<void> }
-  }
-  credentials: { modifyRecord(key: string, update: (current: Credential | undefined) => Promise<Credential | undefined>): Promise<Credential | undefined> }
-  workspaceRegistry: { get(id: string): Workspace | undefined; list(): readonly Workspace[]; archivedSessionIds: readonly string[] }
-  sessionController: {
-    resolveAgent(id: string): Promise<{ agent: Agent } | { error: unknown }>
-    modelCatalog?(): Promise<NativeModelCatalog>
-  }
-  workspaceFiles: {
-    list(scope: { sessionId: string; workspaceRoot: string }, path: string, signal: AbortSignal): Promise<{
-      entries: readonly { name: string; type: string; size?: number }[]; truncated: boolean
-    }>
-    read(scope: { sessionId: string; workspaceRoot: string }, path: string, range: { offset: number; limit: number },
-      signal: AbortSignal): Promise<{ text: string; eof: boolean }>
-  }
-}
-
-const routePath = '/api/orchestra.request'
-const chatRoutingPath = '/v1/settings/chat-routing'
-const taskCommandPath = '/v1/settings/task-command'
-const taskCommandCheckPath = '/v1/settings/task-command/check'
-const executionPermissionsPath = '/v1/settings/execution-permissions'
-const responseHeaders = ['content-type', 'content-disposition', 'cache-control', 'x-content-type-options']
-const catalog = {
-  GET: new Set([
-    '/v1/local-role-options','/v1/local-roles','/v1/local-role-history','/v1/local-role-metrics','/v1/local-task-center', '/v1/local-task-center/origin', '/v1/local-task-center/legacy-archive', '/v1/local-memory-history', '/v1/local-memory-history/items/get',
-    '/v1/run-notes', '/v1/run-coordination',
-    chatRoutingPath,
-    taskCommandPath,
-    executionPermissionsPath,
-    '/v1/settings/execution-capacity', '/v1/settings/workflow-concurrency',
-    '/health', '/v1/management-records', '/v1/activity', '/v1/artifacts', '/v1/artifacts/content', '/v1/artifacts/get', '/v1/attestations/get',
-    '/v1/collaboration/scopes', '/v1/collaboration/scopes/get', '/v1/decisions', '/v1/decisions/get', '/v1/effects/review',
-    '/v1/effects/unverified', '/v1/events', '/v1/events/stream', '/v1/evidence/get', '/v1/execution-history', '/v1/ledger/verify',
-    '/v1/memory/batches', '/v1/memory/items/get', '/v1/model-escalation', '/v1/node-runs', '/v1/node-runs/get', '/v1/operations/get', '/v1/rework', '/v1/rework/get',
-    '/v1/rework/holds', '/v1/rework/inspections', '/v1/rework/plan', '/v1/rework/topology', '/v1/runs', '/v1/runs/get', '/v1/settings/model-routing', '/v1/settings/planning-timeouts', '/v1/settings/result-review',
-    '/v1/task-plans/by-task', '/v1/task-plans/progress', '/v1/task-plans/drafts', '/v1/task-plans/capability', '/v1/task-plans/get', '/v1/task-triggers', '/v1/tasks', '/v1/tasks/get', '/v1/tasks/recovery-preview',
-    '/v1/workflows', '/v1/workflows/generate/capability', '/v1/workflows/get', '/v1/workflows/versions/get', '/v1/workspace/overview',
-  ]),
-  POST: new Set([
-    '/v1/local-roles', artifactBrowserPath,
-    artifactDownloadPath,
-    '/v1/run-notes', '/v1/run-coordination', '/v1/runs/stop',
-    chatRoutingPath,
-    taskCommandPath, taskCommandCheckPath,
-    executionPermissionsPath,
-    '/v1/settings/execution-capacity', '/v1/settings/workflow-concurrency',
-    '/v1/collaboration/reassign', '/v1/collaboration/review', '/v1/collaboration/scopes', '/v1/decisions/acknowledge',
-    '/v1/decisions/resolve', '/v1/effects/resolve', '/v1/model-escalation', '/v1/rework/hold', '/v1/rework/inspect',
-    '/v1/rework/plan', '/v1/rework/plan/approve', '/v1/rework/request', '/v1/rework/review', '/v1/runs/start',
-    '/v1/settings/model-routing', '/v1/settings/planning-timeouts', '/v1/settings/result-review', '/v1/task-plans', '/v1/task-plans/confirm', '/v1/task-plans/discard', '/v1/task-plans/materials', '/v1/task-plans/materials/revoke', '/v1/tasks/archive', '/v1/tasks/control', '/v1/local-task-library', '/v1/workflows',
-    '/v1/workflows/generate', '/v1/workflows/open-draft', '/v1/workflows/publish', '/v1/workflows/status', '/v1/workflows/test',
-    '/v1/workflows/update',
-  ]),
-}
-
-function failure(status: number, code: ConstructorParameters<typeof OrchError>[0], message: string) {
-  return Response.json(failEnvelope(0, new OrchError(code, message)), { status, headers: { 'cache-control': 'no-store' } })
-}
-
-function validTarget(raw: string | null, method: string): URL | undefined {
-  if (!raw || raw.length > 8192 || !/^\/(?:health|v1\/[a-z0-9/-]+)(?:\?|$)/u.test(raw) || /[\\#\u0000-\u001f]/u.test(raw)) return
-  const target = new URL(raw, 'http://dsh.internal')
-  const allowed = method === 'GET' ? catalog.GET : method === 'POST' ? catalog.POST : undefined
-  return allowed?.has(target.pathname) ? target : undefined
-}
-
-function localAuthority(request: Request): boolean {
-  const authority = request.headers.get('host')
-  if (!authority || request.headers.get('sec-fetch-site') === 'cross-site') return false
-  return /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?$/iu.test(authority)
-}
-
-function localListener(host: Context): boolean {
-  const address = host.get('webServer')?.host
-  return address === undefined || /^(?:localhost|127\.0\.0\.1|::1|\[::1\])$/iu.test(address)
-}
+export { localDshHostConfig, type TrustedLocalReadOnlyCommands, desktopModelCatalog } from './local-dsh-service.ts'
 
 function compatibleDesktop(profile: Profile | undefined): boolean {
   if (profile?.name !== 'desktop' || !profile.installAnchor) return false
@@ -196,339 +124,6 @@ export function installConfiguredLocalDshHost(ctx: Context, options: LocalOption
   const desktop = compatibleDesktop(ctx.get('profileContext') as Profile | undefined)
   if (options.enabled === 'desktop' && !desktop) return
   installLocalDshHost(ctx, options, serve, desktop)
-}
-
-function selectedWorkspace(host: LocalHost, workspaceId: string, sessionId: string) {
-  return liveSourceWorkspace(host.workspaceRegistry,sessionId,workspaceId)
-}
-
-function localDataDirectory(options: LocalOptions, profile: Profile | undefined): string {
-  if (options.dataDirectory) return options.dataDirectory
-  if (profile?.home && isAbsolute(profile.home)) {
-    // Both Desktop and explicitly enabled hosts keep the ledger location used before the upgrade.
-    return join(profile.home, 'orchestra', 'personal')
-  }
-  throw new OrchError('SERVICE_UNAVAILABLE', '宿主未提供有效的数据目录，无法确认任务账本所属环境')
-}
-
-async function ledgerMaster(host:LocalHost):Promise<string|undefined>{
-  const record=await host.credentials.modifyRecord('dsh-orchestra/local-ledger',async()=>undefined)
-  return record?.kind==='grant'&&typeof record.payload==='string'&&/^[a-f0-9]{64}$/u.test(record.payload)?record.payload:undefined
-}
-async function ledgerSecret(host: LocalHost, identity: string, dbFile: string) {
-  const record = await host.credentials.modifyRecord('dsh-orchestra/local-ledger', async (current) => {
-    if (current || existsSync(dbFile)) return undefined
-    return { kind: 'grant', payload: randomBytes(32).toString('hex') }
-  })
-  if (record?.kind !== 'grant' || typeof record.payload !== 'string' || !/^[a-f0-9]{64}$/u.test(record.payload)) {
-    throw new Error('Orchestra ledger credential has an invalid format')
-  }
-  return deriveLedgerSecret(record.payload,identity)
-}
-
-/** Native source resources belong to an authenticated source, not to the
- * authority writer. Preparing/closing them never opens a ledger or starts a
- * scheduler. The current single-source assembly consumes the same resource
- * port used by task-origin routing. */
-function localModelRef(provider: string, model: string) {
-    const readable = `${provider}/${model}`
-    return !provider.includes('/') && MODEL_REF_RE.test(readable) ? readable
-      : `dsh:${sha256Hex(JSON.stringify([provider, model])).slice(0, 24)}`
-  }
-/** DSH 0.3 moved the provider catalog from sessions to the settings model controller.
- * Select once per read. An empty or failed catalog must never revive old routes. */
-export async function desktopModelCatalog(host: Pick<LocalHost, 'get' | 'sessionController'>): Promise<NativeModelCatalog> {
-  const controller = host.get('modelController') as { catalog(): Promise<NativeModelCatalog> } | undefined
-  if (controller !== undefined && controller !== null) {
-    if (typeof controller.catalog === 'function') return controller.catalog()
-  } else if (typeof host.sessionController.modelCatalog === 'function') {
-    return host.sessionController.modelCatalog()
-  }
-  throw new OrchError('SERVICE_UNAVAILABLE', 'DSH 的模型目录服务尚未就绪。')
-}
-
-const localModelsFor = (catalog: NativeModelCatalog, preferred: Model | undefined, capacity?:LocalOptions['modelCapacity']) => catalog.groups.flatMap((group) => group.models.map((model) => {
-    const efforts = model.reasoning?.efforts.filter(({ id }) => validModelEffort(id)) ?? []
-    const defaultEffort = model.reasoning?.defaultEffort
-    return { provider: group.id, provider_name: group.name, model: model.id, name: model.name,
-      ref: localModelRef(group.id, model.id),
-      capacity: group.id === preferred?.provider && model.id === preferred.model ? capacity ?? null : null,
-      ...(efforts.length ? { reasoning: { efforts, ...(efforts.some(({ id }) => id === defaultEffort) ? { defaultEffort } : {}) } } : {}) }
-  }))
-
-async function openLocalSourceResources(host: LocalHost, options: LocalOptions, workspace: Workspace, sessionId: string,
-  identity: string, human: string) {
-  const origin = {identity, workspaceId:workspace.id, workspacePath:workspace.path,sessionId}
-  const resolved = await host.sessionController.resolveAgent(sessionId)
-  let closed = false
-  const parent = () => {const live=!closed&&localListener(host)?resolveLiveLocalSource(host.workspaceRegistry,human,origin,host.agents.get(sessionId as Agent['session']['id'])):undefined;return 'agent' in resolved&&live===resolved.agent?live:undefined}
-  if (!('agent' in resolved) || !resolved.agent || parent()!==resolved.agent) throw new OrchError('FORBIDDEN','原工作区会话授权已失效')
-  const defaultModel = host.get('agentDefaultModel') as { currentSelection(): Model | undefined } | undefined
-  const currentModel = (agent: Agent | undefined) => agent?.model.current() ?? defaultModel?.currentSelection()
-  const sessionModelRef = (selection: Model | undefined) => selection && localModelRef(selection.provider, selection.model)
-  const registry = new ToolRegistry()
-  const sampleFile = options.sampleFile && relative(workspace.path, dirname(options.sampleFile)) === '' ? basename(options.sampleFile) : undefined
-  const approvedFallback = sampleFile === 'README.md' || sampleFile === 'AGENTS.md' ? sampleFile : undefined
-  const projectScope = { sessionId, workspaceRoot: workspace.path }
-  const projectAuthorized = () => Boolean(parent())
-  const requireProjectParent = () => {
-    const live = parent()
-    if(!live)throw new OrchError('FORBIDDEN','原工作区会话授权已失效')
-    return live
-  }
-  const assertSameProjectParent = (live:Agent) => {
-    if(parent()!==live)throw new OrchError('FORBIDDEN','操作期间工作区或会话授权已变化')
-  }
-  const provider = host.get('orchestraReadonlyCommands') as TrustedLocalReadOnlyCommands | undefined
-  const configured = process.platform === 'win32' && provider && projectAuthorized()
-    ? await Promise.resolve().then(() => provider({ workspaceId: workspace.id, workspaceRoot: workspace.path, sessionId })).catch(() => undefined)
-    : undefined
-  const commands = configured?.commands ?? []
-  const validCommands = commands.length > 0
-    && new Set(commands.map((tool) => tool.name)).size === commands.length
-    && commands.every((tool) => tool.capability === 'read_only' && isAbsolute(tool.command.bin)
-      && tool.command.bin.toLowerCase().endsWith('.exe') && !tool.name.startsWith(MEMORY_TOOL_PREFIX)
-      && tool.name !== 'workspace_read_sample' && tool.name !== 'workspace_list')
-  const commandHost = configured && validCommands
-    ? await createWindowsReadOnlyHost(workspace.path, (view) => configured.populate(view)).catch(() => undefined)
-    : undefined
-  let completion: Promise<void> | undefined
-  const close = () => {
-    closed = true
-    return completion ??= Promise.resolve().then(() => commandHost?.close())
-  }
-  try {
-    // The native command provider is asynchronous and can finish after an
-    // Agent has been replaced or authorization revoked. Do not register the
-    // resulting capabilities on an unrelated or stale source.
-    if(parent()!==resolved.agent)throw new OrchError('FORBIDDEN','初始化期间工作区或会话授权已变化')
-    const commandRegistry = new Set<string>()
-    for (const command of commandHost ? commands : []) {
-      registry.register({ ...command, command: { ...command.command, args: [...command.command.args] } })
-      commandRegistry.add(command.command.bin)
-    }
-    const projectContext: ProjectContextSource = {
-      workspaceRoot: workspace.path, isAuthorized: projectAuthorized, approvedFallback,
-      async read(path, signal) {
-        const files = host.get('workspaceFiles') as LocalHost['workspaceFiles'] | undefined
-        if (!files || !projectAuthorized() || (path !== PROJECT_CONTEXT_FILE && path !== approvedFallback)) {
-          throw new OrchError('FORBIDDEN', '共享项目文字未获当前工作区授权')
-        }
-        const live = requireProjectParent()
-        const result = await files.read(projectScope, path, { offset: 1, limit: 120 }, signal)
-        assertSameProjectParent(live)
-        return result
-      },
-      ...(options.allowWorkspaceListing ? {
-        async list(signal: AbortSignal) {
-          if (!projectAuthorized()) throw new OrchError('FORBIDDEN', '共享项目目录未获当前工作区授权')
-          const live = requireProjectParent()
-          const result = await host.workspaceFiles.list(projectScope, '.', signal)
-          assertSameProjectParent(live)
-          return result
-        },
-      } : {}),
-    }
-    if (options.allowWorkspaceListing) registry.register({
-      name: 'workspace_list', capability: 'read_only', command: { bin: 'dsh:workspace.list', args: ['.'] },
-    })
-    if (sampleFile) registry.register({
-      name: 'workspace_read_sample', capability: 'read_only', command: { bin: 'dsh:workspace.read', args: [sampleFile] },
-    })
-    const runner = new ReadOnlyToolRunner(registry, {
-      readonlyAvailable: (bin) => projectAuthorized() && (
-        (bin === 'dsh:workspace.read' && Boolean(sampleFile))
-        || (bin === 'dsh:workspace.list' && options.allowWorkspaceListing)
-        || (bin === undefined && (options.allowWorkspaceListing || Boolean(sampleFile) || Boolean(commandHost?.readonlyAvailable())))
-        || (bin !== undefined && commandRegistry.has(bin) && Boolean(commandHost?.readonlyAvailable(bin)))),
-      async run({ bin, args, cwd, timeoutMs, signal: cancel }) {
-        const live = requireProjectParent()
-        if (commandHost && commandRegistry.has(bin)) {
-          const result = await commandHost.run({ bin, args, cwd, timeoutMs, signal: cancel })
-          assertSameProjectParent(live)
-          return result
-        }
-        if (args.length !== 1 || relative(workspace.path, cwd) !== '') {
-          throw new OrchError('FORBIDDEN', '工具不属于获准工作区')
-        }
-        const scope = { sessionId, workspaceRoot: workspace.path }
-        const timeout = AbortSignal.timeout(timeoutMs)
-        const signal = cancel ? AbortSignal.any([cancel, timeout]) : timeout
-        if (bin === 'dsh:workspace.read' && sampleFile && args[0] === sampleFile) {
-          const sample = await host.workspaceFiles.read(scope, sampleFile, { offset: 1, limit: 200 }, signal)
-          assertSameProjectParent(live)
-          if (!sample.eof || Buffer.byteLength(sample.text, 'utf8') > 16 * 1024) {
-            throw new OrchError('RANGE_TOO_LARGE', '验收样本应不超过 200 行和 16 KiB')
-          }
-          return { exitCode: 0, stdout: sample.text, stderr: '', boundary: 'dsh_workspace_rpc' }
-        }
-        if (bin === 'dsh:workspace.list' && options.allowWorkspaceListing && args[0] === '.') {
-          const listing = await host.workspaceFiles.list(scope, '.', signal)
-          assertSameProjectParent(live)
-          const visible = listing.entries.filter((item) => !item.name.startsWith('.'))
-          return { exitCode: 0, stdout: JSON.stringify({ entries: visible.slice(0, 200), truncated: listing.truncated || visible.length > 200 }), stderr: '',
-            boundary: 'dsh_workspace_rpc' }
-        }
-        throw new OrchError('FORBIDDEN', '工具不属于获准工作区')
-      },
-    }, workspace.path)
-    const boundNative = { parent, modelRef: () => { const live = parent(); return live ? sessionModelRef(currentModel(live)) : undefined } }
-    const loadModelCatalog = async () => {
-      const live = parent()
-      const catalog = await desktopModelCatalog(host)
-      if(live)assertSameProjectParent(live)
-      const selection = live ? currentModel(live) : undefined
-      return { profiles: localModelsFor(catalog, selection,options.modelCapacity), session_execution_model_ref: sessionModelRef(selection),
-        unavailable_providers: catalog.failures?.map(({ id, name }) => name || id) ?? [] }
-    }
-    return { origin, registry, runner, projectContext, native: boundNative, currentModel, loadModelCatalog, close, boundAgent:resolved.agent }
-  } catch (error) {
-    await close()
-    throw error
-  }
-}
-
-async function openLocalService(host: LocalHost, options: LocalOptions, directory: string, workspace: Workspace, sessionId: string,
-  identity: string, human: string, serve: Serve, executionPermissionMode: () => ExecutionPermissionMode, scheduler: ConfigurableExecutionScheduler, settlementProof?:string) {
-  await mkdir(directory, { recursive: true, mode: 0o700 })
-  const dbFile = join(directory, `${identity}.sqlite`)
-  const secret = await ledgerSecret(host, identity, dbFile)
-  const proof = randomBytes(32).toString('hex')
-  const resources = await openLocalSourceResources(host,options,workspace,sessionId,identity,human)
-  const {origin, registry, runner, projectContext, native, currentModel, loadModelCatalog} = resources
-  const { parent } = native
-  let service: LocalService | undefined
-  service = await serve({
-    dbFile, secret, localLedgerOrigin: origin, localSettlementProof:settlementProof,
-    phase: 'S6', tools: { registry, runner }, scheduler, preferNamedPipe: true, taskTriggersWritable: false,
-    projectContext,
-    localExecutionResources: authority=>sameLedgerOrigin(authority,origin)?resources:undefined,
-    localSourceResources: authority=>sameLedgerOrigin(authority,origin)?resources:undefined,
-    resolveHttpHuman: (req) => req.headers['x-orchestra-local-proof'] === proof ? { id: human, sourceScope: origin.identity,assertCurrent(){
-      if(!resources.projectContext.isAuthorized()||parent()!==resources.boundAgent)throw new OrchError('FORBIDDEN','原会话授权已变化')
-    } } : null,
-    dsh: { context: host, parentForNode: (nodeRunId) => {
-      if(service?.orchestra?.db){try{assertLocalNodeAuthority(service.orchestra.db,nodeRunId,origin)}catch{return undefined}}
-      return parent()
-    }, models: [], executionPermissionMode,
-      sessionExecutionModelRef: native.modelRef,
-      loadModelCatalog,
-      recommend: () => ({ complexity: 'routine', reason: '使用此宿主已批准的 DSH 默认执行模型。' }) },
-    dshPlanner: { parent, model: currentModel, useModelRoutingSettings: true, executionPermissionMode },
-    asOfSeq: () => Number(service?.orchestra.db.raw.prepare('SELECT COALESCE(MAX(seq), 0) AS n FROM events').get()?.n ?? 0),
-    listTasks: () => [], listEvents: () => [],
-    appendLedgerEvent: () => { throw new OrchError('FORBIDDEN', '个人面板不提供原始账本写入') },
-  }).catch(async (error) => {
-    await resources.close()
-    throw error
-  })
-  const close = service.close
-  let completion: Promise<void> | undefined
-  service.close = () => completion ??= (async () => {
-    try { await close() } finally { await resources.close() }
-  })()
-  return { service, secret, proof }
-}
-
-/** One Desktop profile owns one writer and one scheduler. Source adapters
- * contain no database or scheduler ownership and may be replaced independently. */
-async function openLocalProfileService(host:LocalHost,options:LocalOptions,directory:string,authority:LocalProfileAuthority,master:string,serve:Serve,
-    executionPermissionMode:()=>ExecutionPermissionMode,scheduler:ConfigurableExecutionScheduler,lifetime:AbortSignal) {
-  const human=authority.human
-  const cutover=await prepareProfileCutover({directory,authority,master,registry:host.workspaceRegistry,lock:acquireDbLock,validateSettings:tx=>{
-    readModelRoutingSettings(tx);readPlanningSettings(tx);readExecutionCapacitySettings(tx);validatePersistedWorkflowConcurrency(tx)
-  }})
-  type Resources=Awaited<ReturnType<typeof openLocalSourceResources>>
-  type Adapter={resources:Resources;proof:string}
-  const sources=new Map<string,Adapter>(),proofs=new Map<string,string>(),flights=new Map<string,Promise<Adapter>>()
-  let db:Db|undefined,service:LocalService|undefined,closing=false,archiveCount=0
-  let activation:Activation|undefined
-  const checkLifetime=()=>{lifetime.throwIfAborted();if(closing)throw new OrchError('SERVICE_UNAVAILABLE','统一任务引擎正在停止')}
-  const requireAdapter=(scope:string)=>{
-    checkLifetime();const adapter=sources.get(scope)
-    if(!adapter||!adapter.resources.projectContext.isAuthorized())throw new OrchError('FORBIDDEN','任务来源执行授权已撤回')
-    return adapter
-  }
-  const resolve=(origin:LedgerOrigin)=>{const entry=sources.get(origin.identity);return entry&&sameLedgerOrigin(entry.resources.origin,origin)&&entry.resources.projectContext.isAuthorized()?entry.resources:undefined}
-  const retire=async(scope:string,entry:Adapter)=>{
-    if(sources.get(scope)===entry)sources.delete(scope)
-    proofs.delete(entry.proof);await entry.resources.close()
-  }
-  const attach=(origin:LedgerOrigin):Promise<Adapter>=>{
-    checkLifetime()
-    const existing=sources.get(origin.identity)
-    if(existing&&sameLedgerOrigin(existing.resources.origin,origin)&&existing.resources.projectContext.isAuthorized())return Promise.resolve(existing)
-    const pending=flights.get(origin.identity);if(pending)return pending
-    const flight=(async()=>{
-      if(existing)await retire(origin.identity,existing)
-      checkLifetime()
-      const workspace=selectedWorkspace(host,origin.workspaceId,origin.sessionId)
-      if(!workspace||workspace.path!==origin.workspacePath||ledgerIdentity(workspace,origin.sessionId,human)!==origin.identity)throw new OrchError('FORBIDDEN','原任务工作区授权已失效')
-      const resources=await openLocalSourceResources(host,options,workspace,origin.sessionId,origin.identity,human)
-      try{
-        checkLifetime();if(!sameLedgerOrigin(resources.origin,origin)||!resources.projectContext.isAuthorized()||!db)throw new OrchError('FORBIDDEN','任务来源初始化期间授权已变化')
-        withTx(db,tx=>{checkLifetime();if(!resources.projectContext.isAuthorized())throw new OrchError('FORBIDDEN','任务来源授权已撤回');registerLocalExecutionSource(tx,origin)})
-        const adapter={resources,proof:randomBytes(32).toString('hex')}
-        sources.set(origin.identity,adapter);proofs.set(adapter.proof,origin.identity)
-        return adapter
-      }catch(error){await resources.close();throw error}
-    })().finally(()=>{flights.delete(origin.identity)})
-    flights.set(origin.identity,flight);return flight
-  }
-  const closeResources=async()=>{closing=true;await Promise.allSettled([...flights.values()]);await Promise.allSettled([...sources].map(([scope,entry])=>retire(scope,entry)))}
-  try{
-    const registry=new ToolRegistry()
-    // There is deliberately no default session/tool runner in a shared engine.
-    const runner=new ReadOnlyToolRunner(registry,{readonlyAvailable:()=>false,async run(){throw new OrchError('FORBIDDEN','执行必须绑定具体任务来源')}},authority.profilePath)
-    const fallback=()=> (host.get('agentDefaultModel') as {currentSelection():Model|undefined}|undefined)?.currentSelection()
-    service=await serve({
-      dbFile:join(directory,localProfileLedgerName(authority)),secret:cutover.secret,localProfileAuthority:authority,
-      async initializeLocalProfile(writer,validate){
-        checkLifetime();activation=await cutover.initialize(writer,validate);archiveCount=activation.archives?.length??0;db=writer
-        // Recover the ORIGINAL Agent via the official controller, never the
-        // currently selected session. A missing source remains unavailable;
-        // the existing recovery/settlement protocol decides the actual outcome.
-        const active=makeTx(writer.raw).all<{source_scope:string;workspace_id:string;workspace_path:string;source_session_id:string}>(
-          `SELECT DISTINCT s.* FROM local_execution_sources s JOIN local_task_sources ts USING(source_scope)
-           JOIN runs r USING(task_id) WHERE r.status NOT IN (${RUN_TERMINAL.map(v=>"'"+v+"'").join(',')})`)
-        for(const row of active){checkLifetime();try{await attach({identity:row.source_scope,workspaceId:row.workspace_id,workspacePath:row.workspace_path,sessionId:row.source_session_id})}catch{/* unavailable source is settled by the recovery path, not substituted */}}
-      },
-      phase:'S6',tools:{registry,runner},scheduler,preferNamedPipe:true,taskTriggersWritable:false,
-      localExecutionResources:resolve,localSourceResources:resolve,
-      assertLocalProfileHttpSource(scope){requireAdapter(scope)},
-      resolveHttpHuman(req){
-        const proof=req.headers['x-orchestra-local-proof'];const scope=typeof proof==='string'?proofs.get(proof):undefined
-        if(!scope)return null
-        try{const adapter=requireAdapter(scope);return {id:human,sourceScope:scope,assertCurrent:()=>{
-          if(proofs.get(proof as string)!==scope||requireAdapter(scope)!==adapter)throw new OrchError('FORBIDDEN','原执行来源凭据已撤回或更换')
-        }}}catch{return null}
-      },
-      dsh:{context:host,parentForNode:()=>undefined,models:[],executionPermissionMode,
-        async loadModelCatalog(){const catalog=await desktopModelCatalog(host);checkLifetime();return {profiles:localModelsFor(catalog,undefined),unavailable_providers:catalog.failures?.map(({id,name})=>name||id)??[]}},
-        recommend:()=>({complexity:'routine',reason:'使用此任务来源已批准的 DSH 执行模型。'})},
-      dshPlanner:{parent:()=>undefined,model:parent=>parent.model.current()??fallback(),useModelRoutingSettings:true,executionPermissionMode},
-      asOfSeq:()=>Number(db?.raw.prepare('SELECT COALESCE(MAX(seq),0) n FROM events').get()?.n??0),
-      listTasks:()=>[],listEvents:()=>[],appendLedgerEvent:()=>{throw new OrchError('FORBIDDEN','个人面板不提供原始账本写入')},
-    })
-    const shared=service
-    checkLifetime()
-    let completion:Promise<void>|undefined
-    return {service:shared,secret:cutover.secret,archiveCount,settlementCount:activation?.settlementIds?.length??0,
-      settlement:(id:string)=>activation&&settlementLocation(directory,activation,id,cutover.secret),
-      hasSettlement:(id:string)=>Boolean(activation?.settlementIds?.includes(id)),
-      hasHistory:(id:string)=>Boolean(activation?.backups.some(b=>b.ledger_id===id)
-        && !activation.archives?.some(a=>a.ledger_id===id&&a.code==='SOURCE_UNAUTHORIZED')),
-      async source(workspace:Workspace,sessionId:string){const origin={identity:ledgerIdentity(workspace,sessionId,human),workspaceId:workspace.id,workspacePath:workspace.path,sessionId};const adapter=await attach(origin);return {service:shared,secret:cutover.secret,archiveCount,proof:adapter.proof}},
-      hasSource(scope:string){return Boolean(db?.raw.prepare('SELECT 1 FROM local_execution_sources WHERE source_scope=?').get(scope))},
-      disposeSession(agent:Agent){for(const [scope,adapter] of sources)if(adapter.resources.origin.sessionId===agent.session.id&&adapter.resources.boundAgent===agent)void retire(scope,adapter).catch(()=>{})},
-      close(){return completion??=(async()=>{await shared.close();await closeResources();await cutover.release()})()},
-    }
-  }catch(error){
-    // If shutdown cannot be proven, retaining the old writer fences is safer
-    // than letting another engine start. No automatic downgrade after commit.
-    if(service)await service.close()
-    await closeResources();await cutover.release();throw error
-  }
 }
 
 type LocalCenterRead = ReturnType<typeof createLocalTaskCenterRead>
