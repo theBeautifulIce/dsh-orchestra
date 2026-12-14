@@ -5,7 +5,7 @@ import { flowFocus, flowFocusTargets, flowGraphLayout, flowLinearWindow, flowNod
 import { operatorReason } from '../../core/operator-language.ts'
 import { nodeExecutionPhase } from './task-node-status.ts'
 import { formatTaskDate } from './task-run-steps.tsx'
-import { taskCardStatus } from './tasks-screen.tsx'
+import { taskCardStatus } from './task-status.ts'
 import { FlowInlineDetail } from './flow-inline-detail.tsx'
 
 function phase(step:FlowStep){

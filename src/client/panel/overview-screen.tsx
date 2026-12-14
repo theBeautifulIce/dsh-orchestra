@@ -8,7 +8,7 @@ import type { PanelRoute } from './shell.tsx'
 import { THEMED_COLOR as COLOR } from './tokens.ts'
 import { COPY } from './copy.ts'
 import { GateCard } from './gate-card.tsx'
-import { taskCardStatus, taskOriginLabel } from './tasks-screen.tsx'
+import { taskCardStatus, taskOriginLabel } from './task-status.ts'
 import { OVERVIEW_LAYOUT_CSS } from './overview-layout.ts'
 
 type OverviewProps = {

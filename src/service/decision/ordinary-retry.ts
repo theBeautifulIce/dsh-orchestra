@@ -5,7 +5,7 @@ import { appendNodeRunEvent } from '../../infra/db/ledger.ts'
 import type { Tx } from '../../infra/sqlite/driver.ts'
 import { createNodeRun } from '../commands/nodes.ts'
 import { LIMITS } from '../schemas.ts'
-import { reworkBlocksNode } from '../rework-runtime.ts'
+import { reworkBlocksNode } from '../rework-guards.ts'
 import { definitionHashOf } from '../workflows.ts'
 
 type RetryOrigin = {

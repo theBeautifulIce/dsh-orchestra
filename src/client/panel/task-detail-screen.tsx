@@ -18,7 +18,7 @@ import type { NodeRunView, RunSummary, TaskSummary, TaskNextAction } from '../ap
 import { COPY } from './copy.ts'
 import { THEMED_COLOR as COLOR, FONT_PX } from './tokens.ts'
 import { PanelCommandButton, UnknownState, usePanelCommandsEnabled } from './shell.tsx'
-import { taskAutonomyLabel, taskCardStatus, taskOriginLabel, taskStatusView } from './tasks-screen.tsx'
+import { taskAutonomyLabel, taskCardStatus, taskOriginLabel, taskStatusView } from './task-status.ts'
 import { TASK_INSPECTOR_CSS } from './task-workspace-styles.ts'
 import { TaskEventTimeline } from './task-event-timeline.tsx'
 import { ExecutionHistory } from './execution-history.tsx'

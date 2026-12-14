@@ -7,6 +7,7 @@ import { applyTransition } from './nodes.ts'
 import { reanchorWait } from '../clock-recovery.ts'
 import { closeRun } from './run-close.ts'
 import { deadlineFromAnchors, deadlineFromSample, type ClockProvider } from '../../core/clock.ts'
+export { cancelWait } from './cancel-wait.ts'
 
 export type WaitKind = 'event' | 'timer'
 export type WaitState = 'active' | 'woken' | 'timed_out' | 'cancelled'
@@ -395,13 +396,4 @@ export function sweepWaitTimeouts(tx: Tx, secret: string, now: string, clock: Cl
     }
   }
   return timedOut
-}
-
-/** 组结束/取消时撤等待登记；节点状态由调用方的状态迁移负责。 */
-export function cancelWait(tx: Tx, nodeRunId: string, now: string): boolean {
-  const res = tx.run(
-    "UPDATE wait_registrations SET state = 'cancelled', updated_at = ? WHERE node_run_id = ? AND state = 'active'",
-    [now, nodeRunId],
-  )
-  return res.changes === 1
 }

@@ -2,7 +2,7 @@ import { OrchError } from '../core/errors.ts'
 import type { PlanningTimeoutSnapshot } from './planning-settings.ts'
 import type { HandoffMaterial } from '../core/handoff-materials.ts'
 import { withTx, type Db, type Tx } from '../infra/sqlite/driver.ts'
-import { RUN_TERMINAL } from './commands/run-close.ts'
+import { terminalRunStatuses as RUN_TERMINAL } from '../core/task-controls.ts'
 
 export type ChatTaskOrigin = {
   sourceScope: string

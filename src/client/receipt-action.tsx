@@ -4,7 +4,7 @@ import { createResourcesApi } from './api/resources.ts'
 import { createLocalSessionFetcher, localPanelBase, selectedSession, workspaceForSession,
   type DshLocalPanelSources } from './dsh-local-panel.tsx'
 import { ArtifactContent } from './panel/artifact-content.tsx'
-import { taskStatusView } from './panel/tasks-screen.tsx'
+import { taskStatusView } from './panel/task-status.ts'
 import type { ArtifactView } from './api/types.ts'
 import type { PanelReceiptLocation, ReceiptLocation } from '../core/receipt-location.ts'
 import { isCurrentAttention, type AttentionHistory } from './receipt-attention-history.ts'

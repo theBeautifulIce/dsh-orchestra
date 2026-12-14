@@ -24,9 +24,9 @@ import { assertOperationId, requestHashOf, runIdempotentCommand } from './idempo
 import { insertRunInTx } from '../runs.ts'
 import { createMemoryRunNodeRuns } from './memory-run.ts'
 import { resolveTaskSessionToolPolicy } from '../../executor/session.ts'
+import { MEMORY_WORKFLOW_ID } from './memory-status.ts'
+export { MEMORY_WORKFLOW_ID } from './memory-status.ts'
 
-/** 记忆 run 固定用的工作流标识（规格 9.3 固定图；图运行时在 S5-F） */
-export const MEMORY_WORKFLOW_ID = 'sys.memory_write'
 export const MEMORY_WORKFLOW_VERSION = '1'
 
 /** 发起命令在幂等表里的 kind */

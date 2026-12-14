@@ -13,7 +13,7 @@ import type { WorkflowCatalog } from '../workflows.ts'
 import type { ClockProvider } from '../../core/clock.ts'
 import { OrchError } from '../../core/errors.ts'
 import { branchAncestryIsIntact, dependencyReadiness, nodePredecessors, pinnedRunTopology, readRunBinding } from '../run-readiness.ts'
-import { recoverStandaloneToolResults } from '../../executor/run-tool-node.ts'
+import { recoverStandaloneToolResults } from '../../executor/tool-settlement.ts'
 import { refreshWorkflowParallelGroups, type GroupStop } from '../workflow-parallel.ts'
 import type { ResidentAttemptBinding } from '../../executor/bridge.ts'
 

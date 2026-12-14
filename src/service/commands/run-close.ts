@@ -1,21 +1,30 @@
 import { terminalRunSql } from '../../infra/db/terminal-status.ts'
 // src/service/commands/run-close.ts —— 运行终态收口（规格 4.8 行 403）
-import { hasUnresolvedRework } from '../rework-runtime.ts'
+import { hasUnresolvedRework } from '../rework-guards.ts'
 import { sha256Hex } from '../../core/canonical.ts'
 import { OrchError } from '../../core/errors.ts'
-import { hasDeliveryReviewHold } from '../delivery-review.ts'
+import { hasDeliveryReviewHold } from '../delivery-hold.ts'
 import type { Tx } from '../../infra/sqlite/driver.ts'
 import { appendEvent } from '../../infra/db/ledger.ts'
 import { UNVERIFIED_EFFECT } from '../../infra/db/unverified-effects.ts'
 import { assertRunCanTerminal, refreshRunSettling } from './parallel.ts'
 import { applyRunAcceptance } from './run-acceptance.ts'
 import { finishSubworkflowChild, nodeRunChainIsIntact } from './subworkflow.ts'
-import { parallelToleratesMember, refreshWorkflowParallelGroups } from '../workflow-parallel.ts'
+import { parallelToleratesMember } from '../parallel-membership.ts'
+import { reconcileParallelGroups, type GroupStop } from '../parallel-settlement.ts'
+import type { ClockProvider } from '../../core/clock.ts'
 import { canCloseLegacyStoppedAck, closeTerminalOrdinaryRecoveryCards, hasUnfinishedOrdinaryAbandon } from '../decision/ordinary-recovery.ts'
 
 import { isRunTerminal, type RunTerminal } from '../../core/task-controls.ts'
 import { isTerminal } from '../../core/state-machine.ts'
 export { terminalRunStatuses as RUN_TERMINAL, isRunTerminal, type RunTerminal } from '../../core/task-controls.ts'
+
+// 父运行与子运行在同一个事务里依次收口，子运行仍走完整的 closeRun 检查。
+export function refreshWorkflowParallelGroups(
+  tx: Tx, secret: string, runId: string, now: string, clock?: ClockProvider,
+): GroupStop[] {
+  return reconcileParallelGroups(tx, secret, runId, now, closeRun, clock)
+}
 
 type NodeRow = {
   node_run_id: string

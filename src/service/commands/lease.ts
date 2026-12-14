@@ -1,5 +1,5 @@
 // src/service/commands/lease.ts —— 租约与心跳（规格 4.9 行 425-429、12.3 行 1063）
-import { assertReworkExecutionAllowed } from '../rework-runtime.ts'
+import { assertReworkExecutionAllowed } from '../rework-guards.ts'
 import { OrchError, proposedError } from '../../core/errors.ts'
 import { uuidv7 } from '../../core/ids.ts'
 import type { Tx } from '../../infra/sqlite/driver.ts'

@@ -8,7 +8,7 @@ import { deadlineFromAnchors, deadlineFromSample, type ClockProvider } from '../
 import { loadNodeRun } from './lease.ts'
 import { applyTransition } from './nodes.ts'
 import { nodeCancellationResult } from './cancel-before-dispatch.ts'
-import { cancelWait } from './wait.ts'
+import { cancelWait } from './cancel-wait.ts'
 
 export type CancelResult = 'interrupted' | 'not_interruptible' | 'already_stopped' | 'unknown'
 

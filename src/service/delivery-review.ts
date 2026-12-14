@@ -8,6 +8,7 @@ import { requestHashOf, runIdempotentCommand } from './commands/idempotency.ts'
 import { closeRun } from './commands/run-close.ts'
 import { advanceReview, reviewFilesForDoneAttempt } from './review-manifest.ts'
 import { startHold, submitHold, type HoldKey, type SeenHold } from './review-cas.ts'
+export { hasDeliveryReviewHold } from './delivery-hold.ts'
 
 const holdKeys = { operation_id: z.uuidv7(), run_id: z.string().min(1).max(256), node_run_id: z.string().min(1).max(256) }
 /** 读到的留验身份：新客户端必须带上，旧页签的结论只能落到它读到的那一代（D04）。 */
@@ -20,14 +21,6 @@ export const deliveryHoldSchema = z.discriminatedUnion('action', [
   z.strictObject({ ...holdKeys, ...seenHold, action: z.literal('withdraw') }),
   z.strictObject({ ...holdKeys, ...seenHold, action: z.literal('accept'), artifact_id: z.string().min(1).max(256), sha256: z.string().regex(/^[a-f0-9]{64}$/) }),
 ])
-
-export function hasDeliveryReviewHold(tx: ReadTx, runId: string): boolean {
-  // A previous approval cannot approve a later attempt of the same logical node.
-  return Boolean(tx.get(`SELECT 1 FROM delivery_review_holds h JOIN node_runs n
-    ON n.run_id=h.run_id AND n.node_id=h.node_id AND n.replacement_node_run_id IS NULL
-    WHERE h.run_id=? AND (h.status='held' OR h.node_run_id<>n.node_run_id)
-    AND n.status IN ('done','queued','started','verifying','dispatched') LIMIT 1`, [runId]))
-}
 
 export function reviewOwnership(tx: ReadTx, secret: string, runId: string, humanOnly = false) {
   const root = tx.get<{run_id:string;task_id:string}>(`WITH RECURSIVE lineage(run_id,parent_run_id,task_id,depth) AS (

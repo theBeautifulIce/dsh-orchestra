@@ -30,7 +30,7 @@ import { artifactBrowserPath, artifactDownloadPath, createArtifactBrowserReader 
 import { acceptedArtifactTitle, getArtifactContent } from './queries/artifacts.ts'
 import { getRun } from './queries/runs.ts'
 import { getMemoryItem, listMemoryBatches } from './queries/memory-batches.ts'
-import { RUN_TERMINAL } from './commands/run-close.ts'
+import { terminalRunStatuses as RUN_TERMINAL } from '../core/task-controls.ts'
 import { createNativeChatRoutingSettings, nativeChatRoutingUpdate } from './native-chat-routing-settings.ts'
 import { checkNativeTaskCommand, createNativeCommandSettings, nativeCommandCheck, nativeCommandUpdate } from './native-command-settings.ts'
 import { DEFAULT_TASK_COMMAND } from '../core/task-command.ts'

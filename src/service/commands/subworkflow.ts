@@ -16,8 +16,8 @@ import { runId as newRunId, uuidv7 } from '../../core/ids.ts'
 import { applyTransition } from './nodes.ts'
 import { loadNodeRun, type NodeRunRow } from './lease.ts'
 import { applyCancel, type CancelResult } from './cancel.ts'
-import { cancelDecision } from './decisions.ts'
-import { groupStopIntent, isVerifiedParallelMembership } from '../workflow-parallel.ts'
+import { cancelDecision } from './decision-store.ts'
+import { groupStopIntent, isVerifiedParallelMembership } from '../parallel-membership.ts'
 
 import { SUBWORKFLOW_MAX_DEPTH } from '../../core/workflow-def.ts'
 export { SUBWORKFLOW_MAX_DEPTH }

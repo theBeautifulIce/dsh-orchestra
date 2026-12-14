@@ -3,12 +3,13 @@ import { appendNodeRunEvent, chainIsIntact, readChain, readChainHead } from '../
 import type { Tx } from '../infra/sqlite/driver.ts'
 import type { ReadTx } from './queries/read-tx.ts'
 import { approvedRuntimeEdges, runtimeEdges, type RuntimeEdge } from './rework-edges.ts'
-import { isCandidateReviewer, reworkBlocksNode } from './rework-runtime.ts'
-import { catalogTopology, indexTopology, verifiedTopology, type PinnedTopology } from './pinned-topology.ts'
-import type { WorkflowCatalog } from './workflows.ts'
-import { branchSkipped, intactBranchChain, selectedBranchTarget, verifiedBranchSkipSource } from './branch-routing.ts'
+import { isCandidateReviewer, reworkBlocksNode } from './rework-guards.ts'
+import type { PinnedTopology } from './pinned-topology.ts'
+import { branchSkipped, intactBranchChain, selectedBranchTarget, verifiedBranchSkipSource } from './branch-evidence.ts'
 import { applyTransition } from './commands/nodes.ts'
-import { parallelMemberMayStart, parallelMemberPath, parallelMembershipIsConsistent, unopenedParallelMember, type ParallelPathNode } from './workflow-parallel.ts'
+import { parallelMemberMayStart, parallelMemberPath, parallelMembershipIsConsistent, unopenedParallelMember, type ParallelPathNode } from './parallel-membership.ts'
+import { readRunBinding, pinnedRunTopology, pinnedTopologyForRun } from './run-topology.ts'
+export { readRunBinding, pinnedRunTopology, pinnedTopologyForRun } from './run-topology.ts'
 
 const SUCCESS_STATUS: ReadonlySet<string> = new Set(['done', 'succeeded', 'succeeded_with_unverified'])
 const FAILED_STATUS: ReadonlySet<string> = new Set(TERMINAL_STATUSES.filter((status) => !SUCCESS_STATUS.has(status)))
@@ -27,41 +28,6 @@ function branchSkipPath(tx: ReadTx, secret: string, runId: string, nodeRunId: st
 export type DependencyReadiness =
   | { ready: true }
   | { ready: false; missingPreds: string[]; failedPreds: string[]; waitingPreds: string[] }
-
-export function readRunBinding(tx: ReadTx, runId: string) {
-  return tx.get<{
-    workflow_id: string; workflow_version: string;
-    status: string; cancel_requested_at: string | null; workflow_definition_hash: string | null;
-    definition_json: string | null; content_hash: string | null
-  }>(`SELECT COALESCE(r.workflow_id,'default') AS workflow_id,r.workflow_version,
-    r.status,r.cancel_requested_at,r.workflow_definition_hash,w.definition_json,w.content_hash FROM runs r
-    LEFT JOIN workflow_versions w ON w.workflow_id=COALESCE(r.workflow_id,'default') AND w.version=r.workflow_version
-    WHERE r.run_id=?`, [runId])
-}
-
-const EMPTY_TOPOLOGY = indexTopology([])
-
-/** A null result means the persisted topology could not be verified. */
-export function pinnedRunTopology(binding: NonNullable<ReturnType<typeof readRunBinding>>, catalog?: WorkflowCatalog): PinnedTopology | null {
-  const hash = binding.workflow_definition_hash
-  if (binding.definition_json === null && !hash) return EMPTY_TOPOLOGY
-  const stored = binding.definition_json !== null && (!hash || binding.content_hash === hash)
-    ? verifiedTopology(binding.definition_json, hash) : null
-  if (stored || !hash || !catalog || catalog.hasPersistedStorage()) return stored
-
-  // In-process integrations may still have a legacy storage row. Their frozen catalog
-  // can supply the topology only when it matches the exact version hash bound to the run.
-  try {
-    return catalogTopology(catalog.getImmutable(binding.workflow_id, binding.workflow_version), hash)
-  } catch {
-    return null
-  }
-}
-
-export function pinnedTopologyForRun(tx: ReadTx, runId: string): PinnedTopology | null {
-  const binding = readRunBinding(tx, runId)
-  return binding ? pinnedRunTopology(binding) : null
-}
 
 export function nodePredecessors(tx: ReadTx, runId: string, topology: PinnedTopology, nodeId: string): readonly string[] {
   const base = topology.predecessors(nodeId)

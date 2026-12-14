@@ -8,7 +8,7 @@ import { assertDefinitionAllowed, SUBWORKFLOW_MAX_DEPTH, type WorkflowDefinition
 import { withTx, type Db } from '../infra/sqlite/driver.ts'
 import { checkToolPolicy, resolveToolSet } from '../executor/session.ts'
 import { ToolRegistry } from '../executor/tools.ts'
-import { MEMORY_WORKFLOW_ID } from './commands/memory.ts'
+import { MEMORY_WORKFLOW_ID } from './commands/memory-status.ts'
 
 // 旧版本号没有工作流命名空间：读旧库、旧 run、旧 API 全部归到这个默认空间
 export const DEFAULT_WORKFLOW_ID = 'default'

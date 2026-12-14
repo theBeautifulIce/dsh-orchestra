@@ -9,8 +9,8 @@ import {
   chooseBranch, evaluatePolicy,
   type BranchChoice, type BranchEdge, type PolicyCondition, type PolicyOutcome,
 } from '../../core/policy.ts'
-import { assertReworkExecutionAllowed } from '../rework-runtime.ts'
-import { openDecision } from './decisions.ts'
+import { assertReworkExecutionAllowed } from '../rework-guards.ts'
+import { openDecision } from './decision-store.ts'
 
 export type TransitionPatch = Readonly<Record<string, string | number | null>>
 
