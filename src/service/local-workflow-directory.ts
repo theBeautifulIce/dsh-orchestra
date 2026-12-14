@@ -22,9 +22,12 @@ export function localWorkflowWorkspace(tx: Pick<ReadTx,'get'>, sourceScope?: str
 /** A constant SQL fragment, appended BEFORE LIMIT/count. Workflows created in a
  * different session of the SAME workspace are visible; same-name workflows in
  * another workspace do not create false ambiguity or leak into the planner. */
-export function workspaceWorkflowFilter(workspace: LocalWorkflowWorkspace | null): {sql:string;params:string[]} {
+export function workspaceWorkflowFilter(workspace: LocalWorkflowWorkspace | null, equivalents = true): {sql:string;params:string[]} {
+  const memberships = equivalents
+    ? '(SELECT workflow_id,source_scope FROM local_workflow_sources UNION ALL SELECT workflow_id,source_scope FROM local_equivalent_workflow_sources)'
+    : 'local_workflow_sources'
   return workspace ? {
-    sql: ' AND EXISTS(SELECT 1 FROM (SELECT workflow_id,source_scope FROM local_workflow_sources UNION ALL SELECT workflow_id,source_scope FROM local_equivalent_workflow_sources) lws JOIN local_execution_sources les USING(source_scope)'
+    sql: ' AND EXISTS(SELECT 1 FROM ' + memberships + ' lws JOIN local_execution_sources les USING(source_scope)'
       + ' WHERE lws.workflow_id=w.workflow_id AND les.workspace_id=? AND les.workspace_path=?)',
     params: [workspace.workspace_id,workspace.workspace_path],
   } : {sql:'',params:[]}
@@ -48,11 +51,15 @@ export function bindLocalWorkflowSource(tx: Tx, workflowId: string, scope: strin
  * owner_task_id or session ID can widen this predicate. */
 export function localWorkflowAccess(tx: Pick<ReadTx,'get'>, sourceScope?: string) {
   const workspace = localWorkflowWorkspace(tx, sourceScope)
-  if (!workspace) return {workspace, scope: undefined, sql:'', params:[] as string[]}
-  const scope = sourceScope ?? tx.get<{source_scope:string}>('SELECT source_scope FROM local_legacy_source WHERE singleton=1')?.source_scope
+  if (!workspace) return {workspace, scope: undefined, equivalents: false, sql:'', params:[] as string[]}
+  const legacy = tx.get<{source_scope:string}>('SELECT source_scope FROM local_legacy_source WHERE singleton=1')?.source_scope
+  const scope = sourceScope ?? legacy
   if (!scope) throw new OrchError('FORBIDDEN','工作流目录需要可信工作区来源')
-  const filter = workspaceWorkflowFilter(workspace)
-  return {workspace,scope,sql:filter.sql + " AND (w.scope='reusable' OR EXISTS(SELECT 1 FROM local_task_sources ts WHERE ts.task_id=w.owner_task_id AND ts.source_scope=?))",params:[...filter.params,scope]}
+  // Signed single-source history gained bindings in 083, equivalent memberships
+  // in 087. Never infer an older schema from a missing table on a current ledger.
+  const equivalents = legacy !== scope || !tx.get('SELECT 1 WHERE (SELECT MAX(version) FROM schema_migrations) BETWEEN 83 AND 86')
+  const filter = workspaceWorkflowFilter(workspace, equivalents)
+  return {workspace,scope,equivalents,sql:filter.sql + " AND (w.scope='reusable' OR EXISTS(SELECT 1 FROM local_task_sources ts WHERE ts.task_id=w.owner_task_id AND ts.source_scope=?))",params:[...filter.params,scope]}
 }
 export function assertLocalWorkflowAccess(tx: Pick<ReadTx,'get'>, workflowId:string, sourceScope?:string):void {
   const access=localWorkflowAccess(tx,sourceScope)

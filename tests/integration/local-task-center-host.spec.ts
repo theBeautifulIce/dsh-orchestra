@@ -16,7 +16,7 @@ import { prepareProfileCutover } from '../../src/service/engine-v2-cutover.ts'
 import { installLocalDshHost, localDshHostConfig } from '../../src/service/local-dsh-host.ts'
 import { claimLocalProfileLedgerStartup, localProfileAuthority, localProfileLedgerName } from '../../src/service/local-profile-authority.ts'
 import { profileSourceKey } from '../../src/service/local-profile-reads.ts'
-import { bindLocalTaskSource, registerLocalExecutionSource } from '../../src/service/local-task-authority.ts'
+import { adoptProvenLocalLegacyAuthority, bindLocalTaskSource, registerLocalExecutionSource } from '../../src/service/local-task-authority.ts'
 import { deriveLedgerSecret, ledgerIdentity, ledgerOwnerRecord, OWNER_KEY } from '../../src/service/local-task-ownership.ts'
 import { openOrdinaryRecoveryDecision, recordOrdinaryHostStop } from '../../src/service/decision/ordinary-recovery.ts'
 import { createRun } from '../../src/service/runs.ts'
@@ -141,6 +141,38 @@ function addPrivateFlow(db: ReturnType<typeof openDb>, name: string, localSource
       definition: { name, nodes: [{ node_id: 'start', type: 'trigger', title: name, position: { x: 0, y: 0 } }], edges: [] } })
   })
 }
+
+it.each([81, 82, 83, 84, 85, 86, 87, 95])('reads workflow drafts and publications without upgrading signed schema %i', async schema => {
+  const directory = mkdtempSync(join(tmpdir(), 'orch-catalog-schema-'))
+  const workspace = { id: 'project', path: directory, sessionIds: ['source'] }
+  const saved = seedLegacy(directory, workspace, 'source', human, 81)
+  const db = openDb(saved.file)
+  try {
+    addPrivateFlow(db, '历史专属流程')
+    withTx(db, tx => publishExample(tx, 'published-old', '历史发布'))
+    applySteps(db, loadSteps(defaultMigrationsDir()).filter(step => step.version <= schema))
+    if (schema >= 83) withTx(db, tx => adoptProvenLocalLegacyAuthority(tx, {
+      identity: saved.identity, workspaceId: workspace.id, workspacePath: directory, sessionId: 'source',
+    }, deriveLedgerSecret(master, saved.identity)))
+  } finally { db.raw.close() }
+  const before = bytes(saved.file)
+  const test = await hostFixture(directory, [workspace])
+  const source = { ledgerId: saved.identity }
+  try {
+    const data = await (await test.request('/v1/local-workflows?scope=task_local')).json()
+    expect(data.data).toMatchObject({ counts: { task_local: 1, reusable: 1 }, unavailable_ledgers: 0, items: [{ workflow_id: 'task-flow' }] })
+    const draft = '/v1/workflows/get?workflow_id=task-flow'
+    const current = '/v1/workflows/get?workflow_id=published-old'
+    expect((await (await test.request(draft, source)).json()).data.draft.definition.name).toBe('历史专属流程')
+    expect((await (await test.request(current, source)).json()).data.current.version).toBe(1)
+    expect((await (await test.request('/v1/runs?workflow_id=published-old', source)).json()).data.items).toEqual([])
+    workspace.path += '-revoked'
+    expect((await test.request(draft, source)).status).toBe(403)
+    expect((await test.request(current, source)).status).toBe(403)
+    expect(bytes(saved.file)).toBe(before)
+    expect(test.serve).not.toHaveBeenCalled()
+  } finally { await test.plugin.dispose(); rmSync(directory, { recursive: true, force: true }) }
+})
 
 it('lists archived and disconnected workflows independently of chat, without merging duplicate IDs or opening a writer', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'orch-flow-center-'))

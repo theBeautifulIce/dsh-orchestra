@@ -110,17 +110,17 @@ function summaryFromRow(row: SummaryRow, readonlyPublication=false): WorkflowLis
   }
 }
 
-const summarySelect = (scoped:boolean) => `SELECT w.workflow_id, w.name, w.status, w.scope, w.owner_task_id,
+const summarySelect = ({ scope, equivalents }: ReturnType<typeof localWorkflowAccess>) => `SELECT w.workflow_id, w.name, w.status, w.scope, w.owner_task_id,
   w.current_version, w.updated_at, d.revision AS draft_revision,
   d.published_version AS draft_published_version, d.doc_json AS draft_doc_json,
   d.based_on_version AS draft_based_on_version, d.definition_hash AS draft_definition_hash,
   d.updated_at AS draft_updated_at, d.updated_by AS draft_updated_by,
   v.doc_json AS current_doc_json, v.definition_json AS current_runtime_json,
   v.created_at AS current_published_at,
-  ${scoped?'EXISTS(SELECT 1 FROM local_equivalent_workflow_sources e WHERE e.workflow_id=w.workflow_id)':'0'} AS equivalent_publication,
+  ${equivalents?'EXISTS(SELECT 1 FROM local_equivalent_workflow_sources e WHERE e.workflow_id=w.workflow_id)':'0'} AS equivalent_publication,
   (SELECT COUNT(DISTINCT r.task_id) FROM runs r
     WHERE r.workflow_id = w.workflow_id
-      ${scoped?'AND EXISTS(SELECT 1 FROM local_task_sources ts WHERE ts.task_id=r.task_id AND ts.source_scope=?)':''}
+      ${scope?'AND EXISTS(SELECT 1 FROM local_task_sources ts WHERE ts.task_id=r.task_id AND ts.source_scope=?)':''}
       AND r.status NOT IN (${terminalRunSql})) AS active_task_count
 FROM workflows w
 LEFT JOIN workflow_drafts d ON d.workflow_id = w.workflow_id
@@ -185,7 +185,7 @@ export function listWorkflowSummaries(db: Db, params: ListWorkflowParams = {}): 
       values.push(cursor.last_key, cursor.last_key, cursor.last_id)
     }
     const rows = ctx.tx.all<SummaryRow>(
-      summarySelect(!!access.scope) + (where.length ? ' WHERE ' + where.join(' AND ') : '')
+      summarySelect(access) + (where.length ? ' WHERE ' + where.join(' AND ') : '')
       + ' ORDER BY w.updated_at DESC, w.workflow_id DESC LIMIT ?',
       [...(access.scope?[access.scope]:[]),...values, limit + 1],
     )
@@ -207,7 +207,7 @@ export function readWorkflowSnapshot(ctx: ReadCtx, workflowId: string, localSour
   assertLocalWorkflowAccess(ctx.tx,workflowId,localSourceScope)
   const access=localWorkflowAccess(ctx.tx,localSourceScope)
   const readonlyPublication=equivalentImportedWorkflow(ctx.tx,workflowId)
-  const row = ctx.tx.get<SummaryRow>(summarySelect(!!access.scope) + ' WHERE w.workflow_id = ?', [...(access.scope?[access.scope]:[]),workflowId])
+  const row = ctx.tx.get<SummaryRow>(summarySelect(access) + ' WHERE w.workflow_id = ?', [...(access.scope?[access.scope]:[]),workflowId])
   if (!row) throw new OrchError('WORKFLOW_NOT_FOUND', '工作流不存在', { workflow_id: workflowId })
   const workflow = summaryFromRow(row,readonlyPublication)
   const draft = workflow.has_draft
