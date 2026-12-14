@@ -1,10 +1,17 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { expect, it, vi } from 'vitest'
+import { version } from '../../src/index.ts'
+import { pluginVersion } from '../../src/service/desktop-installer.ts'
 import { updatePath } from '../../src/core/plugin-update.ts'
 import { installLocalDshHost, localDshHostConfig } from '../../src/service/local-dsh-host.ts'
+
+it('源码导出清单版本，开发环境仍禁用桌面安装', async () => {
+  expect(version).toBe(JSON.parse(await readFile('package.json', 'utf8')).version)
+  expect(pluginVersion).toBe('dev')
+})
 
 it('桌面更新与任务执行、会话和账本无关，只接受本机面板严格限定的操作', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'orch-local-updates-'))

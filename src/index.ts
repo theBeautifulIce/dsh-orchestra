@@ -26,7 +26,7 @@ import { createRun, reserveTask } from './service/runs.ts'
 import { createWorkflowCommand, openDraftCommand, updateDraftCommand, publishWorkflowCommand, publishContextFor, setWorkflowStatus, getWorkflow as getWorkflowSummary, listWorkflows as listWorkflowSummaries } from './service/commands/workflows.ts'
 import { getWorkflowDraftTest, testWorkflowDraft } from './service/commands/workflows.ts'
 import { withReadTx } from './service/queries/read-tx.ts'
-import { phaseIndex, requireCapability } from './core/config.ts'
+import { loadConfig, phaseIndex, requireCapability, type Phase } from './core/config.ts'
 import { sweepIntake } from './service/trial-access.ts'
 export { createIntakeControl, type IntakeOptions } from './service/trial-access.ts'
 import { bindTrialHost, trialAllowsMemoryApply, type TrialOptions } from './service/trial-circles.ts'
@@ -87,7 +87,6 @@ import { startServer } from './service/server.ts'
 import {
   acquireNodeRun, renewNodeLease, submitCancel, submitReport, sweepNow, type RuntimeDeps,
 } from './service/commands/runtime.ts'
-import type { Phase } from './core/config.ts'
 import type { CancelResult } from './service/commands/cancel.ts'
 import {
   runNode, DEFAULT_ACTION_TIMEOUT_MS, DEFAULT_LEASE_TTL_MS,
@@ -404,7 +403,7 @@ import {
   createExecutionScheduler, createExecutionSchedulerFromConfig, runThroughScheduler, type ExecutionScheduler,
   type ConfigurableExecutionScheduler,
 } from './service/execution-scheduler.ts'
-import { loadConfig } from './core/config.ts'
+import manifest from '../package.json' with { type: 'json' }
 import { SystemClock } from './core/clock.ts'
 import { randomUUID } from 'node:crypto'
 import { createMemoryHost, type MemoryHostOptions } from './service/memory-host.ts'
@@ -414,7 +413,7 @@ import type { ProjectContextSource } from './service/project-shared-context.ts'
 export type { MemoryHostOptions, MemoryPluginWriter } from './service/memory-host.ts'
 
 export const name = 'dsh-orchestra'
-export const version = '0.1.1'
+export const version = manifest.version
 
 export { inspectMemoryRecovery, resolveMemoryRecovery } from './service/commands/memory-recovery.ts'
 export { createMemoryRuntime, type MemoryRuntimeOptions } from './service/commands/memory-runtime.ts'

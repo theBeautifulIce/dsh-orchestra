@@ -3,7 +3,7 @@ import { OrchError } from '../../core/errors.ts'
 import type { TaskOrigin } from '../../core/task-workspace.ts'
 import { inTx } from '../../infra/db/tx.ts'
 import { appendEvent } from '../../infra/db/ledger.ts'
-import type { Db, Tx } from '../../infra/sqlite/driver.ts'
+import { makeTx, type Db, type Tx } from '../../infra/sqlite/driver.ts'
 import { AUTONOMY_LEVELS, createRun, createRunInTx, type Autonomy, type CreatedNodeRun, type CreateRunResult } from '../runs.ts'
 import type { WorkflowCatalog } from '../workflows.ts'
 
@@ -81,11 +81,29 @@ export function escalationRequiresConfirm(
   })
 }
 
+// INTEGER 亲和性会把 '01' 存成 1。只用同一次运行且摘要、版本相符的创建事件还原原文。
+// 早期记录缺少这份证据时，仍按任务表原值返回文本，不从请求或当前目录猜版本。
+function readStartReceipt(tx: Pick<Tx, 'get'>, operationId: string) {
+  return tx.get<Omit<StartRunResult, 'replayed'> & { started_by: string | null }>(`
+    SELECT o.task_id, o.run_id, t.workflow_id, t.autonomy, o.started_by,
+           CAST(COALESCE((
+             SELECT e.payload_redacted ->> 'workflow_version'
+             FROM events e JOIN runs r ON r.run_id = e.run_id
+             WHERE e.run_id = o.run_id AND r.task_id = o.task_id AND e.type = 'run.created'
+               AND r.workflow_id = t.workflow_id AND r.workflow_version = t.workflow_version
+               AND json_valid(e.payload_redacted)
+               AND e.payload_redacted ->> 'run_id' = o.run_id
+               AND e.payload_redacted ->> 'workflow_definition_hash' = r.workflow_definition_hash
+               AND e.payload_redacted ->> 'workflow_id' = t.workflow_id
+               AND e.payload_redacted ->> 'workflow_version' = t.workflow_version
+             ORDER BY e.seq LIMIT 1
+           ), t.workflow_version) AS TEXT) AS workflow_version
+    FROM start_run_operations o JOIN tasks t ON t.task_id = o.task_id
+    WHERE o.operation_id = ?`, [operationId])
+}
+
 function replay(db: Db, operationId: string, startedBy?: string): StartRunResult | null {
-  const row = db.raw.prepare(
-    'SELECT o.task_id, o.run_id, t.workflow_id, t.workflow_version, t.autonomy, o.started_by'
-    + ' FROM start_run_operations o JOIN tasks t ON t.task_id = o.task_id WHERE o.operation_id = ?',
-  ).get(operationId) as (Omit<StartRunResult, 'replayed'> & { started_by: string | null }) | undefined
+  const row = readStartReceipt(makeTx(db.raw), operationId)
   if (!row) return null
   if (row.started_by !== null && row.started_by !== startedBy) {
     throw new OrchError('OPERATION_ID_CONFLICT', '该启动回执属于另一位已认证的操作者')
@@ -199,11 +217,7 @@ function replayTrustedRun(
   taskId: string,
   workflowId: string,
 ): TrustedTaskLocalRunResult | null {
-  const row = tx.get<{ task_id: string; run_id: string; workflow_id: string; workflow_version: string; autonomy: Autonomy }>(
-    'SELECT o.task_id, o.run_id, t.workflow_id, t.workflow_version, t.autonomy FROM start_run_operations o '
-    + 'JOIN tasks t ON t.task_id = o.task_id WHERE o.operation_id = ?',
-    [operationId],
-  )
+  const row = readStartReceipt(tx, operationId)
   if (!row) return null
   if (row.task_id !== taskId || row.workflow_id !== workflowId) {
     throw new OrchError('OPERATION_ID_CONFLICT', 'operation_id 已被别的启动用过', { operation_id: operationId })

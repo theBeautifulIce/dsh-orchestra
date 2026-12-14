@@ -371,6 +371,13 @@ describe('P1-03 task_local 根运行：只有服务端可信编排路径放行',
       expect(runCount(db)).toBe(1)
       // 幂等记账仍走既有表
       expect(operationRunId(db, 'op-ok-6')).toBe(out.run_id)
+
+      const replay = (taskId: string) => withTx(db, tx => startTrustedTaskLocalRun(tx, catalog, {
+        taskId, workflowId: 'wf_local_6', workflowVersion: '1', operationId: 'op-ok-6', allowReplay: true, now: NOW,
+      }))
+      expect(replay(owner)).toEqual({ ...out, replayed: true })
+      expect(codeOf(() => replay('different-owner'))).toBe('OPERATION_ID_CONFLICT')
+      expect(runCount(db)).toBe(1)
     } finally {
       db.raw.close()
     }

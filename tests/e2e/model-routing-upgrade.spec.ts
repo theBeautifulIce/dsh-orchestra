@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { expect, it, vi } from 'vitest'
-import { bootBuild, loadUpgradeBuild, head, previousCompatibility, readPreviousModelCatalog, request } from '../../scripts/upgrade-host.ts'
+import { bootBuild, loadUpgradeBuild, head, previousCompatibility, readPreviousModelCatalog, request, startRun } from '../../scripts/upgrade-host.ts'
 import { PREVIOUS_SIGNED_BUILD, UPGRADE_STEPS, type UpgradePlan } from '../../scripts/upgrade.ts'
 import { sha256Hex } from '../../src/core/canonical.ts'
 import { openDb } from '../../src/infra/sqlite/driver.ts'
@@ -78,6 +78,7 @@ it.runIf(Boolean(previousArchive && candidateArchive))('双包设置可往返，
     }, { timeout: 8_000 })
   }
   try {
+    expect(packs[1].module.version).toBe(packs[1].inspected.build_version)
     session = await boot(packs[0].module, 'S5')
     const previousCatalog = await readPreviousModelCatalog(session.service, secret)
     expect(previousCatalog).toEqual(profiles.slice(0, 2))
@@ -201,9 +202,27 @@ it.runIf(Boolean(previousArchive && candidateArchive))('T14 从已签旧包读�
     } finally { db.raw.close() }
   }
   try {
-    const recorded = UPGRADE_STEPS.slice(0, -1).map(runStep)
+    const recorded = UPGRADE_STEPS.slice(0, -2).map(runStep)
     expect(recorded[1].facts.previous_model_catalog).toEqual([{ ref: 'shared', capacity: 'routine' }])
     const { module } = await loadUpgradeBuild(candidate, join(state, 'build-s6'), false)
+
+    // 观察记录还停在 pending，启动已经落库。重启驱动应接回同一次运行。
+    const observations = join(state, 'observations.ndjson')
+    const action = 'load-interrupted-0'
+    const interrupted = await bootBuild(module, plan.live_db, secret, 'S6', config)
+    let originalRun: string
+    try {
+      const intake = module.createIntakeControl(interrupted.orchestra.db, {
+        authenticate: value => value === proof ? plan.approval.actor : null,
+      })
+      intake.resume(proof, 'Controlled load observation')
+      writeFileSync(observations, JSON.stringify({ window: 'interrupted', action, stage: 'pending' }) + '\n', { flag: 'wx' })
+      originalRun = await startRun(interrupted, secret, plan.rehearsal_id, action)
+    } finally { await interrupted.close() }
+    runStep('observe')
+    const recovered = readFileSync(observations, 'utf8').trim().split(/\r?\n/).map(line => JSON.parse(line))
+      .filter(row => row.action === action && row.stage === 'recovered')
+    expect(recovered).toEqual([expect.objectContaining({ run_id: originalRun })])
     const providerBytes = readFileSync(provider)
     const beforeTamper = readIntake(module)
     writeFileSync(provider, '// modified after the copy verification\n')
