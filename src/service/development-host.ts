@@ -3,7 +3,7 @@ import { developmentConstraintConflict, citedDevelopmentPreservations } from '..
 import { developmentPhase, developmentActions, developmentCheckStatuses } from '../core/development-progress.ts'
 import { canonicalJson, sha256Hex } from '../core/canonical.ts'
 import { OrchError } from '../core/errors.ts'
-import { DEV_PREFIX, DEVELOPMENT_RUNTIME_GUARDS, developmentReceiptName, reservedDevelopmentArtifact, isDigest, safeDevelopmentPath, repairableCheckFailure, type DevelopmentRule } from '../core/development-contract.ts'
+import { DEV_PREFIX, DEVELOPMENT_RUNTIME_GUARDS, developmentReceiptName, reservedDevelopmentArtifact, isDigest, safeDevelopmentPath, repairableCheckFailure } from '../core/development-contract.ts'
 import { appendEvent, appendNodeRunEvent, chainIsIntact, readChain, readChainHead } from '../infra/db/ledger.ts'
 import { withTx, type Db, type Tx } from '../infra/sqlite/driver.ts'
 import { DevelopmentWriteRejected, openDevelopmentJob, preflightDevelopment, loadDevelopmentProfile, ruleForProfile, readDevelopmentFile, writeDevelopmentFile, sealDevelopment, verifyDevelopmentJob, repairDevelopmentJob, listDevelopmentFiles, type DevelopmentProfile, type Job } from '../executor/development-runner.ts'

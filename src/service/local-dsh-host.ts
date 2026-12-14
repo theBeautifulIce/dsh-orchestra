@@ -69,7 +69,6 @@ import type { LocalRoleOptions, ProjectRoleOptions } from '../core/role-options.
 import { createRoleChat, roleChatInstructions } from './fixed-role-chat.ts'
 import { mutateRole, roleConfigDirectory, roleWorkload, roleMutation, roleProjectKey } from './fixed-roles.ts'
 import { profilePublicOrigin, profileReadSources, profileLedgerPresent } from './local-profile-reads.ts'
-import { authorizeLocalProfileHttp } from './local-profile-http.ts'
 import type { ChatOutcome } from './chat-display.ts'
 
 const localOptions = z.strictObject({

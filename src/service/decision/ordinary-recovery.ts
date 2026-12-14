@@ -1,3 +1,4 @@
+import { terminalNodeSql } from '../../infra/db/terminal-status.ts'
 import { OrchError } from '../../core/errors.ts'
 import { deadlineFromRow, type ClockProvider } from '../../core/clock.ts'
 import { uuidv7 } from '../../core/ids.ts'
@@ -564,7 +565,7 @@ export function closeTerminalOrdinaryRecoveryCards(tx: Tx, secret: string, runId
   const cards = tx.all<{ decision_id: string; node_run_id: string }>(`SELECT d.decision_id, n.node_run_id
     FROM decisions d JOIN node_runs n ON n.node_run_id=d.node_run_id AND n.run_id=d.run_id
     WHERE d.run_id=? AND d.kind IN ('startup_unknown','action_overrun','verify_human') AND d.status IN ${active}
-      AND n.status IN ('done','failed','timeout','abandoned_unverified','failed_with_unverified','orphaned','superseded')
+      AND n.status IN (${terminalNodeSql})
       AND json_type(CASE WHEN json_valid(d.payload_json) THEN d.payload_json END,'$.ordinary_recovery')='object'`, [runId])
   for (const card of cards) {
     if (chainIsIntact(secret, readChain(tx, card.node_run_id), readChainHead(tx, card.node_run_id), true)) {

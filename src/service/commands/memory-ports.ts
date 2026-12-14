@@ -6,6 +6,8 @@
  * → 逐条建议；受控写的计数落库；以及 inspect_batch 的证据口径。
  */
 
+import { loadItems, toMemoryItemInput, type ItemRow } from './memory-items.ts'
+import { MEMORY_TERMINAL_BATCH_STATUSES as TERMINAL_BATCH_STATUSES } from './memory-status.ts'
 import { canonicalJson, sha256Hex } from '../../core/canonical.ts'
 import { OrchError, toOrchError } from '../../core/errors.ts'
 import { uuidv7 } from '../../core/ids.ts'
@@ -170,32 +172,6 @@ export type MemoryBatchRow = {
   error_message: string | null
 }
 
-type ItemRow = {
-  item_id: string
-  batch_id: string
-  client_key: string
-  action: 'create' | 'update'
-  target_id: string | null
-  layer: 'L2' | 'L4' | 'L5' | 'L6'
-  title: string
-  content: string
-  tags_json: string | null
-  questions_json: string | null
-  key: string | null
-  importance: number | null
-  ttl_days: number | null
-  quote: string | null
-  reason: string | null
-  content_hash: string
-  approved_content_hash: string | null
-  status: string
-  verdict: string | null
-  confidence: number | null
-  judge_reason: string | null
-  applied_item_id: string | null
-}
-
-const TERMINAL_BATCH_STATUSES = ['applied', 'empty', 'blocked', 'declined', 'expired', 'failed', 'indeterminate']
 const EVALUABLE_BATCH_STATUSES = ['draft', 'evaluating', 'awaiting_human']
 /** 端口级失败口径：这些错会让批次 failed。 */
 const FAILING_EVAL_CODES = [
@@ -217,46 +193,6 @@ function loadBatch(db: Db, batch_id: string, memoryRunId?: string): MemoryBatchR
     )
     .get(...(memoryRunId === undefined ? [batch_id] : [batch_id, memoryRunId]))
   return row === undefined ? undefined : (row as unknown as MemoryBatchRow)
-}
-
-function loadItems(db: Db, batch_id: string): ItemRow[] {
-  const rows = db.raw
-    .prepare(
-      'SELECT item_id, batch_id, client_key, action, target_id, layer, title, content, tags_json, questions_json,' +
-        ' key, importance, ttl_days, quote, reason, content_hash, approved_content_hash, status, verdict,' +
-        ' confidence, judge_reason, applied_item_id FROM memory_items WHERE batch_id = ? ORDER BY client_key',
-    )
-    .all(batch_id)
-  return rows as unknown as ItemRow[]
-}
-
-function parseJsonArray(text: string | null): string[] {
-  if (!text) return []
-  try {
-    const parsed: unknown = JSON.parse(text)
-    if (!Array.isArray(parsed)) return []
-    return parsed.filter((value): value is string => typeof value === 'string')
-  } catch {
-    return []
-  }
-}
-
-function toMemoryItemInput(row: ItemRow): MemoryItemInput {
-  return {
-    client_key: row.client_key,
-    action: row.action,
-    target_id: row.target_id,
-    layer: row.layer,
-    title: row.title,
-    content: row.content,
-    tags: parseJsonArray(row.tags_json),
-    questions: parseJsonArray(row.questions_json),
-    key: row.key,
-    importance: row.importance,
-    ttl_days: row.ttl_days,
-    quote: row.quote ?? '',
-    reason: row.reason ?? '',
-  }
 }
 
 function emptyEvalResult(): { recommendation: EvalRecommendation; items: EvalItem[]; truncated: boolean; model: { provider: string; name: string; prompt_version: string }; summary: string; duration_ms: number } {

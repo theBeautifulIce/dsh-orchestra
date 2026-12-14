@@ -1,6 +1,5 @@
 import { workflowCommands } from '../core/role-eligibility.ts'
 // src/executor/session.ts —— agent 节点执行器（规格 5.2 行 442-449、4.1 行 272）
-import { OrchError } from '../core/errors.ts'
 import { ORCHESTRA_COMMUNICATION_GUIDE } from '../core/communication.ts'
 import { assertNoMemoryWriteTool, assertTaskSessionToolsAllowed } from '../core/memory-graph.ts'
 import { deriveEffectiveCapability, resolveDeclaredPolicy, type ToolDescriptor, type ToolRegistry } from './tools.ts'

@@ -1,3 +1,4 @@
+import { terminalRunStatuses as RUN_TERMINAL } from '../core/task-controls.ts'
 // Read-only preflight for the Engine V2 cutover. NOT a writer lock or an activation protocol.
 // Authority must come from the authenticated DSH host, never from a model or an HTTP body.
 import { readdirSync } from 'node:fs'
@@ -17,8 +18,7 @@ import { countUnsettledCommands } from './commands/rejected-receipts.ts'
 const LEGACY_SCHEMAS = new Set([81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95])
 const MAX_LEDGERS = 4096
 const MAX_WORKFLOW_ROWS = 100000
-// The terminal run contract is shared in the database; unknown states block, not pass.
-const RUN_TERMINAL = ['succeeded','succeeded_with_unverified','failed','failed_with_unverified','orphaned','cancelled'] as const
+
 const quoted = (values: readonly string[]) => values.map(value => "'" + value + "'").join(',')
 
 export type LegacyBlocker = { ledger_id: string; code: string; count?: number; source_unavailable?: true }

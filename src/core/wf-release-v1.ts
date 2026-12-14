@@ -3,7 +3,6 @@ import { sha256Hex } from './canonical.ts'
 import { OrchError } from './errors.ts'
 import type { MustPassItem } from './gate-artifact.ts'
 
-import { RELEASE_WORKFLOW_ID, RELEASE_CHECK_WORKFLOW_ID } from './release-workflow-ids.ts'
 export { RELEASE_WORKFLOW_ID, RELEASE_CHECK_WORKFLOW_ID, isReleaseWorkflow } from './release-workflow-ids.ts'
 export const RELEASE_COORDINATOR_ID = 'gate_coordinator'
 export const RELEASE_VERSION = '1'

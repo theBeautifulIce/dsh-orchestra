@@ -372,28 +372,6 @@ export function TaskTable({ tasks, archived, trash, filedAt, selectedTaskId, onS
   </table></div>
 }
 
-/**
- * 分页途中插入新任务时按 task_id 去重：同 task_id 后页整条覆盖前页，
- * 首次出现的位置不动（不重复行，也不把旧行挪到末尾）。
- */
-function mergeByTaskId(previous: TaskSummary[], incoming: TaskSummary[]): TaskSummary[] {
-  const merged = [...previous]
-  const position = new Map<string, number>()
-  merged.forEach((task, index) => {
-    if (!position.has(task.task_id)) position.set(task.task_id, index)
-  })
-  for (const task of incoming) {
-    const at = position.get(task.task_id)
-    if (at === undefined) {
-      position.set(task.task_id, merged.length)
-      merged.push(task)
-    } else {
-      merged[at] = task
-    }
-  }
-  return merged
-}
-
 export function TaskCard({ task, selected, compact, onSelect, expanded, onExpand, steps, originLabel, actions, readOnly }: {
   task: TaskSummary; selected: boolean; compact: boolean
   onSelect: (trigger: HTMLButtonElement, action?: TaskNextAction) => void

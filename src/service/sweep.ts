@@ -1,3 +1,4 @@
+import { childRunEndSql } from '../infra/db/terminal-status.ts'
 // src/service/sweep.ts —— 维护扫描（规格 4.9 行 426-429）
 import type { Db, Tx } from '../infra/sqlite/driver.ts'
 import { inTx } from '../infra/db/tx.ts'
@@ -346,7 +347,7 @@ export function sweep(db: Db, secret: string, params: SweepParams): SweepResult 
       'SELECT r.run_id, r.parent_run_id, r.parent_node_run_id FROM runs r JOIN node_runs n ON n.node_run_id = r.parent_node_run_id '
       // 父节点已取消/超时的也要看：子 run 后收口时要把未核实事实回填，不能让父 run 冒充干净成功
       + "WHERE r.parent_node_run_id IS NOT NULL AND n.status IN ('waiting', 'timing_out', 'stopping', 'superseded', 'timeout', 'failed', 'failed_with_unverified') AND r.status IN "
-      + "('succeeded', 'succeeded_with_unverified', 'done', 'failed', 'failed_with_unverified', 'timeout', 'abandoned_unverified', 'orphaned', 'superseded', 'cancelled')",
+      + `(${childRunEndSql})`,
     )
     for (const child of finishedChildren) {
       // 父节点链已断：不推进父节点、不追加父节点事件

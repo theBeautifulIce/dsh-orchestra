@@ -1,3 +1,4 @@
+import { MEMORY_TERMINAL_BATCH_STATUSES } from './memory-status.ts'
 // src/service/commands/memory.ts —— 记忆支线入口：幂等发起与草稿期条目落库
 //
 // 规格 9.4：发起只建 run，不写记忆；记忆 run、节点、批次与 (source_run_id, request_key) 映射
@@ -31,10 +32,7 @@ export const MEMORY_WORKFLOW_VERSION = '1'
 /** 发起命令在幂等表里的 kind */
 export const MEMORY_START_RUN_KIND = 'memory.start_run'
 
-/** 批次终态：不在这个列表里的批次都算「还在进行」 */
-export const MEMORY_TERMINAL_BATCH_STATUSES = [
-  'applied', 'empty', 'blocked', 'declined', 'expired', 'failed', 'indeterminate',
-] as const
+export { MEMORY_TERMINAL_BATCH_STATUSES } from './memory-status.ts'
 
 const TERMINAL_STATUS_SQL = MEMORY_TERMINAL_BATCH_STATUSES.map((status) => "'" + status + "'").join(', ')
 

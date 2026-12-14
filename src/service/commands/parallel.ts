@@ -1,3 +1,4 @@
+import { terminalNodeSql } from '../../infra/db/terminal-status.ts'
 // src/service/commands/parallel.ts —— 并行扇出与汇聚（规格 3.3 行 153、5.7 行 500-505）
 import { OrchError } from '../../core/errors.ts'
 import { isTerminal } from '../../core/state-machine.ts'
@@ -130,7 +131,7 @@ export function refreshRunSettling(
   )
   if (!run) throw new OrchError('NOT_FOUND', 'run 不存在', { runId })
   const rows = tx.all<{ node_run_id: string; status: string; side_effect_policy: SideEffectPolicy }>(
-    "SELECT node_run_id, status, side_effect_policy FROM node_runs WHERE run_id = ? AND parent_node_run_id IS NOT NULL AND status NOT IN ('done','failed','timeout','abandoned_unverified','failed_with_unverified','orphaned','superseded') ORDER BY node_run_id",
+    `SELECT node_run_id, status, side_effect_policy FROM node_runs WHERE run_id = ? AND parent_node_run_id IS NOT NULL AND status NOT IN (${terminalNodeSql}) ORDER BY node_run_id`,
     [runId],
   )
   const pending = rows

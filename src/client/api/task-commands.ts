@@ -1,3 +1,4 @@
+import { isAmbiguous } from './operation-receipt.ts'
 import { ApiError, type ApiClient } from './client.ts'
 import { postWithOperationReceipt } from './commands.ts'
 import { newOperationId } from './workflow-commands.ts'
@@ -29,7 +30,7 @@ export function createTaskCommands(client: ApiClient) {
           plan_id: planId, content_hash: contentHash, confirmed: true,
         })).data
       } catch (error) {
-        if (!(error instanceof ApiError) || !['OPERATION_TIMEOUT', 'OPERATION_OUTCOME_UNKNOWN', 'SERVICE_UNAVAILABLE'].includes(error.code)) throw error
+        if (!isAmbiguous(error)) throw error
         try {
           const { data } = await client.get<TaskPlanView>('/v1/task-plans/get', { plan_id: planId })
           if (data.content_hash === contentHash && data.launch) return data.launch
@@ -70,7 +71,7 @@ export function createTaskCommands(client: ApiClient) {
           triggerKind: 'manual', operationId: input.operationId,
         })).data
       } catch (error) {
-        if (error instanceof ApiError && ['OPERATION_TIMEOUT', 'OPERATION_OUTCOME_UNKNOWN', 'SERVICE_UNAVAILABLE'].includes(error.code)) {
+        if (isAmbiguous(error)) {
           throw new ApiError('OPERATION_OUTCOME_UNKNOWN', '建任务结果暂不可确认。使用「查询或重试」保留原请求编号。', true, { operation_id: input.operationId })
         }
         throw error

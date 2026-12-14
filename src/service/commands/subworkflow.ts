@@ -1,3 +1,4 @@
+import { childRunEndStates, historicalNodeEndStates } from '../../infra/db/terminal-status.ts'
 import { nodeCancellationResult, runCancellationResult } from './cancel-before-dispatch.ts'
 import { rememberDisconnectedStop } from '../bridge-recovery.ts'
 // src/service/commands/subworkflow.ts —— 子流程 pin 版本、深度/环检测、子运行与取消传播（S3 Task 10）
@@ -7,7 +8,7 @@ import { assertLocalPublishedClosure } from '../local-workflow-directory.ts'
 import { requireTrialFlow } from '../trial-circles.ts'
 import { isReleaseWorkflow, RELEASE_CHECK_WORKFLOW_ID, RELEASE_WORKFLOW_ID } from '../../core/wf-release-v1.ts'
 import { OrchError } from '../../core/errors.ts'
-import { definitionHashOf, workflowIdOf, type WorkflowCatalog } from '../workflows.ts'
+import { definitionHashOf, type WorkflowCatalog } from '../workflows.ts'
 import type { Tx } from '../../infra/sqlite/driver.ts'
 import { appendEvent, appendNodeRunEvent, chainIsIntact, readChain, readChainHead } from '../../infra/db/ledger.ts'
 import { UNVERIFIED_EFFECT } from '../../infra/db/unverified-effects.ts'
@@ -222,7 +223,6 @@ export function assertSubworkflowGraphFor(
  * 已签名的 workflow_definition_hash 覆盖不到“派发时临时改目标”，这一步就是那道闸。
  */
 function assertDeclaredSubworkflowRef(
-  tx: Tx,
   catalog: WorkflowCatalog,
   parent: SubworkflowRunRow,
   node: NodeRunRow,
@@ -354,7 +354,7 @@ export function createSubworkflowRun(
       maxDepth: SUBWORKFLOW_MAX_DEPTH,
     })
   }
-  assertDeclaredSubworkflowRef(tx, catalog, parent, node, { workflowId: p.workflowId, pinnedVersion: pinned })
+  assertDeclaredSubworkflowRef(catalog, parent, node, { workflowId: p.workflowId, pinnedVersion: pinned })
   const taskId=(parent as {task_id?:string}).task_id
   const sourceScope=taskId?localBoundSource(tx,'task',taskId):undefined
   if(sourceScope)assertLocalPublishedClosure(tx,{workflowId:p.workflowId,version:pinned,sourceScope,ownerTaskId:taskId,rootDepth:depth})
@@ -515,20 +515,9 @@ export function startSubworkflowNode(
   return child
 }
 
-const RUN_TERMINAL = [
-  'succeeded', 'succeeded_with_unverified',
-  'done', 'failed', 'failed_with_unverified', 'timeout',
-  'abandoned_unverified', 'orphaned', 'superseded', 'cancelled',
-] as const
-
-function isRunTerminal(status: string): boolean {
-  return (RUN_TERMINAL as readonly string[]).includes(status)
+function isChildRunTerminal(status: string): boolean {
+  return childRunEndStates.some(value => value === status)
 }
-
-const NODE_TERMINAL = [
-  'done', 'failed', 'timeout', 'abandoned_unverified', 'failed_with_unverified',
-  'orphaned', 'superseded', 'cancelled',
-] as const
 
 const CHILD_SUCCESS = ['succeeded', 'succeeded_with_unverified', 'done'] as const
 const CHILD_CANCELLED = ['superseded', 'cancelled'] as const
@@ -569,7 +558,7 @@ export function finishSubworkflowChild(
   p: { childRunId: string; now: string; closeHealthyChild?: true },
 ): { parentNodeRunId: string; status: string } {
   const child = loadRun(tx, p.childRunId)
-  if (!isRunTerminal(child.status)) {
+  if (!isChildRunTerminal(child.status)) {
     throw new OrchError('RESOLUTION_NOT_AVAILABLE', '子流程还没收口，不能唤醒父节点', {
       childRunId: p.childRunId,
       status: child.status,
@@ -596,7 +585,7 @@ export function finishSubworkflowChild(
   }
   const aggregate = childSideEffectAggregate(tx, p.childRunId)
   const childUnverified = aggregate.unverified > 0 || child.status === 'orphaned'
-  if ((NODE_TERMINAL as readonly string[]).includes(node.status)) {
+  if (historicalNodeEndStates.some(value => value === node.status)) {
     // 父节点已经被取消/超时收口，但子 run 是后来才收的：未核实事实不能因此丢掉。
     // 状态不改，只把子运行的副作用事实回填到父节点，父 run 的终态仍能继承它。
     if (childUnverified) {
@@ -768,7 +757,7 @@ export function propagateRunCancellation(
   let deferred = false
 
   const runRow = loadRun(tx, p.runId)
-  if (isRunTerminal(runRow.status)) {
+  if (isChildRunTerminal(runRow.status)) {
     // 已终态：不写 cancel 列，不传播，明确告诉调用方“早就停了”
     return {
       cancelledRuns,
@@ -890,7 +879,7 @@ export function propagateRunCancellation(
     'SELECT run_id, status FROM runs WHERE parent_run_id = ? ORDER BY run_id', [p.runId],
   )
   for (const child of children) {
-    if (isRunTerminal(child.status)) continue
+    if (isChildRunTerminal(child.status)) continue
     cancelledRuns.push(child.run_id)
     const nested = propagateRunCancellation(tx, secret, { ...p, runId: child.run_id })
     if (nested.runStatus === 'cancelling') deferred = true
@@ -913,8 +902,8 @@ export function propagateRunCancellation(
 /** 父运行进终态前必须没有未收口子运行；与 settling/不可逆子节点闸一起用。 */
 export function assertNoOpenChildRuns(tx: Tx, runIdValue: string): void {
   const open = tx.all<{ run_id: string; status: string }>(
-    'SELECT run_id, status FROM runs WHERE parent_run_id = ? AND status NOT IN (' + RUN_TERMINAL.map(() => '?').join(', ') + ') ORDER BY run_id',
-    [runIdValue, ...RUN_TERMINAL],
+    'SELECT run_id, status FROM runs WHERE parent_run_id = ? AND status NOT IN (' + childRunEndStates.map(() => '?').join(', ') + ') ORDER BY run_id',
+    [runIdValue, ...childRunEndStates],
   )
   if (open.length > 0) {
     throw new OrchError('RESOLUTION_NOT_AVAILABLE', '还有未收口的子运行，父运行不能进终态', {

@@ -5,7 +5,7 @@ import { inTx } from '../../infra/db/tx.ts'
 import { appendEvent } from '../../infra/db/ledger.ts'
 import type { Db, Tx } from '../../infra/sqlite/driver.ts'
 import { AUTONOMY_LEVELS, createRun, createRunInTx, type Autonomy, type CreatedNodeRun, type CreateRunResult } from '../runs.ts'
-import { workflowIdOf, type WorkflowCatalog } from '../workflows.ts'
+import type { WorkflowCatalog } from '../workflows.ts'
 
 export type EscalationRule = {
   // node_type / action_category / workflow_version_publish

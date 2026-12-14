@@ -8,6 +8,7 @@
  */
 
 import { OrchError, toOrchError } from '../../core/errors.ts'
+import { loadItems, toMemoryItemInput } from './memory-items.ts'
 import type { MemoryItemInput } from '../../core/memory-canonical.ts'
 import {
   buildApprovalCard,
@@ -171,28 +172,6 @@ type DecisionRow = {
   kind: string
 }
 
-type ItemRow = {
-  item_id: string
-  client_key: string
-  action: 'create' | 'update'
-  target_id: string | null
-  layer: 'L2' | 'L4' | 'L5' | 'L6'
-  title: string
-  content: string
-  tags_json: string | null
-  questions_json: string | null
-  key: string | null
-  importance: number | null
-  ttl_days: number | null
-  quote: string | null
-  reason: string | null
-  content_hash: string
-  status: string
-  verdict: string | null
-  confidence: number | null
-  judge_reason: string | null
-}
-
 const BATCH_COLUMNS =
   'batch_id, task_id, source_run_id, memory_run_id, prepare_node_run_id, confirm_node_run_id, apply_node_run_id,' +
   ' attempt, status, outcome, proposal_hash, approved_proposal_hash, approved_item_hashes_json, evaluation_id,' +
@@ -220,17 +199,6 @@ function loadNodes(db: Db, runId: string): Map<string, NodeRow> {
   const map = new Map<string, NodeRow>()
   for (const row of rows as unknown as NodeRow[]) map.set(row.node_id, row)
   return map
-}
-
-function loadItems(db: Db, batchId: string): ItemRow[] {
-  const rows = db.raw
-    .prepare(
-      'SELECT item_id, client_key, action, target_id, layer, title, content, tags_json, questions_json, key,' +
-        ' importance, ttl_days, quote, reason, content_hash, status, verdict, confidence, judge_reason' +
-        ' FROM memory_items WHERE batch_id = ? ORDER BY client_key',
-    )
-    .all(batchId)
-  return rows as unknown as ItemRow[]
 }
 
 /**
@@ -299,35 +267,6 @@ export function memoryRuntimePath(route: EvalRecommendation | null): string[] {
     current = node.next
   }
   return [...prefix, ...tail]
-}
-
-function parseJsonArray(text: string | null): string[] {
-  if (!text) return []
-  try {
-    const parsed: unknown = JSON.parse(text)
-    if (!Array.isArray(parsed)) return []
-    return parsed.filter((value): value is string => typeof value === 'string')
-  } catch {
-    return []
-  }
-}
-
-function toMemoryItemInput(row: ItemRow): MemoryItemInput {
-  return {
-    client_key: row.client_key,
-    action: row.action,
-    target_id: row.target_id,
-    layer: row.layer,
-    title: row.title,
-    content: row.content,
-    tags: parseJsonArray(row.tags_json),
-    questions: parseJsonArray(row.questions_json),
-    key: row.key,
-    importance: row.importance,
-    ttl_days: row.ttl_days,
-    quote: row.quote ?? '',
-    reason: row.reason ?? '',
-  }
 }
 
 function stringArray(value: unknown): string[] {
@@ -441,7 +380,7 @@ export async function advanceMemoryRuntime(
       .map((nodeId) => nodes.get(nodeId))
       .find((node) => node !== undefined && node.status === 'failed')
     if (failed) {
-      return finishFailed(deps, batch, failed, nodes, steps, now)
+      return finishFailed(deps, batch, failed, steps, now)
     }
     const current = path
       .map((nodeId) => nodes.get(nodeId))
@@ -467,7 +406,7 @@ export async function advanceMemoryRuntime(
     const outcome = await runNode(deps, batch, current, now)
     steps.push(outcome.step)
     if (outcome.status === 'failed') {
-      return finishFailed(deps, batch, current, nodes, steps, now, outcome.error_code)
+      return finishFailed(deps, batch, current, steps, now, outcome.error_code)
     }
     if (outcome.status === 'blocked_pre' || outcome.status === 'indeterminate_side_effect') {
       return { ...blockedResult(deps, batch, steps), ...(outcome.error_code ? { error_code: outcome.error_code } : {}) }
@@ -596,7 +535,7 @@ async function runNode(
     case 'mem_apply':
       return runWorkNode(deps, batch, node, now, 'irreversible', (guard) => applyWork(deps, batch, node, now, guard))
     default:
-      return runWorkNode(deps, batch, node, now, 'pure', () => reportWork(deps, batch, now))
+      return runWorkNode(deps, batch, node, now, 'pure', () => reportWork(deps, batch))
   }
 }
 
@@ -911,7 +850,6 @@ async function applyWork(
 async function reportWork(
   deps: MemoryRuntimeDeps,
   batch: MemoryBatchRow,
-  now: string,
 ): Promise<Record<string, unknown>> {
   const result = deps.ports.inspectBatch({ batch_id: batch.batch_id })
   return {
@@ -1181,7 +1119,6 @@ function finishFailed(
   deps: MemoryRuntimeDeps,
   batch: MemoryBatchRow,
   failedNode: NodeRow,
-  nodes: Map<string, NodeRow>,
   steps: MemoryRuntimeStep[],
   now: string,
   errorCode?: string,

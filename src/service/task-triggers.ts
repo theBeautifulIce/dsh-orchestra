@@ -1,3 +1,4 @@
+import { isRunTerminal } from '../core/task-controls.ts'
 import { z } from 'zod'
 import { OrchError } from '../core/errors.ts'
 import { taskId as newTaskId, uuidv7 } from '../core/ids.ts'
@@ -34,7 +35,6 @@ const DUE_PAGE = 16
 const HOUR_MS = 3_600_000
 const DAY_MS = 24 * HOUR_MS
 const DAILY_TIME = /^([01]\d|2[0-3]):[0-5]\d$/
-const TERMINAL_RUN = new Set(['succeeded', 'succeeded_with_unverified', 'failed', 'failed_with_unverified', 'orphaned', 'cancelled'])
 const RULE_SELECT = `SELECT a.trigger_id,a.task_id,a.workflow_id,a.workflow_version,a.kind,a.enabled,a.revision,a.daily_time,a.time_zone,
  a.event_type,a.next_fire_at,a.last_fired_at,a.created_at,a.updated_at,t.title,t.autonomy,t.archived_at,r.status AS run_status
  FROM task_triggers a JOIN tasks t ON t.task_id = a.task_id LEFT JOIN runs r ON r.run_id = t.current_run_id`
@@ -254,7 +254,7 @@ export function createTaskTriggerHost(db: Db, catalog: WorkflowCatalog, options?
 function fire(tx: Tx, catalog: WorkflowCatalog, row: TriggerRow, occurrenceKey: string, dueAt: string, now: string, eventId: string | null, executorReady: boolean): TaskTriggerOccurrence {
   let reason: TaskTriggerOccurrence['reason'] = null
   if (row.archived_at !== null) reason = 'task_archived'
-  else if (row.run_status !== null && !TERMINAL_RUN.has(row.run_status)) reason = 'previous_run_active'
+  else if (row.run_status !== null && !isRunTerminal(row.run_status)) reason = 'previous_run_active'
   else if (tx.get(`SELECT 1 FROM node_runs n JOIN runs r ON r.run_id = n.run_id WHERE r.task_id = ? AND ${UNVERIFIED_EFFECT} LIMIT 1`, [row.task_id])) reason = 'unresolved_effects'
   else if (!publishedReusable(tx, row.workflow_id, row.workflow_version)) reason = 'workflow_inactive'
 

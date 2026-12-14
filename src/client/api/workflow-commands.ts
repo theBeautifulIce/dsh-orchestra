@@ -2,6 +2,7 @@
 // 规则：写操作一律带 operation_id（UUIDv7）；结果不可确认时只按同一 operation_id 查回执，绝不重发。
 import { ApiError, type ApiClient } from './client.ts'
 import type { OperationRow } from './types.ts'
+import { fetchReceipt, isAmbiguous, recoverResult } from './operation-receipt.ts'
 
 export type WorkflowCommandKind = 'workflow.create' | 'workflow.open_draft' | 'workflow.update' | 'workflow.publish' | 'workflow.set_status'
 
@@ -83,9 +84,6 @@ export type WorkflowCommandsApi = {
   getOperation(operationId: string): Promise<OperationRow>
 }
 
-// 结果不可确认的错误：只能查回执，不能重发。
-const AMBIGUOUS_CODES = new Set(['OPERATION_TIMEOUT', 'OPERATION_OUTCOME_UNKNOWN', 'SERVICE_UNAVAILABLE'])
-
 const HEX = '0123456789abcdef'
 
 function randomBytes(length: number): Uint8Array {
@@ -117,43 +115,6 @@ export function newOperationId(now: number = Date.now()): string {
     if (index === 3 || index === 5 || index === 7 || index === 9) hex += '-'
   }
   return hex
-}
-
-function isAmbiguous(error: unknown): error is ApiError {
-  return error instanceof ApiError && AMBIGUOUS_CODES.has(error.code)
-}
-
-function receiptResult(row: OperationRow): unknown {
-  if (!row.receipt_json) return null
-  try {
-    const parsed: unknown = JSON.parse(row.receipt_json)
-    if (parsed && typeof parsed === 'object' && 'result' in parsed) {
-      return (parsed as { result: unknown }).result
-    }
-    return parsed
-  } catch {
-    return null
-  }
-}
-
-async function fetchReceipt(client: ApiClient, operationId: string): Promise<OperationRow | null> {
-  try {
-    const row = await client.get<OperationRow>('/v1/operations/get', { operation_id: operationId })
-    return row.data
-  } catch {
-    return null
-  }
-}
-
-/** 结果不可确认时按同一 operation_id 查回执；查不到就报未知，绝不换 id 重发。 */
-async function recoverResult(client: ApiClient, operationId: string): Promise<unknown | null> {
-  try {
-    const row = await client.get<OperationRow>('/v1/operations/get', { operation_id: operationId })
-    if (row.data.status !== 'applied') return null
-    return receiptResult(row.data)
-  } catch {
-    return null
-  }
 }
 
 async function submitCommand<T>(

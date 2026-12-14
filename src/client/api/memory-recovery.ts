@@ -1,3 +1,4 @@
+import { isAmbiguous } from './operation-receipt.ts'
 import { ApiError, type ApiClient } from './client.ts'
 import { newOperationId } from './workflow-commands.ts'
 import type { OperationRow } from './types.ts'
@@ -27,7 +28,7 @@ export function createMemoryRecoveryApi(client: ApiClient) {
           batch_id, decision_id, revision, stopped_at, evidence_id, resolution, operation_id: operationId,
         })
       } catch (error) {
-        if (!(error instanceof ApiError) || !['OPERATION_TIMEOUT', 'OPERATION_OUTCOME_UNKNOWN', 'SERVICE_UNAVAILABLE'].includes(error.code)) throw error
+        if (!isAmbiguous(error)) throw error
         try {
           const receipt = await client.get<OperationRow>('/v1/operations/get', { operation_id: operationId })
           if (receipt.data.status === 'applied') return

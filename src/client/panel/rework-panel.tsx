@@ -1,3 +1,4 @@
+import { isRunTerminal } from '../../core/task-controls.ts'
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { ApiError } from '../api/client.ts'
 import { usePanelCommandsEnabled } from './shell.tsx'
@@ -76,7 +77,6 @@ const labels: Record<string, string> = { proposed: '等待授权', evaluating: '
 const scopes: Record<string, string> = { targeted_revision: '针对性修改', rerun_node: '重新执行当前节点', replan_subgraph: '局部重规划' }
 
 // 运行已到终态时再提交修改只会得到 STALE_GENERATION：先把入口关掉并说明下一步（D10）。
-const RUN_ENDED = new Set(['succeeded', 'succeeded_with_unverified', 'failed', 'failed_with_unverified', 'orphaned', 'cancelled'])
 export function ReworkPanel({ api, commands, runId, runStatus, reloadVersion = 0, plannerEnabled = false, onSnapshot, compact = false, initialTarget }: {
   api: ResourcesApi; commands?: ReworkApi; runId?: string; runStatus?: string | null; reloadVersion?: number; plannerEnabled?: boolean
   onSnapshot?: (seq: number) => void; compact?: boolean; initialTarget?: ReworkInitialTarget
@@ -92,7 +92,7 @@ export function ReworkPanel({ api, commands, runId, runStatus, reloadVersion = 0
       .catch(() => { if (current) setFailed(true) }).finally(() => { if (current) setLoading(false) })
     return () => { current = false }
   }, [api, runId, reloadVersion, retry, onSnapshot])
-  const runEnded = Boolean(runStatus && RUN_ENDED.has(runStatus))
+  const runEnded = Boolean(runStatus && isRunTerminal(runStatus))
   // 已结束且没有返工记录时不再占首屏：空框对普通交付没有意义（T11）。
   if (!compact && !loading && !failed && items.length === 0 && runEnded) return null
   return <section aria-label="成果审核与返工" style={box}>

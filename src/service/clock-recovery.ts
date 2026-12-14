@@ -1,3 +1,4 @@
+import { closedDeadlineSql } from '../infra/db/terminal-status.ts'
 // 跨服务实例的截止锚点恢复（规格 4.4 行 328-342；评审 P1-2 路径 B）
 //
 // 生产时钟每次 createOrchestra 都拿新的 bootId，持久化的 deadline 在新实例里
@@ -36,7 +37,7 @@ export const CHECKPOINT_COLUMN: Record<ReanchorChannel, string> = {
  * 检查点缺失 → trusted=false（调用方转人工/宿主，不自动推进）。
  */
 export function remainingAfterRestart(
-  channel: ReanchorChannel,
+  _channel: ReanchorChannel,
   checkpointNs: number | null | undefined,
 ): { remainingMs: number; trusted: boolean } {
   if (checkpointNs == null || !Number.isFinite(checkpointNs)) return { remainingMs: 0, trusted: false }
@@ -111,7 +112,7 @@ export function reanchorInTx(
 
   // 动作截止
   const actions = tx.all<ChannelRow>(
-    "SELECT node_run_id, deadline_at, deadline_boot_id, action_remaining_ns AS checkpoint_ns FROM node_runs WHERE deadline_boot_id IS NOT NULL AND deadline_boot_id != ? AND deadline_at IS NOT NULL AND status NOT IN ('done','failed','failed_with_unverified','succeeded','succeeded_with_unverified','superseded','cancelled','orphaned','timeout','abandoned_unverified')",
+    `SELECT node_run_id, deadline_at, deadline_boot_id, action_remaining_ns AS checkpoint_ns FROM node_runs WHERE deadline_boot_id IS NOT NULL AND deadline_boot_id != ? AND deadline_at IS NOT NULL AND status NOT IN (${closedDeadlineSql})`,
     [clock.bootId],
   )
   for (const row of actions) {

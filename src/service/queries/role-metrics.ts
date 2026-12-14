@@ -1,3 +1,4 @@
+import { isTerminal } from '../../core/state-machine.ts'
 import type { TaskLedgerOrigin } from '../../core/local-task-center.ts'
 import type { RoleAttemptMetrics, RoleMetricCounter, RoleMetricsResponse, RoleTaskMetrics, UsageTokens } from '../../core/role-metrics.ts'
 import { OrchError } from '../../core/errors.ts'
@@ -24,7 +25,6 @@ type Attempt = RoleAttemptMetrics & { complete: Record<keyof UsageTokens, boolea
 const flags = (value: boolean) => Object.fromEntries(TOKEN_KEYS.map(k => [k, value])) as Record<keyof UsageTokens, boolean>
 const validTime = (s: string | null | undefined) => typeof s === 'string' && Number.isFinite(Date.parse(s)) ? s : null
 const elapsed = (start: string | null, end: string | null) => start && end ? count(Date.parse(end) - Date.parse(start)) : null
-const terminal = new Set(['done', 'failed', 'timeout', 'orphaned', 'superseded', 'failed_with_unverified', 'abandoned_unverified'])
 
 /** Sum available samples and expose their denominator. Unknown is never zero. */
 function counter(values: readonly (number | null)[], complete = true): RoleMetricCounter {
@@ -68,7 +68,7 @@ function attemptsFor(node: NodeRow, version: number, events: Receipt[]): Attempt
     if (event.type === 'status_changed') {
       if (payload.to === 'started' && !item.started_at) item.started_at = validTime(event.created_at)
       if (typeof payload.to === 'string') item.status = payload.to
-      if ((payload.to === 'verifying' || typeof payload.to === 'string' && terminal.has(payload.to)) && item.started_at && !item.ended_at) item.ended_at = validTime(event.created_at)
+      if ((payload.to === 'verifying' || typeof payload.to === 'string' && isTerminal(payload.to)) && item.started_at && !item.ended_at) item.ended_at = validTime(event.created_at)
     }
     if (event.type !== 'executor.model_used') continue
     const usage = readModelUse(payload.usage)
@@ -192,8 +192,8 @@ export function roleMetrics(ctx: ReadCtx, secret: string, sources: Map<string, T
       tokens: Object.fromEntries(TOKEN_KEYS.map(k => [k, counter(all.map(t => t.tokens[k]), all.every(t => t.token_complete[k]))])) as RoleMetricsResponse['summary']['tokens'],
     }, tasks: selected.slice(options.offset, options.offset + options.limit),
     page: { offset: options.offset, limit: options.limit, total: selected.length, has_more: options.offset + options.limit < selected.length },
-    coverage: { scope: 'authorized_sources', historical_gaps: allAttempts.filter(a => a.usage_state === 'historical_gap' && (terminal.has(a.status) || a.status === 'unknown')).length,
-      incomplete_attempts: allAttempts.filter(a => a.usage_state === 'partial' || a.usage_state === 'historical_gap' && !terminal.has(a.status) && a.status !== 'unknown').length,
+    coverage: { scope: 'authorized_sources', historical_gaps: allAttempts.filter(a => a.usage_state === 'historical_gap' && (isTerminal(a.status) || a.status === 'unknown')).length,
+      incomplete_attempts: allAttempts.filter(a => a.usage_state === 'partial' || a.usage_state === 'historical_gap' && !isTerminal(a.status) && a.status !== 'unknown').length,
       omitted_calls: omittedCalls, truncated, scanned_nodes: Math.min(nodes.length, MAX_NODES) },
   }
 }

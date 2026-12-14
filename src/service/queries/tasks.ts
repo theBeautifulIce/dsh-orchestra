@@ -1,3 +1,4 @@
+import { historicalNodeEndSql } from '../../infra/db/terminal-status.ts'
 import { CURRENT_SOURCE_BOUND_PLANNING } from '../../core/source-bound-planning.ts'
 import { profileQueryScope, profileTaskPredicate, profileRunPredicate, profileCursorFilter } from '../local-query-scope.ts'
 import { OrchError } from '../../core/errors.ts'
@@ -262,8 +263,7 @@ const taskSummarySelect = (tx: ReadTx) => PAGE_INBOX + `SELECT ${hasTaskControls
   (SELECT COUNT(*) ${ORPHANED_NODES}) AS orphaned_node_count,
   (SELECT GROUP_CONCAT(DISTINCT n.side_effect_policy) FROM node_runs n WHERE n.run_id = t.current_run_id) AS side_effect_levels,
   (SELECT MIN(n.heartbeat_at) FROM node_runs n WHERE n.run_id = t.current_run_id
-    AND n.heartbeat_at IS NOT NULL AND n.status NOT IN ('done','failed','timeout','abandoned_unverified',
-      'failed_with_unverified','orphaned','superseded','cancelled')) AS oldest_active_heartbeat_at
+    AND n.heartbeat_at IS NOT NULL AND n.status NOT IN (${historicalNodeEndSql})) AS oldest_active_heartbeat_at
 FROM task_page p
 JOIN tasks t ON t.task_id = p.task_id ${CURRENT_RUN_JOINS}
 LEFT JOIN ranked_inbox inbox ON inbox.task_id=p.task_id AND inbox.position=1`

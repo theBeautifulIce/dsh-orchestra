@@ -1,3 +1,5 @@
+import { isTerminal } from '../../core/state-machine.ts'
+import { terminalNodeSql } from '../../infra/db/terminal-status.ts'
 import { OrchError } from '../../core/errors.ts'
 import { MODEL_COMPLEXITIES, readModelUse, validModelEffort, type ModelAssignment } from '../../executor/model-routing.ts'
 import type { Db } from '../../infra/sqlite/driver.ts'
@@ -14,9 +16,7 @@ import { resolvePinnedNodeId } from '../rework-extra-steps.ts'
 import { resolveRole } from '../fixed-roles.ts'
 import type { EffectiveRole } from '../../core/fixed-role.ts'
 
-export const NODE_TERMINAL = [
-  'done', 'failed', 'timeout', 'abandoned_unverified', 'failed_with_unverified', 'orphaned', 'superseded',
-] as const
+export { TERMINAL_STATUSES as NODE_TERMINAL } from '../../core/state-machine.ts'
 
 const NODE_LABEL: Record<string, string> = {
   queued: '排队中还没派给执行者',
@@ -43,7 +43,7 @@ const NODE_LABEL: Record<string, string> = {
 
 export function nodeDisplayStatus(status: string, settling: boolean): string {
   if (!NODE_LABEL[status]) return 'projection_missing'
-  if ((NODE_TERMINAL as readonly string[]).includes(status)) return status
+  if (isTerminal(status)) return status
   if (settling) return 'settling'
   if (status === 'waiting' || status === 'blocked_pre' || status === 'blocked_post') return 'blocked'
   return 'running'
@@ -330,7 +330,7 @@ export function readFlowStepProjector(tx: ReadTx, runId: string, isWaiting?: (no
     ), observed AS (
       SELECT *,
         CASE WHEN type='status_changed' AND json_extract(payload,'$.to')='started' THEN 1 ELSE 0 END AS started,
-        CASE WHEN type='status_changed' AND status IN ('done','failed','timeout','orphaned','superseded','failed_with_unverified','abandoned_unverified')
+        CASE WHEN type='status_changed' AND status IN (${terminalNodeSql})
           AND json_extract(payload,'$.to')=status THEN 1 ELSE 0 END AS terminal,
         CASE WHEN type='status_changed' AND json_type(payload,'$.attempt')='integer'
           AND json_extract(payload,'$.attempt')=attempt AND CASE

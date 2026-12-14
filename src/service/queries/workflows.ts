@@ -1,3 +1,4 @@
+import { terminalRunSql } from '../../infra/db/terminal-status.ts'
 import { OrchError } from '../../core/errors.ts'
 import { validateSaveLayer, type ValidationIssue } from '../../core/workflow-doc.ts'
 import type { Db } from '../../infra/sqlite/driver.ts'
@@ -120,7 +121,7 @@ const summarySelect = (scoped:boolean) => `SELECT w.workflow_id, w.name, w.statu
   (SELECT COUNT(DISTINCT r.task_id) FROM runs r
     WHERE r.workflow_id = w.workflow_id
       ${scoped?'AND EXISTS(SELECT 1 FROM local_task_sources ts WHERE ts.task_id=r.task_id AND ts.source_scope=?)':''}
-      AND r.status NOT IN ('succeeded','succeeded_with_unverified','failed','failed_with_unverified','orphaned','cancelled')) AS active_task_count
+      AND r.status NOT IN (${terminalRunSql})) AS active_task_count
 FROM workflows w
 LEFT JOIN workflow_drafts d ON d.workflow_id = w.workflow_id
 LEFT JOIN workflow_versions v ON v.workflow_id = w.workflow_id AND v.version = w.current_version`

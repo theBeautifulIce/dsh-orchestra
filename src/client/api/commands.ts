@@ -1,3 +1,4 @@
+import { isAmbiguous } from './operation-receipt.ts'
 import { ApiError, unwrap, type ApiClient, type FetchLike } from './client.ts'
 import type { OperationRow } from './types.ts'
 
@@ -6,7 +7,7 @@ export async function postWithOperationReceipt(client: ApiClient, path: string, 
   try {
     await client.post(path, body)
   } catch (error) {
-    if (!(error instanceof ApiError) || !['OPERATION_TIMEOUT', 'OPERATION_OUTCOME_UNKNOWN', 'SERVICE_UNAVAILABLE'].includes(error.code)) throw error
+    if (!isAmbiguous(error)) throw error
     try {
       const { data } = await client.get<OperationRow>('/v1/operations/get', { operation_id: body.operation_id })
       if (data.status === 'applied' && data.kind === kind) return
@@ -29,7 +30,7 @@ export async function submitThenReceipt<T = unknown, Receipt = unknown>(
     const result = await unwrap<T>(await post(operationId))
     return { replayed: false, receipt: result.data }
   } catch (error) {
-    if (!(error instanceof ApiError) || !['OPERATION_TIMEOUT', 'OPERATION_OUTCOME_UNKNOWN', 'SERVICE_UNAVAILABLE'].includes(error.code)) throw error
+    if (!isAmbiguous(error)) throw error
     try {
       const receipt = await unwrap<Receipt>(await getOperation(operationId))
       return { replayed: true, receipt: receipt.data }

@@ -1,3 +1,4 @@
+import { isRunTerminal } from '../../core/task-controls.ts'
 import { TaskRecoveryActions } from './task-quick-actions.tsx'
 import { currentAttempts, runtimeCanvasDoc, useRunTopology } from './runtime-topology.ts'
 import { ReworkPanel } from './rework-panel.tsx'
@@ -121,7 +122,7 @@ export function TaskDetailScreen({
   const detailFailed = detail?.failed && detail.revision === reloadVersion && detail.retry === reload
   const summary = data?.runs.find((item) => item.run_id === selectedRunId) ?? selection
   const run = detail?.run ?? summary
-  const runTab = tab ?? (actionIsReview || (!actionRunId && run && ['succeeded','succeeded_with_unverified','failed','failed_with_unverified','cancelled','orphaned'].includes(run.status)) ? '结果' : selectedRunId ? '步骤' : '任务资料')
+  const runTab = tab ?? (actionIsReview || (!actionRunId && run && isRunTerminal(run.status)) ? '结果' : selectedRunId ? '步骤' : '任务资料')
   const taskTab = runTab === '任务资料' || runTab === '运行历史'
   const headerRun = taskTab ? undefined : run
   const stopTarget = taskTab ? latest : run

@@ -70,7 +70,6 @@ import { modelRoutingSettingsSchema, type ModelRoutingSettingsHost } from './mod
 import { modelEscalationInput, type createModelEscalationHost } from './model-escalation.ts'
 import type { DispatchOutcome, DispatchProgress, NodeSpec } from './dispatcher.ts'
 import type { RunNodeResult } from '../executor/run-node.ts'
-import type { ToolPolicy } from '../executor/session.ts'
 import { openWindowsControlPipe } from './windows-control-pipe.ts'
 
 /** Host-owned verification of a human session on this request. Use authenticated host context. */

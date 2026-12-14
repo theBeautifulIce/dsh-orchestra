@@ -1,3 +1,4 @@
+import { terminalRunStatuses } from '../../core/task-controls.ts'
 // src/service/commands/decisions.ts —— 八种 decision 的生成、查重与收口（S3 Task 3，规格 3.6）
 import { OrchError } from '../../core/errors.ts'
 import type { DecisionPriority } from '../../core/decision-priority.ts'
@@ -401,9 +402,8 @@ export function timeoutDisposition(autonomy: string): DecisionTimeoutDisposition
 const ACTIVE_STATUS_LIST = ['pending', 'acknowledged', 'blocked_for_human'] as const
 
 // run 终态：这些 run 上的卡不再被维护扫描改写
-const RUN_TERMINAL_STATUSES = [
-  'succeeded', 'succeeded_with_unverified', 'failed', 'failed_with_unverified', 'orphaned', 'cancelled', 'done',
-] as const
+// 旧子流程曾用 done 表示整次运行结束，清理时继续识别。
+const RUN_TERMINAL_STATUSES = [...terminalRunStatuses, 'done'] as const
 
 export type CancelDecisionParams = {
   decisionId: string
@@ -417,7 +417,7 @@ export type CancelDecisionParams = {
  * 关闭一张活跃裁决卡：revision CAS、resolved_by、decision.resolved 事件三件套齐活。
  * 以前取消路径直接 UPDATE，既没 CAS 也没事件，还把“取消”记成 expired_final（G3 r11 P2）。
  */
-export function cancelDecision(tx: Tx, secret: string, p: CancelDecisionParams): { changed: boolean; revision: number | null } {
+export function cancelDecision(tx: Tx, _secret: string, p: CancelDecisionParams): { changed: boolean; revision: number | null } {
   const current = tx.get<{ status: string; revision: number; run_id: string }>(
     'SELECT status, revision, run_id FROM decisions WHERE decision_id = ?',
     [p.decisionId],

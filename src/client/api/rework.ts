@@ -1,3 +1,4 @@
+import { isAmbiguous } from './operation-receipt.ts'
 import { ApiError, type ApiClient } from './client.ts'
 import { newOperationId } from './workflow-commands.ts'
 import type { OperationRow } from './types.ts'
@@ -37,7 +38,7 @@ export function createReworkApi(client: ApiClient) {
   async function command<T>(path: string, body: object): Promise<T> {
     const operation_id = newOperationId()
     try { return (await client.post<T>(path, { ...body, operation_id })).data } catch (error) {
-      if (!(error instanceof ApiError) || !['OPERATION_TIMEOUT', 'OPERATION_OUTCOME_UNKNOWN', 'SERVICE_UNAVAILABLE'].includes(error.code)) throw error
+      if (!isAmbiguous(error)) throw error
       try {
         const { data } = await client.get<OperationRow>('/v1/operations/get', { operation_id })
         if (data.status === 'applied' && data.receipt_json) {

@@ -1,3 +1,4 @@
+import { isRunTerminal } from '../../core/task-controls.ts'
 export const ATTENTION_ORDER = ['decision', 'unverified', 'failed', 'orphaned', 'running', 'none'] as const
 export type Attention = (typeof ATTENTION_ORDER)[number]
 
@@ -81,10 +82,8 @@ export function deriveAttention(input: AttentionInput): { attention: Attention; 
   if (input.currentRunStatus === 'orphaned' || input.orphanedNodeCount > 0) {
     return { attention: 'orphaned', attention_reason: '有节点尚未由新的执行尝试接手' }
   }
-  if (input.taskStatus === 'running' || (input.currentRunStatus !== null && !RUN_TERMINAL.has(input.currentRunStatus))) {
+  if (input.taskStatus === 'running' || (input.currentRunStatus !== null && !isRunTerminal(input.currentRunStatus))) {
     return { attention: 'running', attention_reason: '任务仍在执行' }
   }
   return { attention: 'none', attention_reason: null }
 }
-
-const RUN_TERMINAL = new Set(['succeeded', 'succeeded_with_unverified', 'failed', 'failed_with_unverified', 'orphaned', 'cancelled'])

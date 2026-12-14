@@ -1,3 +1,4 @@
+import { terminalRunSql } from '../../infra/db/terminal-status.ts'
 // src/service/commands/run-close.ts —— 运行终态收口（规格 4.8 行 403）
 import { hasUnresolvedRework } from '../rework-runtime.ts'
 import { sha256Hex } from '../../core/canonical.ts'
@@ -12,13 +13,9 @@ import { finishSubworkflowChild, nodeRunChainIsIntact } from './subworkflow.ts'
 import { parallelToleratesMember, refreshWorkflowParallelGroups } from '../workflow-parallel.ts'
 import { canCloseLegacyStoppedAck, closeTerminalOrdinaryRecoveryCards, hasUnfinishedOrdinaryAbandon } from '../decision/ordinary-recovery.ts'
 
-import { terminalRunStatuses as RUN_TERMINAL } from '../../core/task-controls.ts'
-export { RUN_TERMINAL }
-export type RunTerminal = (typeof RUN_TERMINAL)[number]
-
-export function isRunTerminal(status: string): status is RunTerminal {
-  return RUN_TERMINAL.some(terminal => terminal === status)
-}
+import { isRunTerminal, type RunTerminal } from '../../core/task-controls.ts'
+import { isTerminal } from '../../core/state-machine.ts'
+export { terminalRunStatuses as RUN_TERMINAL, isRunTerminal, type RunTerminal } from '../../core/task-controls.ts'
 
 type NodeRow = {
   node_run_id: string
@@ -72,8 +69,7 @@ export function closeRun(tx: Tx, secret: string, runId: string, now: string): Ru
     `SELECT node_run_id, status, replacement_node_run_id, parent_node_run_id, (${UNVERIFIED_EFFECT}) AS unverified FROM node_runs n WHERE run_id = ?`,
     [runId],
   )
-  const terminal = new Set(['done', 'failed', 'timeout', 'abandoned_unverified', 'failed_with_unverified', 'orphaned', 'superseded'])
-  if (nodes.length === 0 || nodes.some((node) => !terminal.has(node.status))) return null
+  if (nodes.length === 0 || nodes.some(node => !isTerminal(node.status))) return null
   closeTerminalOrdinaryRecoveryCards(tx, secret, runId, now)
   const openDecisions = tx.get<{ n: number }>(
     "SELECT COUNT(*) AS n FROM decisions WHERE (node_run_id IN (SELECT node_run_id FROM node_runs WHERE run_id = ?)"
@@ -112,7 +108,7 @@ export function closeRun(tx: Tx, secret: string, runId: string, now: string): Ru
   const terminalStatus: RunTerminal = run.cancel_requested_at ? 'cancelled' : outcome
 
   const res = tx.run(
-    "UPDATE runs SET status = ?, ended_at = ?, revision = revision + 1, updated_at = ? WHERE run_id = ? AND status NOT IN ('succeeded','succeeded_with_unverified','failed','failed_with_unverified','orphaned','cancelled')",
+    `UPDATE runs SET status = ?, ended_at = ?, revision = revision + 1, updated_at = ? WHERE run_id = ? AND status NOT IN (${terminalRunSql})`,
     [terminalStatus, now, now, runId],
   )
   if (res.changes !== 1) return null

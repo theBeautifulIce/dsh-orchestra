@@ -136,7 +136,7 @@ function active(tx: ReadTx, runId: string) {
     throw new OrchError('STALE_GENERATION', '返工只允许操作活动运行')
 }
 function actorKey(actor: ReworkActor) { return typeof actor === 'string' ? actor : 'agent:' + actor.node_run_id + ':' + actor.attempt + ':' + actor.action_generation; }
-export function assertReworkOwner(tx: ReadTx, request: ReworkRequest, actor: string) {
+export function assertReworkOwner(_tx: ReadTx, request: ReworkRequest, actor: string) {
   if (request.owner_actor !== actor)
     throw new OrchError('FORBIDDEN', '只有任务宿主负责人可授权返工')
 }
