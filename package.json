@@ -50,8 +50,9 @@
     "manifestVersion": 1
   },
   "scripts": {
-    "build": "node scripts/check-explicit-task-intake.mjs && tsdown",
-    "typecheck": "node scripts/check-explicit-task-intake.mjs && tsc --noEmit",
+    "check:architecture": "node scripts/check-architecture.ts",
+    "build": "node scripts/check-explicit-task-intake.mjs && node scripts/check-architecture.ts && tsdown",
+    "typecheck": "node scripts/check-explicit-task-intake.mjs && node scripts/check-architecture.ts && tsc --noEmit",
     "test": "vitest run",
     "check": "pnpm typecheck && pnpm test && pnpm build",
     "gate": "node --no-warnings scripts/gate-check.ts"

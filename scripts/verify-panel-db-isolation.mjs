@@ -39,6 +39,8 @@ async function buildPanel(outFile) {
     cwd: ROOT, config: false, entry: ['tests/fixtures/panel-isolation-entry.tsx'],
     outDir: dirname(outFile), format: 'iife', platform: 'browser', target: 'es2020',
     dts: false, clean: false, sourcemap: false, silent: true,
+    // 独立浏览器没有 DSH 的模块加载器，必须随面板打入运行时依赖。
+    deps: { alwaysBundle: ['zod'] },
     define: { 'process.env.NODE_ENV': '"production"' },
     outputOptions: { entryFileNames: basename(outFile) },
   })
