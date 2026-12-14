@@ -1,5 +1,7 @@
 // src/service/commands/run-close.ts —— 运行终态收口（规格 4.8 行 403）
 import { hasUnresolvedRework } from '../rework-runtime.ts'
+import { sha256Hex } from '../../core/canonical.ts'
+import { OrchError } from '../../core/errors.ts'
 import { hasDeliveryReviewHold } from '../delivery-review.ts'
 import type { Tx } from '../../infra/sqlite/driver.ts'
 import { appendEvent } from '../../infra/db/ledger.ts'
@@ -24,6 +26,25 @@ type NodeRow = {
   unverified: number
   replacement_node_run_id: string | null
   parent_node_run_id: string | null
+}
+
+// 诊断不能写正在检查的账本，也不能让同一事务内其他运行失去收口机会。
+const warnings = new WeakMap<Tx['raw'], { until: number; seen: Set<string> }>()
+
+function warnCloseCheck(tx: Tx, runId: string): void {
+  try {
+    const now = performance.now()
+    let window = warnings.get(tx.raw)
+    if (!window || now >= window.until) {
+      window = { until: now + 60_000, seen: new Set() }
+      warnings.set(tx.raw, window)
+    }
+    if (window.seen.size >= 32) return
+    const digest = sha256Hex(runId)
+    if (window.seen.has(digest)) return
+    window.seen.add(digest)
+    process.emitWarning('Orchestra 运行结束检查异常，保留当前状态。运行摘要 ' + digest, 'ORCHESTRA_RUN_CLOSE_CHECK')
+  } catch { /* 日志通道故障不能改变事务结果 */ }
 }
 
 /**
@@ -65,7 +86,8 @@ export function closeRun(tx: Tx, secret: string, runId: string, now: string): Ru
   if (hasUnfinishedOrdinaryAbandon(tx, secret, runId)) return null
   try {
     assertRunCanTerminal(tx, runId)
-  } catch {
+  } catch (error) {
+    if (!(error instanceof OrchError && error.code === 'RESOLUTION_NOT_AVAILABLE')) warnCloseCheck(tx, runId)
     return null
   }
   // 断链闸门：run 里只要有一个节点的链断了，就不按它的状态收口。
