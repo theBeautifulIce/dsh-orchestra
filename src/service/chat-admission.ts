@@ -141,6 +141,13 @@ export function admissionFailureReminder(outcome: BlockedAdmission) {
   return outcome.diagnostic?.run_state === 'check_receipt' ? ADMISSION_UNCERTAIN_REMINDER : ADMISSION_FAILED_REMINDER
 }
 
+// Queued input and notices from other runs must keep their own receipts.
+// Neither gives the unresolved handoff a run that can be queried.
+export function mixedHandoffReminder(turn: Turn) {
+  if (turn.managed?.outcome?.state !== 'clarification_required') return
+  return '本次交接待核对。请分别说明已有回执，不要把其他任务的状态当作本次结果。不要调用任何工具或自行执行。'
+}
+
 export function admissionNotice(outcome: ChatOutcome, receiptNote?: string): Message {
   // Show a failed admission immediately, even if the source model never finishes.
   const display = describeChatOutcome(outcome, 'start')

@@ -92,6 +92,7 @@ import {
   noticeMessage,
   failedAdmission,
   admissionFailureReminder,
+  mixedHandoffReminder,
   admissionNotice,
   admissionMessages,
 } from './chat-admission.ts'
@@ -316,7 +317,7 @@ export function installNativeChat(host: Context, options: {
         previous.reportReminderSent = true
         const reminder = { id: uuidv7(), role: 'user',
           source: { kind: ORCHESTRA_MESSAGE_SOURCE, form: 'report_instruction' },
-          content: [{ type: 'text', text: ORCHESTRA_REPORT_ONLY_REMINDER }] } as unknown as Message
+          content: [{ type: 'text', text: mixedHandoffReminder(previous) ?? ORCHESTRA_REPORT_ONLY_REMINDER }] } as unknown as Message
         return { ...result, messages: [...result.messages, reminder] }
       }
       // Stop repeated execution attempts only after a reporting opportunity.
@@ -1032,7 +1033,7 @@ export function installNativeChat(host: Context, options: {
     if (turn.artifactRead) return '这是对已交付原件的查阅，请使用本轮给出的原件读取回执。'
     if (turn.managed || turn.noticeRun || turn.reportOnly) {
       turn.deniedNativeCalls = (turn.deniedNativeCalls ?? 0) + 1
-      return '此回合已由 Orchestra 接管。请停止重试此工具，用已有通知说明结果、原因和下一步；缺少状态时调用 orchestra_task 的 status。'
+      return mixedHandoffReminder(turn) ?? '此回合已由 Orchestra 接管。请停止重试此工具，用已有通知说明结果、原因和下一步；缺少状态时调用 orchestra_task 的 status。'
     }
     // 普通对话（含自动接管开启后的问答、讨论与澄清）沿用宿主自己的工具授权，
     // 不再按整轮 autoRoute 一律拒绝：读资料、检索和普通执行仍由 DSH 判定。
@@ -1098,9 +1099,8 @@ export function installNativeChat(host: Context, options: {
     async execute(input, execution) {
       const action = (input as { action?: ChatAction } | null)?.action
       try {
-        // No command is accepted on a failed-admission turn. Even an invalid
-        // start payload must get the real receipt, not a misleading goal-length
-        // error. No lookup, new run, or access to older runs occurs here.
+        // Return the original admission receipt even for malformed input.
+        // Do not start a run or look up an earlier one.
         const agent = execution.agent
         const turn = agent && turns.get(agent)
         const binding = agent && options.bindingFor(agent)

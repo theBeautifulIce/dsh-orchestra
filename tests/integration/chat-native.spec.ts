@@ -3219,6 +3219,53 @@ it('an unresolved handoff shows the original conditions and ends tool retries wi
   } finally { await test.close() }
 })
 
+it.each(['queued input', 'unrelated notice'])('keeps a pending handoff report-only after a same-turn %s', async kind => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  const test = await fixture()
+  try {
+    const human = test.session('work', 'handoff-mixed')
+    await human.admit(user('/orc 整理会议纪要'))
+    const original = await human.call()
+    expect(original.state).toBe('started')
+    test.handoff.mockResolvedValueOnce({ proposed_brief: '核对报表', source_message_ids: [], constraints: [],
+      open_conditions: ['缺少报表访问授权'] })
+    await human.admit(user('/orc 核对报表'))
+    expect(await human.call()).toMatchObject({ state: 'clarification_required' })
+    const service = test.serviceForSession('handoff-mixed')!
+    const next = user('请解释报表中的栏目')
+    if (kind === 'queued input') {
+      await human.admit(next, true, false)
+      expect(await human.call()).toMatchObject({ state: 'queued' })
+    } else {
+      withTx(service.orchestra.db, tx => tx.run("UPDATE runs SET status = 'failed', ended_at = ? WHERE run_id = ?",
+        [new Date().toISOString(), original.run_id]))
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(test.notices).toHaveLength(1)
+      await human.admit(test.notices[0]!.message, false, false)
+      expect(await human.call()).toMatchObject({ state: 'error', code: 'FORBIDDEN' })
+    }
+    expect(await human.call({ action: 'status', run_id: original.run_id })).toMatchObject({ state: 'error', code: 'FORBIDDEN' })
+    const denied = human.checkTool('read')
+    expect(denied).toContain('不要调用任何工具')
+    expect(denied).not.toContain('status')
+    const reminder = await human.admitMany([], false, false)
+    expect(reminder).toMatchObject({ kind: 'enter', messages: [{
+      source: { form: 'report_instruction' }, content: [{ type: 'text', text: denied }],
+    }] })
+    if (kind === 'queued input') {
+      expect(human.nextTurn).toEqual([next])
+      await human.admit(next, false)
+      expect(human.checkTool('read')).toBeUndefined()
+    }
+    expect(test.handoff).toHaveBeenCalledTimes(2)
+    expect(test.planner).toHaveBeenCalledOnce()
+    expect(count(service, 'runs')).toBe(1)
+  } finally {
+    await test.close()
+    vi.useRealTimers()
+  }
+})
+
 it('R12g clarification records a source-bound diagnosis without creating a plan or run',async()=>{
  const test=await fixture({handoff:snapshot=>({proposed_brief:snapshot.current.text,source_message_ids:[],constraints:[],open_conditions:['待核对材料fixture']} )})
  try{
