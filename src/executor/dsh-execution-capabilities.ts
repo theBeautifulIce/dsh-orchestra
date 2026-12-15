@@ -172,12 +172,7 @@ function inheritedToolSchemas(parent: Agent, scope: ScopeKey) {
   return {sourceTools,tools}
 }
 
-/** In-memory registration metadata only. Intake never loads a skill body or calls a tool. */
-export function handoffReadToolNames(parent: Agent): string[] {
-  const {tools} = inheritedToolSchemas(parent,inheritedScope(parent))
-  return [...new Set(tools.map(tool=>tool.name).filter(name=>nativeToolEffect(name)==='read'))].slice(0,64)
-}
-
+/** Planning hints only. The assigned worker checks its own effective tool scope. */
 export async function dshCapabilitySnapshot(parent: Agent, mode: ExecutionPermissionMode, signal: AbortSignal) {
   signal.throwIfAborted()
   const skillRegistry = typeof parent.ctx.get === 'function' ? parent.ctx.get('skills') as Context['skills'] | undefined : parent.ctx.skills

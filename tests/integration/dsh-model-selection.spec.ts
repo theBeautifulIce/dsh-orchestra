@@ -252,6 +252,8 @@ it('keeps built-in coordination in both planning prompts while offline or worksp
   expect(toolSchemas).toHaveBeenCalledOnce()
   expect(listSkills).toHaveBeenCalledOnce()
   expect(prompts.at(-1)).toContain('host_capabilities=')
+  expect(prompts.at(-1)).toContain('由执行角色或默认代理在接单后核实')
+  expect(prompts.at(-1)).toContain('保留真实的权限、材料和强制能力缺口')
   expect(prompts.at(-1)).toContain('外部能力快照示例')
   expect(prompts.at(-1)).toContain(PUBLIC_READ_TOOL)
   expect(prompts.at(-1)).not.toMatch(/(?:内置|内部)协作信箱/u)

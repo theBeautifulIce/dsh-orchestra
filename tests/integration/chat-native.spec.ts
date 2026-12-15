@@ -3192,7 +3192,9 @@ it('an unresolved handoff shows the original conditions and ends tool retries wi
     expect(receipt).toMatchObject({ state: 'clarification_required', diagnostic: {
       phase: 'handoff', reason: 'handoff_open_conditions', run_state: 'not_started',
     }, message: expect.stringContaining(conditions.join('\n')) })
+    expect(receipt.message).toContain('已收到交办')
     expect(receipt.message).toContain('尚未验证工具可用性')
+    expect(status.summary).toContain('不要重复询问交办意愿')
     expect(receipt.message).toContain('普通回复不会自动启动任务')
     expect(status.summary).toContain('不要调用任何工具')
     expect(await human.call({ action: 'start', goal: '不要执行' })).toEqual(receipt)

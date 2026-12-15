@@ -15,7 +15,7 @@ function setup(reply: (request: FormPreparation) => unknown) {
   const parent = { session: { id: 'parent' } } as Parent
   let current: Parent | undefined = parent
   let authorized = true
-  const stream = vi.fn(async function* (options: { sessionId?: string; tools: unknown[]; messages: { content: { text: string }[] }[] }) {
+  const stream = vi.fn(async function* (options: { sessionId?: string; system: string; tools: unknown[]; messages: { content: { text: string }[] }[] }) {
     expect(options.tools).toEqual([])
     expect(options.sessionId).toBeUndefined()
     expect([1,2]).toContain(options.messages.length)
@@ -33,19 +33,18 @@ function setup(reply: (request: FormPreparation) => unknown) {
 }
 const task = (_input: FormPreparation) => ({ constraints: [], open_conditions: [] })
 
-it('native handoff receives the local day and registered source identifiers without tools, private descriptions or new user citations',async()=>{
-  const tools={schemas:()=>[{name:'bili_search',description:'private plugin text'},{name:'remote_send_message'},{name:'unknown_tool'}]}
-  const parent={ctx:{get:(key:string)=>key==='tools'?tools:undefined}} as unknown as Parent
-  const clock=handoffHostContext(parent,new Date('2026-12-02T17:00:00Z'),'Asia/Shanghai')
-  expect(clock).toMatchObject({local_date:'2026-12-03',time_zone:'Asia/Shanghai',registered_read_tools:['bili_search'],
+it('native handoff keeps dates and public sources separate from worker tools, permissions and user citations',async()=>{
+  const clock=handoffHostContext(new Date('2026-12-02T17:00:00Z'),'Asia/Shanghai')
+  expect(clock).not.toHaveProperty('registered_read_tools')
+  expect(clock).toMatchObject({local_date:'2026-12-03',time_zone:'Asia/Shanghai',
     known_public_sources:[{name:'AI HOT',origin:'https://aihot.news'}]})
-  expect(handoffHostContext(undefined,new Date(clock.observed_at),'America/Los_Angeles').local_date).toBe('2026-12-02')
+  expect(handoffHostContext(new Date(clock.observed_at),'America/Los_Angeles').local_date).toBe('2026-12-02')
   const current={message_id:'source',role:'user' as const,text:'从aihot和B站汇总今天的ai热点'}
   let open_conditions:string[]=[]
   const stream=vi.fn(async function* (options:{tools:unknown[];system:string;messages:{content:{text:string}[]}[]}) {
     expect(options.tools).toEqual([])
-    for(const field of ['observed_at','time_zone','local_date','https://aihot.news','bili_search'])expect(options.system).toContain(field)
-    for(const forbidden of ['private plugin text','remote_send_message','unknown_tool'])expect(options.system).not.toContain(forbidden)
+    for(const field of ['observed_at','time_zone','local_date','https://aihot.news'])expect(options.system).toContain(field)
+    for(const forbidden of ['bili_search','private plugin text','remote_send_message','unknown_tool'])expect(options.system).not.toContain(forbidden)
     const request=JSON.parse(options.messages[0]!.content[0]!.text)
     expect(request.current).toEqual(current)
     expect(request).not.toHaveProperty('host_context')
@@ -55,13 +54,17 @@ it('native handoff receives the local day and registered source identifiers with
   const llm={async prepareCall(config:unknown){return {config,stream}}} as unknown as Context['llm']
   const handoff=createDshCommandHandoff(llm)!
   const snapshot={protocol:'orc-handoff-v1' as const,current,context:[],omitted:0,nonText:0,plan_only:false,snapshot_sha256:'a'.repeat(64)}
-  expect(await handoff(route,snapshot,signal(),()=>{},undefined,parent)).toMatchObject({
+  expect(await handoff(route,snapshot,signal(),()=>{})).toMatchObject({
     kind:'ready',request:{requirements_contract:{sources:[{message_id:'source',text:current.text}]}}})
   const instructions = stream.mock.calls[0]![0].system
-  expect(instructions).toContain('registered_read_tools is a filtered sample')
+  expect(instructions).not.toContain('registered_read_tools')
+  expect(instructions).toContain('Do not ask the operator to confirm the assignment again')
+  expect(instructions).toContain('Tool availability is verified by the assigned worker')
+  expect(instructions).toContain('This grants no additional access')
   expect(instructions).toContain('Preserve unresolved permissions and other genuine blockers in open_conditions')
   open_conditions=['需要有权读取的私有频道']
-  expect(await handoff(route,snapshot,signal(),()=>{},undefined,parent)).toMatchObject({kind:'clarify',fields:['open_conditions']})
+  expect(await handoff(route,snapshot,signal(),()=>{})).toMatchObject({kind:'clarify',fields:['open_conditions'],
+    message:expect.stringContaining(open_conditions[0]!)})
   expect(stream).toHaveBeenCalledTimes(2)
 })
 
@@ -69,7 +72,14 @@ it('interprets the original form once, carries cited plan-only restrictions and 
   const f = setup(input => ({ ...task(input), constraints: [{ id: 'a', kind: 'chat_only',
     source_message_id: input.current.message_id, quote: '只在会话里交付' }] }))
   const input = { goal: '先生成方案，等我确认再开始', requirements: ['只在会话里交付'] }
+  const get = vi.fn(() => { throw new Error('tool discovery unavailable') })
+  Object.assign(f.parent, { ctx: { get } })
   const value = await f.read(input, signal())
+  expect(get).not.toHaveBeenCalled()
+  const instructions = f.stream.mock.calls[0]![0].system
+  expect(instructions).toContain('draft requiring explicit confirmation')
+  expect(instructions).not.toContain('confirm the assignment again')
+  expect(instructions).not.toContain('registered_read_tools')
   expect(value.goal).toBe(input.goal)
   expect(value.requirements).toEqual(input.requirements)
   expect(value.requirements_contract).toMatchObject({ version: 1, start_policy: 'plan_only', constraints: [{ kind: 'chat_only' }],

@@ -1077,8 +1077,8 @@ export function createDshExecutor(options: ExecutionCatalogOptions & {
     child.sent = { id: params.attemptId, instruction: params.instruction }
     prompt(agent, params.instruction
       + (child.developmentRole ? '\n这是已确认的隔离研发节点（'+child.developmentRole+'）。先调用 orchestra_development(info)，遵循 allowed_actions/next_action。analysis 只读；edit 直接 read 批准文件后 CAS write、seal；verify 首次直接 verify，list 只显示绑定路径，repair_required 时仅按 allowed_files 修改再 verify。读自身宿主证据用 read_evidence（不要用 orchestra_rework.read）；回执中的 check_statuses 区分 passed、failed、skipped、pending、unknown；unknown/blocked 不是确定检查失败，不得修复或宣称验收成功。宿主已封存的补丁、日志、回执不重复发布。仅交付计划中额外获批的普通文件。edit/verify 在有效宿主封存回执后无需补交 JSON；简短结束本轮即可，宿主在停止确认及验收后收口。没有有效封存回执时仍须报告阻断。blocked 或最终 failed 立即报告失败，禁止反复调用、擅自创建新尝试。成功返回 {\"status\":\"done\",\"output\":{\"completion\":{\"outcome\":\"completed\"},\"summary\":\"实际完成事项\"}}；失败返回 {\"status\":\"failed\",\"output\":{\"completion\":{\"outcome\":\"blocked\",\"reason\":\"具体阻断原因\",\"next_action\":\"由操作者处理的事项\",\"missing\":[]},\"summary\":\"实际未完成事项\"}}。真实测试失败用 outcome failed。reason/next_action 各不超过 600 字。禁止 run_code、原生写工具、任意 shell 或修改来源工作区。' : '')
-      + (child.nativeMode && !child.developmentRole && !child.fixedRole ? '\n本会话已继承来源的宿主能力。原生插件、skill 和读取工具使用各自的工具接口。先查看实际工具清单；缺少能力时明确报告缺口。固定只读命令才使用 orchestra_read_tool。工具可见不等于已获每种操作授权；遵守当前节点和任务约束。' : '')
-      + rolePrompt(child)
+      + (child.nativeMode && !child.developmentRole && !child.fixedRole ? '\n本会话已继承来源的宿主能力。原生插件、skill 和读取工具使用各自的工具接口。固定只读命令才使用 orchestra_read_tool。工具可见不等于已获每种操作授权；遵守当前节点和任务约束。' : '')
+      + (child.developmentRole ? '' : '\n接单后核实本步骤所需的工具，只使用当前会话实际可用且已获授权的能力。必需工具缺失时停止受影响的操作，在 output.completion 用 blocked 上报具体原因、未完成项和下一步。不得绕过限制或虚报成功。') + rolePrompt(child)
       + (child.coordination ? '\n'+COORDINATION_GUIDE : '')
       + (child.restrictedAccess ? '\n本任务具有网络或工作区读取限制。只使用当前已授权的能力、消息中的数据及绑定的内部材料；不要尝试受限工具或通用代码执行。内部文本成果登记和获准的协作不受此限制。' : '\n使用固定只读命令时调用 orchestra_read_tool，args 传空数组，由宿主执行获准的固定命令。')
       + (child.assist ? '\n可用 orchestra_assist 分派独立文本复核。每项都要传入它所需的资料，只依据返回结果汇总。' : '')

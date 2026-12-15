@@ -59,15 +59,19 @@ it.each([
   { correctDraft: false, paired: false, denyWorker: false, revokeOwner:false, auxFailure: false }, { correctDraft: true, paired: false, denyWorker: false, revokeOwner:false, auxFailure: false },
   { correctDraft: true, paired: false, denyWorker: false, revokeOwner:false, auxFailure: false, wrongEvidence: true },
   { correctDraft: false, paired: false, denyWorker: false, revokeOwner:false, auxFailure: false, defaultAgent: true },
+  ...[false, true].map(defaultAgent => ({ correctDraft: false, paired: false, denyWorker: false, revokeOwner: false, auxFailure: false, defaultAgent, missingReader: true })),
   { correctDraft: false, paired: false, denyWorker: false, revokeOwner:false, auxFailure: false, revokeSkill: true },
   { correctDraft: false, paired: false, denyWorker: false, revokeOwner:true, auxFailure: false },
   { correctDraft: false, paired: true, denyWorker: false, revokeOwner:false, auxFailure: false }, { correctDraft: false, paired: true, denyWorker: true, revokeOwner:false, auxFailure: false },
   { correctDraft: false, paired: false, denyWorker: false, revokeOwner:false, auxFailure: true },
   { correctDraft: false, paired: false, denyWorker: false, revokeOwner:false, auxFailure: false, quota: true },
   ...(['user','brain'] as const).flatMap(review=>[false,true].map(useTool=>({correctDraft:false,paired:true,denyWorker:false,revokeOwner:false,auxFailure:false,review,useTool}))),
-])('credits one native /orc publication (report correction $correctDraft, tool name $wrongEvidence, default agent $defaultAgent, paired worker $paired, denied $denyWorker, suggestion owner revoked $revokeOwner, skill revoked $revokeSkill)', async scenario => {
+])('credits one native /orc publication (report correction $correctDraft, tool name $wrongEvidence, default agent $defaultAgent, paired worker $paired, denied $denyWorker, suggestion owner revoked $revokeOwner, skill revoked $revokeSkill, missing reader $missingReader)', async scenario => {
   const {correctDraft,paired,denyWorker,revokeOwner,auxFailure}=scenario
   const revokeSkill='revokeSkill' in scenario && scenario.revokeSkill
+  const missingReader = 'missingReader' in scenario && scenario.missingReader
+  const missingReason = '执行会话没有可用的报表读取工具'
+  const nextAction = '请提供可读取的报表副本'
   const restriction='不得读取工作区文件'
   let withdrawn=false
   const defaultAgent='defaultAgent' in scenario && scenario.defaultAgent
@@ -174,6 +178,12 @@ it.each([
                   }
                 }
               } else output = { name: '材料核验', nodes: [{ node_id: 'start', type: 'trigger' }, { node_id: 'role_review', type: 'agent', title: '核验材料' }], edges: [{ from: 'start', to: 'role_review' }] }
+            } else if (missingReader) {
+              executorPrompts.push(prompt)
+              output = { status: 'failed', output: {
+                completion: { outcome: 'blocked', reason: missingReason, next_action: nextAction, missing: ['报表核验结果'] },
+                ...(!defaultAgent && { delivery: { status: '阻塞', summary: '报表尚未核验', results: [], gap: missingReason, next: nextAction } }),
+              } }
             } else {
               executionParents.push(options.meta.parentSession)
               executionSessions.push(options.sessionId)
@@ -354,7 +364,7 @@ it.each([
       const on = await request('role-manager','/v1/local-roles',{action:'auto-suggest',role_id:roleId,base:1,enabled:true})
       expect(await on.json()).toMatchObject({ok:true,data:1})
     }
-    const taskText = '核对材料编号 A-21，交付 review.md。'+(revokeSkill?restriction+'。':'')
+    const taskText = missingReader ? '核对报表中的材料编号 A-21，交付 review.md。' : '核对材料编号 A-21，交付 review.md。'+(revokeSkill?restriction+'。':'')
     const commandText = defaultAgent ? '/orc @角色「已下线角色」 ' + taskText : '/orc ' + taskText
     const command = { id: uuidv7(), role: 'user', source: { kind: 'user', rpcId: uuidv7() }, content: [{ type: 'text', text: commandText }] } as unknown as Message
     const signal = AbortSignal.timeout(20000), dispatch = agentEvents(host, parent)
@@ -372,6 +382,25 @@ it.each([
       expect(programs[1]).toMatchObject({ planner_correction: { fields: ['fixed_role_id', 'fixed_role_version'] } })
     }
     const db = service!.orchestra.db.raw
+    if (missingReader) {
+      const block = () => db.prepare("SELECT payload FROM node_run_events WHERE type='verify_human'").get()
+      await expect.poll(block, { timeout: 5000 }).toBeDefined()
+      const evidence = JSON.parse(String(block()!.payload))
+      expect(evidence).toMatchObject({ status: 'blocked_post', missing: ['报表核验结果'] })
+      expect(evidence.reason).toContain(missingReason)
+      expect(evidence.reason).toContain(nextAction)
+      expect(db.prepare('SELECT status FROM node_runs WHERE run_id=?').get(start.run_id)?.status).toBe('blocked_post')
+      expect(db.prepare('SELECT COUNT(*) AS n FROM artifacts WHERE run_id=?').get(start.run_id)?.n).toBe(0)
+      expect(receipts).toHaveLength(0)
+      expect(errors).toEqual([])
+      const feedback = () => JSON.stringify([...messages, ...parentEvents])
+      await expect.poll(feedback, { timeout: 5000 }).toContain(missingReason)
+      expect(feedback()).toContain(nextAction)
+      expect(executorPrompts).toHaveLength(1)
+      expect(executorPrompts[0]).toContain('接单后核实本步骤所需的工具')
+      if (!defaultAgent) expect(executorPrompts[0]).toContain('同步填写阻塞原因和下一步')
+      return
+    }
     if (revokeSkill) {
       await expect.poll(()=>db.prepare('SELECT reason FROM fixed_role_waits').get()?.reason,{timeout:5000}).toMatch(/不允许读取本机技能/)
       expect(db.prepare('SELECT status FROM node_runs WHERE run_id=?').get(start.run_id)?.status).toBe('queued')
