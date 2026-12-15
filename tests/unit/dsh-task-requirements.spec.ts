@@ -57,6 +57,9 @@ it('native handoff receives the local day and registered source identifiers with
   const snapshot={protocol:'orc-handoff-v1' as const,current,context:[],omitted:0,nonText:0,plan_only:false,snapshot_sha256:'a'.repeat(64)}
   expect(await handoff(route,snapshot,signal(),()=>{},undefined,parent)).toMatchObject({
     kind:'ready',request:{requirements_contract:{sources:[{message_id:'source',text:current.text}]}}})
+  const instructions = stream.mock.calls[0]![0].system
+  expect(instructions).toContain('registered_read_tools is a filtered sample')
+  expect(instructions).toContain('Preserve unresolved permissions and other genuine blockers in open_conditions')
   open_conditions=['需要有权读取的私有频道']
   expect(await handoff(route,snapshot,signal(),()=>{},undefined,parent)).toMatchObject({kind:'clarify',fields:['open_conditions']})
   expect(stream).toHaveBeenCalledTimes(2)

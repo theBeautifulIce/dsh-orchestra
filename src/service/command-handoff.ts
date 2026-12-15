@@ -125,7 +125,7 @@ export function compileCommandHandoff(snapshot: HandoffSnapshot, raw: unknown): 
   if (!data.success) throw new OrchError('PAYLOAD_SCHEMA_INVALID','上下文交接字段不符合约定',{reason:'handoff_reply_invalid',fields:orcIssueFields(data.error.issues),validation_codes:data.error.issues.map(issue=>issue.code)})
   const r=data.data
   const refs=resolveFinalHandoffReferences(snapshot,r.source_message_ids)
-  if (r.open_conditions.length) return {kind:'clarify',reason:'handoff_open_conditions',fields:['open_conditions'],message:'任务尚未启动。交接模型提出以下待核对条件；请仅补充确实缺失的内容，再发送 /orc：\n'+r.open_conditions.join('\n')}
+  if (r.open_conditions.length) return {kind:'clarify',reason:'handoff_open_conditions',fields:['open_conditions'],message:'任务尚未启动。交接时尚未验证工具可用性。请核对下面的问题，只补充确实缺失的内容。普通回复不会自动启动任务。\n'+r.open_conditions.join('\n')}
   if (!r.proposed_brief) return {kind:'clarify',reason:'handoff_brief_empty',fields:['proposed_brief'],message:'尚未形成明确的交办内容。请说明目标及交付物，再发送 /orc。'}
   const adoptsPrior=adoptsPreviousInstruction(snapshot.current.text)
   const adopted=adoptsPrior ? refs.find(ref=>ref.message_id===snapshot.previous_user_message_id&&ref.role==='user') : undefined

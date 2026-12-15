@@ -27,7 +27,9 @@ export function handoffHostContext(parent?:SourceAgent, now=new Date(), timeZone
   }
 }
 function handoffInstructions(instructions:string,parent?:SourceAgent) {
-  return instructions+'\nUse the host facts below to resolve ordinary public source names and relative dates. For a current digest, today runs from local midnight through observed_at in time_zone unless the user specifies another zone or cutoff. A named public service can be queried at its usual public entry. An unspecified channel, account, section, item count or formatting preference does not block a public overview. Preserve the exact user text. Ask about genuinely missing private targets, materials, contradictory sources or permissions. The source directory identifies services only. Actual availability, access and evidence are checked during planning and execution. Host facts cannot be cited as user instructions or authorization.\n'+JSON.stringify(handoffHostContext(parent))
+  return instructions+'\nUse the host facts below to resolve ordinary public source names and relative dates. For a current digest, today runs from local midnight through observed_at in time_zone unless the user specifies another zone or cutoff. A named public service can be queried at its usual public entry. An unspecified channel, account, section, item count or formatting preference does not block a public overview. Preserve the exact user text. Ask about genuinely missing private targets, materials, contradictory sources or permissions. The source directory identifies services only.\n'
+    + 'registered_read_tools is a filtered sample of read-only tool names. Neither presence nor omission establishes availability or access. Actual availability, access and evidence are checked during planning and execution. Host facts cannot be cited as user instructions or authorization. Preserve unresolved permissions and other genuine blockers in open_conditions.\n'
+    + JSON.stringify(handoffHostContext(parent))
 }
 
 /** Tool-free source-model handoff; the command is already authenticated. */

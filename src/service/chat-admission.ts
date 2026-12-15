@@ -113,20 +113,31 @@ export function noticeMessage(id: Message['id'], display: ReturnType<typeof desc
   } as unknown as Message
 }
 
-function isAdmissionFailure(outcome: ChatOutcome | undefined): outcome is Extract<ChatOutcome, { state: 'error' }> {
-  return outcome?.state === 'error' && (outcome.diagnostic ? outcome.diagnostic.run_state==='not_started' : outcome.reason?.startsWith('semantic_') === true)
+type BlockedAdmission = Extract<ChatOutcome, { state: 'error' | 'clarification_required' }>
+
+function isFinalAdmission(outcome: ChatOutcome) {
+  if (outcome.state === 'clarification_required') return true
+  return outcome.state === 'error' && (outcome.diagnostic
+    ? outcome.diagnostic.run_state === 'not_started' : outcome.reason?.startsWith('semantic_') === true)
 }
 
-export function failedAdmission(turn: Turn | undefined) {
-  const outcome = turn?.managed?.outcome
-  return turn?.human && !turn.noticeRun && !turn.reportOnly && !turn.deferredInput && !turn.managed?.runId
-    && outcome?.state === 'error' && (outcome.diagnostic || isAdmissionFailure(outcome)) ? outcome : undefined
+export function failedAdmission(turn: Turn | undefined): BlockedAdmission | undefined {
+  if (!turn?.human || turn.noticeRun || turn.reportOnly || turn.deferredInput || turn.managed?.runId) return
+  const outcome = turn.managed?.outcome
+  if (outcome?.state === 'clarification_required') return outcome
+  if (outcome?.state === 'error' && (outcome.diagnostic || isFinalAdmission(outcome))) return outcome
 }
 
 const ADMISSION_FAILED_REMINDER = '本次任务理解失败，尚未启动任何新运行。请直接向用户说明已有通知中的具体原因和下一步。不要调用任何工具、查询不存在的运行或猜测 start 参数。只有新的真人 /orc 命令才能重试。不要声称已有草稿，除非有实际草稿回执。'
 
 const ADMISSION_UNCERTAIN_REMINDER = '本次请求的状态需要核验。请向用户说明已返回的真实原因、请求编号和核验方式；不要假定没有运行，不要调用工具猜测旧任务或重复启动。'
-export function admissionFailureReminder(outcome: Extract<ChatOutcome, {state: 'error'}>) {
+export function admissionFailureReminder(outcome: BlockedAdmission) {
+  if (outcome.state === 'clarification_required') {
+    // A replay can have a progress row without the original diagnosis.
+    return outcome.diagnostic?.run_state === 'not_started'
+      ? '任务尚未启动。请只转述通知中的待核对条件和下一步。只读工具清单不完整，无法据此判断工具是否可用或已获授权。不要调用任何工具、查询运行状态或自行执行。'
+      : '请转述登记回执，提醒用户核对原请求。不要调用任何工具、推断运行状态或重复启动。'
+  }
   return outcome.diagnostic?.run_state === 'check_receipt' ? ADMISSION_UNCERTAIN_REMINDER : ADMISSION_FAILED_REMINDER
 }
 
@@ -135,20 +146,21 @@ export function admissionNotice(outcome: ChatOutcome, receiptNote?: string): Mes
   const display = describeChatOutcome(outcome, 'start')
   if (receiptNote) display.body += '\n' + receiptNote
   return noticeMessage(uuidv7() as Message['id'], display, {
-    final: isAdmissionFailure(outcome) || (outcome.state === 'plan_ready' && outcome.approval_channel === 'panel'),
+    final: isFinalAdmission(outcome) || (outcome.state === 'plan_ready' && outcome.approval_channel === 'panel'),
     blockedPlanId: outcome.state === 'quality_blocked' ? outcome.plan_id : undefined,
   })
 }
 
-/** A plan-ready receipt is authoritative for this request. The source model
- * may summarize it, but must not invent missing inputs or issue a new task. */
+/** Report the actual receipt before the first model step, even if no run exists. */
+function admissionInstruction(outcome: ChatOutcome) {
+  if (outcome.state === 'clarification_required') return admissionFailureReminder(outcome)
+  if (outcome.state === 'plan_ready') return '本轮已有已保存且通过质量校验的待确认计划回执，尚未启动。仅准确转述本回执和下一步确认方式；不要重新规划、发起工具操作、执行任务或要求回执中没有的补充材料。原始任务中已给出的字面项目就是输入。若回执要求核对纠错约束，必须保留核对要求。'
+  if (outcome.state === 'quality_blocked') return '本轮的正式回执已给出保存的计划编号和质量检查阻碍，没有创建运行。请准确转述这三个事实。用户可查看并修订原草稿。不要把建议当成已授权限，不要索要额外权限、推断缺失路径或要求重新发送原题。'
+}
+
 export function admissionMessages(outcome: ChatOutcome, receiptNote?: string): Message[] {
   const messages = [admissionNotice(outcome, receiptNote)]
-  const instruction = outcome.state === 'plan_ready'
-    ? '本轮已有已保存且通过质量校验的待确认计划回执，尚未启动。仅准确转述本回执和下一步确认方式；不要重新规划、发起工具操作、执行任务或要求回执中没有的补充材料。原始任务中已给出的字面项目就是输入。若回执要求核对纠错约束，必须保留核对要求。'
-    : outcome.state === 'quality_blocked'
-      ? '本轮的正式回执已给出保存的计划编号和质量检查阻碍，没有创建运行。请准确转述这三个事实。用户可查看并修订原草稿。不要把建议当成已授权限，不要索要额外权限、推断缺失路径或要求重新发送原题。'
-      : undefined
+  const instruction = admissionInstruction(outcome)
   if (instruction) messages.push({ id: uuidv7(), role: 'user',
     source: { kind: ORCHESTRA_MESSAGE_SOURCE, form: 'report_instruction' },
     content: [{ type: 'text', text: instruction }],

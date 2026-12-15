@@ -321,7 +321,7 @@ export function describeChatOutcome(outcome: ChatOutcome, action?: 'start' | 'st
       return { heading: taskHeading(outcome.title, outcome.state === 'approved' ? '已登记批准' : '已登记拒绝'),
         body: '后续执行状态可在 Orchestra 面板查看。' }
     case 'clarification_required':
-      return { heading: outcome.diagnostic ? 'Orchestra 交接待核对' : outcome.validation_failed ? 'Orchestra 未能核对任务说明' : 'Orchestra 需要明确的交付目标', body: outcome.message + (outcome.diagnostic?'\n'+diagnosticText({code:'CONFIRMATION_REQUIRED',diagnostic:outcome.diagnostic}):'') }
+      return { heading: outcome.diagnostic ? 'Orchestra 交接待核对' : outcome.validation_failed ? 'Orchestra 未能核对任务说明' : 'Orchestra 原请求待核对', body: outcome.message + (outcome.diagnostic?'\n'+diagnosticText({code:'CONFIRMATION_REQUIRED',diagnostic:outcome.diagnostic}):'') }
     case 'task_held':
       return { heading: 'Orchestra 已暂缓任务', body: outcome.message }
     case 'draft_discarded': return { heading: 'Orchestra 已放弃草稿', body: outcome.message }

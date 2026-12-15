@@ -3163,6 +3163,62 @@ it('a failed-admission tool loop does not discard a new owner message queued in 
   } finally { await test.close() }
 })
 
+it('an unresolved handoff shows the original conditions and ends tool retries without querying another run', async () => {
+  const conditions = ['缺少报表访问授权', '尚未核实读取能力']
+  const test = await fixture({ handoff: snapshot => ({ proposed_brief: snapshot.current.text,
+    source_message_ids: [], constraints: [], open_conditions: conditions }) })
+  try {
+    const human = test.session('work', 'handoff-conditions')
+    const request = user('/orc 整理报表')
+    const admission = await human.admit(request)
+    expect(admission).toMatchObject({ kind: 'enter', messages: [request, {
+      source: { form: 'notice', final: true, summary: 'Orchestra 交接待核对' },
+      content: [{ type: 'text', text: expect.stringContaining(conditions.join('\n')) }],
+    }, {
+      source: { form: 'report_instruction' },
+      content: [{ type: 'text', text: expect.stringContaining('不要调用任何工具') }],
+    }] })
+    for (const name of ['read', 'write']) {
+      const reason = human.checkTool(name)
+      expect(reason).toContain('尚未启动')
+      expect(reason).not.toContain('status')
+    }
+    const report = await human.admitMany([], false, false)
+    expect(report).toMatchObject({ kind: 'enter', messages: [{
+      content: [{ type: 'text', text: expect.stringContaining('不要调用任何工具') }],
+    }] })
+    const status = await human.invoke({ action: 'status', run_id: 'unrelated-run' })
+    const receipt = JSON.parse(status.text)
+    expect(receipt).toMatchObject({ state: 'clarification_required', diagnostic: {
+      phase: 'handoff', reason: 'handoff_open_conditions', run_state: 'not_started',
+    }, message: expect.stringContaining(conditions.join('\n')) })
+    expect(receipt.message).toContain('尚未验证工具可用性')
+    expect(receipt.message).toContain('普通回复不会自动启动任务')
+    expect(status.summary).toContain('不要调用任何工具')
+    expect(await human.call({ action: 'start', goal: '不要执行' })).toEqual(receipt)
+    expect(await human.admitMany([], false, false)).toEqual({ kind: 'reject' })
+    const reopened = test.session('work', 'handoff-conditions')
+    const replay = await reopened.admit(request)
+    expect(replay).toMatchObject({ kind: 'enter', messages: [request, {
+      source: { form: 'notice', final: true, summary: 'Orchestra 原请求待核对' },
+    }, {
+      source: { form: 'report_instruction' },
+      content: [{ type: 'text', text: expect.stringContaining('核对原请求') }],
+    }] })
+    expect(reopened.checkTool('read')).not.toContain('尚未启动')
+    expect(await reopened.call({ action: 'status' })).toMatchObject({ state: 'clarification_required' })
+    await reopened.admit(user('我还在核对报表内容'))
+    expect(reopened.checkTool('read')).toBeUndefined()
+    expect(await reopened.call()).toMatchObject({ state: 'error', code: 'CONFIRMATION_REQUIRED' })
+    expect(test.handoff).toHaveBeenCalledOnce()
+    expect(test.planner).not.toHaveBeenCalled()
+    expect(test.approval).not.toHaveBeenCalled()
+    expect(test.spawn).not.toHaveBeenCalled()
+    const service = test.serviceForSession('handoff-conditions')!
+    for (const table of ['task_plans', 'runs', 'tasks'] as const) expect(count(service, table)).toBe(0)
+  } finally { await test.close() }
+})
+
 it('R12g clarification records a source-bound diagnosis without creating a plan or run',async()=>{
  const test=await fixture({handoff:snapshot=>({proposed_brief:snapshot.current.text,source_message_ids:[],constraints:[],open_conditions:['待核对材料fixture']} )})
  try{
