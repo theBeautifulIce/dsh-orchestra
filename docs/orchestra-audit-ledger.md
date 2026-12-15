@@ -455,3 +455,7 @@ G1–G5 签署依赖的专项从 `01b3571` 开始。候选范围、默认联检�
 ### 2026-12-14 · Orchestra v0.2.10 发布审计
 
 候选 `5c366edc`。四项通过，P0 至 P3 均为 0。核对发布包、离线更新器与 v0.2.9 保留原草稿的升级过程。[独立审计与验证边界](audits/S6-orchestra-0.2.10-release-independent-audit-round1.md)。
+
+### 2026-12-15 · 交接待核对 HC1 第 1 轮
+
+候选 `28b55eea`。P0、P1 和 P3 均为 0，P2 为 1。记录 P2-2026-12-15-01，排队或其他运行通知插入后，提示仍可能建议查询状态。安排本次修复与复审。[独立审计和验证范围](audits/S6-handoff-clarification-independent-audit-round1.md)。
