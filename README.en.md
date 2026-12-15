@@ -300,7 +300,7 @@ Acceptance records identify the candidate they tested. The [Desktop record](docs
 
 ## License
 
-Source is available for purposes permitted by the [PolyForm Noncommercial License 1.0.0](LICENSE). Commercial use requires separate authorization from the rights holder. DSH, dependencies, and model providers have their own terms. [Official PolyForm terms](https://polyformproject.org/licenses/noncommercial/1.0.0).
+Orchestra is licensed under the [MIT License](LICENSE). Commercial use, modification, and redistribution are permitted. Include the copyright and permission notices in all copies or substantial portions of the software. DSH, third-party dependencies, and model services remain subject to their own terms.
 
 ## Issues and ideas welcome
 

@@ -303,7 +303,7 @@ pnpm pack --pack-destination .tmp/packages
 
 ## 许可证
 
-源码按 [PolyForm Noncommercial License 1.0.0](LICENSE) 允许的用途提供，商业使用需另行取得权利人的授权。DSH、依赖和模型服务各有其使用条款。[PolyForm 官方条款](https://polyformproject.org/licenses/noncommercial/1.0.0)。
+Orchestra 采用 [MIT 许可证](LICENSE)，允许商业使用、修改和分发。分发软件副本或其实质性部分时，请保留版权声明和许可声明。DSH、第三方依赖和模型服务各自适用其原有条款。
 
 ## 欢迎提 Issue
 
