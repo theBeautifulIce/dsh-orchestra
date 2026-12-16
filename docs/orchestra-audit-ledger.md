@@ -510,3 +510,7 @@ G1–G5 签署依赖的专项从 `01b3571` 开始。候选范围、默认联检�
 | [全链路 第 5 轮](audits/S6-two-step-release-independent-audit-round5.md) | `852321dfe` | 未通过 | 0 | 1 | 0 | — | 未加引号的人名可被忽略 |
 | [全链路 第 6 轮](audits/S6-two-step-release-independent-audit-round6.md) | `63eb53245` | 未通过 | 0 | 0 | 1 | — | 独立复审无阻断，修正误问后再做同版全量 |
 | [全链路 第 7 轮](audits/S6-two-step-release-independent-audit-round7.md) | `edcaebacd` | 通过 | 0 | 0 | 0 | — | 同一候选独立复核及完整回归，保留性能与平台范围 |
+
+### 2026-12-16 · Orchestra v0.2.12 发布 REL212 第 1 轮
+
+候选 `698a62d6`。独立审计 P0 至 P3 均为 0。与两步派工候选相比，统一版本号后 118 份文件逐字节相同。发布专项 24 项、实包合成验收 5 项、更新器 43 项通过，3 项仅适用 POSIX。隔离 Desktop 原地升级保留 299 行历史，重开后五类交办完成。[发布审计](audits/S6-orchestra-0.2.12-release-independent-audit-round1.md)。
