@@ -467,3 +467,19 @@ G1–G5 签署依赖的专项从 `01b3571` 开始。候选范围、默认联检�
 ### 2026-12-15 · Orchestra v0.2.11 发布 REL211 第 1 轮
 
 候选 `4534c372`。独立审计 P0 至 P3 均为 0。真人命令表达交办，固定角色和默认代理在执行会话核实普通工具，实际权限与审批照常检查。全量 3,059 项通过、4 项条件跳过。实包模拟会话 5 项通过，隔离 Desktop 从上一正式版升级后 118 个安装文件一致。[审计报告和验证边界](audits/S6-orchestra-0.2.11-release-independent-audit-round1.md)。
+
+### 2026-12-16 · 两步派工 · dispatch
+
+| 审计范围 | 候选 | 结论 | P0 | P1 | P2 | P3 | 性质 |
+|---|---|---|---|---|---|---|---|
+| [接单恢复 第 1 轮](audits/S6-two-step-intake-independent-audit-round1.md) | `8d4f802b9` | 未通过 | 0 | 2 | 1 | — | 有反例，需复审 |
+| [接单恢复 第 2 轮](audits/S6-two-step-intake-independent-audit-round2.md) | `778898a12` | 未通过 | 0 | 1 | 1 | — | 有反例，需复审 |
+| [接单恢复 第 3 轮](audits/S6-two-step-intake-independent-audit-round3.md) | `cf81114d8` | 未通过 | 0 | 1 | 0 | — | 有反例，需复审 |
+| [接单恢复 第 4 轮](audits/S6-two-step-intake-independent-audit-round4.md) | `6dfd7c24f` | 通过 | 0 | 0 | 0 | — | 候选核验，发布另审 |
+| [派工与分工 第 1 轮](audits/S6-two-step-dispatch-independent-audit-round1.md) | `3ea977880` | 未通过 | 0 | 3 | 2 | — | 有反例，需复审 |
+| [派工与分工 第 2 轮](audits/S6-two-step-dispatch-independent-audit-round2.md) | `97bd4f6be` | 未通过 | 0 | 4 | 1 | — | 有反例，需复审 |
+| [派工与分工 第 3 轮](audits/S6-two-step-dispatch-independent-audit-round3.md) | `51e73b994` | 未通过 | 0 | 2 | 1 | — | 有反例，需复审 |
+| [派工与分工 第 4 轮](audits/S6-two-step-dispatch-independent-audit-round4.md) | `2b7b35b9d` | 未通过 | 0 | 3 | 0 | — | 有反例，需复审 |
+| [派工与分工 第 5 轮](audits/S6-two-step-dispatch-independent-audit-round5.md) | `a42f8df99` | 未通过 | 0 | 2 | 0 | — | 有反例，需复审 |
+| [派工与分工 第 6 轮](audits/S6-two-step-dispatch-independent-audit-round6.md) | `d3b139f9c` | 未通过 | 0 | 1 | 0 | — | 有反例，需复审 |
+| [派工与分工 第 7 轮](audits/S6-two-step-dispatch-independent-audit-round7.md) | `c8c07ac5d` | 通过 | 0 | 0 | 0 | — | 候选核验，发布另审 |
