@@ -3915,6 +3915,11 @@ it.each([
   ['role-and-count','@角色「原排版员」 仅限该角色整理数字。安排一名代理完成工作'],
   ['count-and-role','请安排一名代理，必须使用固定角色「财务复核员」'],
   ['one-named','请安排一名代理「财务复核员」整理数字'],
+  ['bare-label','请安排一名代理名为财务复核员，不得改派。请整理数字。'],
+  ['bare-called','请安排一名代理叫财务复核员，不得改派。请整理数字。'],
+  ['bare-no-marker','请安排一名代理名为财务复核员。请整理数字。'],
+  ['bare-alias','让一个智能体叫作财务复核员整理数字'],
+  ['bare-exclusive','请安排一名代理为财务复核员，不得改派。请整理数字。'],
   ['name-colon','请安排一名代理：「财务复核员」，不得改派。请整理数字。'],
   ['name-as','请安排一名代理为「财务复核员」，不得改派。请整理数字。'],
   ['name-spaced','请安排一名代理 : “财务复核员” 整理数字。'],
@@ -3942,6 +3947,7 @@ it.each([
   ['请让两名代理并行整理材料，不能互相等待',false,true],
   ['请让两名并行代理分别整理材料',true,false],
   ['请让两名代理依次整理材料，无需并行',true,true],
+  ['请安排两名代理为我整理材料',true,true],
 ] as const)('checks the requested team schedule before starting (%s, serial=%s)',async(text,serial,starts)=>{
   const test=await fixture({handoff: s=>defaultOrder(s)})
   try {

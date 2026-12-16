@@ -117,7 +117,12 @@ function bindingHints(text: string) {
     && /仅限|必须由|仅由|只能|只准|只允许|不得改派|不可替换|不能换人|专属/u.test(instruction)
   const participant = roleInstruction(text).normalize('NFKC')
   const named = unquotedInstruction(participant.replace(/^\s*@角色「[^」\r\n]+」[ \t]+(?=\S)/u,''),undefined,'\u0002')
-  const hasRole = exclusiveMention || namedRole.test(named) || namedRole.test(unquotedInstruction(participant))
+  // A spelling such as “代理名为小林” still names a person without quotes.
+  // Check the original instruction before removing a participant count.
+  const explicitName = /(?:角色|代理|智能体)(?:名为|名(?:字|称)(?:为|是|叫)|叫(?:作|做)?(?!什么))|\b(?:agent|role) (?:named|called)\b/iu.test(instruction)
+  const noSubstitution = /不得改派|不可替换|不能换人/u.test(instruction) && /代理|智能体|角色/u.test(instruction)
+  const hasRole = exclusiveMention || explicitName || noSubstitution
+    || namedRole.test(named) || namedRole.test(unquotedInstruction(participant))
   return {instruction, role:hasRole,
     workflow:[instruction,labeled].some(s => pinnedWorkflow.test(s.replace(/按(?:照)?正常流程(?=生成|创建|处理|操作|执行)/gu,'')))}
 }
