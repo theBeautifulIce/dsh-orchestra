@@ -37,8 +37,15 @@ function exampleClauses(clauses: string[]): boolean {
   return !!clauses[0] && (example.test(clauses[0]) || clauses.some(clause => precedingExample.test(clause)))
 }
 
-export function describesWorkspaceExample(text: string): boolean {
-  return exampleClauses(instructionClauses(unquotedInstruction(planningPreamble(text).remainder)))
+// Only the demonstrated operation is descriptive. Subsequent clauses may
+// specify a real output, even if the input is labelled as example data.
+export function withoutWorkspaceExamples(text: string): string {
+  if (!workspaceCitationSignals(unquotedInstruction(text))) return text
+  const clauses = instructionClauses(text)
+  const exampleEnd = clauses.findLastIndex(clause => precedingExample.test(clause))
+  if (exampleEnd >= 0) return clauses.slice(exampleEnd + 1).join('。')
+  if (clauses[0] && example.test(clauses[0])) return clauses.slice(1).join('。')
+  return text
 }
 
 export function workspaceInstructionDisposition(text: string): 'operative' | 'inactive' | 'conflict' {

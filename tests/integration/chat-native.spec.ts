@@ -3842,6 +3842,8 @@ it.each([
   ['@角色「原排版员」 整理数字', true],
   ['@角色「原排版员」 严禁联网，整理数字', false],
   ['@角色「原排版员」 只允许该角色整理数字', false],
+  ['@角色「原排版员」 仅限该角色整理数字', false],
+  ['@角色「原排版员」 只能由他整理数字，不得改派', false],
   ['请交给@角色「财务复核员」整理数字', false],
   ['请交给角色「财务复核员」整理数字', false],
 ] as const)('preserves a bare role mention without treating it as authority (%s)',(text,ordinary)=>{
@@ -3854,6 +3856,55 @@ it.each([
     })
     expect(result.kind==='ready').toBe(ordinary)
     if(result.kind==='ready')expect(result.request.requirements_contract.sources[0]?.text).toBe(text)
+  }
+})
+
+it.each([false,true])('preserves both workspace limits when only one half was supplied (direct %s)',include=>{
+  const text='整理数字，不读写工作区文件'
+  const m=user('/orc '+text)
+  const snap=captureOrcHandoff([],m.id,parseOrcCommand('/orc '+text)!,[],m)
+  for(const supplied of [[],['no_workspace_files'],['no_workspace_read'],['no_workspace_files','no_workspace_read']]){
+    const result=compileCommandHandoff(snap,{
+      proposed_brief:text,source_message_ids:[m.id],open_conditions:[],
+      constraints:supplied.map((kind,i)=>({id:'q'+i,kind,source_message_id:m.id,quote:'不读写工作区文件'})),
+      ...(include&&{assignment:defaultOrder(snap).assignment}),
+    })
+    expect(result.kind).toBe('ready')
+    if (result.kind==='ready') {
+      const {constraints}=result.request.requirements_contract
+      expect(constraints.map(c=>c.kind).sort()).toEqual(['no_workspace_files','no_workspace_read'])
+      expect(constraints.every(c=>c.source_message_id===m.id&&c.quote==='不读写工作区文件')).toBe(true)
+    }
+  }
+})
+
+it.each([
+  '示例数据：甲 3 件，乙 2 件。请将这两项导出为 PDF。',
+  '示例：甲 3 件，乙 2 件。请按此样式整理数据并交付 first.md',
+  '仅演练：说明怎样在工作区创建 review.md 并读回核对。请将说明导出为 PDF。',
+])('keeps the actual delivery after an example (%s)',async text=>{
+  const m=user('/orc '+text)
+  const snap=captureOrcHandoff([],m.id,parseOrcCommand('/orc '+text)!,[],m)
+  expect(compileCommandHandoff(snap,defaultOrder(snap)).kind).toBe('clarify')
+  const test=await fixture({handoff:s=>({
+    proposed_brief:s.current.text,source_message_ids:[s.current.message_id],constraints:[],open_conditions:[],
+  })})
+  try {
+    const human=test.session('work','after-example')
+    await human.admit(m)
+    expect((await human.call()).state).not.toBe('started')
+    expect(count(test.profileService!,'runs')).toBe(0)
+  } finally {await test.close()}
+})
+
+it.each(['请生成一份审核报告','请交付审核报告'])('keeps a requested report distinct from a reviewer (%s)',text=>{
+  const m=user('/orc '+text)
+  const snap=captureOrcHandoff([],m.id,parseOrcCommand('/orc '+text)!,[],m)
+  for(const include of [true,false]){
+    expect(compileCommandHandoff(snap,{
+      proposed_brief:text,source_message_ids:[m.id],constraints:[],open_conditions:[],
+      ...(include&&{assignment:defaultOrder(snap).assignment}),
+    })).toMatchObject({kind:'ready',request:{requirements_contract:{start_policy:'immediate'}}})
   }
 })
 

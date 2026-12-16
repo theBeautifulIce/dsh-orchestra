@@ -1,6 +1,6 @@
 import { unquotedInstruction, withholdsTaskLaunch } from '../core/source-instructions.ts'
 import { contractAgentRoster, type TaskRequirement } from '../core/task-requirements.ts'
-import { describesWorkspaceExample } from '../core/workspace-file-directive.ts'
+import { withoutWorkspaceExamples } from '../core/workspace-file-directive.ts'
 import type { HandoffMessage } from '../core/command-handoff.ts'
 
 // Veto inconsistent handoffs before choosing a planner. No check grants authority,
@@ -8,10 +8,28 @@ import type { HandoffMessage } from '../core/command-handoff.ts'
 // An omitted binding is a reason to reject this proposal. The order of the
 // name and the designator, quotation marks and whitespace are immaterial.
 const contextual = /(?:上述|上文|前文|之前|前面|上面|上次|刚才|刚刚|上条|上一条|先前|此前|前述|前面提到|约定|照旧|老规矩|如前|如上|同上|延续|接着上|沿用|前一个|原有的?限制)|\b(?:as (?:above|before|agreed)|(?:earlier|previous|prior|above) (?:rules?|limits?|requirements?|constraints?|instructions?|conversation|plan))\b/iu
-const namedRole = /(?:角色|代理|智能体)\s*(?:名为|叫作?|为|[：:])?\s*\u0002|\u0002\s*(?:这个|该|这一)?(?:固定)?(?:角色|代理|智能体)|(?:固定|指定|自定义|这个|那个|专用|原来?的?)角色|角色\s*(?:[：:]|名为)|(?:只允许|只用|仅由|限用|指定|交给|让|交由|使用|安排|指派|派给|选择|必须由|只能由|由|用)[^，。；\n]{0,64}(?:角色|代理|智能体)|\b(?:assign to|use|only|by|with) (?:the )?[^.!\n]{0,64}\b(?:agent|role)\b/iu
+const namedRole = /(?:角色|代理|智能体)\s*(?:名为|叫作?|为|[：:])?\s*\u0002|\u0002\s*(?:这个|该|这一)?(?:固定)?(?:角色|代理|智能体)|(?:固定|指定|自定义|这个|那个|专用|原来?的?)角色|角色\s*(?:[：:]|名为)|(?:只允许|只准|只用|只能|仅限|仅用|仅由|仅允许|限定|限用|指定|交给|让|交由|使用|安排|指派|派给|选择|必须由|只能由|由|用)[^，。；\n]{0,64}(?:角色|代理|智能体)|\b(?:assign to|use|only|by|with) (?:the )?[^.!\n]{0,64}\b(?:agent|role)\b/iu
 const pinnedWorkflow = /(?:工作流|流程)\s*(?:名为|叫作?|为|[：:])?\s*\u0002|\u0002\s*(?:这个|该|这一)?(?:工作流|流程)|工作流\s*(?:v\d|版本|[：:])|(?:按(?:照)?|运行|复用|使用|执行|沿用|启动|指定|选用|套用|调用|通过|用)[^，。；\n]{0,64}(?:工作流|流程)|流程\s*(?:v\d|版本|[：:])|\b(?:use|run|reuse|invoke|follow|select|launch) [^.\n]{0,64}\bworkflow\b/iu
 const review = /审批|审核|批准|核准|准许|确认|同意|点头|签字|人审|放行|许可后|允许后|过目|\b(?:approv(?:e[ds]?|al|ing)|confirmation|confirm|consent|sign[ -]?off|permission)\b/iu
 const otherReviewer = /(?:经|待|等|让|由|交给|请|取得|获得|通过|等到)(?!(?:我|本人|用户|操作人|人工)(?:的)?(?:审批|审核|批准|同意|确认|核准))[^，。；\n]{1,64}(?:审批|审核|批准|同意|确认|核准)|\b(?:approv(?:ed|al) (?:by|from) (?!me\b)|requires? (?!my\b)\S+ approval)\b/iu
+// A literal prohibition can only narrow the current user's access. A model
+// sometimes returns just the write half of 不读写 or omits 不修改文件.
+export function bindFileLimits(source: {message_id:string;text:string}, constraints: TaskRequirement[]) {
+  const denials = /(?:不(?:得|要|可|许|允许)?|禁止|严禁|勿)\s*(读写|读取|修改|写入|访问|写)\s*(?:任何)?(?:工作区(?:文件)?|项目文件|本地文件|文件)/gu
+  const cited = constraints.filter(c => c.source_message_id === source.message_id)
+  for (const [quote, action] of unquotedInstruction(source.text).matchAll(denials)) {
+    if (!source.text.includes(quote)) continue
+    const restrict = (kind:'no_workspace_read'|'no_workspace_files') => {
+      if (cited.some(c => c.kind === kind && c.quote.includes(quote))) return
+      const limit = {id:'workspace-limit',source_message_id:source.message_id,kind,quote}
+      constraints.push(limit)
+      cited.push(limit)
+    }
+    if (action === '读写' || action === '读取' || action === '访问') restrict('no_workspace_read')
+    if (action !== '读取' && action !== '访问') restrict('no_workspace_files')
+  }
+}
+
 const accessLimits: Array<[TaskRequirement['kind'],RegExp]> = [
   ['no_network', /(?:不(?:得|要|可|许|允许)?|禁止|严禁|勿)(?:使用)?(?:联网|网络|访问网络|上网)|\b(?:offline only|no network|without (?:the )?internet)\b/iu],
   ['no_external_send', /(?:不(?:得|要|可|许|允许)?|禁止|严禁|勿)(?:对外发送|外发|外传|上传)|\b(?:do not|never) (?:send|upload|share)\b/iu],
@@ -56,11 +74,14 @@ export function deliveryMismatch(text: string, names: readonly string[]) {
   if (names.length && chatDelivery.test(unquotedInstruction(text))) return true
   const files = names.map(name => name.normalize('NFC').toLowerCase())
   if (files.length !== new Set(files).size) return true
-  if (describesWorkspaceExample(text)) return false
+  // Strip quoted prose before splitting sentences. A period inside a quoted
+  // example must not turn the second half into a live file directive.
+  const requested = withoutWorkspaceExamples(text.replace(quotedTerm,(match, value:string) =>
+    literalFormat.test(value.trim()) || literalFile.test(value) ? match : ' '))
   const extensions = new Set(files.map(name => name.split('.').at(-1)))
   if (extensions.has('md')) extensions.add('markdown')
   if (extensions.has('markdown')) extensions.add('md')
-  for (const clause of text.split(/[。；;\n]/u)) {
+  for (const clause of requested.split(/[。；;\n]/u)) {
     const instruction = unquotedInstruction(clause)
     const verb = resultVerb.exec(instruction)
     if (!verb && !/(?:交付物|文件名|输出格式|格式[：:]|格式交付|格式的?文件)/u.test(instruction)) continue
@@ -92,19 +113,24 @@ function bindingHints(text: string) {
   // A directive to use that person (or any further restriction) still binds.
   const labeled = unquotedInstruction(source.replace(/^\s*@角色「[^」\r\n]+」[ \t]+(?=\S)/u,''),undefined,'\u0002')
   const instruction = unquotedInstruction(source).replace(/[\t ]+/gu,' ').replace(/(?<=[\p{Script=Han}]) +(?=[\p{Script=Han}])/gu,'')
-  return {instruction, role:namedRole.test(instruction) || namedRole.test(labeled),
+  const exclusiveMention = /^\s*@角色「[^」\r\n]+」/u.test(source)
+    && /仅限|必须由|仅由|只能|只准|只允许|不得改派|不可替换|不能换人|专属/u.test(instruction)
+  const hasRole = exclusiveMention || [instruction,labeled].some(s => namedRole.test(
+    s.replace(/(?:让|安排|使用|派出|调度|启动|需要)[一二两三四五六七八九十多0-9]+(?:个|名|位)?(?:执行|业务|子)?(?:代理|智能体)/gu,' ')))
+  return {instruction, role:hasRole,
     workflow:[instruction,labeled].some(s => pinnedWorkflow.test(s.replace(/按(?:照)?正常流程(?=生成|创建|处理|操作|执行)/gu,'')))}
 }
 
 export function handoffConflict(text: string, constraints: TaskRequirement[], hasWorkflow: boolean, hasContext: boolean) {
   const {instruction,role,workflow} = bindingHints(text)
-  // “上述三份” can point at the list in this very message.
-  const contextText = /(?:^|\n)\s*1[.、][^\n]+\n\s*2[.、]/u.test(instruction)
-    ? instruction.replace(/上述(?=[一二三四五六七八九十数几多0-9]+(?:份|项|个|条))/gu,'') : instruction
-  if (!hasContext && contextual.test(contextText) && !describesWorkspaceExample(text)) return '这次要沿用上文的哪些限制？'
+  // Local references to a list or data in this message do not need history.
+  const contextText = withoutWorkspaceExamples(instruction)
+    .replace(/上述(?=[一二三四五六七八九十数几多0-9]+(?:份|项|个|条)|数据)/gu,
+      word => /(?:^|\n)\s*(?:1[.、]|[^\n]{1,20}[：:])[^\n]*\n.*\d/u.test(instruction) ? '' : word)
+  if (!hasContext && contextual.test(contextText)) return '这次要沿用上文的哪些限制？'
   if (role && !contractAgentRoster([{text}])) return '指定的执行角色尚未绑定，暂不派给默认代理。'
   if (!hasWorkflow && workflow) return '指定的工作流和版本尚未核实，暂不改用其他流程。'
-  if (otherReviewer.test(instruction) && !constraints.some(c => c.kind === 'approval_before' && c.reviewer.kind === 'named')) {
+  if (otherReviewer.test(reviewInstruction(text)) && !constraints.some(c => c.kind === 'approval_before' && c.reviewer.kind === 'named')) {
     return '指定审批人尚未绑定，暂不执行。'
   }
   for (const [kind, pattern] of accessLimits) {
@@ -131,9 +157,16 @@ export function missingStandingLimit(context: readonly HandoffMessage[], referen
   })
 }
 
+// Requests to produce review reports are not references to a reviewer.
+// Validation by an executor is distinct from a human release decision.
+function reviewInstruction(text: string) {
+  return unquotedInstruction(text)
+    .replace(/(?:交付|生成|撰写|编写|输出|制作)(?:一份)?审核报告/gu,' ')
+    .replace(/(?:^|[，。；,\n])\s*(?:无需|不必|不用|不需要)(?:另行|再次|重复|额外)?(?:确认|审批|批准)(?:计划|方案)?(?=\s*(?:[，。；,\n]|$))/gu,' ')
+    .replace(/(?:不能|不可|不得)仅凭[^，。；,\n]{1,36}确认验收/gu,' ')
+}
+
 export function handoffNeedsReview(text: string) {
-  const instruction = unquotedInstruction(text).replace(/(?:^|[，。；,\n])\s*(?:无需|不必|不用|不需要)(?:再次|重复|额外)?(?:确认|审批|批准)(?=\s*(?:[，。；,\n]|$))/gu,' ')
-  // A requested deliverable can itself be an audit report.
-  const action = instruction.replace(/(?:交付|生成|撰写|编写|输出|制作)(?:一份)?审核报告/gu,' ')
+  const action = reviewInstruction(text)
   return review.test(action) || review.test(action.replace(/\s+/gu,''))
 }

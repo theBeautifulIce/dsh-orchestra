@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { sha256Hex } from '../core/canonical.ts'
-import { deliveryMismatch, handoffConflict, handoffNeedsReview, missingStandingLimit } from './assignment-guard.ts'
+import { bindFileLimits, deliveryMismatch, handoffConflict, handoffNeedsReview, missingStandingLimit } from './assignment-guard.ts'
 import { unquotedInstruction } from '../core/source-instructions.ts'
 import { assignmentSchema, boundAssignment } from './worker-assignment.ts'
 import { selectHandoffMaterials, sourceRequiresMaterialReview, type HandoffMaterialRef } from '../core/handoff-materials.ts'
@@ -87,10 +87,12 @@ function validateCitedConstraints(constraints: readonly TaskRequirement[], byId:
 
 /** Common normalization is not an intent classifier. Both producers have
  * already been explicitly invoked by an authenticated user or API. */
-function citedRequirements(sources: readonly {message_id:string;text:string}[], raw: readonly TaskRequirement[]) {
+function citedRequirements(sources: readonly {message_id:string;text:string}[], raw: readonly TaskRequirement[],
+  instructions: readonly {message_id:string;text:string}[] = []) {
   const byId=new Map(sources.map(s=>[s.message_id,s.text]))
   const constraints=[...raw]
   validateCitedConstraints(constraints,byId)
+  for (const source of instructions) bindFileLimits(source,constraints)
   const unnamed=constraints.flatMap((c,i)=>c.kind==='approval_before'&&c.scope==='steps'&&!c.gate_name?[`constraints.${i}.gate_name`]:[])
   for(const source of sources){const roster=explicitAgentRoster(source.text);if(roster&&!constraints.some(c=>c.kind==='no_extra_agents'&&c.source_message_id===source.message_id))constraints.push({id:'roster',kind:'no_extra_agents',source_message_id:source.message_id,quote:roster.quote})}
   return {constraints:constraints.map((c,i)=>({...c,id:'c'+(i+1)})),unnamed,byId}
@@ -161,7 +163,8 @@ export function compileCommandHandoff(snapshot: HandoffSnapshot, raw: unknown): 
   const byId=new Map(sources.map(s=>[s.message_id,s.text]))
   const citedTitle=taskTitleCitationSchema.safeParse(r.task_title)
   const taskTitle=citedTitle.success&&validTaskTitleCitation(byId,citedTitle.data)?citedTitle.data:undefined
-  const {constraints,unnamed}=citedRequirements(sources,r.constraints)
+  const instructions=[snapshot.current,...(adopted?[adopted]:[]),...(answer?[answer]:[])]
+  const {constraints,unnamed}=citedRequirements(sources,r.constraints,instructions)
   // An omitted or ambiguous approval label is a clarification, never a weaker gate.
   if(unnamed.length)
     return {kind:'clarify',reason:'handoff_approval_name_required',fields:unnamed,message:'任务尚未启动。请明确需要审批的步骤名称和受控动作，再发送 /orc。'}
@@ -179,7 +182,7 @@ export function compileCommandHandoff(snapshot: HandoffSnapshot, raw: unknown): 
   if(!answer&&contextual&&!refs.length&&!materials.length&&snapshot.context.length&&r.proposed_brief!==snapshot.current.text)
     return {kind:'clarify',reason:'handoff_context_unresolved',fields:['source_message_ids'],message:'尚未找到支持本次交办的原文。请明确目标或相关前序讨论，再发送 /orc。'}
   const brief=contextual?r.proposed_brief:snapshot.current.text
-  const fileBinding=bindWorkspaceFileRequirements([snapshot.current,...(adopted?[adopted]:[]),...(answer?[answer]:[])],byId,r.workspace_file_requirements,snapshot.current.text)
+  const fileBinding=bindWorkspaceFileRequirements(instructions,byId,r.workspace_file_requirements,snapshot.current.text)
   if(fileBinding.needsClarification)return {kind:'clarify',reason:'handoff_open_conditions',fields:['workspace_file_requirements'],message:checkFileScope}
   const workspace_file_requirements=fileBinding.requirements
   // Optional execution hints cannot decide whether an instruction applies.
