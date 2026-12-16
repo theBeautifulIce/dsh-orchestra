@@ -483,3 +483,10 @@ G1–G5 签署依赖的专项从 `01b3571` 开始。候选范围、默认联检�
 | [派工与分工 第 5 轮](audits/S6-two-step-dispatch-independent-audit-round5.md) | `a42f8df99` | 未通过 | 0 | 2 | 0 | — | 有反例，需复审 |
 | [派工与分工 第 6 轮](audits/S6-two-step-dispatch-independent-audit-round6.md) | `d3b139f9c` | 未通过 | 0 | 1 | 0 | — | 有反例，需复审 |
 | [派工与分工 第 7 轮](audits/S6-two-step-dispatch-independent-audit-round7.md) | `c8c07ac5d` | 通过 | 0 | 0 | 0 | — | 候选核验，发布另审 |
+
+### 2026-12-16 · 两步派工 · tools
+
+| 审计范围 | 候选 | 结论 | P0 | P1 | P2 | P3 | 性质 |
+|---|---|---|---|---|---|---|---|
+| [执行工具 第 1 轮](audits/S6-two-step-tools-independent-audit-round1.md) | `5877f242f` | 未通过 | 0 | 1 | 1 | — | 有反例，需复审 |
+| [执行工具 第 2 轮](audits/S6-two-step-tools-independent-audit-round2.md) | `42720f699` | 通过 | 0 | 0 | 0 | — | 候选核验，发布另审 |
