@@ -451,7 +451,7 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
       if(scope)bindLocalPlanSource(tx,id,scope)
       finishDraftRevision(tx, revision, id, actor, now)
       bindChatPlan(tx, origin, id)
-      if (origin) bindPlanningProgress(tx, origin.requestKey, origin.sourceScope, id, proposal.title, Date.parse(now))
+      if (origin) bindPlanningProgress(tx, origin.requestKey, origin.sourceScope, id, proposal.title, Date.parse(now), Boolean(origin.consumeAnswer&&!quality.ready))
       appendEvent(tx, {
         type: 'task_plan.proposed',
         payload: { plan_id: id, content_hash: hash, quality_ready: quality.ready, auto_workflow_id: workflowId },
@@ -648,7 +648,7 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
           if(scope)bindLocalPlanSource(tx,id,scope)
           finishDraftRevision(tx, revision, id, actor, now)
           bindChatPlan(tx, origin, id)
-          if (origin) bindPlanningProgress(tx, origin.requestKey, origin.sourceScope, id, proposal.title, Date.parse(now))
+          if (origin) bindPlanningProgress(tx, origin.requestKey, origin.sourceScope, id, proposal.title, Date.parse(now), Boolean(origin.consumeAnswer&&!quality.ready))
           appendEvent(tx, { type: 'task_plan.proposed', payload: { plan_id: id, content_hash: hash, quality_ready: quality.ready } })
         })
         return get(id, actor, origin?.sourceScope)

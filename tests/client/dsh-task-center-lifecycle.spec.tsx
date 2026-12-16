@@ -191,7 +191,7 @@ it('global center opens before source stores and preserves filters, page and tas
     }
     await act(async () => { await sources!.dispose(); sources = undefined })
     await view.flush(); unchanged()
-    expect(view.findAll('button').some(button => button.textContent === '新建任务 / 来源工具')).toBe(false)
+    expect(view.findAll('button').some(button => button.textContent === '补充交办 / 新建任务 / 来源工具')).toBe(false)
     await act(async () => { sources = test.addSources(); await sources.await() })
     await view.flush(); unchanged()
   } finally { view.unmount(); await sources?.dispose(); await test.plugin.dispose(); vi.unstubAllGlobals() }
@@ -229,7 +229,7 @@ it('removing source stores exits and cancels only the source surface while globa
       sources = test.addSources(); await sources.await()
     })
     await view.flush()
-    await view.click(view.findAll('button').find(button => button.textContent === '新建任务 / 来源工具')!)
+    await view.click(view.findAll('button').find(button => button.textContent === '补充交办 / 新建任务 / 来源工具')!)
     await view.flush()
     expect(streams).toHaveLength(1)
     expect(streams[0]!.aborted).toBe(false)

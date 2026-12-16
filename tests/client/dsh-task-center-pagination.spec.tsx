@@ -263,7 +263,7 @@ it('opens a global overview from a selected source without carrying source filte
   expect(document.querySelector('h1')?.textContent).toContain('审批中心')
   await view.click(view.findAll('nav[aria-label="主菜单"] button').find(item=>item.textContent?.includes('任务'))!)
   await view.flush()
-  await view.click(button('新建任务 / 来源工具')!)
+  await view.click(button('补充交办 / 新建任务 / 来源工具')!)
   await view.flush()
   expect(sourceFetcher).toHaveBeenCalled()
   await view.click(view.findAll('nav[aria-label="主菜单"] button').find(item=>item.textContent?.includes('总览'))!)

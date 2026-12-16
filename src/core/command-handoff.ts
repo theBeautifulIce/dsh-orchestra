@@ -44,12 +44,14 @@ type MaterialSourceTextProof = {
   text_sha256: string | null
   following_user_text: UserTextSuffix
 }
-export type HandoffSnapshot = { protocol: 'orc-handoff-v1'; current: HandoffMessage; context: HandoffMessage[]; answer_id?: string;
+export type HandoffSnapshot = { protocol: 'orc-handoff-v1'; current: HandoffMessage; context: HandoffMessage[];
+  panel_answer?: {message_id:string;text:string};
   omitted: number; nonText: number; plan_only: boolean; snapshot_sha256: string; previous_user_message_id?: string;
   materials?: HandoffMaterialRef[]; materials_omitted?: number; current_materials_unknown?: number;
   material_source_texts?: MaterialSourceTextProof[] }
 export type HandoffReference = HandoffMessage & { sha256: string }
 export type CommandHandoff = { protocol: 'orc-handoff-v1'; command_message_id: string; snapshot_sha256: string;
+  panel_answer?: {message_id:string;sha256:string};
   proposed_brief: string; references: HandoffReference[]; omitted: number; non_text: number; adopted_message_id?: string;
   task_title?: { name:string; source_message_id:string; quote:string } }
 
@@ -234,7 +236,7 @@ export function hasCompleteMaterialSourceContext(snapshot: HandoffSnapshot, mate
 /** The model-proposed brief is a *separate* plan source, not authenticated user
  * text. Only a content-bound human approval can make its plan executable. */
 export function handoffPlanningSources(contract:{sources:readonly {message_id:string;text:string}[];handoff?:CommandHandoff}) {
-  if(!contract.handoff||(!contract.handoff.references.length&&!contract.handoff.omitted&&!contract.handoff.non_text))return contract.sources
+  if(!contract.handoff||(!contract.handoff.panel_answer&&!contract.handoff.references.length&&!contract.handoff.omitted&&!contract.handoff.non_text))return contract.sources
   return [...contract.sources,{message_id:'handoff:'+sha256Hex(contract.handoff.command_message_id),text:'交接提案（仅供计划确认，不构成额外授权）：\n'+contract.handoff.proposed_brief}]
 }
 
@@ -282,5 +284,5 @@ export function handoffOmittedCount(snapshot:HandoffSnapshot,ids:readonly string
   return onlyCurrent?0:snapshot.omitted+snapshot.context.length-referenceCount
 }
 export function requiresHandoffReview(handoff:CommandHandoff|undefined):boolean{
-  return Boolean(handoff&&(handoff.references.length||handoff.omitted||handoff.non_text))
+  return Boolean(handoff&&(handoff.panel_answer||handoff.references.length||handoff.omitted||handoff.non_text))
 }

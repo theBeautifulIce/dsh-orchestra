@@ -203,6 +203,7 @@ it('submits a short panel answer by keyboard only once, and opens the bound plan
     })
     expect(send.disabled).toBe(false)
     await act(async()=>{form.requestSubmit();form.requestSubmit()})
+    expect(box.view.container.querySelector('form[aria-label="补充这条交办"]')).toBeNull()
     expect(box.posts).toEqual([{path:'/v1/task-plans/answer',body:{request_key:q.request_key,question_id:q.question.id,answer:'十二月'}}])
     await box.resolveB()
     await box.view.flush()

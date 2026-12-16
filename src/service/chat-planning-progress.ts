@@ -51,11 +51,11 @@ export function readPlanningProgress(tx: Pick<Tx, 'all'>, actor: string, since: 
   }
   return rows
 }
-export function bindPlanningProgress(tx: Tx, request: string, sourceScope: string, planId: string, title: string, now: number) {
-  tx.run(`UPDATE chat_planning_progress SET plan_id=?,title=?,stage='approval',updated_ms=?
+export function bindPlanningProgress(tx: Tx, request: string, sourceScope: string, planId: string, title: string, now: number, answerBlocked=false) {
+  tx.run(`UPDATE chat_planning_progress SET plan_id=?,title=?,stage=?,updated_ms=?
     WHERE request_key=? AND scope=? AND stage='planning' AND EXISTS (
       SELECT 1 FROM chat_task_receipts r JOIN task_plans p USING(plan_id)
       WHERE r.plan_id=? AND r.request_key=chat_planning_progress.request_key
         AND r.source_scope=chat_planning_progress.scope AND r.input_hash=chat_planning_progress.input_hash
-        AND p.created_by=chat_planning_progress.actor)`, [planId,title.slice(0,200),now,request,sourceScope,planId])
+        AND p.created_by=chat_planning_progress.actor)`, [planId,title.slice(0,200),answerBlocked?'blocked':'approval',now,request,sourceScope,planId])
 }

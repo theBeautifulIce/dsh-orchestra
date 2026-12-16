@@ -75,6 +75,7 @@ export function PlanningProgressPanel({ api, onResume, disabled = false }: {
   api: ResourcesApi; onResume: (plan: TaskPlanView) => void; disabled?: boolean
 }) {
   const generation = useRef(0)
+  const answered = useRef(new Set<string>())
   const selection = useRef(0)
   const blocked = useRef(disabled)
   blocked.current = disabled
@@ -89,6 +90,7 @@ export function PlanningProgressPanel({ api, onResume, disabled = false }: {
   }, [api, disabled])
   useEffect(() => {
     const current = ++generation.current
+    answered.current.clear()
     let timer: ReturnType<typeof setTimeout> | undefined
     setItems([])
     setFailure('')
@@ -99,7 +101,7 @@ export function PlanningProgressPanel({ api, onResume, disabled = false }: {
           throw new Error('Planning progress response is incomplete')
         }
         if (current === generation.current) {
-          setItems(response.data.items)
+          setItems(response.data.items.filter(item=>!item.question||!answered.current.has(item.question.id)))
           setFailure('')
         }
       } catch {
@@ -131,7 +133,11 @@ export function PlanningProgressPanel({ api, onResume, disabled = false }: {
   }
   const visible = items.filter(item => item.stage !== 'started')
   const row = (item: PlanningProgress) => item.question ? <li key={item.question.id}>
-    <Question api={api} item={item} busy={disabled||reading!==null} onSaved={id=>{void resume(id)}} />
+    <Question api={api} item={item} busy={disabled||reading!==null} onSaved={id=>{
+      answered.current.add(item.question!.id)
+      setItems(rows=>rows.filter(row=>row.question?.id!==item.question?.id))
+      void resume(id)
+    }} />
   </li> : <li key={item.request_key}>
     {item.title || '本次任务'} · {labels[item.stage]}
     {item.plan_id && item.stage !== 'cancelled' && <button className="ops-button" type="button" disabled={disabled || reading !== null}

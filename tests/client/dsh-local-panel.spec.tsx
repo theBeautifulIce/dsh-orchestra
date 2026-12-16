@@ -93,7 +93,7 @@ it('sends authenticated task commands and cancels streams and planning when the 
     expect(streams.size).toBe(0)
     await act(async () => { sessions.list.set({ byId: { 'session-test': selectedRow } }) })
     await view.flush()
-    await view.click(view.findAll('button').find(b=>b.textContent==='新建任务 / 来源工具')!)
+    await view.click(view.findAll('button').find(b=>b.textContent==='补充交办 / 新建任务 / 来源工具')!)
     await view.flush()
     expect(streams.get(selectedRow.id)?.aborted).toBe(false)
 
@@ -127,7 +127,7 @@ it('sends authenticated task commands and cancels streams and planning when the 
       ok: false, schema_version: 1, as_of_seq: 1,
       error: { code: 'SERVICE_UNAVAILABLE', message: '旧会话错误', retryable: false },
     }, { status: 503 })))
-    await view.click(view.findAll('button').find(b=>b.textContent==='新建任务 / 来源工具')!)
+    await view.click(view.findAll('button').find(b=>b.textContent==='补充交办 / 新建任务 / 来源工具')!)
     await view.flush()
     await submitPlan('读新报告')
     expect(view.text()).toContain('新会话计划')

@@ -78,9 +78,9 @@ export function createQuestionResponder(options:Options) {
       const current=()=>{deadline.signal.throwIfAborted();check(makeTx(db.raw))}
       try {
         current()
-        const supplement={message_id:'answer_'+id,role:'user' as const,text:answer}
+        const supplement={message_id:'answer_'+id,text:answer}
         const {snapshot_sha256:prior,...base}=snapshot
-        const amended={...base,context:[...base.context,supplement],plan_only:true,answer_id:supplement.message_id}
+        const amended={...base,plan_only:true,panel_answer:supplement}
         const revised={...amended,snapshot_sha256:sha256Hex(canonicalJson(amended))}
         return await withPlanningEvidence({entry:'orc',source_scope:scope,request_key:request},
           payload=>withTx(db,tx=>appendEvent(tx,{type:PLANNING_EVIDENCE_EVENT,payload})),async()=>{
@@ -92,6 +92,7 @@ export function createQuestionResponder(options:Options) {
           const contract=reply.request.requirements_contract,h=contract.handoff
           if(!h||h.snapshot_sha256!==revised.snapshot_sha256||h.command_message_id!==snapshot.current.message_id
             ||contract.start_policy!=='plan_only'||reply.materialRefs?.length
+            ||h.panel_answer?.message_id!==supplement.message_id||h.panel_answer.sha256!==sha256Hex(answer)
             ||!contract.sources.some(s=>s.message_id===supplement.message_id&&s.text===answer)
             ||!contract.sources.some(s=>s.message_id===snapshot.current.message_id&&s.text===snapshot.current.text))stale()
           // Only the plan stores the answer. Commit its digest with the original

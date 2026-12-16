@@ -142,6 +142,7 @@ export function evaluateTaskPlanQuality(brief: PlanInput, proposal: TaskPlanProp
     if (!legacyApproved) {
       const current = contract.sources.find(source => source.message_id === contract.handoff?.command_message_id)
       const adopted = contract.sources.find(source => source.message_id === contract.handoff?.adopted_message_id)
+      const answer = contract.sources.find(source=>source.message_id===contract.handoff?.panel_answer?.message_id)
       const form = storedExplicitFormSources(brief)
       const sourceTexts = new Map(contract.sources.map(source => [source.message_id, source.text]))
       const legacy = form.pinned ? contract.sources.filter(source => /^legacy-form-[0-9a-f]{64}$/u.test(source.message_id)) : []
@@ -152,7 +153,7 @@ export function evaluateTaskPlanQuality(brief: PlanInput, proposal: TaskPlanProp
         || legacy.some(source => !frozen.includes(source) && readWorkspaceFileDirective(source.text))) {
         issues.deliverables.push('计划没有可核验的原始表单工作区来源。请从原请求重新准备并核对工作区范围。')
       }
-      const selected = [...(current ? [current] : []), ...(adopted ? [adopted] : []), ...form.forms, ...frozen]
+      const selected = [...(current ? [current] : []), ...(adopted ? [adopted] : []), ...(answer?[answer]:[]), ...form.forms, ...frozen]
       const fileBinding = bindWorkspaceFileRequirements(selected, sourceTexts, saved, current?.text)
       if (fileBinding.needsClarification || (current && adoptsPreviousInstruction(current.text) && !adopted)) {
         issues.deliverables.push('无法确认原文中采纳的文件交付范围，请从原请求重新准备并核对。')

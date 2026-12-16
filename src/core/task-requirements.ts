@@ -229,6 +229,7 @@ export const storedRequirementsContractSchema = z.strictObject({
   timing: z.strictObject(evidence).optional(),
   workflow_references: z.array(workflowReferenceSchema).min(1).max(20).optional(),
   handoff: z.strictObject({ protocol:z.literal('orc-handoff-v1'), command_message_id:identifier,
+    panel_answer:z.strictObject({message_id:identifier,sha256:z.string().regex(/^[0-9a-f]{64}$/u)}).optional(),
     snapshot_sha256:z.string().regex(/^[0-9a-f]{64}$/u), proposed_brief:z.string().min(1).max(2000),
     references:z.array(z.strictObject({message_id:identifier,role:z.enum(['user','assistant']),text:z.string().min(1).max(8000),sha256:z.string().regex(/^[0-9a-f]{64}$/u)})).max(16),
     omitted:z.number().int().nonnegative(),non_text:z.number().int().nonnegative(),adopted_message_id:identifier.optional(),task_title:taskTitleCitationSchema.optional() }).optional(),
@@ -252,6 +253,13 @@ export const storedRequirementsContractSchema = z.strictObject({
   }
   if (contract.handoff) {
     const h=contract.handoff
+    if(h.panel_answer){
+      const {message_id,sha256}=h.panel_answer
+      const answer=sources.get(message_id)
+      if(!answer||answer.length>500||sha256Hex(answer)!==sha256||contract.start_policy!=='plan_only'
+        ||message_id===h.command_message_id||h.references.some(ref=>ref.message_id===message_id))
+        ctx.addIssue({code:'custom',path:['handoff','panel_answer'],message:'补充须独立保留本人原文、指纹和待确认状态'})
+    }
     if (!sources.has(h.command_message_id)||new Set(h.references.map(r=>r.message_id)).size!==h.references.length||h.references.some(r=>r.message_id===h.command_message_id||sha256Hex(r.text)!==r.sha256||(r.role==='user'?sources.get(r.message_id)!==r.text:sources.has(r.message_id))))
       ctx.addIssue({code:'custom',path:['handoff'],message:'交接原文引用与来源或指纹不一致'})
     if(h.adopted_message_id&&(!adoptsPreviousInstruction(sources.get(h.command_message_id)??'')||h.references.findLast(r=>r.role==='user')?.message_id!==h.adopted_message_id))

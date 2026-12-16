@@ -16,7 +16,7 @@ import { intakeKeys } from '../../src/service/chat-admission.ts'
 import { interruptedCommand } from '../../src/service/chat-intake-recovery.ts'
 import { canResumeIntake, claimIntake, restoreInterruptedIntakes } from '../../src/service/chat-intake.ts'
 import { beginPlanningProgress } from '../../src/service/chat-planning-progress.ts'
-import { captureOrcHandoff, parseOrcCommand, requiresHandoffReview } from '../../src/core/command-handoff.ts'
+import { captureOrcHandoff, parseOrcCommand, requiresHandoffReview, handoffContextPages, narrowHandoffSnapshot } from '../../src/core/command-handoff.ts'
 import { OrchError } from '../../src/core/errors.ts'
 import { canonicalJson, sha256Hex } from '../../src/core/canonical.ts'
 import { decisionId, uuidv7 } from '../../src/core/ids.ts'
@@ -3871,7 +3871,7 @@ async function questionFixture() {
   return fixture({handoff:snap=>({
     proposed_brief:snap.current.text,
     source_message_ids:[snap.current.message_id],
-    constraints:[],open_conditions:snap.answer_id?[]:['缺少统计日期','保存在哪里'],
+    constraints:[],open_conditions:snap.panel_answer?[]:['缺少统计日期','保存在哪里'],
   })})
 }
 
@@ -3954,9 +3954,9 @@ it('keeps the open question usable across a model failure, but refuses changed m
 it('an answer card cannot commit after the question closes while the model is running',async()=>{
   const entered=Promise.withResolvers<void>(),resume=Promise.withResolvers<void>()
   const test=await fixture({handoff:async snap=>{
-    if(snap.answer_id){entered.resolve();await resume.promise}
+    if(snap.panel_answer){entered.resolve();await resume.promise}
     return {proposed_brief:snap.current.text,source_message_ids:[snap.current.message_id],
-      constraints:[],open_conditions:snap.answer_id?[]:['缺少统计年份']}
+      constraints:[],open_conditions:snap.panel_answer?[]:['缺少统计年份']}
   }})
   try {
     await test.session('work','closeQuestion').admit(user('/orc 整理丙组月报'))
@@ -3971,4 +3971,74 @@ it('an answer card cannot commit after the question closes while the model is ru
     expect(count(service,'chat_task_receipts')).toBe(0)
     expect(count(service,'runs')).toBe(0)
   } finally{resume.resolve();await test.close()}
+},30000)
+
+it('the open question keeps the adopted previous human statement and the answer separate',async()=>{
+  const test=await fixture({handoff:snap=>({proposed_brief:'整理乙组 2026 年月报',
+    source_message_ids:[snap.previous_user_message_id!,snap.current.message_id,...(snap.panel_answer?[snap.panel_answer.message_id]:[])],
+    constraints:[],open_conditions:snap.panel_answer?[]:['缺少年份']})})
+  try{
+    const a=test.session('work','adopt')
+    const prior=user('请整理乙组月报')
+    await a.admit(prior)
+    await a.admit(user('/orc 按上一条要求办。'))
+    const {request_key,question}=(await (await test.panel('adopt')).json()).data.items[0]
+    const response=await test.panel('adopt',{request_key,question_id:question.id,answer:'2026 年'})
+    expect(response.status,JSON.stringify(await response.clone().json())).toBe(200)
+    const service=test.serviceForSession('adopt')!
+    const row=service.orchestra.db.raw.prepare('SELECT input_json FROM task_plans').get()!
+    const c=JSON.parse(String(row.input_json)).requirements_contract
+    expect(c.handoff.adopted_message_id).toBe(prior.id)
+    expect(c.handoff.references.map((m:{message_id:string})=>m.message_id)).toEqual([prior.id])
+    expect(c.sources.find((s:{message_id:string})=>s.message_id===c.handoff.panel_answer.message_id).text).toBe('2026 年')
+    expect(count(service,'runs')).toBe(0)
+  } finally {await test.close()}
+},30000)
+
+it('an open question keeps its answer outside the history page selection and never trusts an answer prefix alone',()=>{
+  const cmd=user('/orc 整理乙组月报')
+  const s=captureOrcHandoff([],cmd.id,parseOrcCommand('/orc 整理乙组月报')!,[],cmd)
+  const panel_answer={message_id:'answer_'+'d'.repeat(64),text:'2026 年'}
+  const context=Array.from({length:8},(_,i)=>({message_id:'answer_old_'+i,text:'月报'.repeat(850),role:'user' as const}))
+  const withPages={...s,panel_answer,context,plan_only:true}
+  expect(handoffContextPages(withPages).length).toBeGreaterThan(1)
+  const narrowed=narrowHandoffSnapshot(withPages,[])
+  const reply={proposed_brief:'整理乙组 2026 年月报',source_message_ids:[s.current.message_id],constraints:[],open_conditions:[]}
+  const r=compileCommandHandoff(narrowed,reply)
+  expect(r.kind).toBe('ready')
+  if(r.kind==='ready'){
+    const c=r.request.requirements_contract
+    expect(c.handoff?.references).toEqual([])
+    expect(c.handoff?.omitted).toBe(8)
+    expect(c.sources).toContainEqual(panel_answer)
+    expect(c.start_policy).toBe('plan_only')
+    expect(requiresHandoffReview(c.handoff)).toBe(true)
+  }
+  for(const ids of [['answer_old_1'],[panel_answer.message_id,panel_answer.message_id]]) {
+    expect(()=>compileCommandHandoff(narrowed,{...reply,source_message_ids:ids})).toThrow()
+  }
+})
+
+it.each([false,true])('an answer card enforces required workspace delivery, including when the handoff cites it (%s)',async cite=>{
+  const answer='请在来源工作区创建 result.txt，并读回核对。'
+  const test=await fixture({handoff:s=>({proposed_brief:s.current.text,source_message_ids:[s.current.message_id],
+    constraints:[],open_conditions:s.panel_answer?[]:['需要确定成果格式'],
+    ...(cite&&s.panel_answer&&{workspace_file_requirements:[{source_message_id:s.panel_answer.message_id,quote:answer,path:'result.txt'}]})})})
+  try {
+    const a=test.session('work','fileAnswer')
+    await a.admit(user('/orc 整理一份月报'))
+    const {request_key,question}=(await (await test.panel('fileAnswer')).json()).data.items[0]
+    const post=await test.panel('fileAnswer',{request_key,question_id:question.id,answer})
+    expect(post.status,JSON.stringify(await post.clone().json())).toBe(200)
+    const service=test.serviceForSession('fileAnswer')!
+    const row=service.orchestra.db.raw.prepare('SELECT input_json,quality_json FROM task_plans').get()!
+    const contract=JSON.parse(String(row.input_json)).requirements_contract
+    expect(contract.workspace_file_requirements).toEqual([{source_message_id:contract.handoff.panel_answer.message_id,quote:answer,path:'result.txt'}])
+    expect(JSON.parse(String(row.quality_json)).ready).toBe(false)
+    expect(String(row.quality_json)).toContain('result.txt')
+    const saved=(await (await test.panel('fileAnswer')).json()).data.items[0]
+    expect(saved.stage).toBe('blocked')
+    expect(saved.question).toBeUndefined()
+    expect(count(service,'runs')).toBe(0)
+  } finally {await test.close()}
 },30000)

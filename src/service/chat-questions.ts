@@ -25,7 +25,8 @@ export function questionTopic(issue: Extract<HandoffResult,{kind:'clarify'}>): T
   if (issue.reason === 'handoff_brief_empty') return 'goal'
   if (issue.reason === 'handoff_approval_name_required') return 'review'
   if (issue.reason === 'handoff_context_unresolved') return 'context'
-  if (issue.fields.includes('workspace_file_requirements')) return 'place'
+  // A conflict over creation or read-back is not a missing directory.
+  if (issue.fields.includes('workspace_file_requirements')) return undefined
   if (issue.fields.includes('constraints')) return 'review'
   for (const item of issue.conditions ?? []) {
     if (/授权|凭据|许可|密码|密钥|令牌|登录|权限|工具|安装|审批|批准|是否执行|credential|password|permission|tool\b/iu.test(item)) continue
