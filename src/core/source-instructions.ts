@@ -1,9 +1,9 @@
 // Preserve a cited filename when requested. Prose examples and code blocks
 // are not operator instructions, even if their contents look like a command.
-export function unquotedInstruction(text: string, path?: string): string {
+export function unquotedInstruction(text: string, path?: string, quoteMarker = ' '): string {
   const withoutFences = text.replace(/^[ \t]*(`{3,}|~{3,})[^\r\n]*(?:\r?\n|$)[\s\S]*?(?:^[ \t]*\1[^\r\n]*(?=\r?$)|(?![\s\S]))/gmu, ' ')
   return withoutFences.replace(/“[^”]*”|‘[^’]*’|「[^」]*」|《[^》]*》|"[^"\r\n]*"|`[^`\r\n]*`|(?<![\p{L}\p{N}])'[^'\r\n]*'/gu,
-    quoted => quoted.slice(1, -1) === path ? '\u0001' : ' ')
+    quoted => quoted.slice(1, -1) === path ? '\u0001' : quoteMarker)
 }
 
 // Match the operation and its object separately from the operator's language

@@ -3724,6 +3724,9 @@ it.each([
   ['out-quote','将本机报告导出为“PDF”，不外传'],
   ['out-first-quote','以「PDF」格式交付报告，不外传'],
   ['quoted-name','将本机报告导出为“报告 A.md”，不外传'],
+  ['labeled-agent','请分配给角色「财务复核员」核对金额'],
+  ['labeled-flow','请在已有工作流「财务复核」中生成报告'],
+  ['labeled-reference','请走工作流「财务复核」生成报告'],
   ['named-workflow','请按「财务复核」工作流 v2 生成报告'],
   ['named-role','仅由「财务复核员」这个固定角色整理数字'],
   ['prefixed','以 PDF 格式交付报告，不外传'],
@@ -3812,4 +3815,28 @@ it.each([
     ? {...order,assignment:{results:[{kind:'artifact',title:'报告',file_name:file,minimum_bytes:1}]}}
     : {...order,constraints:[{id:'c1',kind:'chat_only',source_message_id:m.id,quote:'只回复文字'}]})
   expect(result).toHaveProperty('assignment')
+})
+
+it.each([
+  '下一条任务只需摘要。后续任务必须经我审批。',
+  '从下一条 /orc 起，今后都要先经我审批。',
+  'From now on all work needs my approval. The next task is an example.',
+  '后续每次交办都不许联网。下一次仅作摘要。',
+])('keeps standing requirements after a one-off instruction (%s)', text=>{
+  const m=user('/orc 整理数字')
+  const snap=captureOrcHandoff([user(text),user('/orc 整理上周数据')].map(data=>({type:'user/message',data})),m.id,parseOrcCommand('/orc 整理数字')!,[],m)
+  expect(snap.context).toHaveLength(2)
+  expect(compileCommandHandoff(snap,defaultOrder(snap))).toMatchObject({kind:'clarify',reason:'handoff_context_unresolved'})
+})
+
+it.each(['生成','交付','保存为','另存为','写入','导出为'])('does not strip the first character of the requested filename (%s)', verb=>{
+  for (const file_name of ['成本.csv','成果清单.md','到期日.txt','为你编写.md']) {
+    const text='/orc '+verb+file_name,m=user(text)
+    const snap=captureOrcHandoff([],m.id,parseOrcCommand(text)!,[],m)
+    const result=(file:string)=>compileCommandHandoff(snap,{...defaultOrder(snap),assignment:{results:[
+      {kind:'artifact',title:'成果',file_name:file,minimum_bytes:8},
+    ]}})
+    expect(result(file_name)).toHaveProperty('assignment')
+    expect(result(file_name.slice(1))).toMatchObject({kind:'clarify',fields:['assignment']})
+  }
 })
