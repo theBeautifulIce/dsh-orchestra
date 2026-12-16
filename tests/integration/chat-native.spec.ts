@@ -186,10 +186,10 @@ async function fixture(options: { inventory?: () => Promise<undefined>; delayedW
     expect(input.source_fragments?.length).toBeGreaterThan(0)
     const { steps, risks, ...rest } = await planner(input)
     // The deterministic provider stub emits V2 IR, not persisted plan prose.
-    // These fixtures use a single draft agent; its input is the original request.
+    // Default to the whole request for a single agent. Independent branches cite their own input.
     // A fixture risk denotes a real unresolved condition, never a host grant.
-    return { ...rest, steps: steps.map(({ description: _description, depends_on: _dependencies, source_fragment_ids: _refs, ...step }) => ({
-      ...step, source_fragment_ids: input.source_fragments!.map(({ id }) => id),
+    return { ...rest, steps: steps.map(({ description: _description, depends_on: _dependencies, source_fragment_ids: refs, ...step }) => ({
+      ...step, source_fragment_ids: refs ?? input.source_fragments!.map(({ id }) => id),
     })), open_conditions: risks.map(({ description, mitigation, node_id }) => ({
       description, required_resolution: mitigation, ...(node_id !== undefined && { node_id }),
     })) }
@@ -3915,6 +3915,10 @@ it.each([
   ['role-and-count','@角色「原排版员」 仅限该角色整理数字。安排一名代理完成工作'],
   ['count-and-role','请安排一名代理，必须使用固定角色「财务复核员」'],
   ['one-named','请安排一名代理「财务复核员」整理数字'],
+  ['name-colon','请安排一名代理：「财务复核员」，不得改派。请整理数字。'],
+  ['name-as','请安排一名代理为「财务复核员」，不得改派。请整理数字。'],
+  ['name-spaced','请安排一名代理 : “财务复核员” 整理数字。'],
+  ['name-is','请安排一名代理名为「财务复核员」，请整理数字。'],
 ] as const)('never trades a required participant or role for an anonymous single agent (%s)',async(kind,text)=>{
   for (const direct of [false,true]) {
     const test=await fixture({handoff:s=>({
@@ -3931,6 +3935,33 @@ it.each([
       if(kind==='let'||kind==='arrange') expect(result.state).toBe('quality_blocked')
     }finally{await test.close()}
   }
+})
+
+it.each([
+  ['请让两名代理并行整理材料，不能互相等待',true,false],
+  ['请让两名代理并行整理材料，不能互相等待',false,true],
+  ['请让两名并行代理分别整理材料',true,false],
+  ['请让两名代理依次整理材料，无需并行',true,true],
+] as const)('checks the requested team schedule before starting (%s, serial=%s)',async(text,serial,starts)=>{
+  const test=await fixture({handoff: s=>defaultOrder(s)})
+  try {
+    test.workflowGenerator.mockResolvedValue({
+      name:'整理材料', nodes:[{node_id:'start',type:'trigger'},{node_id:'first',type:'agent'},{node_id:'draft',type:'agent'}],
+      edges:[{from:'start',to:'first'},{from:serial?'first':'start',to:'draft'}],
+    })
+    const original=test.planner.getMockImplementation()!
+    test.planner.mockImplementation(async input=>{
+      const plan=await original(input)
+      const step=plan.steps[0]!
+      return {...plan,steps:[{...step,node_id:'first',source_fragment_ids:['s1.1']},
+        {...step,depends_on:serial?['first']:[],source_fragment_ids:['s1.2']}]}
+    })
+    const h=test.session('work','team-schedule')
+    await h.admit(user('/orc '+text+'，第一人整理甲组。第二人整理乙组。'))
+    const result=await h.call()
+    expect(result.state==='started',JSON.stringify(result)).toBe(starts)
+    expect(count(test.profileService!,'runs')).toBe(starts?1:0)
+  } finally {await test.close()}
 })
 
 it('routes an explicit team to coordination and keeps quoted instructions as data', () => {
