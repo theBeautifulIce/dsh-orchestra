@@ -1017,12 +1017,11 @@ it.each(['approval', 'wait', 'no files', 'declined', 'never'] as const)('enforce
     if (scenario === 'never') expect(test.approval).not.toHaveBeenCalled()
     else {
       const reason = test.approval.mock.calls[0]?.[0].reason ?? ''
-      expect(reason.split('\n').slice(0,8)).toEqual([
-        'Orchestra 审批', '本次　启动「F8 演练」的 2 步计划吗？后续审批另问。','未确认　保留计划，不启动。', '任务　F8 演练', '步骤　启动前确认（整项任务）',
-        '审批原因　计划包含人工审批步骤，启动前需要你确认这份计划。',
-        '审批内容　批准启动这份计划，共 2 个步骤。',
-        '确认后　按计划启动，流程里的人工审批仍须单独处理。',
+      expect(reason.split('\n').slice(0,4)).toEqual([
+        'Orchestra 审批', '本次　启动「F8 演练」的 2 步计划吗？后续审批另问。','未确认　保留计划，不启动。',
+        '原交办　新建一次性测试任务「F8 演练」。为本次测试单独生成流程，设置人工审批步骤「批准合成数据核对」。在我批准前，计算步骤必须等待。批准后，使用模拟数据计算净额并'+delivery,
       ])
+      expect(reason).not.toContain('审批内容　批准启动这份计划')
       expect(reason).toContain('【执行范围与限制】')
       expect(reason).toContain('【交付与验收】')
       expect(reason).toContain('1. gate：批准合成数据核对')
@@ -1668,7 +1667,7 @@ it('keeps approval, planning failure and terminal results in the originating DSH
       agent: human.agent, toolName: 'orchestra_task', reason: expect.stringContaining('人工核对报告'),
     }))
     expect(test.approval).toHaveBeenNthCalledWith(3, expect.objectContaining({
-      agent: human.agent, toolName: 'orchestra_task', reason: expect.stringMatching(/二次确认\n本次　再次确认批准「人工核对报告」吗？\n有效至　[^\n]+（UTC）[\s\S]*审批内容　批准「人工核对报告」/u),
+      agent: human.agent, toolName: 'orchestra_task', reason: expect.stringMatching(/二次确认\n本次　再次确认批准「人工核对报告」吗？\n有效至　[^\n]+（UTC）[\s\S]*确认后　/u),
     }))
     expect(db.raw.prepare('SELECT status, resolved_by FROM decisions WHERE decision_id = ?').get(decision))
       .toMatchObject({ status: 'resolved', resolved_by: expect.stringMatching(/^local-dsh:/) })
@@ -1745,10 +1744,11 @@ it.each(['rejected', 'expired', 'changed'] as const)(
       await expect.poll(() => test.approval.mock.calls.length).toBe(2)
       const second = test.approval.mock.calls[1]![0]
       expect(second.agent).toBe(human.agent)
-      expect(second.reason.split('\n').slice(3, 7)).toEqual(test.approval.mock.calls[0]![0].reason.split('\n').slice(2, 6))
+      expect(second.reason.split('\n').slice(3, 6)).toEqual(test.approval.mock.calls[0]![0].reason.split('\n').slice(2, 5))
+      expect(test.approval.mock.calls[0]![0].reason.split('\n')[1]).toBe('本次　批准「运行前确认」吗？')
       expect(second.reason.split('\n')[1]).toBe('本次　再次确认批准「运行前确认」吗？')
       expect(test.approval.mock.calls[0]![0].reason).toContain('确认后　还需在下一张卡片完成二次确认。')
-      expect(second.reason).toContain('审批内容　批准「运行前确认」')
+      expect(second.reason.split('批准「运行前确认」')).toHaveLength(2)
       expect(second.reason).not.toContain(contentHash)
       expect(second.reason).not.toContain(id)
       expect(second.reason.split('\n')[2]).toMatch(/^有效至　.*（UTC）$/u)

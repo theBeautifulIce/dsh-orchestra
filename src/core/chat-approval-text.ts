@@ -32,9 +32,15 @@ function decisionLines(fields:ApprovalFields, task:string) {
     '未确认　继续原来的运行。',
   ]
   if(fields.plan) {
-    const count=fields.plan.proposal.steps.length
-    const impact=fields.external?'可能影响外部环境。':fields.moreApprovals?'后续审批另问。':''
-    return ['本次　启动「'+task+'」的 '+count+' 步计划吗？'+impact,'未确认　保留计划，不启动。']
+    const {brief,proposal}=fields.plan
+    const contract=brief.requirements_contract
+    const command=contract?.sources?.find(s=>s.message_id===contract.handoff?.command_message_id)
+    const impact=(fields.external?'可能影响外部环境。':'')+(fields.moreApprovals?'后续审批另问。':'')
+    return [
+      '本次　启动「'+task+'」的 '+proposal.steps.length+' 步计划吗？'+impact,
+      '未确认　保留计划，不启动。',
+      '原交办　'+singleLine(command?.text??brief.goal),
+    ]
   }
   if(fields.confirmUntil)return [
     '本次　再次确认'+action+'吗？',
@@ -63,7 +69,11 @@ export function formatChatApproval(fields: ApprovalFields) {
   ]
   if (fields.plan) {
     const summary=buildDevelopmentApprovalSummary(fields.plan)
-    if(summary){
+    if(fields.decision==='launch'&&!summary){
+      // The first three lines already identify the plan, exact command,
+      // scope and outcome. Keep every review section, including all risks.
+      lines.splice(1)
+    } else if(summary){
       // Keep the stable heading and task marker for the native-card formatter.
       // The essential decision facts precede the verbose reasons/technical text.
       const fullHeader=lines.splice(2)
@@ -86,6 +96,8 @@ export function formatChatApproval(fields: ApprovalFields) {
   }
   const lead=decisionLines(fields,task)
   if(lead.length){
+    if(fields.decision==='step')lines.splice(4,1) // action is verbatim in the question
+    if(fields.decision==='stop')lines.splice(1)
     lines.splice(1,0,...lead)
     if(fields.decision==='step')lines.push('未确认　保持待处理，已完成的成果保留。')
   }

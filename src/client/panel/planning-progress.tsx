@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { PlanningProgress } from '../../service/chat-planning-progress.ts'
+import { FONT_PX } from './tokens.ts'
 import { ApiError } from '../api/client.ts'
 import type { ResourcesApi } from '../api/resources.ts'
 import type { TaskPlanView } from '../../service/task-planning.ts'
@@ -54,7 +55,7 @@ function Question({api, item, busy, onSaved}:{
   }
   return <form aria-label="补充这条交办" onSubmit={e=>{e.preventDefault();void submit()}}
     style={{display:'grid',gap:9,padding:'12px 0',minWidth:0,overflowWrap:'anywhere'}}>
-    <span style={{fontSize:13}}><bdi>{item.title}</bdi> · {new Date(item.updated_ms).toLocaleString()}</span>
+    <span style={{fontSize:FONT_PX.body}}><bdi>{item.title}</bdi> · {new Date(item.updated_ms).toLocaleString()}</span>
     <label style={{display:'grid',gap:8}}>
       <strong>{question.text}</strong>
       <input className="ops-field" autoComplete="off" value={answer} disabled={busy||sending||expired} maxLength={500}
