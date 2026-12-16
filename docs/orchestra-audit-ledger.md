@@ -490,3 +490,11 @@ G1–G5 签署依赖的专项从 `01b3571` 开始。候选范围、默认联检�
 |---|---|---|---|---|---|---|---|
 | [执行工具 第 1 轮](audits/S6-two-step-tools-independent-audit-round1.md) | `5877f242f` | 未通过 | 0 | 1 | 1 | — | 有反例，需复审 |
 | [执行工具 第 2 轮](audits/S6-two-step-tools-independent-audit-round2.md) | `42720f699` | 通过 | 0 | 0 | 0 | — | 候选核验，发布另审 |
+
+### 2026-12-16 · 两步派工 · interaction
+
+| 审计范围 | 候选 | 结论 | P0 | P1 | P2 | P3 | 性质 |
+|---|---|---|---|---|---|---|---|
+| [补充审批 第 1 轮](audits/S6-two-step-interaction-independent-audit-round1.md) | `daecbb94c` | 未通过 | 0 | 3 | 2 | — | 有反例，需复审 |
+| [补充审批 第 2 轮](audits/S6-two-step-interaction-independent-audit-round2.md) | `de0723aed` | 未通过 | 0 | 0 | 1 | — | 有反例，需复审 |
+| [补充审批 第 3 轮](audits/S6-two-step-interaction-independent-audit-round3.md) | `30a00d2f9` | 通过 | 0 | 0 | 0 | — | 候选核验，发布另审 |
