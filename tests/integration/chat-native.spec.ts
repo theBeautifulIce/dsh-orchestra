@@ -11,7 +11,10 @@ import { createLocalSourceResourceRouter } from '../../src/service/local-executi
 import { evaluateTaskPlanQuality } from '../../src/service/task-planning.ts'
 import { compileEngineV2Contract } from '../../src/core/engine-v2-contract.ts'
 import { createExplicitFormPreparation } from '../../src/core/explicit-form-intake.ts'
-import { requiresHandoffReview } from '../../src/core/command-handoff.ts'
+import { intakeKeys } from '../../src/service/chat-admission.ts'
+import { canResumeIntake, claimIntake } from '../../src/service/chat-intake.ts'
+import { beginPlanningProgress } from '../../src/service/chat-planning-progress.ts'
+import { captureOrcHandoff, parseOrcCommand, requiresHandoffReview } from '../../src/core/command-handoff.ts'
 import { OrchError } from '../../src/core/errors.ts'
 import { canonicalJson, sha256Hex } from '../../src/core/canonical.ts'
 import { decisionId, uuidv7 } from '../../src/core/ids.ts'
@@ -3435,4 +3438,79 @@ it('only the authenticated local settings route can inspect, toggle or clear dia
     expect((await test.inspect(reset)).status).toBe(409)
     expect((await (await test.inspect({...reset,revision:1})).json()).data).toMatchObject({retained:0,enabled:false})
   } finally {await test.close()}
+})
+
+it('recovers a durably registered /orc from a restored native inbox without replaying an ordinary message', async () => {
+  const test = await fixture({ routing: { enabled: true } })
+  try {
+    const original = test.session('work', 'claimed')
+    const command = user('/orc 整理月报')
+    const unregistered = user('/orc 没有回执的旧消息')
+    await original.admit(unregistered, false)
+    expect(test.handoff).not.toHaveBeenCalled()
+    // Open an isolated writer using a different command and source message.
+    await original.admit(user('/orc 生成周报'))
+    const service = test.serviceForSession('claimed')!
+    const keys = intakeKeys('work/claimed', command)
+    const snapshot = captureOrcHandoff([], command.id, parseOrcCommand('/orc 整理月报')!, [], command)
+    const origin = { ...keys, signal: original.signal.signal, assertCurrent() {} }
+    const actor = 'local-dsh:fixture'
+    claimIntake(service.orchestra.db, origin, actor, snapshot.snapshot_sha256, '整理月报', 60_000, Date.now())
+    const db = (await test.restart('claimed')).orchestra.db
+    expect(canResumeIntake(db, keys, actor, Date.now())).toBe(true)
+    const reopened = test.session('work', 'claimed')
+    const before = test.handoff.mock.calls.length
+    const outcome = await reopened.admit(command, false)
+    expect(outcome.kind).toBe('enter')
+    const result = await reopened.call()
+    expect(result).toMatchObject({state:'started'})
+    expect(test.handoff).toHaveBeenCalledTimes(before + 1)
+    await reopened.admit(command)
+    expect(await reopened.call()).toMatchObject({state:'started',replayed:true,run_id:result.run_id})
+    expect(test.handoff).toHaveBeenCalledTimes(before + 1)
+    expect(canResumeIntake(db, keys, actor, Date.now())).toBe(false)
+    expect(db.raw.prepare("SELECT count(*) n FROM events WHERE type='chat.intake_resumed'").get()?.n).toBe(1)
+  } finally { await test.close() }
+})
+
+it('atomically binds interrupted intake to actor, request, original message, snapshot and remaining budget', async () => {
+  const test = await fixture({ routing: { enabled: true } })
+  try {
+    const human = test.session('work', 'recover')
+    await human.admit(user('/orc 生成周报'))
+    const db = test.serviceForSession('recover')!.orchestra.db
+    const actor = 'local-dsh:fixture'
+    const ticket = () => ({ ...intakeKeys('work/recover', user('/orc 只用于测试的内容')), signal: human.signal.signal, assertCurrent() {} })
+    const o = ticket()
+    const claim = (origin = o, who = actor, hash = 'snapshot', now = 100) =>
+      claimIntake(db, origin, who, hash, '测试', 1000, now)
+    expect(claim()).toMatchObject({remaining:1000,resumed:false})
+    for (const key of ['inputHash', 'requestKey', 'sourceScope', 'messageKey'] as const) {
+      expect(() => claim({ ...o, [key]: 'changed' })).toThrow()
+    }
+    expect(() => claim(o, 'other')).toThrow()
+    expect(() => claim(o, actor, 'different snapshot')).toThrow()
+    expect(() => claim(o, actor, 'snapshot', 99)).toThrow()
+    expect(() => claim(o, actor, 'snapshot', 1100)).toThrow()
+    expect(claim(o, actor, 'snapshot', 1098)).toMatchObject({remaining:2,resumed:true})
+    expect(() => claim()).toThrow()
+    const evidence = db.raw.prepare("SELECT payload_redacted FROM events WHERE type='chat.intake_received'").all()
+    expect(JSON.stringify(evidence)).not.toContain('只用于测试的内容')
+    for (const stage of ['cancelled','failed','declined','blocked','approval']) {
+      const closed = ticket()
+      claim(closed)
+      db.raw.prepare('UPDATE chat_planning_progress SET stage=? WHERE request_key=?').run(stage,closed.requestKey)
+      expect(canResumeIntake(db,closed,actor,101)).toBe(false)
+      expect(() => claim(closed)).toThrow()
+    }
+    const legacy = ticket()
+    withTx(db, tx => beginPlanningProgress(tx, { request:legacy.requestKey, hash:legacy.inputHash, actor, scope:legacy.sourceScope }, 100))
+    expect(canResumeIntake(db,legacy,actor,101)).toBe(false)
+    expect(() => claim(legacy)).toThrow()
+    const partial = ticket()
+    db.raw.exec("CREATE TEMP TRIGGER reject_intake BEFORE INSERT ON events WHEN NEW.type='chat.intake_received' BEGIN SELECT RAISE(ABORT, 'injected'); END")
+    expect(() => claim(partial)).toThrow('injected')
+    expect(db.raw.prepare('SELECT 1 FROM chat_planning_progress WHERE request_key=?').get(partial.requestKey)).toBeUndefined()
+    db.raw.exec('DROP TRIGGER reject_intake')
+  } finally { await test.close() }
 })

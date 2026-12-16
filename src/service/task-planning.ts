@@ -28,6 +28,7 @@ import {
 } from './task-plan-drafts.ts'
 import { decodeCursor, encodeCursor, makeCursor } from './queries/cursor.ts'
 import { saveMaterials, bindMaterials, revokeMaterial, materialGrant, saveHandoffDraftMaterials, readDraftMaterial, type PlanMaterial } from './plan-materials.ts'
+import { restoreInterruptedIntakes } from './chat-intake.ts'
 import { readPlanningProgress, bindPlanningProgress } from './chat-planning-progress.ts'
 import { runIdempotentCommand, requestHashOf } from './commands/idempotency.ts'
 import { z } from 'zod'
@@ -190,7 +191,6 @@ export type TaskPlanningOptions = {
   /** 运行时允许的节点类型（发布层校验用）。 */
   runtimeNodeTypes?: ReadonlySet<string>
 }
-
 export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registry: ToolRegistry | undefined,
   options?: TaskPlanningOptions, planningProfiles?: () => readonly ModelPlanningProfile[] | Promise<readonly ModelPlanningProfile[]>,
   readTimeouts = createPlanningSettingsHost(db, {
@@ -198,7 +198,7 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
     automatic_workflow: options?.workflowGenerator ? options.workflowStreamProgress ? 'streaming' : 'fixed' : 'unavailable',
     standalone_workflow: 'unavailable',
   }, options?.timeoutMs).snapshot, initializeProgress = true) {
-  if(initializeProgress)withTx(db,tx=>tx.run("UPDATE chat_planning_progress SET stage='failed' WHERE stage='planning'"))
+  if (initializeProgress) withTx(db, tx => restoreInterruptedIntakes(tx))
   const scopeOf = (requested?:string) => {
     options?.assertCurrentSource?.()
     return selectBoundPlanningScope(options?.localSourceScope?.(),requested)

@@ -44,6 +44,17 @@ export function nativeOwnerRequest(message: Message): string | undefined {
     && typeof source.rpcId === 'string' && source.rpcId.length > 0) return source.rpcId
 }
 
+export function intakeKeys(scope: string, message: Message) {
+  const rpc = nativeOwnerRequest(message)
+  if (!rpc) throw new OrchError('FORBIDDEN', '这条命令缺少原会话身份')
+  return {
+    sourceScope: scope,
+    messageKey: sha256Hex(JSON.stringify([scope, message.id])),
+    requestKey: sha256Hex(JSON.stringify([scope, rpc])),
+    inputHash: sha256Hex(JSON.stringify(message.content)),
+  }
+}
+
 export function fingerprint(message: Message): string {
   return sha256Hex(JSON.stringify([message.source, message.content]))
 }

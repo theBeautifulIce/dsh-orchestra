@@ -34,13 +34,16 @@ export function listPlanning(tx: Tx, actor: string, scope: string, since: number
 export type PlanningProgress = { request_key: string; stage: Phase; run_id: string | null;
   plan_id: string | null; title: string; updated_ms: number }
 export function readPlanningProgress(tx: Pick<Tx, 'all'>, actor: string, since: number, sourceScope?: string): PlanningProgress[] {
-  return tx.all<PlanningProgress>(`SELECT c.request_key,CASE WHEN o.run_id IS NOT NULL THEN 'started' ELSE c.stage END AS stage,
+  return tx.all<PlanningProgress>(`SELECT c.request_key,CASE WHEN o.run_id IS NOT NULL THEN 'started'
+      WHEN c.stage='planning' AND c.plan_id IS NULL AND json_valid(s.payload_redacted)
+        AND json_extract(s.payload_redacted,'$.expires')<=? THEN 'failed' ELSE c.stage END AS stage,
       COALESCE(o.run_id,c.run_id) AS run_id,c.plan_id,c.title,c.updated_ms
     FROM chat_planning_progress c LEFT JOIN task_plans p ON p.plan_id=c.plan_id
     LEFT JOIN start_run_operations o ON o.operation_id=p.launch_operation_id
+    LEFT JOIN events s ON s.idempotency_key='orc:source:'||c.request_key AND s.type='chat.intake_source'
     WHERE c.actor=? AND c.updated_ms>=?${sourceScope?" AND c.scope=?":""}
     ORDER BY CASE WHEN o.run_id IS NULL AND c.stage IN ('planning','approval','blocked') THEN 0 ELSE 1 END,
-      c.updated_ms DESC,c.request_key DESC LIMIT 20`, [actor,since,...(sourceScope?[sourceScope]:[])])
+      c.updated_ms DESC,c.request_key DESC LIMIT 20`, [Date.now(),actor,since,...(sourceScope?[sourceScope]:[])])
 }
 export function bindPlanningProgress(tx: Tx, request: string, sourceScope: string, planId: string, title: string, now: number) {
   tx.run(`UPDATE chat_planning_progress SET plan_id=?,title=?,stage='approval',updated_ms=?
