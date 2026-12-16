@@ -18,7 +18,7 @@ const accessLimits: Array<[TaskRequirement['kind'],RegExp]> = [
   ['no_workspace_files', /(?:不(?:得|要|可|许|允许)?|禁止|严禁|勿)(?:修改|写入|写|新增|创建|生成)(?:本地|项目|工作区|文件)/u],
   ['no_external_tools', /(?:不(?:得|要|可|许|允许)?|禁止|严禁|勿)(?:使用|调用)(?:外部)?工具/u],
 ]
-const resultVerb = /(?:(?:保存|另存|导出|输出|转换|转存)(?:为|到|成)?|交付|写入|存为|返回文件|生成|转成|整理成|创建|制作|转为|写成|做成|产出|提供|给我|发我|文件名为?|\b(?:save|generate|convert|deliver|export|produce|create|write)\b)/iu
+const resultVerb = /(?:保存|另存|导出|输出|转换|转存|交付|写入|存为|返回文件|生成|转成|整理成|创建|制作|转为|写成|做成|产出|提供|给我|发我|文件名为?|\b(?:save|generate|convert|deliver|export|produce|create|write)\b)/iu
 const formats = 'pdf|docx?|xlsx?|pptx?|md|markdown|csv|txt|jsonl?|tsv|html?|zip|png|jpe?g'
 const outputTypes = new RegExp('(?<![a-z0-9])('+formats+')(?![a-z0-9])','giu')
 const explicitFile = new RegExp('(?:^|[、，,「“《"\\s：:]|分别|名为|以及|和|与|及|为)([\\p{L}\\p{N}_.-]{1,220}\\.('+formats+'))(?![a-z0-9.])','giu')
@@ -37,6 +37,18 @@ function outputTerms(text:string) {
   return {text:unquotedInstruction(plain), names}
 }
 const inline = new Set(['md','markdown','csv','txt','json','jsonl','tsv','html','htm'])
+// Grammatical particles are part of a verb only at word boundaries. In
+// “输出成本.csv”, “成本” is a whole word. In “写入到报告.md”, “到” stands
+// alone. A quoted filename never goes through this segmentation.
+const words = new Intl.Segmenter('zh-CN', {granularity:'word'})
+function outputSuffix(verb:string, suffix:string) {
+  const match = /^(?:保存|另存|导出|输出|转换|转存)$/u.test(verb)
+    ? /^[为到成]/u.exec(suffix) : verb === '写入' ? /^到/u.exec(suffix) : null
+  if (!match || !suffix.includes('.')) return suffix
+  const initial = words.segment(suffix.slice(0,240)).containing(0)
+  return initial?.segment === match[0] ? suffix.slice(match[0].length) : suffix
+}
+
 function deliveryMismatch(text: string, assignment: WorkerAssignment) {
   const files = assignment.results.flatMap(r => r.kind === 'artifact' ? [r.file_name.normalize('NFC').toLowerCase()] : [])
   if (files.length !== new Set(files).size) return true
@@ -50,7 +62,7 @@ function deliveryMismatch(text: string, assignment: WorkerAssignment) {
     // Only output positions count. Do not require a PDF merely because an
     // input document was a PDF. Text formats can also be rendered inline.
     const offset = verb ? clause.indexOf(verb[0]) : -1
-    const result = outputTerms((offset >= 0 ? clause.slice(offset + verb![0].length) : clause)
+    const result = outputTerms((offset >= 0 ? outputSuffix(verb![0],clause.slice(offset + verb![0].length)) : clause)
       .replace(/^\s*(?:文件名为|命名为|名称为|名为)\s*/u,''))
     if (result.names.some(name => !files.includes(name.normalize('NFC').toLowerCase()))) return true
     const prefix = offset >= 0 ? outputTerms(clause.slice(0,offset)).text : ''
@@ -69,13 +81,19 @@ function deliveryMismatch(text: string, assignment: WorkerAssignment) {
   return false
 }
 
-export function assignmentConflict(text: string, order: WorkerAssignment, constraints: TaskRequirement[], hasWorkflow: boolean, hasContext: boolean) {
+function bindingHints(text: string) {
   const source = text.normalize('NFKC')
   const labeled = unquotedInstruction(source,undefined,'\u0002')
   const instruction = unquotedInstruction(source).replace(/[\t ]+/gu,' ').replace(/(?<=[\p{Script=Han}]) +(?=[\p{Script=Han}])/gu,'')
+  return {instruction, role:namedRole.test(instruction) || namedRole.test(labeled),
+    workflow:pinnedWorkflow.test(instruction) || pinnedWorkflow.test(labeled)}
+}
+
+export function assignmentConflict(text: string, order: WorkerAssignment, constraints: TaskRequirement[], hasWorkflow: boolean, hasContext: boolean) {
+  const {instruction,role,workflow} = bindingHints(text)
   if (!hasContext && contextual.test(instruction)) return '这次要沿用上文的哪些限制？'
-  if ((namedRole.test(instruction) || namedRole.test(labeled)) && !contractAgentRoster([{text}])) return '指定的执行角色尚未绑定，暂不派给默认代理。'
-  if (!hasWorkflow && (pinnedWorkflow.test(instruction) || pinnedWorkflow.test(labeled))) return '指定的工作流和版本尚未核实，暂不改用其他流程。'
+  if (role && !contractAgentRoster([{text}])) return '指定的执行角色尚未绑定，暂不派给默认代理。'
+  if (!hasWorkflow && workflow) return '指定的工作流和版本尚未核实，暂不改用其他流程。'
   if (otherReviewer.test(instruction) && !constraints.some(c => c.kind === 'approval_before' && c.reviewer.kind === 'named')) {
     return '指定审批人尚未绑定，暂不执行。'
   }
@@ -94,12 +112,12 @@ export function hasStandingLimit(context: readonly {role:string;text:string}[]) 
   const lastCommand = context.findLastIndex(isCommand)
   return context.some((m,index) => {
     if (m.role !== 'user' || isCommand(m)) return false
-    const text = unquotedInstruction(m.text)
+    const {instruction:text,role,workflow} = bindingHints(m.text)
     const ongoing = /(?:以后|今后|之后的|往后|后续|以下任务|接下来|所有任务|每次|一律|始终|从现在|全程|一直|从下一[^，。\n]{0,24}起|from now on|all future|every task)/iu.test(text)
     const oneOff = index > lastCommand && /(?:下一(?:次|条|项|个)|next task)/iu.test(text)
     return (ongoing || oneOff)
       && (withholdsTaskLaunch(text) || /(?:暂不执行|先不执行|不许启动|不得执行|只(?:生成|给出?|制定)?(?:计划|方案)|plan only)/iu.test(text)
-        || review.test(text) || namedRole.test(text) || pinnedWorkflow.test(text) || accessLimits.some(([,pattern]) => pattern.test(text)))
+        || review.test(text) || role || workflow || accessLimits.some(([,pattern]) => pattern.test(text)))
   })
 }
 

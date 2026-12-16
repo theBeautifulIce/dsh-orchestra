@@ -3818,6 +3818,8 @@ it.each([
 })
 
 it.each([
+  '后续任务请分配给角色「财务复核员」核对金额',
+  '后续任务请走工作流「财务复核」生成报告',
   '下一条任务只需摘要。后续任务必须经我审批。',
   '从下一条 /orc 起，今后都要先经我审批。',
   'From now on all work needs my approval. The next task is an example.',
@@ -3839,4 +3841,18 @@ it.each(['生成','交付','保存为','另存为','写入','导出为'])('does 
     expect(result(file_name)).toHaveProperty('assignment')
     expect(result(file_name.slice(1))).toMatchObject({kind:'clarify',fields:['assignment']})
   }
+})
+
+it.each([
+  ['请把数字写入到','报告.md','到报告.md'],['导出','成绩单.csv','绩单.csv'],['输出','成本.csv','本.csv'],
+  ['输出','成果清单.md','果清单.md'],['导出到','报告.md','到报告.md'],['输出为','报告.md','为报告.md'],
+  ['转换成','报告.md','成报告.md'],['导出','到期日.txt','期日.txt'],['导出','成交量.csv','交量.csv'],
+])('matches connector boundaries and the whole requested file (%s%s)',(prefix,name,wrong)=>{
+  const text='/orc '+prefix+name,m=user(text)
+  const snap=captureOrcHandoff([],m.id,parseOrcCommand(text)!,[],m)
+  const choose=(file_name:string)=>compileCommandHandoff(snap,{...defaultOrder(snap),assignment:{results:[
+    {kind:'artifact',title:'表格',file_name,minimum_bytes:8},
+  ]}})
+  expect(choose(name)).toHaveProperty('assignment')
+  expect(choose(wrong)).toMatchObject({kind:'clarify',fields:['assignment']})
 })
