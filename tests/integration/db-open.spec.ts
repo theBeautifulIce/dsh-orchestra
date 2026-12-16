@@ -6,7 +6,7 @@ import { OrchError } from '../../src/core/errors.ts'
 import { openDb, withTx } from '../../src/infra/sqlite/driver.ts'
 import { bumpEpoch, openServiceDb } from '../../src/infra/db/open.ts'
 import { runCas } from '../../src/infra/db/tx.ts'
-import { acquireDbLock, profileStartupLock } from '../../src/infra/lock.ts'
+import { acquireDbLock, profileLockBudget } from '../../src/infra/lock.ts'
 
 const dirs: string[] = []
 function dbFile(): string {
@@ -82,11 +82,11 @@ describe('写者锁', () => {
     const file = dbFile()
     const release = await acquireDbLock(file)
     const stop = new AbortController()
-    const waiting = profileStartupLock(stop.signal)(file)
+    const waiting = acquireDbLock(file, profileLockBudget(stop.signal))
     stop.abort()
     await expect(waiting).rejects.toMatchObject({ name: 'AbortError' })
     await expect(acquireDbLock(file)).rejects.toMatchObject({ code: 'ELOCKED' })
-    const handover = profileStartupLock(new AbortController().signal)(file)
+    const handover = acquireDbLock(file, profileLockBudget(new AbortController().signal))
     await new Promise(resolve => setTimeout(resolve, 50))
     await release()
     const unlock = await handover

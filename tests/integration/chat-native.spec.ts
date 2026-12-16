@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { Context } from '@deepseek-ai/cordis'
 import { agentEvents, type Agent } from '@deepseek-ai/dsh-agent'
+import { acquireDbLock } from '../../src/infra/lock.ts'
 import { expect, it, vi } from 'vitest'
 import { serveOrchestra, type serveDshOrchestra, type TaskPlanProposal, type TaskPlanningOptions } from '../../src/index.ts'
 import { createLocalSourceResourceRouter } from '../../src/service/local-execution-resources.ts'
@@ -56,7 +57,7 @@ type Activation = NonNullable<Parameters<Context['tools']['register']>[1]>
 type Guard = Parameters<Context['tools']['guard']>[0]
 type Service = Awaited<ReturnType<typeof serveDshOrchestra>>
 
-async function fixture(options: { profile?: string; version?: string; enabled?: false | 'desktop'; host?: string;
+async function fixture(options: { delayedWriter?: boolean; profile?: string; version?: string; enabled?: false | 'desktop'; host?: string;
   nativeFileReader?: (ref:{attachmentId:string;name:string;bytes:number},signal:AbortSignal)=>AsyncIterable<Uint8Array>;
   interpret?: (input: SemanticInput) => unknown | Promise<unknown>;
   routing?: { enabled: boolean; ready?: () => Promise<void> }; reportRequirements?: string[]; planningError?: OrchError; dispatchPlans?: boolean; approvalPolicy?: 'ask' | 'never';
@@ -207,6 +208,10 @@ async function fixture(options: { profile?: string; version?: string; enabled?: 
       return routeSource(scope)
     }
     const planning = { propose: proposeProfile, workflowGenerator }
+    if (options.delayedWriter) {
+      const release = await acquireDbLock(ports.dbFile)
+      setTimeout(() => { void release() }, 650)
+    }
     const core = await serveOrchestra({
       ...ports, planning,
       initializeHost(host) {
@@ -494,6 +499,18 @@ it('cancels native admission during planning without creating records or launchi
     for (const table of ['tasks', 'workflows', 'task_plans', 'runs', 'chat_task_receipts'] as const) {
       expect(count(service, table)).toBe(0)
     }
+  } finally { await test.close() }
+})
+
+it('waits for the profile writer even after acquiring the cutover lock', async () => {
+  const test = await fixture({ delayedWriter: true })
+  try {
+    await expect.poll(() => Boolean(test.profileService), { timeout: 5000 }).toBe(true)
+    const session = test.session('work', 'delayed-writer')
+    await session.admit(user('/orc 整理当前记录'))
+    expect(await session.call()).toMatchObject({ state: 'started' })
+    expect(test.serve).toHaveBeenCalledOnce()
+    expect(count(test.profileService!, 'runs')).toBe(1)
   } finally { await test.close() }
 })
 

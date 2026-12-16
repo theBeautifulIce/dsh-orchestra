@@ -19,7 +19,7 @@ import type { WorkflowDefinition } from './core/workflow-def.ts'
 import { bindProvenLegacyChatScopes } from './service/chat-task-receipts.ts'
 import { adoptProvenLocalLegacyAuthority, assertLocalNodeAuthority } from './service/local-task-authority.ts'
 import { createLocalExecutionResourceRouter, createLocalSourceResourceRouter, isLocalExecutionDenial, type LocalExecutionResources, type LocalExecutionResourceResolver, type LocalSourceResourceResolver } from './service/local-execution-resources.ts'
-import { acquireDbLock } from './infra/lock.ts'
+import { acquireDbLock, type profileLockBudget } from './infra/lock.ts'
 import { nullLogger, type Logger } from './infra/logger.ts'
 import { WorkflowCatalog } from './service/workflows.ts'
 import { createRun, reserveTask } from './service/runs.ts'
@@ -433,6 +433,7 @@ export type OrchestraOptions = {
   localSettlementProof?: string
   /** Trusted shared profile owner, mutually exclusive with a legacy source. */
   localProfileAuthority?: LocalProfileAuthority
+  startupLockBudget?: ReturnType<typeof profileLockBudget>
   /** Internal cutover and recovery preparation under the profile writer lock. */
   initializeLocalProfile?: (db:Db, validateDefinition:(def:WorkflowDefinition)=>void)=>Promise<void>
   /** Host-only routing of resources by immutable task origin. */
@@ -979,7 +980,7 @@ export async function openServiceOrchestra(opts: OrchestraOptions): Promise<{
   orchestra: Orchestra
   release: () => Promise<void>
 }> {
-  const releaseLock = await acquireDbLock(opts.dbFile)
+  const releaseLock = await acquireDbLock(opts.dbFile, opts.localProfileAuthority ? opts.startupLockBudget : undefined)
   let orchestra: Orchestra | null = null
   let db: Db | null = null
   try {

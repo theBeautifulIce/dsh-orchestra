@@ -25,7 +25,7 @@ import { readPlanningSettings } from './planning-settings.ts'
 import { readExecutionCapacitySettings } from './execution-capacity-settings.ts'
 import { validatePersistedWorkflowConcurrency } from './workflow-concurrency-settings.ts'
 import { prepareProfileCutover, settlementLocation, type Activation } from './engine-v2-cutover.ts'
-import { profileStartupLock } from '../infra/lock.ts'
+import { acquireDbLock, profileLockBudget } from '../infra/lock.ts'
 import { makeTx, withTx, type Db } from '../infra/sqlite/driver.ts'
 import { localListener } from './local-dsh-protocol.ts'
 
@@ -312,7 +312,8 @@ export async function openLocalService(host: LocalHost, options: LocalOptions, d
 export async function openLocalProfileService(host:LocalHost,options:LocalOptions,directory:string,authority:LocalProfileAuthority,master:string,serve:Serve,
     executionPermissionMode:()=>ExecutionPermissionMode,scheduler:ConfigurableExecutionScheduler,lifetime:AbortSignal) {
   const human=authority.human
-  const cutover=await prepareProfileCutover({directory,authority,master,registry:host.workspaceRegistry,lock:profileStartupLock(lifetime),validateSettings:tx=>{
+  const startupLockBudget = profileLockBudget(lifetime)
+  const cutover=await prepareProfileCutover({directory,authority,master,registry:host.workspaceRegistry,lock:file=>acquireDbLock(file, startupLockBudget),validateSettings:tx=>{
     readModelRoutingSettings(tx);readPlanningSettings(tx);readExecutionCapacitySettings(tx);validatePersistedWorkflowConcurrency(tx)
   }})
   type Resources=Awaited<ReturnType<typeof openLocalSourceResources>>
@@ -359,7 +360,7 @@ export async function openLocalProfileService(host:LocalHost,options:LocalOption
     const runner=new ReadOnlyToolRunner(registry,{readonlyAvailable:()=>false,async run(){throw new OrchError('FORBIDDEN','执行必须绑定具体任务来源')}},authority.profilePath)
     const fallback=()=> (host.get('agentDefaultModel') as {currentSelection():Model|undefined}|undefined)?.currentSelection()
     service=await serve({
-      dbFile:join(directory,localProfileLedgerName(authority)),secret:cutover.secret,localProfileAuthority:authority,
+      dbFile:join(directory,localProfileLedgerName(authority)),secret:cutover.secret,localProfileAuthority:authority,startupLockBudget,
       async initializeLocalProfile(writer,validate){
         checkLifetime();activation=await cutover.initialize(writer,validate);archiveCount=activation.archives?.length??0;db=writer
         // Recover the ORIGINAL Agent via the official controller, never the
