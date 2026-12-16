@@ -10,6 +10,9 @@ import { findChatPlan, findChatReceipt } from './chat-task-receipts.ts'
 
 type Identity = Pick<ChatTaskOrigin, 'sourceScope' | 'messageKey' | 'requestKey' | 'inputHash'>
 type Receipt = { proof: string; received: number; expires: number; snapshot: string }
+// An active writer never retries its own incomplete transaction. A fresh
+// writer must have observed this exact request during startup reconciliation.
+const interrupted = new WeakMap<Tx['raw'], Set<string>>()
 const messageKey = (o: Identity) => 'orc:received:' + o.messageKey
 const resumeKey = (o: Identity) => 'orc:resumed:' + o.requestKey
 const proof = (o: Identity, actor: string) =>
@@ -43,25 +46,25 @@ function pending(tx: Tx, o: Identity, actor: string) {
 export function canResumeIntake(db: Db, o: Identity, actor: string, now: number): boolean {
   const tx = makeTx(db.raw)
   const saved = receipt(tx, o, actor)
-  return Boolean(saved && saved.received <= now && now < saved.expires && pending(tx, o, actor))
+  return Boolean(interrupted.get(tx.raw)?.has(o.requestKey) && saved && saved.received <= now && now < saved.expires && pending(tx, o, actor))
 }
 
 /** Single-writer transaction. The host owns the original message. Store only its
  * bound reference, never another copy of command text or attachment contents. */
 export function claimIntake(db: Db, origin: ChatTaskOrigin, actor: string, snapshot: string,
-  title: string, requestBudget: number, now: number) {
+  title: string, requestBudget: number, now: number, replayOnly = false) {
   const progress: ProgressKey = { request: origin.requestKey, actor, scope: origin.sourceScope, hash: origin.inputHash }
   return withTx(db, tx => {
     origin.assertCurrent()
     if (findChatReceipt(db, origin)) conflict()
     const saved = receipt(tx, origin, actor)
     if (saved) {
-      if (!pending(tx, origin, actor) || saved.snapshot !== snapshot || now < saved.received || now >= saved.expires) conflict()
+      if (!interrupted.get(tx.raw)?.has(origin.requestKey) || !pending(tx, origin, actor) || saved.snapshot !== snapshot || now < saved.received || now >= saved.expires) conflict()
       appendEvent(tx, { type: 'chat.intake_resumed', idempotencyKey: resumeKey(origin),
         payload: { request_key: progress.request, elapsed_ms: now - saved.received } })
-      return { progress, remaining: Math.min(requestBudget, saved.expires - now), resumed: true }
+      return { progress, expires: Math.min(now + requestBudget, saved.expires), resumed: true }
     }
-    if (tx.get('SELECT 1 FROM events WHERE idempotency_key=?', [messageKey(origin)])
+    if (replayOnly || tx.get('SELECT 1 FROM events WHERE idempotency_key=?', [messageKey(origin)])
       || tx.get('SELECT 1 FROM chat_planning_progress WHERE request_key=?', [progress.request])) conflict()
     beginPlanningProgress(tx, progress, now)
     tx.run('UPDATE chat_planning_progress SET title=? WHERE request_key=? AND actor=?',
@@ -70,7 +73,7 @@ export function claimIntake(db: Db, origin: ChatTaskOrigin, actor: string, snaps
       payload: { message_key: origin.messageKey, expires: now + requestBudget } })
     appendEvent(tx, { type: 'chat.intake_received', idempotencyKey: messageKey(origin),
       payload: { request_key: progress.request, proof: proof(origin, actor), snapshot, received: now, expires: now + requestBudget } })
-    return { progress, remaining: requestBudget, resumed: false }
+    return { progress, expires: now + requestBudget, resumed: false }
   })
 }
 
@@ -111,6 +114,7 @@ export function replayIntake(service: Service, binding: Binding, operator: strin
 /** At boot only the new, still valid, unclaimed receipts survive. The indexed
  * source pointer avoids scanning the event history for every interrupted row. */
 export function restoreInterruptedIntakes(tx: Tx, now = Date.now()) {
+  const eligible = new Set<string>()
   const rows = tx.all<{ request_key: string; actor: string; scope: string; input_hash: string; message_key: string | null }>(
     `SELECT p.request_key,p.actor,p.scope,p.input_hash,json_extract(e.payload_redacted,'$.message_key') AS message_key
      FROM chat_planning_progress p LEFT JOIN events e ON e.idempotency_key='orc:source:'||p.request_key
@@ -119,8 +123,21 @@ export function restoreInterruptedIntakes(tx: Tx, now = Date.now()) {
     if (row.message_key) {
       const o = { requestKey:row.request_key, sourceScope:row.scope, inputHash:row.input_hash, messageKey:row.message_key }
       const saved = receipt(tx, o, row.actor)
-      if (saved && saved.received <= now && now < saved.expires && pending(tx, o, row.actor)) continue
+      if (saved && saved.received <= now && now < saved.expires && pending(tx, o, row.actor)) {
+        eligible.add(row.request_key)
+        continue
+      }
     }
     tx.run("UPDATE chat_planning_progress SET stage='failed' WHERE request_key=? AND stage='planning'", [row.request_key])
   }
+  interrupted.set(tx.raw, eligible)
+}
+
+export function stopUnplannedIntake(db: Db, k: ProgressKey, stage: 'blocked' | 'cancelled' | 'failed') {
+  interrupted.get(db.raw)?.delete(k.request)
+  try {
+    withTx(db, tx => tx.run(`UPDATE chat_planning_progress SET stage=?,updated_ms=?
+       WHERE request_key=? AND actor=? AND scope=? AND input_hash=? AND stage='planning'
+         AND plan_id IS NULL AND run_id IS NULL`, [stage,Date.now(),k.request,k.actor,k.scope,k.hash]))
+  } catch { /* The caller reports write_failed. No in-process retry is permitted. */ }
 }

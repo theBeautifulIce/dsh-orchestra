@@ -12,7 +12,8 @@ import { evaluateTaskPlanQuality } from '../../src/service/task-planning.ts'
 import { compileEngineV2Contract } from '../../src/core/engine-v2-contract.ts'
 import { createExplicitFormPreparation } from '../../src/core/explicit-form-intake.ts'
 import { intakeKeys } from '../../src/service/chat-admission.ts'
-import { canResumeIntake, claimIntake } from '../../src/service/chat-intake.ts'
+import { interruptedCommand } from '../../src/service/chat-intake-recovery.ts'
+import { canResumeIntake, claimIntake, restoreInterruptedIntakes } from '../../src/service/chat-intake.ts'
 import { beginPlanningProgress } from '../../src/service/chat-planning-progress.ts'
 import { captureOrcHandoff, parseOrcCommand, requiresHandoffReview } from '../../src/core/command-handoff.ts'
 import { OrchError } from '../../src/core/errors.ts'
@@ -58,7 +59,7 @@ type Service = Awaited<ReturnType<typeof serveDshOrchestra>>
 async function fixture(options: { profile?: string; version?: string; enabled?: false | 'desktop'; host?: string;
   nativeFileReader?: (ref:{attachmentId:string;name:string;bytes:number},signal:AbortSignal)=>AsyncIterable<Uint8Array>;
   interpret?: (input: SemanticInput) => unknown | Promise<unknown>;
-  routing?: { enabled: boolean }; reportRequirements?: string[]; planningError?: OrchError; dispatchPlans?: boolean; approvalPolicy?: 'ask' | 'never';
+  routing?: { enabled: boolean; ready?: () => Promise<void> }; reportRequirements?: string[]; planningError?: OrchError; dispatchPlans?: boolean; approvalPolicy?: 'ask' | 'never';
   handoff?: (snapshot: HandoffSnapshot) => unknown | Promise<unknown> } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'orchestra-native-chat-'))
   const ctx = new Context()
@@ -261,6 +262,7 @@ async function fixture(options: { profile?: string; version?: string; enabled?: 
           if (workspaceId) return { identity: workspaceId + '/' + sessionId, workspaceId, sessionId }
         },
         hasService: ({ sessionId }) => services.has(sessionId),
+        assertNewIntakeAllowed: options.routing?.ready,
         async serviceFor({ sessionId }) { return services.get(sessionId) ?? openService(sessionId, join(directory, sessionId + '.sqlite')) },
         async handoff(snapshot, _agent, _signal, current) {
           const raw=await handoff(snapshot);current();return compileCommandHandoff(snapshot,raw)
@@ -3441,7 +3443,8 @@ it('only the authenticated local settings route can inspect, toggle or clear dia
 })
 
 it('recovers a durably registered /orc from a restored native inbox without replaying an ordinary message', async () => {
-  const test = await fixture({ routing: { enabled: true } })
+  let onReady = async () => {}
+  const test = await fixture({ routing: { enabled: true, ready: () => onReady() } })
   try {
     const original = test.session('work', 'claimed')
     const command = user('/orc 整理月报')
@@ -3460,6 +3463,9 @@ it('recovers a durably registered /orc from a restored native inbox without repl
     expect(canResumeIntake(db, keys, actor, Date.now())).toBe(true)
     const reopened = test.session('work', 'claimed')
     const before = test.handoff.mock.calls.length
+    const saved = test.services.get('claimed')!
+    test.services.delete('claimed')
+    onReady = async () => { await Promise.resolve(); test.services.set('claimed', saved) }
     const outcome = await reopened.admit(command, false)
     expect(outcome.kind).toBe('enter')
     const result = await reopened.call()
@@ -3484,7 +3490,9 @@ it('atomically binds interrupted intake to actor, request, original message, sna
     const o = ticket()
     const claim = (origin = o, who = actor, hash = 'snapshot', now = 100) =>
       claimIntake(db, origin, who, hash, '测试', 1000, now)
-    expect(claim()).toMatchObject({remaining:1000,resumed:false})
+    expect(claim()).toMatchObject({expires:1100,resumed:false})
+    expect(() => claim()).toThrow()
+    withTx(db, tx => restoreInterruptedIntakes(tx, 100))
     for (const key of ['inputHash', 'requestKey', 'sourceScope', 'messageKey'] as const) {
       expect(() => claim({ ...o, [key]: 'changed' })).toThrow()
     }
@@ -3492,7 +3500,7 @@ it('atomically binds interrupted intake to actor, request, original message, sna
     expect(() => claim(o, actor, 'different snapshot')).toThrow()
     expect(() => claim(o, actor, 'snapshot', 99)).toThrow()
     expect(() => claim(o, actor, 'snapshot', 1100)).toThrow()
-    expect(claim(o, actor, 'snapshot', 1098)).toMatchObject({remaining:2,resumed:true})
+    expect(claim(o, actor, 'snapshot', 1098)).toMatchObject({expires:1100,resumed:true})
     expect(() => claim()).toThrow()
     const evidence = db.raw.prepare("SELECT payload_redacted FROM events WHERE type='chat.intake_received'").all()
     expect(JSON.stringify(evidence)).not.toContain('只用于测试的内容')
@@ -3513,4 +3521,72 @@ it('atomically binds interrupted intake to actor, request, original message, sna
     expect(db.raw.prepare('SELECT 1 FROM chat_planning_progress WHERE request_key=?').get(partial.requestKey)).toBeUndefined()
     db.raw.exec('DROP TRIGGER reject_intake')
   } finally { await test.close() }
+})
+
+it.each(['interrupted','aborted','newer-input','already-stepped'] as const)('only an interrupted bare claim wakes a restored agent (%s)', async why => {
+  const test = await fixture({ routing: { enabled: true } })
+  try {
+    const sessionId = 'wake-' + why
+    const human = test.session('work', sessionId)
+    await human.admit(user('/orc 工作区测试'))
+    const command = user('/orc 整理月报')
+    const origin = { ...intakeKeys('work/'+sessionId,command), signal:human.signal.signal, assertCurrent() {} }
+    const prior = test.serviceForSession(sessionId)!
+    const snapshot = captureOrcHandoff([],command.id,parseOrcCommand('/orc 整理月报')!,[],command)
+    claimIntake(prior.orchestra.db,origin,'local-dsh:fixture',snapshot.snapshot_sha256,'整理月报',60_000,Date.now())
+    const db = (await test.restart(sessionId)).orchestra.db
+    const reopened = test.session('work',sessionId)
+    const put = (m:Message)=>({type:'agent/inbox/spliced',data:{target:'next-turn',start:0,inserted:[m]}})
+    reopened.events.push(put(command),{type:'turn/start',data:{turn:4}},
+      {type:'agent/inbox/spliced',data:{target:'next-turn',start:0,inserted:[],removedCount:1}})
+    if (why==='already-stepped') reopened.events.push({type:'step/start',data:{turn:4}})
+    reopened.events.push({type:'turn/end',data:{turn:4,reason:{kind:why==='aborted'?'aborted':'interrupted'}}})
+    if (why==='newer-input') reopened.events.push(put(user('暂停')))
+    expect(Boolean(interruptedCommand(reopened.agent.session.snapshotEvents()))).toBe(why==='interrupted')
+    const before = test.handoff.mock.calls.length
+    Object.assign(reopened.agent,{status:'idle'})
+    await reopened.dispatch.serial('agent/created',{source:'resume'})
+    if(why==='interrupted'){
+      await expect.poll(()=>reopened.nextTurn.length,{timeout:4000}).toBe(1)
+      const ticket = reopened.nextTurn[0]!
+      expect(ticket.source.kind).toBe('plugin:dsh-orchestra')
+      expect(JSON.stringify(ticket)).not.toContain('整理月报')
+      Object.assign(reopened.agent,{status:'running'})
+      await reopened.admit(ticket,false)
+      const result = await reopened.call()
+      expect(result.state).toBe('started')
+      expect(test.handoff).toHaveBeenCalledTimes(before+1)
+      expect(db.raw.prepare("SELECT count(*) n FROM events WHERE type='chat.intake_resumed'").get()?.n).toBe(1)
+      await reopened.admit(command,false)
+      expect(await reopened.call()).toMatchObject({state:'started',replayed:true,run_id:result.run_id})
+      expect(reopened.checkTool('read')).toContain('接管')
+    } else {
+      expect(reopened.nextTurn).toHaveLength(0)
+      expect(test.handoff).toHaveBeenCalledTimes(before)
+    }
+  } finally { await test.close() }
+})
+
+it.each(['cancel','clarify'] as const)('a failed diagnostic cannot resurrect an ended intake (%s)',async kind=>{
+  const entered=Promise.withResolvers<void>(),wait=Promise.withResolvers<unknown>()
+  const test=await fixture({routing:{enabled:true},handoff:async()=>{entered.resolve();return wait.promise}})
+  try{
+    const human=test.session('work','stop-command')
+    const message=user('/orc 整理报告')
+    const admission=human.admit(message).catch(e=>e)
+    await entered.promise
+    const db=test.serviceForSession('stop-command')!.orchestra.db
+    db.raw.exec("CREATE TEMP TRIGGER reject_diagnostic BEFORE INSERT ON events WHEN NEW.type='chat.planning_failed' BEGIN SELECT RAISE(ABORT, 'injected'); END")
+    if(kind==='cancel') human.signal.abort(new DOMException('operator cancelled','AbortError'))
+    wait.resolve({proposed_brief:'整理报告',source_message_ids:[message.id],constraints:[],open_conditions:['请选择统计时间']})
+    await admission
+    expect(db.raw.prepare('SELECT stage FROM chat_planning_progress').get()?.stage).toBe(kind==='cancel'?'cancelled':'blocked')
+    const service=await test.restart('stop-command')
+    const reopened=test.session('work','stop-command')
+    await reopened.admit(message,false)
+    expect((await reopened.call()).state).toBe('clarification_required')
+    expect(reopened.checkTool('read')).toBeTruthy()
+    expect(test.handoff).toHaveBeenCalledOnce()
+    expect(count(service,'runs')).toBe(0)
+  }finally{await test.close()}
 })

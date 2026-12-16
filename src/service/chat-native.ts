@@ -6,7 +6,8 @@ import { withTx } from '../infra/sqlite/driver.ts'
 import { appendEvent } from '../infra/db/ledger.ts'
 import { visitChatReports } from './chat-report-isolation.ts'
 import { createChatReportPump } from './chat-report-pump.ts'
-import { canResumeIntake, claimIntake, replayIntake } from './chat-intake.ts'
+import { createIntakeRecovery } from './chat-intake-recovery.ts'
+import { stopUnplannedIntake, claimIntake, replayIntake } from './chat-intake.ts'
 import { advancePlanning } from './chat-planning-progress.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import { sha256Hex } from '../core/canonical.ts'
@@ -174,7 +175,7 @@ export function installNativeChat(host: Context, options: {
     ? options.acquireService(binding)
     : { service: await options.serviceFor(binding), release() {} }
   const inserted = new WeakMap<Agent, Map<Message['id'], string>>()
-  const restored = new WeakMap<Agent, Map<Message['id'], { turn: number; digest: string }>>()
+  const recovery = createIntakeRecovery(options.operator)
   const turns = new WeakMap<Agent, Turn>()
   const notices = new WeakMap<Agent, Map<Message['id'], { runId: string; digest: string }>>()
   const claimedNotices = new WeakMap<Agent, Map<Message['id'], number>>()
@@ -248,20 +249,13 @@ export function installNativeChat(host: Context, options: {
   host.on('agent/inbox/discarded', ({ agent, message }) => {
     const lost = notices.get(agent)?.get(message.id)
     if(lost)options.trace?.({kind:'mailbox_discard',outcome:'failed',run:lost.runId,subject:message.id})
-    restored.get(agent)?.delete(message.id)
+    recovery.discard(agent, message)
     inserted.get(agent)?.delete(message.id)
     notices.get(agent)?.delete(message.id)
     claimedNotices.get(agent)?.delete(message.id)
   })
   host.on('agent/inbox/claimed', ({ agent, message, turn }) => {
-    // A restored inbox can be claimed without a fresh insertion. Only an
-    // interrupted receipt can authenticate that delivery in pre-step.
-    if (nativeOwnerRequest(message) && !inserted.get(agent)?.has(message.id)
-      && message.content.some(block => block.type === 'text' && block.text.trimStart().startsWith('/'))) {
-      const claims = restored.get(agent) ?? new Map()
-      if (claims.size < 256) claims.set(message.id, { turn, digest: fingerprint(message) })
-      restored.set(agent, claims)
-    }
+    if (!inserted.get(agent)?.has(message.id)) recovery.claim(agent, message, turn, options.bindingFor(agent)?.identity)
     if (!notices.get(agent)?.has(message.id)) return
     options.trace?.({kind:'mailbox_claim',run:notices.get(agent)?.get(message.id)?.runId,subject:message.id})
     const claimed = claimedNotices.get(agent) ?? new Map()
@@ -270,21 +264,7 @@ export function installNativeChat(host: Context, options: {
   })
   host.on('agent/pre-step', async ({ agent, turn, messages, signal }, next) => {
     const result = await next()
-    const pending = inserted.get(agent) ?? new Map()
-    const claims = restored.get(agent)
-    restored.delete(agent)
-    const source = claims?.size ? options.bindingFor(agent) : undefined
-    if (source && result.kind === 'enter' && options.hasService(source)) {
-      const lease = await acquire(source)
-      try {
-        if (sameBinding(agent, source) && !signal.aborted && !options.signal.aborted) for (const message of messages) {
-          const claim = claims?.get(message.id)
-          if (claim?.turn !== turn || claim.digest !== fingerprint(message) || !nativeOwnerRequest(message)) continue
-          const keys = intakeKeys(source.identity, message)
-          if (canResumeIntake(lease.service.orchestra.db, keys, options.operator, Date.now())) pending.set(message.id, claim.digest)
-        }
-      } finally { lease.release() }
-    }
+    const pending = inserted.get(agent)
     const queued = notices.get(agent)
     const admitted = messages.flatMap((message): Array<{ human: Message } | { noticeRun: string; hasExcerpts: boolean }> => {
       const digest = fingerprint(message)
@@ -292,8 +272,11 @@ export function installNativeChat(host: Context, options: {
       const human = pending?.get(message.id) === digest
       pending?.delete(message.id)
       queued?.delete(message.id)
-      if (result.kind !== 'enter' || (!human && notice?.digest !== digest)
+      if (result.kind !== 'enter'
         || !result.messages.some((entry) => entry.id === message.id && fingerprint(entry) === digest)) return []
+      const restored = !human && recovery.take(agent, message, turn, messages.length === 1)
+      if (restored) return [{ human: restored }]
+      if (!human && notice?.digest !== digest) return []
       return [human ? { human: message } : { noticeRun: notice!.runId,
         hasExcerpts: Array.isArray((message.source as { stepExcerpts?: unknown }).stepExcerpts) }]
     })
@@ -400,10 +383,17 @@ export function installNativeChat(host: Context, options: {
     const origin: ChatTaskOrigin = {
       ...intakeKeys(binding.identity, state.human), signal: actionSignal, assertCurrent,
     }
+    const recoveryScope = recovery.scope(agent, state.human)
     // Historical receipts are replayed for the exact authenticated command only.
     // Plain chat never opens a semantic draft, replays a launch, or starts a service for admission.
     if(command)try {
       state.commandPhase='replay'
+      if (recoveryScope !== undefined) {
+        if (recoveryScope !== binding.identity) throw new OrchError('FORBIDDEN','原交办来源已变化')
+        if (!options.hasService(binding)) await options.assertNewIntakeAllowed?.()
+        assertCurrent()
+        if (!options.hasService(binding)) throw new OrchError('FORBIDDEN','未找到原交办回执')
+      }
       const replay = await replayTask(binding, origin, command.body)
       assertCurrent()
       if (replay) {
@@ -506,7 +496,7 @@ export function installNativeChat(host: Context, options: {
       }
       state.commandPhase='snapshot'
       const snapshot=captureOrcHandoff(agent.session.snapshotEvents(),state.human.id,command,laterHumans.map(m=>m.id),state.human)
-      const outcome=await startTask(agent,binding,state,state.human,origin,command,snapshot)
+      const outcome=await startTask(agent,binding,state,state.human,origin,command,snapshot,recoveryScope !== undefined)
       managed.outcome=outcome
       if(outcome.state==='started')managed.runId=outcome.run_id
     } catch(error) {
@@ -572,7 +562,7 @@ export function installNativeChat(host: Context, options: {
     } finally { lease.release() }
   }
   const startTask = (agent: Agent, binding: Binding, turn: Turn, human: Message, origin: ChatTaskOrigin,
-    command:OrcCommand,snapshot:HandoffSnapshot) => {
+    command:OrcCommand,snapshot:HandoffSnapshot,replayOnly:boolean) => {
     const actualCommand = parseOrcCommand(human.content.flatMap(b=>b.type==='text'?[b.text]:[]).join('\n'))
     if (!nativeOwnerRequest(human)||!actualCommand||actualCommand.legacyOptions||command.legacyOptions||JSON.stringify(actualCommand)!==JSON.stringify(command)||snapshot.current.message_id!==human.id||snapshot.current.text!==command.body) throw new OrchError('FORBIDDEN', '只有当前真人 /orc 命令及其交接合同可以发起会话任务')
     if(human.content.some(block=>block.type!=='text')){
@@ -599,8 +589,8 @@ export function installNativeChat(host: Context, options: {
         turn.commandPhase='journal'
         const planning=service.planningForSource?.(binding.identity)??service.planning
         const planningBudget=planning.capturePlanningBudget()
-        const { progress, remaining } = claimIntake(service.orchestra.db, origin, options.operator,
-          snapshot.snapshot_sha256, initialGoal, planningBudget.request, Date.now())
+        const { progress, expires } = claimIntake(service.orchestra.db, origin, options.operator,
+          snapshot.snapshot_sha256, initialGoal, planningBudget.request, Date.now(), replayOnly)
         return await withPlanningEvidence({source_scope:binding.identity,request_key:origin.requestKey,entry:'orc'},
           payload=>withTx(service.orchestra.db,tx=>appendEvent(tx,{type:PLANNING_EVIDENCE_EVENT,payload})),async()=>{
         let phase: 'handoff'|'workflow'|'proposal'|'approval'|'launch'|'record_started' = 'handoff'
@@ -610,6 +600,8 @@ export function installNativeChat(host: Context, options: {
         let ownedPlanId: string | undefined
         let closePlanningBudget:(()=>void)|undefined
         try {
+          const remaining = expires - Date.now()
+          if (remaining <= 0 || remaining > planningBudget.request) throw new OrchError('SERVICE_UNAVAILABLE','交办处理已超时，尚未启动')
           const deadline=openPlanningBudget(remaining,signal)
           closePlanningBudget=deadline.close
           const assertPlanningCurrent=()=>{deadline.signal.throwIfAborted();assertCurrent()}
@@ -626,7 +618,7 @@ export function installNativeChat(host: Context, options: {
                 appendEvent(tx,{type:'chat.planning_failed',payload:{request_key:progress.request,phase:'handoff',stage:'blocked',code:'CONFIRMATION_REQUIRED',reason:handoff.reason,validation_fields:fields}})
                 return 'recorded' as const
               })
-            } catch { persistence='write_failed' }
+            } catch { persistence='write_failed'; stopUnplannedIntake(service.orchestra.db, progress, 'blocked') }
             const outcome=commandFailure(new OrchError('CONFIRMATION_REQUIRED','交接待核对',{reason:handoff.reason,fields}),'handoff',origin.requestKey,persistence)
             return {state:'clarification_required' as const,message:handoff.message,diagnostic:outcome.diagnostic}
           }
@@ -786,7 +778,7 @@ export function installNativeChat(host: Context, options: {
                   constraint_id:error.details.constraint_id,constraint_kind:error.details.constraint_kind}})
               return 'recorded' as const
             })
-          } catch { turn.commandLedgerPersistence='write_failed' }
+          } catch { turn.commandLedgerPersistence='write_failed'; stopUnplannedIntake(service.orchestra.db, progress, stage) }
           throw error
         } finally { closePlanningBudget?.() }
         })
@@ -1139,7 +1131,10 @@ export function installNativeChat(host: Context, options: {
     const { service } = lease
     try {
       if (options.signal.aborted || !sameBinding(agent, binding)) return
-      if(watch)reportPump?.watch(agent,service.orchestra.db)
+      if(watch) {
+        reportPump?.watch(agent,service.orchestra.db)
+        recovery.wake(agent,service.orchestra.db,binding.identity)
+      }
       const positions=cursors.get(agent)??new Map<string,number>()
       cursors.set(agent,positions)
       const key=binding.identity+(watch?'/current':'/settlement')
