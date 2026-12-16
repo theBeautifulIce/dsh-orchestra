@@ -25,7 +25,7 @@ import { readPlanningSettings } from './planning-settings.ts'
 import { readExecutionCapacitySettings } from './execution-capacity-settings.ts'
 import { validatePersistedWorkflowConcurrency } from './workflow-concurrency-settings.ts'
 import { prepareProfileCutover, settlementLocation, type Activation } from './engine-v2-cutover.ts'
-import { acquireDbLock } from '../infra/lock.ts'
+import { profileStartupLock } from '../infra/lock.ts'
 import { makeTx, withTx, type Db } from '../infra/sqlite/driver.ts'
 import { localListener } from './local-dsh-protocol.ts'
 
@@ -312,7 +312,7 @@ export async function openLocalService(host: LocalHost, options: LocalOptions, d
 export async function openLocalProfileService(host:LocalHost,options:LocalOptions,directory:string,authority:LocalProfileAuthority,master:string,serve:Serve,
     executionPermissionMode:()=>ExecutionPermissionMode,scheduler:ConfigurableExecutionScheduler,lifetime:AbortSignal) {
   const human=authority.human
-  const cutover=await prepareProfileCutover({directory,authority,master,registry:host.workspaceRegistry,lock:acquireDbLock,validateSettings:tx=>{
+  const cutover=await prepareProfileCutover({directory,authority,master,registry:host.workspaceRegistry,lock:profileStartupLock(lifetime),validateSettings:tx=>{
     readModelRoutingSettings(tx);readPlanningSettings(tx);readExecutionCapacitySettings(tx);validatePersistedWorkflowConcurrency(tx)
   }})
   type Resources=Awaited<ReturnType<typeof openLocalSourceResources>>

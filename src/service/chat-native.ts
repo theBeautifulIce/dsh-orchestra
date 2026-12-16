@@ -162,6 +162,7 @@ export function installNativeChat(host: Context, options: {
   readHistory?<T>(binding:Binding,read:(db:Service['orchestra']['db'])=>T):Promise<T|undefined>
   acquireSettlementReports?(binding:Binding):Promise<ReportLease|undefined>
   hasService(binding: Binding): boolean
+  waitForExistingIntake?():Promise<void>
   assertNewIntakeAllowed?():Promise<void>
   replayLegacy?(binding:Binding,origin:ChatTaskOrigin,command:string|undefined):Promise<ChatOutcome|undefined>
   assertCommandAvailable?(binding: Binding, agent: Agent, name: string, signal: AbortSignal): Promise<void>
@@ -390,7 +391,7 @@ export function installNativeChat(host: Context, options: {
       state.commandPhase='replay'
       if (recoveryScope !== undefined) {
         if (recoveryScope !== binding.identity) throw new OrchError('FORBIDDEN','原交办来源已变化')
-        if (!options.hasService(binding)) await options.assertNewIntakeAllowed?.()
+        if (!options.hasService(binding)) await options.waitForExistingIntake?.()
         assertCurrent()
         if (!options.hasService(binding)) throw new OrchError('FORBIDDEN','未找到原交办回执')
       }

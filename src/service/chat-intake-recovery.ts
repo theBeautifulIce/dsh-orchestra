@@ -10,7 +10,7 @@ type Events = ReturnType<Agent['session']['snapshotEvents']>
 
 /** DSH consumes the inbox before pre-step. A crash there leaves no user/message.
  * Recover only a single, unambiguous claim in the last crash-closed turn. */
-export function interruptedCommand(events: Events): Message | undefined {
+export function interruptedCommand(events: Events, parked?: Message): Message | undefined {
   const end = events.findLast(e => e.type === 'turn/end')
   if (!end || end.data.reason.kind !== 'interrupted') return
   const inbox: Record<Queue, Message[]> = { 'next-turn': [], 'next-step': [] }
@@ -22,7 +22,16 @@ export function interruptedCommand(events: Events): Message | undefined {
       active = e.data.turn === end.data.turn
     } else if (e.type === 'agent/inbox/spliced') {
       const { target, start, removedCount = 0, inserted, outcome } = e.data
-      if (closed || (target !== 'next-turn' && target !== 'next-step')) return
+      if (closed) {
+        // DSH may park the exact claimed message when the seed is restored.
+        if (!parked || !input || target !== 'next-turn' || start !== 0 || removedCount !== 0 || outcome
+          || inserted.length !== 1 || inbox[target].length || inserted[0]!.id !== input.id
+          || parked.id !== input.id || fingerprint(inserted[0]!) !== fingerprint(input)
+          || fingerprint(parked) !== fingerprint(input)) return
+        inbox[target].push(parked)
+        continue
+      }
+      if (target !== 'next-turn' && target !== 'next-step') return
       const queue = inbox[target]
       if (start < 0 || start + removedCount > queue.length) return
       const taken = queue.splice(start, removedCount, ...inserted)
@@ -33,7 +42,7 @@ export function interruptedCommand(events: Events): Message | undefined {
     } else if (e === end) closed = true
     else if (active && (e.type === 'step/start' || e.type === 'user/message' || e.type === 'assistant/message')) return
   }
-  if (!active || !closed || !input || inbox['next-turn'].length || inbox['next-step'].length || !nativeOwnerRequest(input)) return
+  if (!active || !closed || !input || inbox['next-turn'].length !== (parked ? 1 : 0) || (parked && inbox['next-turn'][0] !== parked) || inbox['next-step'].length || !nativeOwnerRequest(input)) return
   const text = input.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
   try {
     const command = parseOrcCommand(text)
@@ -85,13 +94,23 @@ export function createIntakeRecovery(actor: string) {
       return saved
     },
     wake(agent: Agent, db: Db, scope: string) {
-      if (agent.status !== 'idle' || checked.has(agent) || agent.inbox.nextTurn.length || agent.inbox.nextStep?.length) return
-      const original = interruptedCommand(agent.session.snapshotEvents())
+      if (agent.status !== 'idle' || checked.has(agent) || agent.inbox.nextTurn.length > 1 || agent.inbox.nextStep?.length) return
+      const parked = agent.inbox.nextTurn[0]
+      const original = interruptedCommand(agent.session.snapshotEvents(), parked)
       if (original && canResumeIntake(db, intakeKeys(scope, original), actor, Date.now())) {
         // Never fabricate a user prompt. The private ticket has no task content
         // or authority. The original receipt is checked again on consumption.
         const notice = { id: uuidv7(), role: 'user', source: { kind: ORCHESTRA_MESSAGE_SOURCE, form: 'report_instruction' },
           content: [{ type: 'text', text: '正在核对上次中断的交办。以本轮回执为准。' }] } as unknown as Message
+        if (parked) {
+          // DSH keeps an idle wake even after removal of the wake message.
+          // Leave the original input untouched and never create a second prompt.
+          remember(agent, parked, scope)
+          agent.followup(notice)
+          agent.inbox.remove(notice.id)
+          checked.add(agent)
+          return
+        }
         wakes.set(agent, { id: notice.id, digest: fingerprint(notice), scope, original })
         try { agent.followup(notice) } catch (error) { wakes.delete(agent); throw error }
       }

@@ -103,9 +103,7 @@ import {
   openLocalService,
   openLocalProfileService,
 } from './local-dsh-service.ts'
-
 export { localDshHostConfig, type TrustedLocalReadOnlyCommands, desktopModelCatalog } from './local-dsh-service.ts'
-
 function compatibleDesktop(profile: Profile | undefined): boolean {
   if (profile?.name !== 'desktop' || !profile.installAnchor) return false
   try {
@@ -281,6 +279,7 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
     let profileMode:'starting'|'draining'|'active'|'blocked'=authority?'starting':'draining'
     let profileReason=''
     const profileFile=authority&&join(directory,localProfileLedgerName(authority))
+    const recovering = profileFile && existsSync(profileFile)
     const committed=(master:string)=>{
       if(!authority||!profileFile||!profileLedgerPresent(directory,authority))return false
       const secret=deriveLedgerSecret(master,authority.identity)
@@ -617,7 +616,8 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
           if (!check.available) throw new OrchError('COMMAND_BUSY', `/${name} 与已有命令或技能冲突，请先解除宿主冲突`,{reason:'orc_command_conflict'})
         },
         bindingFor,
-        assertNewIntakeAllowed:requireProfileForNewTask,
+        assertNewIntakeAllowed: requireProfileForNewTask,
+        waitForExistingIntake: recovering ? async () => { await profileFlight } : undefined,
         async replayLegacy(binding,origin,command):Promise<ChatOutcome|undefined>{
           if(!authority||!legacyFiles(directory).includes(binding.identity))return
           if(profileFlight)await profileFlight

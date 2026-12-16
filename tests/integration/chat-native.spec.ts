@@ -262,7 +262,7 @@ async function fixture(options: { profile?: string; version?: string; enabled?: 
           if (workspaceId) return { identity: workspaceId + '/' + sessionId, workspaceId, sessionId }
         },
         hasService: ({ sessionId }) => services.has(sessionId),
-        assertNewIntakeAllowed: options.routing?.ready,
+        assertNewIntakeAllowed: options.routing?.ready, waitForExistingIntake: options.routing?.ready,
         async serviceFor({ sessionId }) { return services.get(sessionId) ?? openService(sessionId, join(directory, sessionId + '.sqlite')) },
         async handoff(snapshot, _agent, _signal, current) {
           const raw=await handoff(snapshot);current();return compileCommandHandoff(snapshot,raw)
@@ -3523,7 +3523,7 @@ it('atomically binds interrupted intake to actor, request, original message, sna
   } finally { await test.close() }
 })
 
-it.each(['interrupted','aborted','newer-input','already-stepped'] as const)('only an interrupted bare claim wakes a restored agent (%s)', async why => {
+it.each(['interrupted','aborted','newer-input','already-stepped','parked','edited','canceled'] as const)('only an interrupted bare claim wakes a restored agent (%s)', async why => {
   const test = await fixture({ routing: { enabled: true } })
   try {
     const sessionId = 'wake-' + why
@@ -3542,15 +3542,31 @@ it.each(['interrupted','aborted','newer-input','already-stepped'] as const)('onl
     if (why==='already-stepped') reopened.events.push({type:'step/start',data:{turn:4}})
     reopened.events.push({type:'turn/end',data:{turn:4,reason:{kind:why==='aborted'?'aborted':'interrupted'}}})
     if (why==='newer-input') reopened.events.push(put(user('暂停')))
-    expect(Boolean(interruptedCommand(reopened.agent.session.snapshotEvents()))).toBe(why==='interrupted')
+    if (why==='parked'||why==='edited'||why==='canceled') {
+      const queued = why==='edited' ? user('/orc 改写任务',{id:command.id,source:command.source}) : structuredClone(command)
+      reopened.events.push({type:'session/end-seed',data:{}},put(queued))
+      if (why==='canceled') reopened.events.push({type:'agent/inbox/spliced',data:{target:'next-turn',start:0,removedCount:1,inserted:[],outcome:'canceled'}})
+      else reopened.nextTurn.push(queued)
+      Object.assign(reopened.agent.inbox,{remove(id:string) {
+        const i=reopened.nextTurn.findIndex(m=>m.id===id)
+        if(i<0)return false
+        reopened.nextTurn.splice(i,1)
+        return true
+      }})
+    }
+    expect(Boolean(interruptedCommand(reopened.agent.session.snapshotEvents(),reopened.nextTurn[0]))).toBe(why==='interrupted'||why==='parked')
     const before = test.handoff.mock.calls.length
     Object.assign(reopened.agent,{status:'idle'})
     await reopened.dispatch.serial('agent/created',{source:'resume'})
-    if(why==='interrupted'){
+    if(why==='interrupted'||why==='parked'){
+      if(why==='parked')await expect.poll(()=>test.notices.filter(n=>n.sessionId===sessionId&&n.target==='nextTurn').length,{timeout:4000}).toBeGreaterThan(0)
       await expect.poll(()=>reopened.nextTurn.length,{timeout:4000}).toBe(1)
       const ticket = reopened.nextTurn[0]!
-      expect(ticket.source.kind).toBe('plugin:dsh-orchestra')
-      expect(JSON.stringify(ticket)).not.toContain('整理月报')
+      if(why==='parked') expect(ticket).toEqual(command)
+      else {
+        expect(ticket.source.kind).toBe('plugin:dsh-orchestra')
+        expect(JSON.stringify(ticket)).not.toContain('整理月报')
+      }
       Object.assign(reopened.agent,{status:'running'})
       await reopened.admit(ticket,false)
       const result = await reopened.call()
@@ -3561,7 +3577,7 @@ it.each(['interrupted','aborted','newer-input','already-stepped'] as const)('onl
       expect(await reopened.call()).toMatchObject({state:'started',replayed:true,run_id:result.run_id})
       expect(reopened.checkTool('read')).toContain('接管')
     } else {
-      expect(reopened.nextTurn).toHaveLength(0)
+      expect(reopened.nextTurn).toHaveLength(why==='edited'?1:0)
       expect(test.handoff).toHaveBeenCalledTimes(before)
     }
   } finally { await test.close() }

@@ -6,7 +6,7 @@ import { OrchError } from '../../src/core/errors.ts'
 import { openDb, withTx } from '../../src/infra/sqlite/driver.ts'
 import { bumpEpoch, openServiceDb } from '../../src/infra/db/open.ts'
 import { runCas } from '../../src/infra/db/tx.ts'
-import { acquireDbLock } from '../../src/infra/lock.ts'
+import { acquireDbLock, profileStartupLock } from '../../src/infra/lock.ts'
 
 const dirs: string[] = []
 function dbFile(): string {
@@ -78,6 +78,22 @@ describe('epoch 栅栏', () => {
 })
 
 describe('写者锁', () => {
+  it('个人引擎只在旧锁释放后接手，关停会中止等待', async () => {
+    const file = dbFile()
+    const release = await acquireDbLock(file)
+    const stop = new AbortController()
+    const waiting = profileStartupLock(stop.signal)(file)
+    stop.abort()
+    await expect(waiting).rejects.toMatchObject({ name: 'AbortError' })
+    await expect(acquireDbLock(file)).rejects.toMatchObject({ code: 'ELOCKED' })
+    const handover = profileStartupLock(new AbortController().signal)(file)
+    await new Promise(resolve => setTimeout(resolve, 50))
+    await release()
+    const unlock = await handover
+    await expect(acquireDbLock(file)).rejects.toMatchObject({ code: 'ELOCKED' })
+    await unlock()
+  })
+
   it('第二把锁拿不到，释放后能再拿（S1 第九轮 P2-2）', async () => {
     const file = dbFile()
     const release = await acquireDbLock(file)
