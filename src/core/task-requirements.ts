@@ -92,11 +92,26 @@ const deniedGapReport = /(?:不(?:要|必|得|用|需)|无需|禁止|勿)\s*(?:�
 // Quotes remain bound to their own message. Numbers and parallelism can be stated
 // in another authenticated message belonging to the same task.
 const rosterClause = /^(?:(?:请)?(?:不(?:要|得|需要|允许)?|禁止|勿)(?:再)?(?:额外|另行|另外)(?:启动|创建|安排|派发|增加|派出|召集)(?:新的?|其他)?(?:业务|子)?(?:代理|智能体)|(?:do not|don't|never) (?:start|spawn|create|add) (?:any )?(?:extra|additional) (?:business )?agents?|no (?:extra|additional) agents?)$/iu
+const rosterBoundary = /([。，,；;！!?？：:\n]|\.(?:\s|$))/u
+const rosterAssignment = /^(?:请(?:你|帮我)?|现在|接下来|我希望|我需要|以后|今后|每次)?\s*(?:安排|启动|创建|使用|派出|让|调度|需要)\s*([1-9]\d?|[一二两三四五六七八九十]{1,3})\s*(?:个|名|位)?(?:同时运行的|并行的?|独立的?|只读|业务|子|执行|协作|\s)*(?:代理|智能体)|^(?:please\s+)?(?:assign|use|start|run)\s+(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?:(?:concurrent|parallel|independent|read-only|business)\s+)*agents?\b/iu
+
+// Remove only the count expressions the roster validator actually consumes.
+// A named or exclusive participant is an independent requirement.
+export function roleInstruction(source: string) {
+  return source.split(rosterBoundary).map(part => {
+    const clause = part.trim()
+    const count = rosterAssignment.exec(clause)
+    if (!count) return part
+    const rest = clause.slice(count[0].length)
+    if (/^\s*(?:名为|叫作?|[「“《"'：:])/u.test(rest)) return part
+    return ' ' + rest
+  }).join('')
+}
+
 function requestedRoster(source: string) {
-  const clauses = source.split(/[。，,；;！!?？：:\n]|\.(?:\s|$)/u).map(clause => clause.trim())
+  const clauses = source.split(rosterBoundary).map(clause => clause.trim())
   const quote = clauses.find(clause => rosterClause.test(clause))
-  const assignment = /^(?:请(?:你|帮我)?|现在|接下来|我希望|我需要)?\s*(?:安排|启动|创建|使用|派出)\s*([1-9]\d?|[一二两三四五六七八九十]{1,3})\s*(?:个|名|位)?(?:同时运行的|并行的?|独立的?|只读|业务|子|执行|协作|\s)*(?:代理|智能体)|^(?:please\s+)?(?:assign|use|start|run)\s+(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?:(?:concurrent|parallel|independent|read-only|business)\s+)*agents?\b/iu
-  const assignments = clauses.map(clause => assignment.exec(clause)).filter(match => match !== null)
+  const assignments = clauses.map(clause => rosterAssignment.exec(clause)).filter(match => match !== null)
   const numbers = assignments.map(match => {
     const token = (match[1] ?? match[2]!).toLowerCase().replace('两', '二')
     if (/^\d+$/u.test(token)) return Number(token)

@@ -3908,6 +3908,31 @@ it.each(['请生成一份审核报告','请交付审核报告'])('keeps a reques
   }
 })
 
+it.each([
+  ['let','让两名代理分别独立完成初稿和复核，不得合并为一人'],
+  ['arrange','请安排两名代理分别整理与复核数字'],
+  ['standing','整理数字'],
+  ['role-and-count','@角色「原排版员」 仅限该角色整理数字。安排一名代理完成工作'],
+  ['count-and-role','请安排一名代理，必须使用固定角色「财务复核员」'],
+  ['one-named','请安排一名代理「财务复核员」整理数字'],
+] as const)('never trades a required participant or role for an anonymous single agent (%s)',async(kind,text)=>{
+  for (const direct of [false,true]) {
+    const test=await fixture({handoff:s=>({
+      proposed_brief:s.current.text,source_message_ids:[s.current.message_id],constraints:[],open_conditions:[],
+      ...(direct&&{assignment:defaultOrder(s).assignment}),
+    })})
+    try {
+      const h=test.session('work','participant-'+kind)
+      if(kind==='standing')await h.admit(user('以后安排两名代理分别做初稿和复核'))
+      await h.admit(user('/orc '+text))
+      const result=await h.call()
+      expect(result.state).not.toBe('started')
+      expect(count(test.profileService!,'runs')).toBe(0)
+      if(kind==='let'||kind==='arrange') expect(result.state).toBe('quality_blocked')
+    }finally{await test.close()}
+  }
+})
+
 it('routes an explicit team to coordination and keeps quoted instructions as data', () => {
   for (const [text, ordinary] of [
     ['安排两名并行代理分别整理材料，生成报告',false],

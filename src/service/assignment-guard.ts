@@ -1,5 +1,5 @@
 import { unquotedInstruction, withholdsTaskLaunch } from '../core/source-instructions.ts'
-import { contractAgentRoster, type TaskRequirement } from '../core/task-requirements.ts'
+import { roleInstruction, contractAgentRoster, type TaskRequirement } from '../core/task-requirements.ts'
 import { withoutWorkspaceExamples } from '../core/workspace-file-directive.ts'
 import type { HandoffMessage } from '../core/command-handoff.ts'
 
@@ -115,8 +115,9 @@ function bindingHints(text: string) {
   const instruction = unquotedInstruction(source).replace(/[\t ]+/gu,' ').replace(/(?<=[\p{Script=Han}]) +(?=[\p{Script=Han}])/gu,'')
   const exclusiveMention = /^\s*@角色「[^」\r\n]+」/u.test(source)
     && /仅限|必须由|仅由|只能|只准|只允许|不得改派|不可替换|不能换人|专属/u.test(instruction)
-  const hasRole = exclusiveMention || [instruction,labeled].some(s => namedRole.test(
-    s.replace(/(?:让|安排|使用|派出|调度|启动|需要)[一二两三四五六七八九十多0-9]+(?:个|名|位)?(?:执行|业务|子)?(?:代理|智能体)/gu,' ')))
+  const participant = roleInstruction(text).normalize('NFKC')
+  const named = unquotedInstruction(participant.replace(/^\s*@角色「[^」\r\n]+」[ \t]+(?=\S)/u,''),undefined,'\u0002')
+  const hasRole = exclusiveMention || namedRole.test(named) || namedRole.test(unquotedInstruction(participant))
   return {instruction, role:hasRole,
     workflow:[instruction,labeled].some(s => pinnedWorkflow.test(s.replace(/按(?:照)?正常流程(?=生成|创建|处理|操作|执行)/gu,'')))}
 }
@@ -128,7 +129,7 @@ export function handoffConflict(text: string, constraints: TaskRequirement[], ha
     .replace(/上述(?=[一二三四五六七八九十数几多0-9]+(?:份|项|个|条)|数据)/gu,
       word => /(?:^|\n)\s*(?:1[.、]|[^\n]{1,20}[：:])[^\n]*\n.*\d/u.test(instruction) ? '' : word)
   if (!hasContext && contextual.test(contextText)) return '这次要沿用上文的哪些限制？'
-  if (role && !contractAgentRoster([{text}])) return '指定的执行角色尚未绑定，暂不派给默认代理。'
+  if (role) return '指定的执行角色尚未绑定，暂不派给默认代理。'
   if (!hasWorkflow && workflow) return '指定的工作流和版本尚未核实，暂不改用其他流程。'
   if (otherReviewer.test(reviewInstruction(text)) && !constraints.some(c => c.kind === 'approval_before' && c.reviewer.kind === 'named')) {
     return '指定审批人尚未绑定，暂不执行。'
@@ -153,7 +154,7 @@ export function missingStandingLimit(context: readonly HandoffMessage[], referen
     const oneOff = index > lastCommand && /(?:下一(?:次|条|项|个)|next task)/iu.test(text)
     return (ongoing || oneOff)
       && (withholdsTaskLaunch(text) || /(?:暂不执行|先不执行|不许启动|不得执行|只(?:生成|给出?|制定)?(?:计划|方案)|plan only)/iu.test(text)
-        || review.test(text) || role || workflow || accessLimits.some(([,pattern]) => pattern.test(text)))
+        || review.test(text) || role || workflow || !!contractAgentRoster([{text:m.text}]) || accessLimits.some(([,pattern]) => pattern.test(text)))
   })
 }
 
