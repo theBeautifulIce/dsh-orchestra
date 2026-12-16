@@ -7,6 +7,7 @@ import type { LedgerOrigin } from './local-task-ownership.ts'
 import { resolveRegisteredLocalSource, resolveLocalRunAuthority, resolveLocalNodeAuthority, sameLedgerOrigin, type LocalRunAuthority, type LocalNodeAuthority } from './local-task-authority.ts'
 
 export type LocalExecutionResources = Pick<RunNodeDeps,'registry'|'runner'> & {
+  ensureCommands?(): Promise<void>
   origin:LedgerOrigin
   projectContext:ProjectContextSource
   /** Task-origin bound native host, not a selected UI session. */

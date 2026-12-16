@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { requiresHandoffReview, type HandoffSnapshot } from '../core/command-handoff.ts'
-import { explicitAgentRoster, explicitApprovalNames, type RequirementsContract } from '../core/task-requirements.ts'
+import { contractAgentRoster, explicitApprovalNames, type RequirementsContract } from '../core/task-requirements.ts'
 import { safePlanningLabel, type SourceFragment } from '../core/source-bound-planning.ts'
 import { ARTIFACT_MAX_BYTES } from './artifact-store.ts'
 import type { PlanInput, WorkflowCandidate } from './task-plan-schema.ts'
@@ -31,7 +31,7 @@ function eligible(contract: RequirementsContract, goal: string) {
     && contract.sources.length === 1 && contract.sources[0]!.message_id === h.command_message_id
     && contract.sources[0]!.text === goal && contract.start_policy === 'immediate'
     && !contract.workflow_references?.length && !contract.workspace_file_requirements?.length
-    && !explicitAgentRoster(goal) && !explicitApprovalNames(goal).length
+    && !contractAgentRoster(contract.sources) && !explicitApprovalNames(goal).length
     && contract.constraints.every(c => ['chat_only', 'no_workspace_files', 'no_workspace_read', 'no_network',
       'read_only', 'no_external_send', 'no_external_tools', 'preserve_input'].includes(c.kind))
 }

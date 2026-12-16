@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { assignmentConflict, assignmentNeedsReview } from './assignment-guard.ts'
 import { assignmentSchema, boundAssignment } from './worker-assignment.ts'
 import { selectHandoffMaterials, sourceRequiresMaterialReview, type HandoffMaterialRef } from '../core/handoff-materials.ts'
 import { adoptsPreviousInstruction, hasCompleteMaterialSourceContext, resolveFinalHandoffReferences, handoffOmittedCount, orcIssueFields, sourceRequiresPlanOnly, type HandoffSnapshot } from '../core/command-handoff.ts'
@@ -171,7 +172,9 @@ export function compileCommandHandoff(snapshot: HandoffSnapshot, raw: unknown): 
   const fileBinding=bindWorkspaceFileRequirements(adopted?[snapshot.current,adopted]:[snapshot.current],byId,r.workspace_file_requirements,snapshot.current.text)
   if(fileBinding.needsClarification)return {kind:'clarify',reason:'handoff_open_conditions',fields:['workspace_file_requirements'],message:checkFileScope}
   const workspace_file_requirements=fileBinding.requirements
-  const missingReview = r.assignment && (sourceRequiresMaterialReview(snapshot.current.text)
+  const conflict = r.assignment && assignmentConflict(snapshot.current.text, r.assignment, constraints, !!r.workflow, !!refs.length)
+  if (conflict) return { kind:'clarify', reason:'handoff_open_conditions', fields:['assignment'], message:conflict }
+  const missingReview = r.assignment && (assignmentNeedsReview(snapshot.current.text) || sourceRequiresMaterialReview(snapshot.current.text)
     || explicitApprovalNames(snapshot.current.text).length > 0) && !constraints.some(c => c.kind === 'approval_before')
   const planOnly = sourceRequiresPlanOnly(snapshot) || r.plan_only || r.workflow || materials.length > 0 || missingReview
   const contract=requirementsContractSchema.safeParse({version:1,start_policy:planOnly?'plan_only':'immediate',sources,...(r.workflow&&{workflow_references:[r.workflow]}),

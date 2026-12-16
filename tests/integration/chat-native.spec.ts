@@ -57,13 +57,14 @@ type Activation = NonNullable<Parameters<Context['tools']['register']>[1]>
 type Guard = Parameters<Context['tools']['guard']>[0]
 type Service = Awaited<ReturnType<typeof serveDshOrchestra>>
 
-async function fixture(options: { delayedWriter?: boolean; profile?: string; version?: string; enabled?: false | 'desktop'; host?: string;
+async function fixture(options: { inventory?: () => Promise<undefined>; delayedWriter?: boolean; profile?: string; version?: string; enabled?: false | 'desktop'; host?: string;
   nativeFileReader?: (ref:{attachmentId:string;name:string;bytes:number},signal:AbortSignal)=>AsyncIterable<Uint8Array>;
   interpret?: (input: SemanticInput) => unknown | Promise<unknown>;
   routing?: { enabled: boolean; ready?: () => Promise<void> }; reportRequirements?: string[]; planningError?: OrchError; dispatchPlans?: boolean; approvalPolicy?: 'ask' | 'never';
   handoff?: (snapshot: HandoffSnapshot) => unknown | Promise<unknown> } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'orchestra-native-chat-'))
   const ctx = new Context()
+  if (options.inventory) ctx.provide('orchestraReadonlyCommands', options.inventory)
   if(options.nativeFileReader)ctx.provide('attachments',{readFileStream:options.nativeFileReader})
   const commandNames: string[] = []
   ctx.provide('commands', { list: () => commandNames.map(name => ({ name, description: '已有命令' })) })
@@ -3695,4 +3696,64 @@ it('requires exact current-only evidence before using one worker',()=>{
   expect(compileCommandHandoff(snapshot,{...order,proposed_brief:'换掉原文'})).not.toHaveProperty('assignment')
   expect(compileCommandHandoff(snapshot,{...order,constraints:[{id:'g1',kind:'approval_before',scope:'task',
     reviewer:{kind:'operator'},source_message_id:message.id,quote:'整理数字'}]})).not.toHaveProperty('assignment')
+})
+
+it.runIf(process.platform==='win32')('does not inventory local commands on a default assignment, loads once for fixed planning', async () => {
+  const inventory = vi.fn(async () => undefined)
+  const test = await fixture({ inventory, handoff: s => s.current.text==='核对第一份'
+    ? defaultOrder(s) : { ...defaultOrder(s), assignment:undefined } })
+  try {
+    const h=test.session('work','inventory')
+    await h.admit(user('/orc 核对第一份'))
+    expect(await h.call()).toMatchObject({state:'started'})
+    expect(inventory).not.toHaveBeenCalled()
+    await h.admit(user('/orc 核对第二份'))
+    expect(await h.call()).toMatchObject({state:'started'})
+    await h.admit(user('/orc 核对第三份'))
+    expect(await h.call()).toMatchObject({state:'started'})
+    expect(inventory).toHaveBeenCalledOnce()
+  } finally { await test.close() }
+})
+
+it.each([
+  ['operator','先由我审批，再生成报告'],
+  ['named','须经财务小林审批，才能生成报告'],
+  ['role','只允许固定角色「财务复核员」整理数字'],
+  ['workflow','请按已有流程「财务复核」v2 生成报告'],
+  ['history','按上文限制整理表格'],
+  ['file','将这两项整理成报告.md'],
+  ['substitution','将本机报告导出为 PDF，不外传'],
+  ['same-file','整理日报并分别交付 A.md 和 B.md'],
+  ['no-network','整理这份报告，严禁联网'],
+] as const)('rejects a single worker order that lost source obligations (%s)',async(kind,text)=>{
+  const test=await fixture({handoff:s=>{
+    const order=defaultOrder(s)
+    const artifact={kind:'artifact',title:'报告',file_name:'报告.md',minimum_bytes:1}
+    if(kind==='substitution')return {...order,assignment:{results:[artifact]}}
+    if(kind==='same-file')return {...order,assignment:{results:['A','B'].map(title=>({...artifact,title,file_name:'A.md'}))}}
+    return order
+  }})
+  try{
+    const h=test.session('work','lost-'+kind)
+    if(kind==='history')await h.admit(user('以下任务须经我审批。严禁联网和读取工作区。'))
+    await h.admit(user('/orc '+text))
+    const result=await h.call()
+    expect(result.state).not.toBe('started')
+    expect(count(test.profileService!,'runs')).toBe(0)
+    if(kind!=='operator')expect(count(test.profileService!,'task_plans')).toBe(0)
+  }finally{await test.close()}
+})
+
+it('routes an explicit team to coordination and keeps quoted instructions as data', () => {
+  for (const [text, ordinary] of [
+    ['安排两名并行代理分别整理材料，生成报告',false],
+    ['把“先由我审批，再生成报告”改写得更短',true],
+    ['把“请按已有流程「复核」执行”译成英文',true],
+  ] as const) {
+    const m=user('/orc '+text)
+    const snap=captureOrcHandoff([],m.id,parseOrcCommand('/orc '+text)!,[],m)
+    const result=compileCommandHandoff(snap,defaultOrder(snap))
+    expect(result.kind).toBe('ready')
+    expect('assignment' in result).toBe(ordinary)
+  }
 })

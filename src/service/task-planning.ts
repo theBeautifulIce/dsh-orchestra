@@ -166,6 +166,7 @@ function roleFitsStep(workflow: WorkflowCandidate, node: WorkflowCandidate['node
 }
 
 export type TaskPlanningOptions = {
+  ensureCommands?(): Promise<void>
   embeddedRoleSkills?: EmbeddedRoleSkills
   /** Trusted source context supplied by Desktop; not part of the request schema. */
   localSourceScope?: () => string | undefined
@@ -567,6 +568,9 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
         const assignment = !revision && !materials && origin?.assignment && withReadTx(db, ({tx}) => isProfileLedger(tx))
           ? assignmentFor(brief, origin.assignment) : undefined
         if (assignment) return proposeAuto(brief, actor, now, budget, caller, verifiedFrozenForms, origin, revision, materials, assignment)
+        await options.ensureCommands?.()
+        caller.throwIfAborted()
+        origin?.assertCurrent()
         // 候选检索：先捞一个较大的池子，再按任务适配性排序，最后才截断
         const choices = withReadTx(db, ({ tx }) => {
           const workspace = localWorkflowWorkspace(tx, scopeOf(origin?.sourceScope))

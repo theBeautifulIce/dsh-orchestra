@@ -134,7 +134,7 @@ export const localModelsFor = (catalog: NativeModelCatalog, preferred: Model | u
   }))
 
 async function openLocalSourceResources(host: LocalHost, options: LocalOptions, workspace: Workspace, sessionId: string,
-  identity: string, human: string) {
+  identity: string, human: string, deferCommands = false) {
   const origin = {identity, workspaceId:workspace.id, workspacePath:workspace.path,sessionId}
   const resolved = await host.sessionController.resolveAgent(sessionId)
   let closed = false
@@ -156,34 +156,45 @@ async function openLocalSourceResources(host: LocalHost, options: LocalOptions, 
   const assertSameProjectParent = (live:Agent) => {
     if(parent()!==live)throw new OrchError('FORBIDDEN','操作期间工作区或会话授权已变化')
   }
-  const provider = host.get('orchestraReadonlyCommands') as TrustedLocalReadOnlyCommands | undefined
-  const configured = process.platform === 'win32' && provider && projectAuthorized()
-    ? await Promise.resolve().then(() => provider({ workspaceId: workspace.id, workspaceRoot: workspace.path, sessionId })).catch(() => undefined)
-    : undefined
-  const commands = configured?.commands ?? []
-  const validCommands = commands.length > 0
-    && new Set(commands.map((tool) => tool.name)).size === commands.length
-    && commands.every((tool) => tool.capability === 'read_only' && isAbsolute(tool.command.bin)
-      && tool.command.bin.toLowerCase().endsWith('.exe') && !tool.name.startsWith(MEMORY_TOOL_PREFIX)
-      && tool.name !== 'workspace_read_sample' && tool.name !== 'workspace_list')
-  const commandHost = configured && validCommands
-    ? await createWindowsReadOnlyHost(workspace.path, (view) => configured.populate(view)).catch(() => undefined)
-    : undefined
+  let commandHost: Awaited<ReturnType<typeof createWindowsReadOnlyHost>> | undefined
+  const commandRegistry = new Set<string>()
+  let inventory: Promise<void> | undefined
+  const ensureCommands = () => inventory ??= loadCommands()
+  async function loadCommands() {
+    const provider = host.get('orchestraReadonlyCommands') as TrustedLocalReadOnlyCommands | undefined
+    if (process.platform !== 'win32' || !provider) return
+    const live = requireProjectParent()
+    const configured = await Promise.resolve().then(() => provider({ workspaceId: workspace.id,
+      workspaceRoot: workspace.path, sessionId })).catch(() => undefined)
+    assertSameProjectParent(live)
+    if (!configured) return
+    const commands = configured.commands.map(tool => ({ ...tool, command: { ...tool.command, args: [...tool.command.args] } }))
+    if (!commands.length || new Set(commands.map(tool => tool.name)).size !== commands.length
+      || commands.some(tool => tool.capability !== 'read_only' || !isAbsolute(tool.command.bin)
+        || !tool.command.bin.toLowerCase().endsWith('.exe') || tool.name.startsWith(MEMORY_TOOL_PREFIX)
+        || tool.name === 'workspace_read_sample' || tool.name === 'workspace_list')) return
+    const sandbox = await createWindowsReadOnlyHost(workspace.path, view => configured.populate(view)).catch(() => undefined)
+    if (!sandbox) return
+    try {
+      assertSameProjectParent(live)
+      for (const command of commands) {
+        registry.register(command)
+        commandRegistry.add(command.command.bin)
+      }
+      commandHost = sandbox
+    } catch (error) {
+      await sandbox.close()
+      throw error
+    }
+  }
   let completion: Promise<void> | undefined
   const close = () => {
     closed = true
     return completion ??= Promise.resolve().then(() => commandHost?.close())
   }
   try {
-    // The native command provider is asynchronous and can finish after an
-    // Agent has been replaced or authorization revoked. Do not register the
-    // resulting capabilities on an unrelated or stale source.
-    if(parent()!==resolved.agent)throw new OrchError('FORBIDDEN','初始化期间工作区或会话授权已变化')
-    const commandRegistry = new Set<string>()
-    for (const command of commandHost ? commands : []) {
-      registry.register({ ...command, command: { ...command.command, args: [...command.command.args] } })
-      commandRegistry.add(command.command.bin)
-    }
+    if (!deferCommands) await ensureCommands()
+    if (parent() !== resolved.agent) throw new OrchError('FORBIDDEN','初始化期间工作区或会话授权已变化')
     const projectContext: ProjectContextSource = {
       workspaceRoot: workspace.path, isAuthorized: projectAuthorized, approvedFallback,
       async read(path, signal) {
@@ -258,7 +269,7 @@ async function openLocalSourceResources(host: LocalHost, options: LocalOptions, 
       return { profiles: localModelsFor(catalog, selection,options.modelCapacity), session_execution_model_ref: sessionModelRef(selection),
         unavailable_providers: catalog.failures?.map(({ id, name }) => name || id) ?? [] }
     }
-    return { origin, registry, runner, projectContext, native: boundNative, currentModel, loadModelCatalog, close, boundAgent:resolved.agent }
+    return { origin, registry, runner, projectContext, ensureCommands, native: boundNative, currentModel, loadModelCatalog, close, boundAgent:resolved.agent }
   } catch (error) {
     await close()
     throw error
@@ -342,7 +353,7 @@ export async function openLocalProfileService(host:LocalHost,options:LocalOption
       checkLifetime()
       const workspace=selectedWorkspace(host,origin.workspaceId,origin.sessionId)
       if(!workspace||workspace.path!==origin.workspacePath||ledgerIdentity(workspace,origin.sessionId,human)!==origin.identity)throw new OrchError('FORBIDDEN','原任务工作区授权已失效')
-      const resources=await openLocalSourceResources(host,options,workspace,origin.sessionId,origin.identity,human)
+      const resources=await openLocalSourceResources(host,options,workspace,origin.sessionId,origin.identity,human,true)
       try{
         checkLifetime();if(!sameLedgerOrigin(resources.origin,origin)||!resources.projectContext.isAuthorized()||!db)throw new OrchError('FORBIDDEN','任务来源初始化期间授权已变化')
         withTx(db,tx=>{checkLifetime();if(!resources.projectContext.isAuthorized())throw new OrchError('FORBIDDEN','任务来源授权已撤回');registerLocalExecutionSource(tx,origin)})
@@ -369,7 +380,10 @@ export async function openLocalProfileService(host:LocalHost,options:LocalOption
         const active=makeTx(writer.raw).all<{source_scope:string;workspace_id:string;workspace_path:string;source_session_id:string}>(
           `SELECT DISTINCT s.* FROM local_execution_sources s JOIN local_task_sources ts USING(source_scope)
            JOIN runs r USING(task_id) WHERE r.status NOT IN (${RUN_TERMINAL.map(v=>"'"+v+"'").join(',')})`)
-        for(const row of active){checkLifetime();try{await attach({identity:row.source_scope,workspaceId:row.workspace_id,workspacePath:row.workspace_path,sessionId:row.source_session_id})}catch{/* unavailable source is settled by the recovery path, not substituted */}}
+        for(const row of active){checkLifetime();try{
+          const adapter=await attach({identity:row.source_scope,workspaceId:row.workspace_id,workspacePath:row.workspace_path,sessionId:row.source_session_id})
+          await adapter.resources.ensureCommands()
+        }catch{/* unavailable source is settled by the recovery path, not substituted */}}
       },
       phase:'S6',tools:{registry,runner},scheduler,preferNamedPipe:true,taskTriggersWritable:false,
       localExecutionResources:resolve,localSourceResources:resolve,
@@ -396,7 +410,14 @@ export async function openLocalProfileService(host:LocalHost,options:LocalOption
       hasSettlement:(id:string)=>Boolean(activation?.settlementIds?.includes(id)),
       hasHistory:(id:string)=>Boolean(activation?.backups.some(b=>b.ledger_id===id)
         && !activation.archives?.some(a=>a.ledger_id===id&&a.code==='SOURCE_UNAUTHORIZED')),
-      async source(workspace:Workspace,sessionId:string){const origin={identity:ledgerIdentity(workspace,sessionId,human),workspaceId:workspace.id,workspacePath:workspace.path,sessionId};const adapter=await attach(origin);return {service:shared,secret:cutover.secret,archiveCount,proof:adapter.proof}},
+      async source(workspace: Workspace, sessionId: string, deferCommands = false) {
+        const identity = ledgerIdentity(workspace,sessionId,human)
+        const adapter = await attach({identity,workspaceId:workspace.id,workspacePath:workspace.path,sessionId})
+        if (!deferCommands) await adapter.resources.ensureCommands()
+        checkLifetime()
+        if (requireAdapter(identity) !== adapter) throw new OrchError('FORBIDDEN','任务来源已变化')
+        return {service:shared,secret:cutover.secret,archiveCount,proof:adapter.proof}
+      },
       hasSource(scope:string){return Boolean(db?.raw.prepare('SELECT 1 FROM local_execution_sources WHERE source_scope=?').get(scope))},
       disposeSession(agent:Agent){for(const [scope,adapter] of sources)if(adapter.resources.origin.sessionId===agent.session.id&&adapter.resources.boundAgent===agent)void retire(scope,adapter).catch(()=>{})},
       close(){return completion??=(async()=>{await shared.close();await closeResources();await cutover.release()})()},

@@ -470,7 +470,7 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
       if(!profileEngine)throw new OrchError('SERVICE_UNAVAILABLE',profileReason||'统一任务引擎尚未就绪；旧任务保持原账本',
         {reason:profileMode==='draining'?'legacy_cutover_pending':'profile_engine_unavailable'})
     }
-    const serviceFor=async(workspace:Workspace,sessionId:string,retain=false,settle=false):Promise<Lease>=>{
+    const serviceFor=async(workspace:Workspace,sessionId:string,retain=false,settle=false,deferCommands=false):Promise<Lease>=>{
       const retainLease=(lease:Lease)=>{if(lease.closed)throw new OrchError('SERVICE_UNAVAILABLE','旧账本正在切换');if(retain)lease.inflight++;return lease}
       if(!authority)return retainLease(legacyServiceFor(workspace,sessionId))
       if(profileFlight)await profileFlight
@@ -480,7 +480,7 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
           if(!location)throw new OrchError('FORBIDDEN','此旧账本已封存')
           return retainLease(legacyServiceFor(workspace,sessionId,location))
         }
-        const startup=profileEngine.source(workspace,sessionId)
+        const startup=profileEngine.source(workspace,sessionId,deferCommands)
         return retainLease({startup,sessionId,inflight:0,lastUsed:Date.now(),released:false,closed:false,profile:true,service:profileEngine.service})
       }
       if(profileMode==='draining')return retainLease(legacyServiceFor(workspace,sessionId))
@@ -494,7 +494,7 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
     async function acquireChatService(binding:{workspaceId:string;sessionId:string;identity:string},settle=false) {
       const workspace=selectedWorkspace(host,binding.workspaceId,binding.sessionId)
       if(!workspace||identityFor(workspace,binding.sessionId)!==binding.identity)throw new OrchError('FORBIDDEN','工作区会话授权已失效')
-      const lease=await serviceFor(workspace,binding.sessionId,true,settle)
+      const lease=await serviceFor(workspace,binding.sessionId,true,settle,true)
       let released=false
       const release=()=>{
         if(released)return

@@ -1158,7 +1158,7 @@ export async function serveOrchestra(opts: OrchestraOptions & {
         if(opts.localLedgerOrigin?.identity===scope)return planning
         const previous=hosts.get(bound.resources)
         if(previous)return previous
-        const childOptions={...bound.createOptions(),...(modelSettings&&{availablePlanningTiers:()=>modelSettings.availablePlanningTiers({sessionModelRef:bound.resources.native?.modelRef()})}),runtimeNodeTypes:RUNTIME_NODE_TYPES}
+        const childOptions={...bound.createOptions(),ensureCommands:bound.resources.ensureCommands,...(modelSettings&&{availablePlanningTiers:()=>modelSettings.availablePlanningTiers({sessionModelRef:bound.resources.native?.modelRef()})}),runtimeNodeTypes:RUNTIME_NODE_TYPES}
         const child=createTaskPlanningHost(orchestra.db,orchestra.catalog,bound.resources.registry,childOptions,planningProfiles,planningSettings?.snapshot,false)
         hosts.set(bound.resources,child)
         return child
