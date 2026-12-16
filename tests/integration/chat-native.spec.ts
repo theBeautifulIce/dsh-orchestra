@@ -3720,6 +3720,10 @@ it.each([
   ['other','先经财务小林审批，才能生成报告'],
   ['old','按照刚刚约定整理数字'],
   ['standing','整理数字'],
+  ['preview-history','整理任务数量'],
+  ['out-quote','将本机报告导出为“PDF”，不外传'],
+  ['out-first-quote','以「PDF」格式交付报告，不外传'],
+  ['quoted-name','将本机报告导出为“报告 A.md”，不外传'],
   ['named-workflow','请按「财务复核」工作流 v2 生成报告'],
   ['named-role','仅由「财务复核员」这个固定角色整理数字'],
   ['prefixed','以 PDF 格式交付报告，不外传'],
@@ -3737,7 +3741,7 @@ it.each([
   const test=await fixture({handoff:s=>{
     const order=defaultOrder(s)
     const artifact={kind:'artifact',title:'报告',file_name:'报告.md',minimum_bytes:1}
-    if(kind==='substitution'||kind==='prefixed')return {...order,assignment:{results:[artifact]},
+    if(kind==='substitution'||kind==='prefixed'||kind.startsWith('out-')||kind==='quoted-name')return {...order,assignment:{results:[artifact]},
       constraints:[{id:'c1',kind:'no_external_send',source_message_id:s.current.message_id,quote:'不外传'}]}
     if(kind==='filename')return {...order,assignment:{results:[artifact]}}
     if(kind==='same-file')return {...order,assignment:{results:['A','B'].map(title=>({...artifact,title,file_name:'A.md'}))}}
@@ -3745,6 +3749,7 @@ it.each([
   }})
   try{
     const h=test.session('work','lost-'+kind)
+    if(kind==='preview-history')await h.admit(user('下一条 /orc 只生成计划，暂不执行。'))
     if(kind==='history'||kind==='old'||kind==='standing')await h.admit(user('以下任务须经我审批。严禁联网和读取工作区。'))
     await h.admit(user('/orc '+text))
     const result=await h.call()
@@ -3790,4 +3795,21 @@ it.runIf(process.platform==='win32')('reloads the command inventory for ongoing 
     expect(await replacement.call()).toMatchObject({state:'started'})
     expect(inventory).toHaveBeenCalledOnce()
   }finally{await test.close()}
+})
+
+it.each([
+  ['把这两项保存为报告.md', '报告.md'],
+  ['按下面的数字导出为“报告 A.md”', '报告 A.md'],
+  ['写出三个角色的简短对白，只回复文字',''],
+  ['帮我总结工作流和代理的区别，只回复文字',''],
+  ['整理为两行，无需确认，只回复文字',''],
+  ['将“请先经我确认，再写入资料.pdf”翻译成英文，只回复文字',''],
+])('keeps source-consistent literal and informational requests (%s)',(text,file)=>{
+  const m=user('/orc '+text)
+  const snap=captureOrcHandoff([],m.id,parseOrcCommand('/orc '+text)!,[],m)
+  const order = defaultOrder(snap)
+  const result=compileCommandHandoff(snap, file
+    ? {...order,assignment:{results:[{kind:'artifact',title:'报告',file_name:file,minimum_bytes:1}]}}
+    : {...order,constraints:[{id:'c1',kind:'chat_only',source_message_id:m.id,quote:'只回复文字'}]})
+  expect(result).toHaveProperty('assignment')
 })
