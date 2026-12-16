@@ -1,6 +1,6 @@
 {
   "name": "dsh-orchestra",
-  "version": "0.2.11",
+  "version": "0.2.12",
   "private": true,
   "license": "MIT",
   "description": "DSH bundle plugin: cross-session, recoverable workflow orchestration with a deterministic ledger.",
