@@ -22,7 +22,7 @@ function conflict(): never {
   throw new OrchError('OPERATION_ID_CONFLICT', '原命令的来源、内容或处理状态已变化')
 }
 
-function receipt(tx: Tx, o: Identity, actor: string): Receipt | undefined {
+export function intakeReceipt(tx: Tx, o: Identity, actor: string): Receipt | undefined {
   const row = tx.get<{payload_redacted:string; type:string}>(
     'SELECT payload_redacted,type FROM events WHERE idempotency_key=?', [messageKey(o)])
   if (row?.type !== 'chat.intake_received') return
@@ -45,7 +45,7 @@ function pending(tx: Tx, o: Identity, actor: string) {
  * A historical progress row alone is never authority to resurrect a command. */
 export function canResumeIntake(db: Db, o: Identity, actor: string, now: number): boolean {
   const tx = makeTx(db.raw)
-  const saved = receipt(tx, o, actor)
+  const saved = intakeReceipt(tx, o, actor)
   return Boolean(interrupted.get(tx.raw)?.has(o.requestKey) && saved && saved.received <= now && now < saved.expires && pending(tx, o, actor))
 }
 
@@ -57,7 +57,7 @@ export function claimIntake(db: Db, origin: ChatTaskOrigin, actor: string, snaps
   return withTx(db, tx => {
     origin.assertCurrent()
     if (findChatReceipt(db, origin)) conflict()
-    const saved = receipt(tx, origin, actor)
+    const saved = intakeReceipt(tx, origin, actor)
     if (saved) {
       if (!interrupted.get(tx.raw)?.has(origin.requestKey) || !pending(tx, origin, actor) || saved.snapshot !== snapshot || now < saved.received || now >= saved.expires) conflict()
       appendEvent(tx, { type: 'chat.intake_resumed', idempotencyKey: resumeKey(origin),
@@ -122,7 +122,7 @@ export function restoreInterruptedIntakes(tx: Tx, now = Date.now()) {
   for (const row of rows) {
     if (row.message_key) {
       const o = { requestKey:row.request_key, sourceScope:row.scope, inputHash:row.input_hash, messageKey:row.message_key }
-      const saved = receipt(tx, o, row.actor)
+      const saved = intakeReceipt(tx, o, row.actor)
       if (saved && saved.received <= now && now < saved.expires && pending(tx, o, row.actor)) {
         eligible.add(row.request_key)
         continue

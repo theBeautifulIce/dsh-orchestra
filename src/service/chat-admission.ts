@@ -144,6 +144,7 @@ const ADMISSION_FAILED_REMINDER = '本次任务理解失败，尚未启动任何
 const ADMISSION_UNCERTAIN_REMINDER = '本次请求的状态需要核验。请向用户说明已返回的真实原因、请求编号和核验方式；不要假定没有运行，不要调用工具猜测旧任务或重复启动。'
 export function admissionFailureReminder(outcome: BlockedAdmission) {
   if (outcome.state === 'clarification_required') {
+    if(outcome.question)return '任务尚未启动。只转述问题并指向 Orchestra 面板原问题下的输入框。不要调用任何工具，不要让用户重发命令。'
     // A replay can have a progress row without the original diagnosis.
     return outcome.diagnostic?.run_state === 'not_started'
       ? '已收到交办，任务尚未启动。不要重复询问交办意愿。请准确转述待核对条件和下一步，保留具体授权和范围问题。交接未检查工具，不要推断工具是否可用。不要调用任何工具、查询运行状态或自行执行。'

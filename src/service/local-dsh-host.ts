@@ -84,20 +84,9 @@ import {
   localListener,
 } from './local-dsh-protocol.ts'
 import {
-  type LocalOptions,
-  type Serve,
-  type LocalService,
-  type Agent,
-  type Workspace,
-  type Model,
-  type NativeModelCatalog,
-  type Profile,
-  type LocalHost,
-  selectedWorkspace,
-  localDataDirectory,
-  ledgerMaster,
-  ledgerSecret,
-  localModelRef,
+  type LocalOptions, type Serve, type LocalService, type Agent, type Workspace,
+  type Model, type NativeModelCatalog, type Profile, type LocalHost,
+  selectedWorkspace, localDataDirectory, ledgerMaster, ledgerSecret, localModelRef,
   desktopModelCatalog,
   localModelsFor,
   openLocalService,
@@ -261,6 +250,7 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
     let stopDiagnostics: (()=>void)|undefined
     const executionPool = (()=>{try{const {execution}=loadConfig('orchestra.config.json');return createExecutionSchedulerPool({concurrency:execution.concurrency,humanSlots:execution.human_slots,maxWaiting:execution.max_waiting})}catch{return createExecutionSchedulerPool()}})()
     const stop = new AbortController()
+    let answerQuestion: ReturnType<typeof installNativeChat> | undefined
     let chatRouting: ReturnType<typeof createNativeChatRoutingSettings> | undefined
     const profileDir = (ctx.get('profileContext') as Profile | undefined)?.dir
     const commandSettings = nativeChat && profileDir && isAbsolute(profileDir) ? createNativeCommandSettings(profileDir) : undefined
@@ -572,7 +562,7 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
     if (nativeChat) host.inject(['systemPrompt', 'sessions', 'webServer'], (chatCtx) => {
       const settings = profileDir && isAbsolute(profileDir) ? createNativeChatRoutingSettings(profileDir) : undefined
       const complete = createDshCommandHandoff(host.llm)
-      installNativeChat(chatCtx, {
+      answerQuestion=installNativeChat(chatCtx, {
         operator: human,
         signal: stop.signal,
         trace: diagnostics.record,
@@ -979,8 +969,16 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
           signal.throwIfAborted()
           const agent=host.agents.get(sessionId as Agent['session']['id'])
           if(!agent||bindingFor(agent)?.identity!==identity)throw new OrchError('FORBIDDEN','工作区会话授权已失效')
+          return agent
         }
-        assertForwardAuthority()
+        const owner=assertForwardAuthority()
+        if(request.method==='POST'&&target.pathname==='/v1/task-plans/answer'){
+          if(managedIdentity||!answerQuestion)throw new OrchError('FORBIDDEN','请在原会话的面板中补充')
+          const input:unknown=await request.json().catch(()=>null)
+          if(assertForwardAuthority()!==owner)throw new OrchError('FORBIDDEN','原会话已切换')
+          const data=await answerQuestion(owner,service,identity,input,signal)
+          return Response.json(okEnvelope(service.orchestra.db.raw.prepare('SELECT MAX(seq) n FROM events').get()?.n as number,data),{headers:{'cache-control':'no-store'}})
+        }
         if(request.method==='GET'&&(target.pathname==='/v1/local-memory-history'||target.pathname==='/v1/local-memory-history/items/get')){
           if(!lease.profile||managedIdentity||!profileEngine?.hasHistory(identity))throw new OrchError('NOT_FOUND','此来源没有获授权的升级前记忆记录')
           const master=await requireMaster()

@@ -44,7 +44,7 @@ type MaterialSourceTextProof = {
   text_sha256: string | null
   following_user_text: UserTextSuffix
 }
-export type HandoffSnapshot = { protocol: 'orc-handoff-v1'; current: HandoffMessage; context: HandoffMessage[];
+export type HandoffSnapshot = { protocol: 'orc-handoff-v1'; current: HandoffMessage; context: HandoffMessage[]; answer_id?: string;
   omitted: number; nonText: number; plan_only: boolean; snapshot_sha256: string; previous_user_message_id?: string;
   materials?: HandoffMaterialRef[]; materials_omitted?: number; current_materials_unknown?: number;
   material_source_texts?: MaterialSourceTextProof[] }

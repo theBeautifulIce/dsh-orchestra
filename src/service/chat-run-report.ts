@@ -291,8 +291,11 @@ export function chatReviewFields(service: Service, runId: string, decision: Retu
     reason = '跟踪已被放弃，仍有外部影响未核实，需要你签认。'
     consequence = '登记你的签认，保留影响未核实的结论。'
   }
+  const workflowStep=decision.kind==='pre_execution'&&boundNode?.node_type==='approval'
+  const subject=workflowStep?decisionReviewSubject(decision)??title:title
   return { task: getRun(db, runId).task_title, step, reason,
-    operation: (approved ? '批准' : '拒绝') + '「' + (decision.kind === 'pre_execution' && boundNode?.node_type === 'approval' ? decisionReviewSubject(decision) ?? title : title) + '」', consequence }
+    ...(workflowStep&&!decision.confirm_required&&{workflowChoice:{resolution,subject}}),
+    operation: (approved ? '批准' : '拒绝') + '「' + subject + '」', consequence }
 }
 
 export function nextReport(view: ReturnType<typeof describeRun>, previous: string | null) {

@@ -13,6 +13,7 @@ export type ChatTaskOrigin = {
   signal: AbortSignal
   planningBudget?: PlanningTimeoutSnapshot
   materials?: readonly HandoffMaterial[]
+  consumeAnswer?(tx:Tx):void
   assertCurrent(): void
 }
 
@@ -26,6 +27,7 @@ export function bindChatPlan(tx: Tx, origin: ChatTaskOrigin | undefined, planId:
   if (!origin) return
   origin.assertCurrent()
   assertScope(origin.sourceScope)
+  origin.consumeAnswer?.(tx)
   tx.run('INSERT INTO chat_task_receipts (message_key, request_key, input_hash, plan_id, source_scope) VALUES (?, ?, ?, ?, ?)',
     [origin.messageKey, origin.requestKey, origin.inputHash, planId, origin.sourceScope])
 }

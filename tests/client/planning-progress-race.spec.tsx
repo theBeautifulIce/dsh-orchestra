@@ -60,6 +60,7 @@ async function setup(progressData: unknown = { items: [progressB] }) {
   const started = vi.fn()
   let draft = planA
   const fake = createFakeService(({ path, params }) => {
+    if (path === '/v1/task-plans/answer') return {ok:true,data:{plan_id:planB.plan_id}}
     if (path === '/v1/task-plans/progress') return { ok: true, data: progressData }
     if (path === '/v1/task-plans/capability') return { ok: true, data: { enabled: true } }
     if (path === '/v1/task-plans/drafts') return { ok: true, data: { items: [draft], next_cursor: null } }
@@ -183,4 +184,29 @@ it.each([
     await fixture.view.click(consent)
     expect(button(fixture.view, '确认后启动任务').disabled).toBe(false)
   } finally { fixture.close() }
+})
+
+it('submits a short panel answer by keyboard only once, and opens the bound plan without confirming it',async()=>{
+  const q={...progressB,stage:'blocked',request_key:'b'.repeat(64),plan_id:null,run_id:null,
+    question:{id:'5'.repeat(64),expires:Date.now()+10000,text:'这份统计要从哪天算到哪天？'}}
+  const box=await setup({items:[q]})
+  try{
+    await box.view.flush()
+    const form=box.view.container.querySelector<HTMLFormElement>('form[aria-label="补充这条交办"]')!
+    const el=form.querySelector('input')!
+    const send=form.querySelector('button')!
+    expect(send.disabled).toBe(true)
+    await act(async()=>{
+      el.focus()
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(el,'十二月')
+      el.dispatchEvent(new Event('input',{bubbles:true}))
+    })
+    expect(send.disabled).toBe(false)
+    await act(async()=>{form.requestSubmit();form.requestSubmit()})
+    expect(box.posts).toEqual([{path:'/v1/task-plans/answer',body:{request_key:q.request_key,question_id:q.question.id,answer:'十二月'}}])
+    await box.resolveB()
+    await box.view.flush()
+    expect(currentTitle(box.view)).toBe(planB.proposal.title)
+    expect(box.started).not.toHaveBeenCalled()
+  }finally{box.close()}
 })

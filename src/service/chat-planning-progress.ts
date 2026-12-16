@@ -1,3 +1,4 @@
+import { activeQuestion, type IntakeQuestion } from './chat-questions.ts'
 import type { Tx } from '../infra/sqlite/driver.ts'
 import { OrchError } from '../core/errors.ts'
 export type Phase = 'planning' | 'approval' | 'started' | 'failed' | 'declined' | 'cancelled' | 'blocked'
@@ -32,9 +33,9 @@ export function listPlanning(tx: Tx, actor: string, scope: string, since: number
 }
 
 export type PlanningProgress = { request_key: string; stage: Phase; run_id: string | null;
-  plan_id: string | null; title: string; updated_ms: number }
+  question?: IntakeQuestion; plan_id: string | null; title: string; updated_ms: number }
 export function readPlanningProgress(tx: Pick<Tx, 'all'>, actor: string, since: number, sourceScope?: string): PlanningProgress[] {
-  return tx.all<PlanningProgress>(`SELECT c.request_key,CASE WHEN o.run_id IS NOT NULL THEN 'started'
+  const rows=tx.all<PlanningProgress>(`SELECT c.request_key,CASE WHEN o.run_id IS NOT NULL THEN 'started'
       WHEN c.stage='planning' AND c.plan_id IS NULL AND json_valid(s.payload_redacted)
         AND json_extract(s.payload_redacted,'$.expires')<=? THEN 'failed' ELSE c.stage END AS stage,
       COALESCE(o.run_id,c.run_id) AS run_id,c.plan_id,c.title,c.updated_ms
@@ -44,6 +45,11 @@ export function readPlanningProgress(tx: Pick<Tx, 'all'>, actor: string, since: 
     WHERE c.actor=? AND c.updated_ms>=?${sourceScope?" AND c.scope=?":""}
     ORDER BY CASE WHEN o.run_id IS NULL AND c.stage IN ('planning','approval','blocked') THEN 0 ELSE 1 END,
       c.updated_ms DESC,c.request_key DESC LIMIT 20`, [Date.now(),actor,since,...(sourceScope?[sourceScope]:[])])
+  for(const row of rows)if(row.stage==='blocked'&&!row.plan_id&&!row.run_id){
+    const item=activeQuestion(tx,row.request_key,actor,sourceScope)
+    if(item)row.question=item.question
+  }
+  return rows
 }
 export function bindPlanningProgress(tx: Tx, request: string, sourceScope: string, planId: string, title: string, now: number) {
   tx.run(`UPDATE chat_planning_progress SET plan_id=?,title=?,stage='approval',updated_ms=?

@@ -39,6 +39,8 @@ export function createResourcesApi(client: ApiClient) {
       client.get('/v1/tasks', compact(params)),
     getTask: (task_id: string, signal?: AbortSignal): Promise<ApiResult<TaskSummary>> =>
       client.get('/v1/tasks/get', { task_id }, signal),
+    answerPlanningQuestion: (request_key:string,question_id:string,answer:string) =>
+      client.post<{plan_id:string}>('/v1/task-plans/answer',{request_key,question_id,answer}),
     getPlanningProgress: () => client.get<{items:import('../../service/chat-planning-progress.ts').PlanningProgress[]}>('/v1/task-plans/progress'),
     revokePlanMaterial: (plan_id:string,content_hash:string,material_id:string) =>
       client.post<{revoked:boolean}>('/v1/task-plans/materials/revoke',{plan_id,content_hash,material_id}),

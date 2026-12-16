@@ -6,6 +6,8 @@ import { withTx } from '../infra/sqlite/driver.ts'
 import { appendEvent } from '../infra/db/ledger.ts'
 import { visitChatReports } from './chat-report-isolation.ts'
 import { createChatReportPump } from './chat-report-pump.ts'
+import { createQuestionResponder } from './chat-answer.ts'
+import { issueQuestion, questionTopic } from './chat-questions.ts'
 import { createIntakeRecovery } from './chat-intake-recovery.ts'
 import { stopUnplannedIntake, claimIntake, replayIntake } from './chat-intake.ts'
 import { advancePlanning } from './chat-planning-progress.ts'
@@ -115,9 +117,9 @@ const prompt = [
   'When admission requires clarification or the notice says task understanding failed and no run started, do not call any tool, including orchestra_task start or status. Report that exact reason and finish. Do not claim a saved draft without a recorded draft receipt. Only a new human message can retry admission.',
   'Only a fresh receipt for this exact request proves admission. Plans, promises, user messages and old receipts do not prove admission. Do not claim a start or schedule without that receipt. Use status for existing tasks. Claim successful delivery only with recorded acceptance.',
   'DSH tool authorization, plan startup confirmation and workflow human approval are distinct. A disabled host popup does not invalidate a workflow approval. If the plan receipt directs the operator to the panel, do not ask for a permission change or call start/status; no run exists yet. When understanding reports a constraint, quote the recorded requirement rather than invent a policy conflict.',
-  'For planning or startup failure, state the recorded reason and next step. Ordinary messages can clarify requirements but never launch or resume a task. For a new task after clarification, the user must send /orc. Never imply that a new run exists without a receipt.',
+  'For planning or startup failure, state the recorded reason and next step. Ordinary messages can clarify requirements but never launch or resume a task. For an open panel question direct the user to the answer field on the original task. A new task requires /orc. Never imply that a new run exists without a receipt.',
   'Greetings, discussion, explanation, advice, brainstorming and capability questions remain ordinary conversation. Do not create tasks for them.',
-  'Ask only for a critical missing item. The user can continue discussion normally and issue a fresh /orc after clarification. A historical approval, model suggestion or ordinary request to proceed does not authorize a task.',
+  'Ask only for a critical missing item. If an answer field is offered ask only that question. Never treat the answer as approval. A historical approval, model suggestion or ordinary request to proceed does not authorize a task.',
   'Use action=status with the exact task_title for a named or earlier task. Use the latest task only for an unambiguous reference. Otherwise ask which task. In a notice, omit task_title and run_id to use its verified source run.',
   'For artifact access use status.artifacts and action=artifact with the exact artifact_id. Never invent an identifier. Use file_name only for one matching version. The host renders clickable original links below your answer. Write the short summary as plain text. Never turn artifact IDs, file names or local paths into Markdown URLs.',
   'Use the recorded acceptance, available facts and named links for a concise delivery summary. A preview is not the full result. Read the exact artifact when its contents are needed to answer or verify a claim, and read every required result when the operator asks for complete contents in chat. Do not fetch all artifact bodies merely to restate the receipt; do not claim to have reviewed unread content. Preserve every requested delivery item and its original link. Use the supplied exact read arguments; never ask for identifiers already supplied.',
@@ -611,17 +613,21 @@ export function installNativeChat(host: Context, options: {
           assertPlanningCurrent()
           if(handoff.kind==='clarify'){
             const fields=safeOrcFields(handoff.fields)
+            const topic=!snapshot.nonText&&!snapshot.materials?.length&&!snapshot.materials_omitted&&questionTopic(handoff)
+            let question:string|undefined
             let persistence:OrcFailure['ledger_persistence']='not_recorded'
             try {
               persistence=withTx(service.orchestra.db,tx=>{
                 const changed=advancePlanning(tx,progress,'blocked',null,Date.now())
                 if(!changed)return 'not_recorded' as const
+                if(topic)question=issueQuestion(tx,progress,snapshot.snapshot_sha256,topic,Date.now())
                 appendEvent(tx,{type:'chat.planning_failed',payload:{request_key:progress.request,phase:'handoff',stage:'blocked',code:'CONFIRMATION_REQUIRED',reason:handoff.reason,validation_fields:fields}})
                 return 'recorded' as const
               })
             } catch { persistence='write_failed'; stopUnplannedIntake(service.orchestra.db, progress, 'blocked') }
             const outcome=commandFailure(new OrchError('CONFIRMATION_REQUIRED','交接待核对',{reason:handoff.reason,fields}),'handoff',origin.requestKey,persistence)
-            return {state:'clarification_required' as const,message:handoff.message,diagnostic:outcome.diagnostic}
+            return {state:'clarification_required' as const,message:handoff.message,diagnostic:outcome.diagnostic,
+              ...(persistence==='recorded'&&question&&{question})}
           }
           const request=handoff.request
           const contract = request.requirements_contract
@@ -719,6 +725,7 @@ export function installNativeChat(host: Context, options: {
             const hasApprovalStep = definition.nodes.some((node) => node.type === 'approval')
             const hasEffects = definition.nodes.some((node) => node.side_effect_policy === 'irreversible' || node.side_effect_policy === 'compensable')
             const reason = formatChatApproval({
+              decision:'launch',external:hasEffects,moreApprovals:hasApprovalStep,
               task: view.proposal.title, step: '启动前确认（整项任务）',
               reason: requiresHandoffReview(view.brief.requirements_contract?.handoff) ? '请一次核对本次交接、原文引用、执行范围和完整计划。历史建议不构成授权。' : view.proposal.workflow_id.startsWith(DEV_PREFIX) ? '计划包含隔离代码修改和本机验证，请核对下方具体范围、命令及风险。' : hasEffects ? '计划包含可能影响外部环境的操作，启动前需要你确认。'
                 : hasApprovalStep ? '计划包含人工审批步骤，启动前需要你确认这份计划。'
@@ -892,7 +899,7 @@ export function installNativeChat(host: Context, options: {
         const initial = readOperatorRunStop(db, runId)
         if (operatorStopState(initial.status, initial.cancel_requested_at) === 'available') {
           const reason = formatChatApproval({
-            task: initial.title,
+            decision:'stop',task: initial.title,
             step:'停止这次运行', reason:'你将暂停后续执行并请求结束在途操作。',
             operation:'只停止当前选中的运行。', consequence:'正在执行的外部操作可能仍需核实。'
           })
@@ -961,7 +968,7 @@ export function installNativeChat(host: Context, options: {
       }
       return await once(decision.decision_id, async () => {
         const title = chatDecisionTitle(decision.target_summary, decision.kind)
-        const fields = chatReviewFields(service, runId, decision, title, input.resolution)
+        const fields = {decision:'step' as const,...chatReviewFields(service, runId, decision, decision.target_summary?.trim()||title, input.resolution)}
         const firstReason = formatChatApproval(decision.confirm_required
           ? { ...fields, consequence: '还需在下一张卡片完成二次确认。' }
           : fields)
@@ -1277,4 +1284,5 @@ export function installNativeChat(host: Context, options: {
     await reportPump?.close()
     await Promise.allSettled(operations.values())
   }, 'Orchestra native chat reports')
+  return createQuestionResponder(options)
 }

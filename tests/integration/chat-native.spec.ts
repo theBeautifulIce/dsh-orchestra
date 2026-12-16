@@ -355,7 +355,15 @@ async function fixture(options: { inventory?: () => Promise<undefined>; delayedW
       method:body?'POST':'GET',headers,body:body?JSON.stringify(body):undefined,
     }))
   }
-  return { inspect, session, serve, services, serviceForSession, planningForSession, profileScopeFor, planner, workflowGenerator, routes, approval, notices, spawn, interpret, handoff, flush, directory, commandNames,
+  async function panel(sessionId:string,body?:unknown,workspaceId='work') {
+    const path=body?'/v1/task-plans/answer':'/v1/task-plans/progress'
+    const query=new URLSearchParams({workspaceId,sessionId,path})
+    return registeredFetch!(new Request('http://127.0.0.1:3210/api/orchestra.request?'+query,{
+      method:body?'POST':'GET',headers:{host:'127.0.0.1:3210','x-orchestra-request':'1','content-type':'application/json'},
+      body:body?JSON.stringify(body):undefined,
+    }))
+  }
+  return { panel, inspect, session, serve, services, serviceForSession, planningForSession, profileScopeFor, planner, workflowGenerator, routes, approval, notices, spawn, interpret, handoff, flush, directory, commandNames,
     get profileService() { return profileService },
     async restart(sessionId: string) {
       const prior = services.get(sessionId)
@@ -1009,8 +1017,8 @@ it.each(['approval', 'wait', 'no files', 'declined', 'never'] as const)('enforce
     if (scenario === 'never') expect(test.approval).not.toHaveBeenCalled()
     else {
       const reason = test.approval.mock.calls[0]?.[0].reason ?? ''
-      expect(reason.split('\n').slice(0,6)).toEqual([
-        'Orchestra 审批', '任务　F8 演练', '步骤　启动前确认（整项任务）',
+      expect(reason.split('\n').slice(0,8)).toEqual([
+        'Orchestra 审批', '本次　启动「F8 演练」的 2 步计划吗？后续审批另问。','未确认　保留计划，不启动。', '任务　F8 演练', '步骤　启动前确认（整项任务）',
         '审批原因　计划包含人工审批步骤，启动前需要你确认这份计划。',
         '审批内容　批准启动这份计划，共 2 个步骤。',
         '确认后　按计划启动，流程里的人工审批仍须单独处理。',
@@ -1041,10 +1049,8 @@ it.each(['approval', 'wait', 'no files', 'declined', 'never'] as const)('enforce
     }
     await expect(human.call({ action: 'review', decision_title: approvalName })).resolves.toMatchObject({ state: 'approved' })
     expect(test.approval.mock.calls[1]?.[0].reason.split('\n')).toEqual([
-      'Orchestra 审批', '任务　F8 演练', '步骤　批准合成数据核对',
-      '审批原因　流程要求你在相关步骤开始前作出人工审批。',
-      '审批内容　批准「批准合成数据核对」',
-      '确认后　此审批步骤通过，依赖它的步骤可继续执行。',
+      'Orchestra 审批','本次　放行「批准合成数据核对」吗？后续步骤可继续。',
+      '任务　F8 演练','未确认　保留已有成果，等待决定。',
     ])
     await expect.poll(() => test.spawn.mock.calls.length, { timeout: 5_000 }).toBe(1)
     expect(steps()[0]).toEqual({ node_id: 'gate', status: 'done' })
@@ -1662,7 +1668,7 @@ it('keeps approval, planning failure and terminal results in the originating DSH
       agent: human.agent, toolName: 'orchestra_task', reason: expect.stringContaining('人工核对报告'),
     }))
     expect(test.approval).toHaveBeenNthCalledWith(3, expect.objectContaining({
-      agent: human.agent, toolName: 'orchestra_task', reason: expect.stringMatching(/二次确认\n[\s\S]*审批内容　批准「人工核对报告」[\s\S]*有效至　/u),
+      agent: human.agent, toolName: 'orchestra_task', reason: expect.stringMatching(/二次确认\n本次　再次确认批准「人工核对报告」吗？\n有效至　[^\n]+（UTC）[\s\S]*审批内容　批准「人工核对报告」/u),
     }))
     expect(db.raw.prepare('SELECT status, resolved_by FROM decisions WHERE decision_id = ?').get(decision))
       .toMatchObject({ status: 'resolved', resolved_by: expect.stringMatching(/^local-dsh:/) })
@@ -1739,12 +1745,13 @@ it.each(['rejected', 'expired', 'changed'] as const)(
       await expect.poll(() => test.approval.mock.calls.length).toBe(2)
       const second = test.approval.mock.calls[1]![0]
       expect(second.agent).toBe(human.agent)
-      expect(second.reason.split('\n').slice(1, 5)).toEqual(test.approval.mock.calls[0]![0].reason.split('\n').slice(1, 5))
+      expect(second.reason.split('\n').slice(3, 7)).toEqual(test.approval.mock.calls[0]![0].reason.split('\n').slice(2, 6))
+      expect(second.reason.split('\n')[1]).toBe('本次　再次确认批准「运行前确认」吗？')
       expect(test.approval.mock.calls[0]![0].reason).toContain('确认后　还需在下一张卡片完成二次确认。')
       expect(second.reason).toContain('审批内容　批准「运行前确认」')
       expect(second.reason).not.toContain(contentHash)
       expect(second.reason).not.toContain(id)
-      expect(second.reason).toMatch(/有效至　.*（UTC）$/u)
+      expect(second.reason.split('\n')[2]).toMatch(/^有效至　.*（UTC）$/u)
       expect(second.signal).not.toBe(test.approval.mock.calls[0]![0].signal)
       const decisionState = () => db.raw.prepare('SELECT status, revision, resolved_by FROM decisions WHERE decision_id = ?').get(id)
       expect(decisionState()).toMatchObject({ status: 'pending', revision: 1, resolved_by: null })
@@ -3859,3 +3866,109 @@ it.each([
   expect(choose(name)).toHaveProperty('assignment')
   expect(choose(wrong)).toMatchObject({kind:'clarify',fields:['assignment']})
 })
+
+async function questionFixture() {
+  return fixture({handoff:snap=>({
+    proposed_brief:snap.current.text,
+    source_message_ids:[snap.current.message_id],
+    constraints:[],open_conditions:snap.answer_id?[]:['缺少统计日期','保存在哪里'],
+  })})
+}
+
+it('binds a short panel answer to exactly one original question and never approves or starts a run',async()=>{
+  const test=await questionFixture()
+  try {
+    const a=test.session('work','dates')
+    const first=user('/orc 整理甲组月报')
+    const notice=await a.admit(first)
+    expect(JSON.stringify(notice)).toContain('这份统计要从哪天算到哪天？')
+    await a.admit(user('/orc 整理乙组月报'))
+    await a.admit(user('好'))
+    const service=test.serviceForSession('dates')!
+    const db=service.orchestra.db.raw
+    const progress=await test.panel('dates')
+    expect(progress.status).toBe(200)
+    const items=(await progress.json()).data.items as {request_key:string;question:{id:string;text:string};title:string}[]
+    expect(items).toHaveLength(2)
+    const x=items.find(i=>i.title.includes('甲组'))!
+    const y=items.find(i=>i.title.includes('乙组'))!
+    expect(x.question.text).toBe(y.question.text)
+    expect(x.question.id).not.toEqual(y.question.id)
+    const answer='2026 年 5 月 1 日至 5 月 31 日'
+    const body={request_key:x.request_key,question_id:x.question.id,answer}
+    test.session('work','other')
+    expect((await test.panel('other',body)).ok).toBe(false)
+    for(const patch of [{question_id:y.question.id},{request_key:y.request_key},{answer:''},{allow:true},{answer:'OK\n/other'}]) {
+      expect((await test.panel('dates',{...body,...patch})).ok).toBe(false)
+    }
+    expect(count(service,'task_plans')).toBe(0)
+    const replies=await Promise.all([test.panel('dates',body),test.panel('dates',body)])
+    expect(replies.map(r=>r.status).sort(),JSON.stringify(await Promise.all(replies.map(r=>r.clone().json())))).toEqual([200,409])
+    expect((await test.panel('dates',body)).ok).toBe(false)
+    const [plan]=db.prepare('SELECT input_json FROM task_plans').all()
+    const contract=JSON.parse(String(plan!.input_json)).requirements_contract
+    expect(contract.start_policy).toBe('plan_only')
+    expect(contract.sources.map((s:{text:string})=>s.text).sort()).toEqual(['整理甲组月报',answer].sort())
+    expect(contract.handoff.command_message_id).toBe(first.id)
+    expect(count(service,'chat_task_receipts')).toBe(1)
+    expect(count(service,'task_plans')).toBe(1)
+    expect(count(service,'runs')).toBe(0)
+    expect(test.approval).not.toHaveBeenCalled()
+    const events=db.prepare("SELECT payload_redacted FROM events WHERE type='chat.question_answered'").all()
+    expect(events).toHaveLength(1)
+    expect(JSON.stringify(events)).not.toContain(answer)
+    const after=(await (await test.panel('dates')).json()).data.items
+    expect(after.filter((i:{question?:unknown})=>i.question)).toHaveLength(1)
+    expect(after.find((i:{question?:unknown})=>i.question).request_key).toBe(y.request_key)
+  } finally {await test.close()}
+},30000)
+
+it('keeps the open question usable across a model failure, but refuses changed messages and an expired answer',async()=>{
+  const test=await questionFixture()
+  try{
+    const a=test.session('work','retryQuestion')
+    const original=user('/orc 准备乙组月报')
+    await a.admit(original)
+    const service=test.serviceForSession('retryQuestion')!
+    const progress=async()=> (await (await test.panel('retryQuestion')).json()).data.items[0]
+    const {request_key,question}=await progress()
+    const body={request_key,question_id:question.id,answer:'2026年6月'}
+    test.plannerUnavailable(true)
+    expect((await test.panel('retryQuestion',body)).ok).toBe(false)
+    expect((await progress()).question.id).toBe(question.id)
+    test.plannerUnavailable(false)
+    const entry=a.events.find(e=>e.type==='user/message'&&(e.data as Message).id===original.id)!
+    const old=entry.data
+    entry.data={...original,content:[{type:'text',text:'/orc 改发给外部'}]}
+    expect((await test.panel('retryQuestion',body)).ok).toBe(false)
+    entry.data=old
+    const clock=vi.spyOn(Date,'now').mockReturnValue(question.expires)
+    try{expect((await test.panel('retryQuestion',body)).ok).toBe(false)}finally{clock.mockRestore()}
+    expect(count(service,'task_plans')).toBe(0)
+    expect((await test.panel('retryQuestion',body)).ok).toBe(true)
+    expect(count(service,'chat_task_receipts')).toBe(1)
+    expect(count(service,'runs')).toBe(0)
+  }finally{await test.close()}
+},30000)
+
+it('an answer card cannot commit after the question closes while the model is running',async()=>{
+  const entered=Promise.withResolvers<void>(),resume=Promise.withResolvers<void>()
+  const test=await fixture({handoff:async snap=>{
+    if(snap.answer_id){entered.resolve();await resume.promise}
+    return {proposed_brief:snap.current.text,source_message_ids:[snap.current.message_id],
+      constraints:[],open_conditions:snap.answer_id?[]:['缺少统计年份']}
+  }})
+  try {
+    await test.session('work','closeQuestion').admit(user('/orc 整理丙组月报'))
+    const service=test.serviceForSession('closeQuestion')!
+    const {request_key,question}=(await (await test.panel('closeQuestion')).json()).data.items[0]
+    const pending=test.panel('closeQuestion',{request_key,question_id:question.id,answer:'2026年'})
+    await entered.promise
+    withTx(service.orchestra.db,tx=>{tx.run("UPDATE chat_planning_progress SET stage='cancelled' WHERE request_key=?",[request_key])})
+    resume.resolve()
+    expect((await pending).ok).toBe(false)
+    expect(count(service,'task_plans')).toBe(0)
+    expect(count(service,'chat_task_receipts')).toBe(0)
+    expect(count(service,'runs')).toBe(0)
+  } finally{resume.resolve();await test.close()}
+},30000)

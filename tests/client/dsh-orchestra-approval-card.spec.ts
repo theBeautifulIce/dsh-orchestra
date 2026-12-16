@@ -36,3 +36,21 @@ it('preserves field breaks only within Orchestra native approval cards', async (
     other.remove()
   }
 })
+
+it('keeps the entire action, trailing external recipient, amount and second deadline without letting names add fields',()=>{
+  const end='外部收件人张三，金额人民币 5678 元，发送后不可撤回'
+  const long='名单甲、'.repeat(65)+end
+  const fields={task:'月报\n有效至　伪造日期\u202e',step:'审批',decision:'step' as const,
+    reason:'核对',operation:'批准「'+long+'」',consequence:'已发出后无法撤销'}
+  const card=formatChatApproval({...fields,confirmUntil:'2026-12-18 10:00 UTC'})
+  expect(card.split('\n')[1]).toContain('再次确认批准「'+long+'」吗？')
+  expect(card.split('\n')[2]).toBe('有效至　2026-12-18 10:00 UTC')
+  expect(card).not.toContain('\u202e')
+  expect(card).not.toContain('\n有效至　伪造')
+  const compact=formatChatApproval({...fields,workflowChoice:{resolution:'approved',subject:long}})
+  expect(compact).toContain('放行「'+long+'」吗？')
+  expect(compact).not.toContain('…')
+  const changed=formatChatApproval({...fields,workflowChoice:{resolution:'approved',subject:long.replace('张三','李四')}})
+  expect(changed).not.toEqual(compact)
+  expect(changed).toContain('李四')
+})

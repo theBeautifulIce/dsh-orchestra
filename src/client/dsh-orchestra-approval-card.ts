@@ -8,12 +8,13 @@ const structuredAttribute = 'data-orchestra-approval'
 export function formatNativeOrchestraApprovalCards(document: Document) {
   const style = document.createElement('style')
   style.textContent = `[${structuredAttribute}] { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; font-size: 14px; line-height: 1.65; font-weight: 400; }`
+  style.textContent+='\n['+structuredAttribute+']::first-line{font-weight:650;}'
   document.head.append(style)
 
   function mark(headline: Element) {
     const title = headline.textContent ?? ''
-    headline.toggleAttribute(structuredAttribute, (title.startsWith(ORCHESTRA_APPROVAL_HEADING + '\n任务　')
-      || title.startsWith(ORCHESTRA_APPROVAL_HEADING + ' · 二次确认\n任务　')))
+    headline.toggleAttribute(structuredAttribute, ['', ' · 二次确认'].some(suffix=>
+      ['任务　','本次　'].some(label=>title.startsWith(ORCHESTRA_APPROVAL_HEADING+suffix+'\n'+label))))
   }
 
   for (const headline of document.querySelectorAll(headlineSelector)) mark(headline)
