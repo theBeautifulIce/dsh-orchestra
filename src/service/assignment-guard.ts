@@ -1,14 +1,16 @@
 import { unquotedInstruction } from '../core/source-instructions.ts'
-import type { TaskRequirement } from '../core/task-requirements.ts'
+import { contractAgentRoster, type TaskRequirement } from '../core/task-requirements.ts'
 import type { WorkerAssignment } from './worker-assignment.ts'
 
 // Veto inconsistent shortcuts. None of these observations grants authority,
 // selects an executor, starts a task, or substitutes for approval.
-const contextual = /(?:按(?:照)?|遵循|根据|沿用|继续|依照|参考|结合|遵守)(?:我们|我|你)?(?:上述|上文|前文|之前|前面|上面|上次|刚才|上条|上一条)|(?:上文|上述|前文|之前|前面|上面|刚才|上一条)(?:的|所说的)?(?:限制|约束|要求|规则|方案|说明)|\b(?:as (?:above|before|agreed)|(?:earlier|previous|prior|above) (?:rules?|limits?|requirements?|constraints?|instructions?|conversation|plan))\b/iu
-const namedRole = /(?:(?:只允许|只用|限用|指定|交给|让|交由|使用|安排|指派|派给|选择|必须由|只能由)\s*(?:名为|这个|该)?\s*(?:固定|指定|自定义)?(?:角色|代理|智能体)|固定角色[「“《:"： ])|\b(?:assign to|use|only|by|with) (?:the )?(?:fixed |named )?(?:agent|role)\b/iu
-const pinnedWorkflow = /(?:按(?:照)?|运行|复用|使用|执行|沿用|启动|指定|选用|套用|调用|通过)(?:这个|那个|已发布的?|原来?的?|已有的?|现有的?|指定的?)?(?:工作流|流程)|\b(?:use|run|reuse|invoke|follow) (?:the |an? )?(?:published |existing |named )?workflow\b/iu
-const review = /(?:须经|需经|要经|等到?|待|经过|先让|先由|必须由|只有|未经|获得|取得|经由|需由|要由|由)[^，。；\n]{0,32}?(?:审批|审核|批准|同意|确认|核准)|(?:审批|批准|确认|审核)(?:完成|通过)?(?:后|之前|以后|才可)|\b(?:approval (?:by|from|required)|requires? [^.\n]{0,32}approval|approved by)\b/iu
-const otherReviewer = /(?:须经|需经|要经|先由|先让|必须由|需由|要由|未经|经过|交由|由)(?!(?:我|本人|用户|操作人|人工)(?:的)?(?:审批|审核|批准|同意|确认|核准))[^，。；\n]{1,32}(?:审批|审核|批准|同意|确认|核准)|\b(?:approv(?:ed|al) (?:by|from) (?!me\b)|requires? (?!my\b)\S+ approval)\b/iu
+// An omitted binding is a reason to reject this proposal. The order of the
+// name and the designator, quotation marks and whitespace are immaterial.
+const contextual = /(?:上述|上文|前文|之前|前面|上面|上次|刚才|刚刚|上条|上一条|先前|此前|前述|前面提到|约定|照旧|老规矩|如前|如上|同上|延续|接着上|沿用|前一个|原有的?限制)|\b(?:as (?:above|before|agreed)|(?:earlier|previous|prior|above) (?:rules?|limits?|requirements?|constraints?|instructions?|conversation|plan))\b/iu
+const namedRole = /(?:固定|指定|自定义|这个|那个|专用|原来?的?|这个)?角色|(?:只允许|只用|仅由|限用|指定|交给|让|交由|使用|安排|指派|派给|选择|必须由|只能由)[^，。；\n]{0,64}(?:代理|智能体)|\b(?:assign to|use|only|by|with) (?:the )?[^.!\n]{0,64}\b(?:agent|role)\b/iu
+const pinnedWorkflow = /工作流|(?:按(?:照)?|运行|复用|使用|执行|沿用|启动|指定|选用|套用|调用|通过)[^，。；\n]{0,64}流程|流程\s*(?:v\d|版本|[：:])|\bworkflow\b/iu
+const review = /审批|审核|批准|核准|准许|确认|同意|点头|签字|人审|放行|许可后|允许后|过目|\b(?:approv(?:e[ds]?|al|ing)|confirmation|confirm|consent|sign[ -]?off|permission)\b/iu
+const otherReviewer = /(?:经|待|等|让|由|交给|请|取得|获得|通过|等到)(?!(?:我|本人|用户|操作人|人工)(?:的)?(?:审批|审核|批准|同意|确认|核准))[^，。；\n]{1,64}(?:审批|审核|批准|同意|确认|核准)|\b(?:approv(?:ed|al) (?:by|from) (?!me\b)|requires? (?!my\b)\S+ approval)\b/iu
 const accessLimits: Array<[TaskRequirement['kind'],RegExp]> = [
   ['no_network', /(?:不(?:得|要|可|许|允许)?|禁止|严禁|勿)(?:使用)?(?:联网|网络|访问网络|上网)|\b(?:offline only|no network|without (?:the )?internet)\b/iu],
   ['no_external_send', /(?:不(?:得|要|可|许|允许)?|禁止|严禁|勿)(?:对外发送|外发|外传|上传)|\b(?:do not|never) (?:send|upload|share)\b/iu],
@@ -16,30 +18,45 @@ const accessLimits: Array<[TaskRequirement['kind'],RegExp]> = [
   ['no_workspace_files', /(?:不(?:得|要|可|许|允许)?|禁止|严禁|勿)(?:修改|写入|写|新增|创建|生成)(?:本地|项目|工作区|文件)/u],
   ['no_external_tools', /(?:不(?:得|要|可|许|允许)?|禁止|严禁|勿)(?:使用|调用)(?:外部)?工具/u],
 ]
-const resultVerb = /(?:交付|写入|输出|导出|存为|保存|返回文件|生成|转换|转成|整理成|另存|创建|制作|转为|写成|\b(?:save|generate|convert|deliver|export|produce|create|write)\b)/iu
-const outputTypes = /(?:^|[.\s]|为|成|份|个|出|到)(pdf|docx?|xlsx?|pptx?|md|markdown|csv|txt|jsonl?|tsv|html?|zip|png|jpe?g)(?=$|[^a-z0-9])/giu
-
+const resultVerb = /(?:交付|写入|输出|导出|存为|保存|返回文件|生成|转换|转成|整理成|另存|创建|制作|转为|写成|产出|提供|给我|发我|文件名|\b(?:save|generate|convert|deliver|export|produce|create|write)\b)/iu
+const formats = 'pdf|docx?|xlsx?|pptx?|md|markdown|csv|txt|jsonl?|tsv|html?|zip|png|jpe?g'
+const outputTypes = new RegExp('(?<![a-z0-9])('+formats+')(?![a-z0-9])','giu')
+const explicitFile = new RegExp('(?:^|[、，,「“《"\\s：:]|分别|名为|以及|和|与|及|为)([\\p{L}\\p{N}_.-]{1,220}\\.('+formats+'))(?![a-z0-9.])','giu')
+const inline = new Set(['md','markdown','csv','txt','json','jsonl','tsv','html','htm'])
 function deliveryMismatch(text: string, assignment: WorkerAssignment) {
   const files = assignment.results.flatMap(r => r.kind === 'artifact' ? [r.file_name.normalize('NFC').toLowerCase()] : [])
   if (files.length !== new Set(files).size) return true
+  const extensions = new Set(files.map(name => name.split('.').at(-1)))
+  if (extensions.has('md')) extensions.add('markdown')
+  if (extensions.has('markdown')) extensions.add('md')
   for (const clause of text.split(/[。；;\n]/u)) {
-    const verb = resultVerb.exec(unquotedInstruction(clause))
-    if (!verb) continue
-    const result = clause.slice(clause.indexOf(verb[0]) + verb[0].length)
-    for (const match of result.matchAll(outputTypes)) {
-      const ext = '.' + match[1]!.toLowerCase()
-      if (!files.some(name => name.endsWith(ext))) return true
+    const instruction = unquotedInstruction(clause)
+    const verb = resultVerb.exec(instruction)
+    if (!verb && !/(?:交付物|文件名|输出格式|格式[：:]|格式交付|格式的?文件)/u.test(instruction)) continue
+    // Only output positions count. Do not require a PDF merely because an
+    // input document was a PDF. Text formats can also be rendered inline.
+    const offset = verb ? clause.indexOf(verb[0]) : -1
+    const result = offset >= 0 ? clause.slice(offset + verb![0].length) : clause
+    const prefix = offset >= 0 ? unquotedInstruction(clause.slice(0,offset)) : ''
+    const before = /(?:以|用|按|为|作为|\bin\s+)\s*([a-z0-9]+)(?:\s*(?:文件)?格式)?\s*(?:来|进行|的形式)?\s*$/iu.exec(prefix)
+    const formatsToCheck = (before?.[1] ?? '')+' '+unquotedInstruction(result)
+    for (const match of formatsToCheck.matchAll(outputTypes)) {
+      const ext = match[1]!.toLowerCase()
+      if (extensions.has(ext)) continue
+      if (!files.length && inline.has(ext) && !/(?:文件|附件|存为|保存|另存|导出|下载|\bfile\b)/iu.test(instruction)) continue
+      return true
     }
-    const names = result.matchAll(/(?:^|[、，,「“《"\s]|分别|名为|以及|和|与|及|为)([\p{L}\p{N}_-]{1,150}\.(?:md|markdown|txt|csv|tsv|jsonl?|pdf|docx?|xlsx?|pptx?))(?=$|[^a-z0-9])/giu)
-    for (const [,file] of names) if (!files.includes(file!.normalize('NFC').toLowerCase())) return true
+    for (const [,file] of result.matchAll(explicitFile)) {
+      if (!files.includes(file!.normalize('NFC').toLowerCase())) return true
+    }
   }
   return false
 }
 
 export function assignmentConflict(text: string, order: WorkerAssignment, constraints: TaskRequirement[], hasWorkflow: boolean, hasContext: boolean) {
-  const instruction = unquotedInstruction(text)
+  const instruction = unquotedInstruction(text.normalize('NFKC')).replace(/[\t ]+/gu,' ').replace(/(?<=[\p{Script=Han}]) +(?=[\p{Script=Han}])/gu,'')
   if (!hasContext && contextual.test(instruction)) return '这次要沿用上文的哪些限制？'
-  if (namedRole.test(instruction)) return '指定的执行角色尚未绑定，暂不派给默认代理。'
+  if (namedRole.test(instruction) && !contractAgentRoster([{text}])) return '指定的执行角色尚未绑定，暂不派给默认代理。'
   if (!hasWorkflow && pinnedWorkflow.test(instruction)) return '指定的工作流和版本尚未核实，暂不改用其他流程。'
   if (otherReviewer.test(instruction) && !constraints.some(c => c.kind === 'approval_before' && c.reviewer.kind === 'named')) {
     return '指定审批人尚未绑定，暂不执行。'
@@ -52,6 +69,17 @@ export function assignmentConflict(text: string, order: WorkerAssignment, constr
   if (deliveryMismatch(text,order)) return '交付文件与原要求不一致，暂不执行。'
 }
 
+// Only an explicit, still prospective instruction from a human can
+// invalidate the evidence that the current command is self-contained.
+export function hasStandingLimit(context: readonly {role:string;text:string}[]) {
+  return context.some(m => {
+    if (m.role !== 'user' || /^\s*\/orc(?:\s|$)/iu.test(m.text)) return false
+    const text = unquotedInstruction(m.text)
+    return /(?:以后|今后|之后的|往后|后续|下一(?:次|条|项|个)|以下任务|接下来|所有任务|每次|一律|始终|从现在|全程|一直|from now on|all future|every task|next task)/iu.test(text)
+      && (review.test(text) || namedRole.test(text) || pinnedWorkflow.test(text) || accessLimits.some(([,pattern]) => pattern.test(text)))
+  })
+}
+
 export function assignmentNeedsReview(text: string) {
-  return review.test(unquotedInstruction(text))
+  return review.test(unquotedInstruction(text).replace(/\s+/gu,' ')) || review.test(unquotedInstruction(text).replace(/\s+/gu,''))
 }

@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { assignmentConflict, assignmentNeedsReview } from './assignment-guard.ts'
+import { assignmentConflict, assignmentNeedsReview, hasStandingLimit } from './assignment-guard.ts'
 import { assignmentSchema, boundAssignment } from './worker-assignment.ts'
 import { selectHandoffMaterials, sourceRequiresMaterialReview, type HandoffMaterialRef } from '../core/handoff-materials.ts'
 import { adoptsPreviousInstruction, hasCompleteMaterialSourceContext, resolveFinalHandoffReferences, handoffOmittedCount, orcIssueFields, sourceRequiresPlanOnly, type HandoffSnapshot } from '../core/command-handoff.ts'
@@ -172,6 +172,8 @@ export function compileCommandHandoff(snapshot: HandoffSnapshot, raw: unknown): 
   const fileBinding=bindWorkspaceFileRequirements(adopted?[snapshot.current,adopted]:[snapshot.current],byId,r.workspace_file_requirements,snapshot.current.text)
   if(fileBinding.needsClarification)return {kind:'clarify',reason:'handoff_open_conditions',fields:['workspace_file_requirements'],message:checkFileScope}
   const workspace_file_requirements=fileBinding.requirements
+  if (r.assignment && !refs.length && hasStandingLimit(snapshot.context))
+    return {kind:'clarify', reason:'handoff_context_unresolved', fields:['source_message_ids'], message:'上文的执行限制仍适用于这次任务吗？'}
   const conflict = r.assignment && assignmentConflict(snapshot.current.text, r.assignment, constraints, !!r.workflow, !!refs.length)
   if (conflict) return { kind:'clarify', reason:'handoff_open_conditions', fields:['assignment'], message:conflict }
   const missingReview = r.assignment && (assignmentNeedsReview(snapshot.current.text) || sourceRequiresMaterialReview(snapshot.current.text)

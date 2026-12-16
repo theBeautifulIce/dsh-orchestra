@@ -355,6 +355,16 @@ export async function openLocalProfileService(host:LocalHost,options:LocalOption
       if(!workspace||workspace.path!==origin.workspacePath||ledgerIdentity(workspace,origin.sessionId,human)!==origin.identity)throw new OrchError('FORBIDDEN','原任务工作区授权已失效')
       const resources=await openLocalSourceResources(host,options,workspace,origin.sessionId,origin.identity,human,true)
       try{
+        // A replacement Agent may resume an existing approval or dispatch
+        // before its next planning call. Do not expose an empty registry to
+        // that work. A new source has neither an active run nor a pending pin.
+        if (db && db.raw.prepare(`SELECT 1 FROM local_task_sources s JOIN runs r USING(task_id)
+          WHERE s.source_scope=? AND r.status NOT IN (${RUN_TERMINAL.map(v=>"'"+v+"'").join(',')})
+          UNION ALL SELECT 1 FROM local_plan_sources s JOIN task_plans p USING(plan_id)
+          LEFT JOIN start_run_operations o ON o.operation_id=p.launch_operation_id
+          WHERE s.source_scope=? AND o.run_id IS NULL AND EXISTS (
+            SELECT 1 FROM json_each(p.proposal_json,'$.steps') step WHERE json_array_length(step.value,'$.tools')>0
+          ) LIMIT 1`).get(origin.identity,origin.identity)) await resources.ensureCommands()
         checkLifetime();if(!sameLedgerOrigin(resources.origin,origin)||!resources.projectContext.isAuthorized()||!db)throw new OrchError('FORBIDDEN','任务来源初始化期间授权已变化')
         withTx(db,tx=>{checkLifetime();if(!resources.projectContext.isAuthorized())throw new OrchError('FORBIDDEN','任务来源授权已撤回');registerLocalExecutionSource(tx,origin)})
         const adapter={resources,proof:randomBytes(32).toString('hex')}

@@ -3716,6 +3716,14 @@ it.runIf(process.platform==='win32')('does not inventory local commands on a def
 })
 
 it.each([
+  ['me','先经我审批，再生成报告'],
+  ['other','先经财务小林审批，才能生成报告'],
+  ['old','按照刚刚约定整理数字'],
+  ['standing','整理数字'],
+  ['named-workflow','请按「财务复核」工作流 v2 生成报告'],
+  ['named-role','仅由「财务复核员」这个固定角色整理数字'],
+  ['prefixed','以 PDF 格式交付报告，不外传'],
+  ['filename','请交付月报-2026.12.md'],
   ['operator','先由我审批，再生成报告'],
   ['named','须经财务小林审批，才能生成报告'],
   ['role','只允许固定角色「财务复核员」整理数字'],
@@ -3729,18 +3737,20 @@ it.each([
   const test=await fixture({handoff:s=>{
     const order=defaultOrder(s)
     const artifact={kind:'artifact',title:'报告',file_name:'报告.md',minimum_bytes:1}
-    if(kind==='substitution')return {...order,assignment:{results:[artifact]}}
+    if(kind==='substitution'||kind==='prefixed')return {...order,assignment:{results:[artifact]},
+      constraints:[{id:'c1',kind:'no_external_send',source_message_id:s.current.message_id,quote:'不外传'}]}
+    if(kind==='filename')return {...order,assignment:{results:[artifact]}}
     if(kind==='same-file')return {...order,assignment:{results:['A','B'].map(title=>({...artifact,title,file_name:'A.md'}))}}
     return order
   }})
   try{
     const h=test.session('work','lost-'+kind)
-    if(kind==='history')await h.admit(user('以下任务须经我审批。严禁联网和读取工作区。'))
+    if(kind==='history'||kind==='old'||kind==='standing')await h.admit(user('以下任务须经我审批。严禁联网和读取工作区。'))
     await h.admit(user('/orc '+text))
     const result=await h.call()
     expect(result.state).not.toBe('started')
     expect(count(test.profileService!,'runs')).toBe(0)
-    if(kind!=='operator')expect(count(test.profileService!,'task_plans')).toBe(0)
+    if(kind!=='operator'&&kind!=='me')expect(count(test.profileService!,'task_plans')).toBe(0)
   }finally{await test.close()}
 })
 
@@ -3756,4 +3766,28 @@ it('routes an explicit team to coordination and keeps quoted instructions as dat
     expect(result.kind).toBe('ready')
     expect('assignment' in result).toBe(ordinary)
   }
+})
+
+it.each(['将甲1、乙2整理成 Markdown 表格，只回复文字','输出 JSON 对象，只回复文字','用 Markdown 格式交付，只回复文字'])(
+  'keeps an explicit inline format in chat (%s)', text => {
+    const m=user('/orc '+text)
+    const snap=captureOrcHandoff([],m.id,parseOrcCommand('/orc '+text)!,[],m)
+    expect(compileCommandHandoff(snap,{...defaultOrder(snap),constraints:[
+      {id:'c1',kind:'chat_only',source_message_id:m.id,quote:'只回复文字'}
+    ]})).toHaveProperty('assignment')
+  })
+
+it.runIf(process.platform==='win32')('reloads the command inventory for ongoing work before publishing a replacement session',async()=>{
+  const inventory = vi.fn(async () => undefined)
+  const test = await fixture({ inventory, handoff: s => defaultOrder(s) })
+  try{
+    const first = test.session('work','reconnecting')
+    await first.admit(user('/orc 核对第一次数据'))
+    expect(await first.call()).toMatchObject({state:'started'})
+    expect(inventory).not.toHaveBeenCalled()
+    const replacement=test.session('work','reconnecting')
+    await replacement.admit(user('/orc 核对第二次数据'))
+    expect(await replacement.call()).toMatchObject({state:'started'})
+    expect(inventory).toHaveBeenCalledOnce()
+  }finally{await test.close()}
 })
