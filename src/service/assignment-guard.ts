@@ -119,8 +119,11 @@ function bindingHints(text: string) {
   const named = unquotedInstruction(participant.replace(/^\s*@角色「[^」\r\n]+」[ \t]+(?=\S)/u,''),undefined,'\u0002')
   // A spelling such as “代理名为小林” still names a person without quotes.
   // Check the original instruction before removing a participant count.
-  const explicitName = /(?:角色|代理|智能体)(?:名为|名(?:字|称)(?:为|是|叫)|叫(?:作|做)?(?!什么))|\b(?:agent|role) (?:named|called)\b/iu.test(instruction)
-  const noSubstitution = /不得改派|不可替换|不能换人/u.test(instruction) && /代理|智能体|角色/u.test(instruction)
+  // “角色名称是什么” asks a question. “编号不可替换” limits the
+  // document, even when another clause specifies an agent count.
+  const explicitName = /(?:角色|代理|智能体)(?:名为|名(?:字|称)(?:为|是|叫)|叫(?:作|做)?)(?!(?:什么|谁|哪))|\b(?:agent|role) (?:named|called)\b/iu.test(instruction)
+  const noSubstitution = /代理|智能体|角色/u.test(instruction)
+    && /不得改派|不能换人|(?:角色|代理|智能体|人员|执行者|人选)不可替换|不可替换(?:该|这名)?(?:角色|代理|智能体|人员|执行者|人选)|(?:^|[,。;:\n])\s*不可替换\s*(?:[,。;:\n]|$)/u.test(instruction)
   const hasRole = exclusiveMention || explicitName || noSubstitution
     || namedRole.test(named) || namedRole.test(unquotedInstruction(participant))
   return {instruction, role:hasRole,

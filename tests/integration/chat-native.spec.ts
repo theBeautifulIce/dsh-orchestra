@@ -3943,6 +3943,24 @@ it.each([
 })
 
 it.each([
+  '请安排一名代理为我整理材料，原文中的编号不可替换。',
+  '请说明你的角色名称是什么。',
+])('keeps an unrelated attribute or question out of participant instructions (%s)', async text => {
+  for (const direct of [false,true]) {
+    const test=await fixture({handoff:s=>({
+      proposed_brief:s.current.text,source_message_ids:[s.current.message_id],constraints:[],open_conditions:[],
+      ...(direct&&{assignment:defaultOrder(s).assignment}),
+    })})
+    try {
+      const h=test.session('work','participant-normal')
+      await h.admit(user('/orc '+text))
+      expect(await h.call()).toMatchObject({state:'started'})
+      expect(count(test.profileService!,'runs')).toBe(1)
+    }finally{await test.close()}
+  }
+})
+
+it.each([
   ['请让两名代理并行整理材料，不能互相等待',true,false],
   ['请让两名代理并行整理材料，不能互相等待',false,true],
   ['请让两名并行代理分别整理材料',true,false],
