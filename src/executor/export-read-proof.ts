@@ -4,10 +4,18 @@ import { sha256Hex } from '../core/canonical.ts'
 
 type Trace={call_id:string;tool:string;started:boolean;succeeded:boolean}
 export type LocalReadProof=Readonly<{name:string;sha256:string;callId:string}>
+// The host's read preview can show every line number while hiding the tail
+// of an individual line. Its per-line limit is configurable. Reject the
+// marker even if it happens to be a literal part of the source document.
+const complete = { truncated:z.literal(false).optional() }
+const readLine=z.object({
+  ...complete, number:z.number().int().positive(),
+  text:z.string().max(65536).refine(s=>!/\.\.\. \(line truncated to \d+ chars\)\s*$/u.test(s)),
+})
 const readResult=z.object({type:z.literal('tool/result'),data:z.object({
   message:z.object({role:z.literal('tool'),toolCallId:z.string().min(1),isError:z.literal(false)}),
-  meta:z.object({path:z.string().min(1),offset:z.literal(1),totalLines:z.number().int().positive().max(540),
-    lines:z.array(z.object({number:z.number().int().positive(),text:z.string().max(65536)})).max(540)}),
+  meta:z.object({...complete,path:z.string().min(1),offset:z.literal(1),totalLines:z.number().int().positive().max(540),
+    lines:z.array(readLine).max(540)}),
 })})
 
 // Only the bridge supplies this argument. Require a completed read in this

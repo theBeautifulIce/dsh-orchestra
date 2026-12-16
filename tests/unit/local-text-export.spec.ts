@@ -40,6 +40,25 @@ it('only exports the current local original with one successful host read and ex
   expect(()=>verifiedPdfBytes({...target!,source:'报告02.txt'},'报告.pdf',text,proof)).toThrow()
 })
 
+it('rejects previews even when every numbered line appears in the receipt',()=>{
+  const proof=(value:string,linePatch={},metaPatch={})=>{
+    const lines=[{number:1,text:value,...linePatch}]
+    const meta={...result.data.meta,lines,totalLines:1,...metaPatch}
+    return exportReadProof(trace,[{...result,data:{...result.data,meta}}],root)
+  }
+  for (const limit of [8,2000,3500]) {
+    const full='正'.repeat(limit)
+    expect(proof(full)).toBeDefined()
+    const preview=full+'... (line truncated to '+limit+' chars)'
+    const partial=proof(preview)
+    expect(partial).toBeUndefined()
+    expect(()=>verifiedPdfBytes(localTextExport(request(),plan),'报告.pdf',preview,partial)).toThrow()
+  }
+  expect(proof('一',{truncated:true})).toBeUndefined()
+  expect(proof('一',{},{truncated:true})).toBeUndefined()
+  expect(proof('一',{truncated:false},{truncated:false})).toBeDefined()
+})
+
 it('refuses incomplete, unrelated, duplicate and failed native reads',()=>{
   for(const patch of [{offset:2},{totalLines:3},{path:join(root,'..','报告01.txt')},{path:join(root,'报告01.docx')},
     {lines:[...result.data.meta.lines].reverse()}]){
