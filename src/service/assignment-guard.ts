@@ -18,7 +18,7 @@ const accessLimits: Array<[TaskRequirement['kind'],RegExp]> = [
   ['no_workspace_files', /(?:不(?:得|要|可|许|允许)?|禁止|严禁|勿)(?:修改|写入|写|新增|创建|生成)(?:本地|项目|工作区|文件)/u],
   ['no_external_tools', /(?:不(?:得|要|可|许|允许)?|禁止|严禁|勿)(?:使用|调用)(?:外部)?工具/u],
 ]
-const resultVerb = /(?:保存|另存|导出|输出|转换|转存|交付|写入|存为|返回文件|生成|转成|整理成|创建|制作|转为|写成|做成|产出|提供|给我|发我|文件名为?|\b(?:save|generate|convert|deliver|export|produce|create|write)\b)/iu
+const resultVerb = /(?:保存|另存|导出|输出|转换成|转换|转存|交付|写入|存为|返回文件|生成|转成|整理成|创建|制作|转为|写成|做成|产出|提供|给我|发我|文件名为?|\b(?:save|generate|convert|deliver|export|produce|create|write)\b)/iu
 const formats = 'pdf|docx?|xlsx?|pptx?|md|markdown|csv|txt|jsonl?|tsv|html?|zip|png|jpe?g'
 const outputTypes = new RegExp('(?<![a-z0-9])('+formats+')(?![a-z0-9])','giu')
 const explicitFile = new RegExp('(?:^|[、，,「“《"\\s：:]|分别|名为|以及|和|与|及|为)([\\p{L}\\p{N}_.-]{1,220}\\.('+formats+'))(?![a-z0-9.])','giu')
