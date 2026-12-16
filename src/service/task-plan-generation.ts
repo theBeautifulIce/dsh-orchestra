@@ -1,5 +1,9 @@
 import { generatedGraphPositions } from '../core/generated-graph.ts'
 import { z } from 'zod'
+import { callPlanningStage } from './planning-stage.ts'
+import type { PlanningTimeoutSnapshot } from './planning-settings.ts'
+import type { PlanInput, PlanningMaterialInput } from './task-plan-schema.ts'
+import type { TaskPlanningOptions } from './task-planning.ts'
 import { OrchError } from '../core/errors.ts'
 import { assertApprovalNodeConfig } from '../core/workflow-def.ts'
 import { validatePublishLayer, validateSaveLayer, type PublishContext, type WorkflowDoc } from '../core/workflow-doc.ts'
@@ -135,4 +139,20 @@ export function buildAutoDoc(draft: unknown, registry: ToolRegistry | undefined,
     throw new OrchError('WORKFLOW_DEFINITION_INVALID', '主脑生成的流程无法发布，请检查步骤和依赖', { issues: issues.slice(0, 12),fields:issues.slice(0,12).map(issue=>issue.path.slice(1).replaceAll('/','.')),validation_codes:issues.slice(0,12).map(issue=>issue.code) })
   }
   return doc
+}
+
+export function generateTaskDraft(brief: PlanInput, options: TaskPlanningOptions | undefined, budget: PlanningTimeoutSnapshot,
+  caller: AbortSignal, materials?: readonly PlanningMaterialInput[]) {
+  const generator = options?.workflowGenerator
+  if (!generator) {
+    throw new OrchError('VERDICT_UNSUPPORTED', '主脑判定没有可用流程，但服务端没有装配流程生成能力')
+  }
+  const goal = [brief.goal, ...brief.requirements.map((item) => item.text)].join('；')
+  const generationInput = { goal, ...(brief.requirements_contract && { requirements_contract: brief.requirements_contract }), ...(materials?.length&&{planning_materials:materials}) }
+  // Model work stays outside all writer transactions.
+  return callPlanningStage(
+    (signal, onProgress) => onProgress ? generator(generationInput, signal, onProgress) : generator(generationInput, signal), caller,
+    { timeout: '主脑没有在时限内生成流程', failure: '主脑暂时未能生成流程', stage: 'workflow_generation' },
+    options.workflowStreamProgress ? budget.taskStage : budget.task, options.workflowStreamProgress ? budget.idle : null,
+  )
 }

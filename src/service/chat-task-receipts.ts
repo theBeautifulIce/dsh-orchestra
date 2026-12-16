@@ -5,6 +5,7 @@ import { withTx, type Db, type Tx } from '../infra/sqlite/driver.ts'
 import { terminalRunStatuses as RUN_TERMINAL } from '../core/task-controls.ts'
 
 export type ChatTaskOrigin = {
+  assignment?: ReturnType<typeof import('./worker-assignment.ts').boundAssignment>
   sourceScope: string
   messageKey: string
   requestKey: string

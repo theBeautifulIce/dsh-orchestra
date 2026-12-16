@@ -670,7 +670,8 @@ export function installNativeChat(host: Context, options: {
           turn.commandPhase=phase
           const { view } = await deadline.run(s=>planning.proposeFromChat(
             { goal, requirements: request.requirements, requirements_contract: request.requirements_contract },
-            options.operator, new Date().toISOString(), {...origin,signal:s,assertCurrent:assertPlanningCurrent,planningBudget,...(materials&&{materials})}))
+            options.operator, new Date().toISOString(), { ...origin, signal:s, assertCurrent:assertPlanningCurrent, planningBudget,
+              ...(materials && { materials }), ...(handoff.assignment && { assignment: handoff.assignment }) }))
           ownedPlanId = view.plan_id
           deadline.close() // approval and later execution do not consume the model planning budget
           if (!view.quality.ready) {

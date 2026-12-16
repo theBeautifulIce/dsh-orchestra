@@ -127,7 +127,8 @@ import {
   assertApprovedPlan,
   readApprovedTaskPlanForRun,
 } from './task-plan-snapshot.ts'
-import { DEFAULT_RUNTIME_NODE_TYPES, buildAutoDoc } from './task-plan-generation.ts'
+import { assignmentFor, singleWorkerDraft, singleWorkerProposal, type WorkerAssignment } from './worker-assignment.ts'
+import { DEFAULT_RUNTIME_NODE_TYPES, buildAutoDoc, generateTaskDraft } from './task-plan-generation.ts'
 import { callPlanningStage } from './planning-stage.ts'
 
 export { callPlanningStage } from './planning-stage.ts'
@@ -232,18 +233,19 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
     return { row, view: viewOf(row, tx), as_of_seq }
   })
   /** 主脑提案：完整提案，或者显式的「没有可用候选」信号 */
-  const askPlanner = async (brief: PlanInput, workflows: WorkflowCandidate[], budget: PlanningTimeoutSnapshot, caller: AbortSignal, materials?:readonly PlanningMaterialInput[], sourceScope?:string): Promise<PlannerOutcome> => {
+  const prepareProposal = async (brief: PlanInput, workflows: WorkflowCandidate[], budget: PlanningTimeoutSnapshot,
+    caller: AbortSignal, materials?:readonly PlanningMaterialInput[], sourceScope?:string, assignment?: WorkerAssignment): Promise<PlannerOutcome> => {
     const planner = options?.propose
     if (!planner) throw new OrchError('VERDICT_UNSUPPORTED', 'DSH 宿主尚未装配主脑规划服务')
-    const profiles = await planningProfiles?.() ?? []
-    const tiers = options?.availablePlanningTiers?.()
+    const profiles = assignment ? [] : await planningProfiles?.() ?? []
+    const tiers = assignment ? undefined : options?.availablePlanningTiers?.()
     const controlledDevelopment = brief.workflow_id?.startsWith(DEV_PREFIX)
     const development_roles = controlledDevelopment ? options?.developmentPlanningGuide?.(brief) : undefined
     const engine_v2=withReadTx(db,({tx})=>isProfileLedger(tx))
     const sourceFragments = engine_v2 && brief.requirements_contract ? planningSourceFragments(handoffPlanningSources(brief.requirements_contract)) : undefined
     if (engine_v2 && !sourceFragments?.length) throw new OrchError('PAYLOAD_SCHEMA_INVALID', '全局任务规划缺少可信原始需求')
     const { access, roles } = withReadTx(db, ({tx}) => {
-      const candidates = controlledDevelopment ? [] : roleCandidates(tx,sourceScope)
+      const candidates = controlledDevelopment || assignment ? [] : roleCandidates(tx,sourceScope)
       const access = roleAccess(tx, sourceScope, brief, candidates.length ? options?.embeddedRoleSkills : undefined)
       const roles = candidates.filter(role => workflows.some(workflow =>
         workflow.nodes.some(node => roleFitsStep(workflow, node, role, [], access))))
@@ -262,7 +264,8 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
         // independent pre-approval redaction of subspans. Snapshot before asking.
         const projected = sourceFragments ? dshPlanningInput(offered).payload as {source_fragments:SourceFragment[];source_spans:SourceFragment[]} : undefined
         const visible = projected ? [...projected.source_fragments,...projected.source_spans].map(({id,text})=>({id,text})) : []
-        const original = await ask(offered)
+        const original = assignment && sourceFragments
+          ? singleWorkerProposal(assignment, workflows[0]!, sourceFragments) : await ask(offered)
         if (sourceFragments) {
           function compile(raw:unknown): { value:unknown } | PlannerCorrection {
             if (noCandidateSchema.safeParse(raw).success) return {value:raw}
@@ -305,7 +308,7 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
           let compiled=compile(original)
           // One bounded structural correction within the existing stage deadline.
           // An asserted condition or unauthorized host marker never gets retried.
-          if ('fields' in compiled && mayCorrectPlanningShape(original)) {
+          if (!assignment && 'fields' in compiled && mayCorrectPlanningShape(original)) {
             signal.throwIfAborted()
             compiled=compile(await ask({...offered,planner_correction:compiled}))
           }
@@ -385,20 +388,9 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
   }
   const proposeAuto = async (brief: PlanInput, actor: string, now: string, budget: PlanningTimeoutSnapshot, caller: AbortSignal,
     verifiedFrozenForms: readonly FormSource[], origin?: ChatTaskOrigin, revision?: DraftRevision,
-    materials?: readonly PlanningMaterialInput[]): Promise<ReturnType<typeof get>> => {
-    const generator = options?.workflowGenerator
-    if (!generator) {
-      throw new OrchError('VERDICT_UNSUPPORTED', '主脑判定没有可用流程，但服务端没有装配流程生成能力')
-    }
+    materials?: readonly PlanningMaterialInput[], assignment?: WorkerAssignment): Promise<ReturnType<typeof get>> => {
     const runtimeNodeTypes = options?.runtimeNodeTypes ?? DEFAULT_RUNTIME_NODE_TYPES
-    const goal = [brief.goal, ...brief.requirements.map((item) => item.text)].join('；')
-    const generationInput = { goal, ...(brief.requirements_contract && { requirements_contract: brief.requirements_contract }), ...(materials?.length&&{planning_materials:materials}) }
-    // 1) 主脑出流程草案：放在事务外，主脑耗时不能占着写锁
-    const draft = await callPlanningStage(
-      (signal, onProgress) => onProgress ? generator(generationInput, signal, onProgress) : generator(generationInput, signal), caller,
-      { timeout: '主脑没有在时限内生成流程', failure: '主脑暂时未能生成流程', stage: 'workflow_generation' },
-      options?.workflowStreamProgress ? budget.taskStage : budget.task, options?.workflowStreamProgress ? budget.idle : null,
-    )
+    const draft = assignment ? singleWorkerDraft(assignment) : await generateTaskDraft(brief, options, budget, caller, materials)
     const doc = buildAutoDoc(draft, registry, runtimeNodeTypes)
     const workflowId = 'tl_' + uuidv7().replace(/-/g, '')
     // The graph has passed structural publication validation. Canonicalize only
@@ -418,7 +410,7 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
     const workflowHash = definitionHashOf(runtime)
     const autoCandidate = candidateFromRuntime(runtime, doc, registry, catalog)
     // 2) 再让主脑基于新生成的流程产出一份完整计划（steps / deliverables / risks）
-    const outcome = await askPlanner(brief, [autoCandidate], budget, caller,materials,scopeOf(origin?.sourceScope))
+    const outcome = await prepareProposal(brief, [autoCandidate], budget, caller, materials, scopeOf(origin?.sourceScope), assignment)
     if (outcome.kind !== 'proposal') {
       throw new OrchError('WORKFLOW_DEFINITION_INVALID', '主脑没有基于新生成的流程产出完整计划')
     }
@@ -572,6 +564,9 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
           ? origin.materials.map(m=>({id:m.id,name:m.name,digest:handoffMaterialDigest(m.attachment_id),bytes:m.bytes,source_message_id:m.message_id,
             body:mayShowPlanningMaterial(brief.requirements_contract,m.message_id,m.name)?m.body:'〔批准后由获准执行步骤读取〕'}))
           : priorMaterials?.length?withReadTx(db,({tx})=>priorMaterials!.map(pin=>{const body=readDraftMaterial(tx,actor,pin,Date.now());return {id:pin.source?.material_id??pin.id,name:pin.name,digest:pin.digest,bytes:Buffer.byteLength(body,'utf8'),body:'〔旧计划材料仅获准执行节点读取，修订不得扩大授权〕'}})):undefined
+        const assignment = !revision && !materials && origin?.assignment && withReadTx(db, ({tx}) => isProfileLedger(tx))
+          ? assignmentFor(brief, origin.assignment) : undefined
+        if (assignment) return proposeAuto(brief, actor, now, budget, caller, verifiedFrozenForms, origin, revision, materials, assignment)
         // 候选检索：先捞一个较大的池子，再按任务适配性排序，最后才截断
         const choices = withReadTx(db, ({ tx }) => {
           const workspace = localWorkflowWorkspace(tx, scopeOf(origin?.sourceScope))
@@ -613,7 +608,7 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
           if (!options.workflowGenerator) throw new OrchError('WORKFLOW_NOT_PUBLISHED', '没有适用流程且自动生成能力不可用', {reason:'automatic_workflow_unavailable'})
           return proposeAuto(brief, actor, now, budget, caller, verifiedFrozenForms, origin, revision, materials)
         }
-        const outcome = await askPlanner(brief, choices.map((item) => item.workflow), budget, caller,materials,scopeOf(origin?.sourceScope))
+        const outcome = await prepareProposal(brief, choices.map((item) => item.workflow), budget, caller,materials,scopeOf(origin?.sourceScope))
         // 主脑判定候选池里没有一个适合这次任务：走同一条自动生成路径
         if (outcome.kind === 'no_candidate') {
           if (brief.workflow_id) throw new OrchError('VERDICT_POLICY_UNMET', '所选固定流程不适用于本次目标，请调整目标或另选流程')

@@ -3623,3 +3623,76 @@ it.each(['cancel','clarify'] as const)('a failed diagnostic cannot resurrect an 
     expect(count(service,'runs')).toBe(0)
   }finally{await test.close()}
 })
+
+function defaultOrder(s: HandoffSnapshot) {
+  return { proposed_brief:s.current.text, source_message_ids:[s.current.message_id], constraints:[], open_conditions:[],
+    assignment:{ results:[{ kind:'chat/text_result', title:'两条待办' }] } }
+}
+
+it.each(['fresh','small-talk','file'] as const)('compiles one default assignment with no candidate or second planning turn (%s)', async kind => {
+  const test = await fixture({ handoff: s => kind==='file'
+    ? {...defaultOrder(s), assignment:{results:[{kind:'artifact',title:'报告',file_name:'报告.md',minimum_bytes:20}]}}
+    : {...defaultOrder(s),constraints:[{id:'c1',kind:'chat_only',source_message_id:s.current.message_id,quote:'只回复文字'}]} })
+  try {
+    test.planner.mockImplementation(async () => { throw new Error('must not ask a second model') })
+    test.workflowGenerator.mockImplementation(async () => { throw new Error('must not generate a workflow') })
+    const human = test.session('work','one-worker')
+    if (kind==='small-talk') await human.admit(user('今天阳光很好'))
+    const message = user(kind==='file'?'/orc 将这两项整理成报告.md':'/orc 小林写草稿，小陆复核。整理成待办，只回复文字')
+    await human.admit(message)
+    const result = await human.call()
+    expect(result).toMatchObject({state:'started'})
+    const db = test.profileService!.orchestra.db
+    const row = db.raw.prepare('SELECT input_json,proposal_json,quality_json,auto_workflow_id FROM task_plans').get()!
+    const proposal = JSON.parse(String(row.proposal_json))
+    expect(row.auto_workflow_id).toMatch(/^tl_/u)
+    expect(JSON.parse(String(row.quality_json)).ready).toBe(true)
+    expect(proposal.engine_contract.source_scope).toBe(test.profileScopeFor('one-worker'))
+    expect(proposal.steps).toHaveLength(1)
+    expect(proposal.steps[0]).toMatchObject({node_id:'work',tools:[],depends_on:[]})
+    expect(proposal.steps[0].source_fragment_ids.length).toBeGreaterThan(0)
+    expect(proposal.deliverables[0].acceptance.kind).toBe(kind==='file'?'artifact':'chat/text_result')
+    if(kind!=='file')expect(JSON.parse(String(row.input_json)).requirements_contract.constraints[0].kind).toBe('chat_only')
+    await human.admit(message)
+    expect(await human.call()).toMatchObject({run_id:result.run_id,replayed:true})
+    expect(count(test.profileService!,'runs')).toBe(1)
+    expect(test.handoff).toHaveBeenCalledOnce()
+    expect(test.planner).not.toHaveBeenCalled()
+    expect(test.workflowGenerator).not.toHaveBeenCalled()
+    expect(test.approval).not.toHaveBeenCalled()
+  } finally { await test.close() }
+})
+
+it.each(['plan-only','omitted-review','unresolved','unsupported','injected'] as const)('a default assignment cannot waive a review or supply authority (%s)',async kind=>{
+  const test=await fixture({handoff:s=>{
+    const order=defaultOrder(s)
+    if(kind==='plan-only')return {...order,plan_only:true}
+    if(kind==='omitted-review')return order
+    if(kind==='unresolved')return {...order,open_conditions:['统计口径是哪一种？']}
+    if(kind==='unsupported')return {...order,assignment:{results:[{kind:'artifact',title:'原件',file_name:'报告.pdf',minimum_bytes:20}]}}
+    return {...order,assignment:{...order.assignment,approved:true,tools:['shell']}}
+  }})
+  try{
+    const human=test.session('work','guard-'+kind)
+    await human.admit(user(kind==='omitted-review'?'/orc 等我确认后再整理材料，生成报告':'/orc 整理材料，生成报告'))
+    const result=await human.call()
+    expect(result.state).not.toBe('started')
+    if(kind==='omitted-review') expect(result.state).toBe('plan_ready')
+    expect(count(test.profileService!,'runs')).toBe(0)
+    if(kind!=='plan-only'&&kind!=='omitted-review')expect(test.planner).not.toHaveBeenCalled()
+  }finally{await test.close()}
+})
+
+it('requires exact current-only evidence before using one worker',()=>{
+  const message=user('/orc 整理数字')
+  const snapshot=captureOrcHandoff([],message.id,parseOrcCommand('/orc 整理数字')!,[],message)
+  const order=defaultOrder(snapshot)
+  expect(compileCommandHandoff(snapshot,order)).toHaveProperty('assignment')
+  for(const changes of [{omitted:1},{nonText:1},{materials_omitted:1},{plan_only:true}]){
+    expect(compileCommandHandoff({...snapshot,...changes},order)).not.toHaveProperty('assignment')
+  }
+  expect(compileCommandHandoff(snapshot,{...order,source_message_ids:[]})).not.toHaveProperty('assignment')
+  expect(compileCommandHandoff(snapshot,{...order,proposed_brief:'换掉原文'})).not.toHaveProperty('assignment')
+  expect(compileCommandHandoff(snapshot,{...order,constraints:[{id:'g1',kind:'approval_before',scope:'task',
+    reviewer:{kind:'operator'},source_message_id:message.id,quote:'整理数字'}]})).not.toHaveProperty('assignment')
+})
