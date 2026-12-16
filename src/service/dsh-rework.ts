@@ -1,3 +1,5 @@
+import type { LocalReadProof } from '../executor/export-read-proof.ts'
+import { localTextExport, verifiedPdfBytes } from './local-text-export.ts'
 import { recordLocalSample } from './diagnostic-collector.ts'
 import { reviewResult } from '../core/result-review.ts'
 import { readResultReview } from './result-review-settings.ts'
@@ -69,7 +71,8 @@ function bindPublication(tx: Tx, binding: ReworkBinding, runId: string, nodeId: 
     const items = plan?.proposal.deliverables.filter(item => item.node_id === nodeId)
     const item = items?.find(d => d.acceptance.kind === 'artifact' && d.acceptance.file_name === data.file_name)
     const description = items?.length === 1 && item ? plan?.proposal.steps.find(s => s.node_id === nodeId)?.description : undefined
-    return { data, target: { artifactId, fileName: data.file_name }, managedDevelopment: Boolean(managed),
+    const exportTarget=plan&&item&&/\.pdf$/iu.test(data.file_name)?localTextExport(plan.brief,plan.proposal):undefined
+    return { data, exportTarget, target: { artifactId, fileName: data.file_name }, managedDevelopment: Boolean(managed),
       requirement: [data.file_name,item?.title,description].join(' ') }
   }
   const { file_name: suppliedName, ...data } = publishText.parse(body)
@@ -91,7 +94,7 @@ function bindPublication(tx: Tx, binding: ReworkBinding, runId: string, nodeId: 
 }
 
 /** The host owns the session binding. No run, producer, evidence or filename comes from an agent-supplied path. */
-export function callDshRework(db: Db, host: ReworkHost, binding: ReworkBinding, input: unknown, now = new Date().toISOString(), secret?: string) {
+export function callDshRework(db: Db, host: ReworkHost, binding: ReworkBinding, input: unknown, now = new Date().toISOString(), secret?: string, proof?:LocalReadProof) {
   const { action, ...body } = z.looseObject({ action: z.string() }).parse(input)
   const node = db.raw.prepare(`SELECT run_id FROM node_runs WHERE node_run_id=? AND attempt=? AND action_generation=?
     AND status IN ('started','verifying') AND replacement_node_run_id IS NULL`).get(binding.node_run_id, binding.attempt, binding.action_generation)
@@ -134,7 +137,11 @@ export function callDshRework(db: Db, host: ReworkHost, binding: ReworkBinding, 
       const { data, target, managedDevelopment } = publication
       const receipt = runIdempotentCommand(tx, { kind: 'rework.artifact', operationId: data.operation_id,
         requestHash: requestHashOf('rework.artifact', { binding, ...data }), now }, () => {
-        const bytes = 'deliverable_index' in data ? Buffer.from(data.text) : nativeTextBytes(data.file_name, data.text)
+        const pdf='exportTarget' in publication ? publication.exportTarget : undefined
+        if(pdf && (!secret || !producer.lease_id || !producer.lease_expires_at || !(Date.parse(producer.lease_expires_at)>Date.parse(now))))
+          throw new OrchError('STALE_GENERATION','本次 PDF 登记租约已失效')
+        const bytes = 'deliverable_index' in data ? Buffer.from(data.text)
+          : pdf ? verifiedPdfBytes(pdf,data.file_name,data.text,proof) : nativeTextBytes(data.file_name,data.text)
         if (bytes.length > 65536) throw new OrchError('RANGE_TOO_LARGE', '每份文本成果最多 64 KiB')
         if ('deliverable_index' in data && (!producer.lease_id || !producer.lease_expires_at
           || !(Date.parse(producer.lease_expires_at) > Date.parse(now)))) {

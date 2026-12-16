@@ -184,8 +184,13 @@ export function RoleManager({openTask,leaveGuard}:{leaveGuard?:RoleLeaveGuard;op
   }
   function setting<K extends keyof EffectiveRole>(key:K,value:EffectiveRole[K]){
     if(!draft)return
-    if(!project){setDraft(old=>old&&({...old,[key]:value}));return}
-    set('overrides',{...draft.overrides,[project]:{...draft.overrides[project],[key]:value}})
+    const field=key==='tools'?'optional_tools':key==='mcp'?'optional_mcp':undefined
+    const change:Partial<EffectiveRole>={[key]:value}
+    if(field&&Array.isArray(value)&&settings?.[field]?.some(name=>!value.includes(name))){
+      change[field]=settings[field].filter(name=>value.includes(name))
+    }
+    if(!project){setDraft(old=>old&&({...old,...change}));return}
+    set('overrides',{...draft.overrides,[project]:{...draft.overrides[project],...change}})
   }
   function inherit(key:keyof EffectiveRole){
     if(!draft)return

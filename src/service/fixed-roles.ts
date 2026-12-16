@@ -133,7 +133,7 @@ function saveRole(tx:Tx,id:string,base:number,definition:FixedRole,projects:Set<
   return writeRoleVersion(tx,id,base,definition,row)
 }
 type Change={field:string;before:unknown;after:unknown;reason:string;state:'pending'|'accepted'|'dismissed'|'undone';applied_version?:number;inherited?:boolean;current?:unknown;conflict?:boolean}
-const fieldKeys=Object.keys(roleDefinitionSchema.shape).flatMap(k=>k==='template'?['template.max_results','template.expression','template.require_attachment']:[k])
+const fieldKeys=Object.keys(roleDefinitionSchema.shape).filter(k=>k!=='optional_tools'&&k!=='optional_mcp').flatMap(k=>k==='template'?['template.max_results','template.expression','template.require_attachment']:[k])
 export const fieldsOf=(d:FixedRole)=>Object.fromEntries(fieldKeys.map(k=>[k,k.startsWith('template.')?d.template[k.slice(9) as keyof FixedRole['template']]:d[k as keyof FixedRole]]))
 export function applyField(d:FixedRole,k:string,value:unknown) {
   if(!fieldKeys.includes(k))throw new OrchError('PAYLOAD_SCHEMA_INVALID','未知角色字段')

@@ -12,6 +12,8 @@ export const roleSettingsSchema = z.strictObject({
   instructions: z.string().trim().max(6000),
   template: roleTemplateSchema,
   tools: names, plugins: names, skills: names, mcp: names,
+  // Absent on existing versions. A permission and a requirement are independent.
+  optional_tools: names.optional(), optional_mcp: names.optional(),
   model: line(128).regex(MODEL_REF_RE).nullable(), memory: z.enum(['off','project']),
   endpoint: z.enum(['local','independent']),
 })
@@ -33,7 +35,7 @@ export const roleBindingSchema = z.strictObject({
 })
 export type RoleBinding = z.infer<typeof roleBindingSchema>
 export function effectiveRole(definition: FixedRole, project: string) {
-  const defaults = Object.fromEntries(Object.keys(roleSettingsSchema.shape).map(key => [key, definition[key as keyof FixedRole]]))
+  const defaults = Object.fromEntries(Object.keys(roleSettingsSchema.shape).filter(key => Object.hasOwn(definition,key)).map(key => [key, definition[key as keyof FixedRole]]))
   const overrides = definition.overrides[project]
   return roleSettingsSchema.parse({ ...defaults, ...overrides, template: { ...definition.template, ...overrides?.template } })
 }

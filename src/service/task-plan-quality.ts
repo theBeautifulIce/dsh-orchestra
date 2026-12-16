@@ -1,3 +1,4 @@
+import { localTextExport } from './local-text-export.ts'
 import { storedExplicitFormSources, type FormSource } from '../core/explicit-form-intake.ts'
 import { readWorkspaceFileDirective } from '../core/workspace-file-directive.ts'
 import { adoptsPreviousInstruction, handoffPlanningSources } from '../core/command-handoff.ts'
@@ -73,7 +74,7 @@ export const NATIVE_PRODUCER = {
 } as const
 
 /** 交付能力核对：格式、单份字节与同一节点的件数都要是当前宿主真能产出的。 */
-export function deliveryCapabilityIssues(deliverables: readonly { node_id: string; acceptance: { kind: string; file_name?: string; minimum_bytes?: number; development?: unknown } }[]): string[] {
+export function deliveryCapabilityIssues(deliverables: readonly { node_id: string; acceptance: { kind: string; file_name?: string; minimum_bytes?: number; development?: unknown } }[], pdf?: ReturnType<typeof localTextExport>): string[] {
   const issues: string[] = []
   // 件数按不同文件名去重后按节点统计；会话正文按交付项独立计数（D02）。
   const perNode = new Map<string, { files: Set<string>; texts: number }>()
@@ -94,7 +95,7 @@ export function deliveryCapabilityIssues(deliverables: readonly { node_id: strin
     }
     if (!rule.file_name) continue
     slot.files.add(rule.file_name)
-    if (!nativeTextFormat(rule.file_name)) {
+    if (!nativeTextFormat(rule.file_name) && pdf?.name!==rule.file_name) {
       issues.push(`「${rule.file_name}」不是当前宿主能写出的文本格式。请改成 ${NATIVE_PRODUCER.supported_formats.slice(0, 4).join('、')} 等已登记格式，或改用工具执行证据验收。`)
     }
     const minimum = rule.minimum_bytes ?? 0
@@ -207,7 +208,7 @@ export function evaluateTaskPlanQuality(brief: PlanInput, proposal: TaskPlanProp
       issues.deliverables.push(deliverable.title + ' 的验收文件名必须是普通文件名。')
     }
   }
-  issues.deliverables.push(...deliveryCapabilityIssues(proposal.deliverables))
+  issues.deliverables.push(...deliveryCapabilityIssues(proposal.deliverables,localTextExport(brief,proposal)))
   for (const goal of goals) {
     if (!proposal.steps.some((step) => step.goal_ids.includes(goal.id))
       || !proposal.deliverables.some((item) => item.goal_ids.includes(goal.id))) {

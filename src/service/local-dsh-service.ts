@@ -1,3 +1,4 @@
+import { registerReadPrograms, type ApprovedReadProgram } from '../executor/approved-read-program.ts'
 import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
@@ -47,7 +48,7 @@ export type LocalService = Awaited<ReturnType<Serve>>
 export type Agent = AgentHandle['agent']
 export type Workspace = { id: string; path: string; sessionIds: readonly string[] }
 export type TrustedLocalReadOnlyCommands = (scope: Readonly<{ workspaceId: string; workspaceRoot: string; sessionId: string }>) =>
-  Promise<{ commands: readonly ToolDescriptor[]; populate(view: string): Promise<void> } | undefined>
+  Promise<{ commands: readonly ToolDescriptor[]; programs?:readonly ApprovedReadProgram[]; populate(view: string): Promise<void> } | undefined>
 export type Model = { provider: string; model: string }
 export type NativeModelCatalog = {
   groups: readonly { id: string; name?: string; models: readonly { id: string; name?: string; reasoning?: ModelReasoning }[] }[]
@@ -158,6 +159,7 @@ async function openLocalSourceResources(host: LocalHost, options: LocalOptions, 
   }
   let commandHost: Awaited<ReturnType<typeof createWindowsReadOnlyHost>> | undefined
   const commandRegistry = new Set<string>()
+  let programs:ReturnType<typeof registerReadPrograms>|undefined
   let inventory: Promise<void> | undefined
   const ensureCommands = () => inventory ??= loadCommands()
   async function loadCommands() {
@@ -168,8 +170,17 @@ async function openLocalSourceResources(host: LocalHost, options: LocalOptions, 
       workspaceRoot: workspace.path, sessionId })).catch(() => undefined)
     assertSameProjectParent(live)
     if (!configured) return
+    if(configured.programs?.length){
+      programs=registerReadPrograms(registry,workspace.path,configured.programs,async()=>{
+        assertSameProjectParent(live)
+        const authorized=host.get('orchestraReadonlyCommands') as TrustedLocalReadOnlyCommands|undefined
+        const active=await authorized?.({workspaceId:workspace.id,workspaceRoot:workspace.path,sessionId})
+        assertSameProjectParent(live)
+        return active?.programs
+      })
+    }
     const commands = configured.commands.map(tool => ({ ...tool, command: { ...tool.command, args: [...tool.command.args] } }))
-    if (!commands.length || new Set(commands.map(tool => tool.name)).size !== commands.length
+    if (!commands.length || commands.some(tool=>registry.lookup(tool.name)) || new Set(commands.map(tool => tool.name)).size !== commands.length
       || commands.some(tool => tool.capability !== 'read_only' || !isAbsolute(tool.command.bin)
         || !tool.command.bin.toLowerCase().endsWith('.exe') || tool.name.startsWith(MEMORY_TOOL_PREFIX)
         || tool.name === 'workspace_read_sample' || tool.name === 'workspace_list')) return
@@ -227,10 +238,17 @@ async function openLocalSourceResources(host: LocalHost, options: LocalOptions, 
       readonlyAvailable: (bin) => projectAuthorized() && (
         (bin === 'dsh:workspace.read' && Boolean(sampleFile))
         || (bin === 'dsh:workspace.list' && options.allowWorkspaceListing)
-        || (bin === undefined && (options.allowWorkspaceListing || Boolean(sampleFile) || Boolean(commandHost?.readonlyAvailable())))
+        || (bin === undefined && (Boolean(programs?.size) || options.allowWorkspaceListing || Boolean(sampleFile) || Boolean(commandHost?.readonlyAvailable())))
+        || (bin !== undefined && programs?.has(bin)===true)
         || (bin !== undefined && commandRegistry.has(bin) && Boolean(commandHost?.readonlyAvailable(bin)))),
       async run({ bin, args, cwd, timeoutMs, signal: cancel }) {
         const live = requireProjectParent()
+        const program=programs?.get(bin)
+        if(program){
+          const result=await program({bin,args,cwd,timeoutMs,signal:cancel})
+          assertSameProjectParent(live)
+          return result
+        }
         if (commandHost && commandRegistry.has(bin)) {
           const result = await commandHost.run({ bin, args, cwd, timeoutMs, signal: cancel })
           assertSameProjectParent(live)

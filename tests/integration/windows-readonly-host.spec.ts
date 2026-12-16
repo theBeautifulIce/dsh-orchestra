@@ -1,3 +1,5 @@
+import { sha256Hex } from '../../src/core/canonical.ts'
+import { readProgramName, type ApprovedReadProgram } from '../../src/executor/approved-read-program.ts'
 import { link, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -22,7 +24,14 @@ it.runIf(enabled)('enforces actual AppContainer BFS reads in a trusted DSH works
   const ctx = new Context()
   let fetchRoute!: (request: Request) => Promise<Response>
   let view!: string
+  const source = join(directory,'本机 工具.cjs')
+  const main = 'process.stdout.write("verified")'
+  const local:ApprovedReadProgram = { id:'local_check',version:'1',kind:'node-file',
+    interpreter:{path:process.execPath,sha256:sha256Hex(await readFile(process.execPath))},
+    main:{path:source,sha256:sha256Hex(main)},inputs:[],args:[],output_sha256:sha256Hex('verified') }
+  let enabledProgram=true
   const scopeProvider = vi.fn<TrustedLocalReadOnlyCommands>(async () => ({
+    programs:enabledProgram?[local]:[],
     commands: [{ name: 'native_probe', capability: 'read_only', command: {
       bin: windowsPowerShell(),
       args: powershellArg([
@@ -62,6 +71,7 @@ it.runIf(enabled)('enforces actual AppContainer BFS reads in a trusted DSH works
   })
   try {
     await mkdir(workspaceRoot)
+    await writeFile(source,main)
     await writeFile(join(workspaceRoot, 'sample.txt'), 'original sample')
     await writeFile(outside, 'ordinary user can read this')
     expect(await readFile(outside, 'utf8')).toBe('ordinary user can read this')
@@ -79,6 +89,10 @@ it.runIf(enabled)('enforces actual AppContainer BFS reads in a trusted DSH works
     expect(JSON.parse(isolated.stdout)).toEqual({ read: 'isolated sample', write: 'denied', outside: 'denied' })
     expect(await readFile(join(view, 'sample.txt'), 'utf8')).toBe('isolated sample')
     expect(await readFile(join(workspaceRoot, 'sample.txt'), 'utf8')).toBe('original sample')
+    const program = { ...common,command:readProgramName(local) }
+    expect((await runner.runTool(program)).stdout).toBe('verified')
+    enabledProgram=false
+    await expect(runner.runTool(program)).rejects.toMatchObject({code:'FORBIDDEN'})
     const rpc = await runner.runTool({ ...common, command: 'workspace_read_sample' })
     expect(rpc.stdout).toBe('dsh fixture')
     expect(rpc.evidence).toMatchObject({ source: 'run_tool', boundary: 'dsh_workspace_rpc', exitCode: 0 })

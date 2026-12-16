@@ -1,3 +1,4 @@
+import { exportReadProof, type LocalReadProof } from './export-read-proof.ts'
 
 import { DEVELOPMENT_TOOL, developmentParameters } from '../core/development-contract.ts'
 import type { DevelopmentPort, DevelopmentRole } from '../service/development-host.ts'
@@ -28,7 +29,7 @@ import { decideNativeReview, NATIVE_REVIEW_TIMEOUT_MS, NATIVE_REVIEW_REASON_LABE
 import { taskAccess } from '../core/task-access.ts'
 import { canonicalJson, sha256Hex } from '../core/canonical.ts'
 import { roleIneligibility } from '../core/role-eligibility.ts'
-import { genericRoleTool, installedRoleRuntime, roleCapabilities, roleWait, type RoleJob } from './fixed-role-runtime.ts'
+import { genericRoleTool, installedRoleRuntime, roleCapabilities, roleToolsReady, peerRoleGrants, roleWait, type RoleJob } from './fixed-role-runtime.ts'
 import { createRoleCallReviewer } from './fixed-role-review.ts'
 import { roleMemoryReader, registerMemoryDelegation, readOriginMemory } from './fixed-role-memory.ts'
 import { readRoleDelivery, roleReportGuide } from '../core/fixed-role-report.ts'
@@ -137,7 +138,7 @@ export function createDshExecutor(options: ExecutionCatalogOptions & {
   coordination?: Pick<RunCoordination, 'call' | 'updates'>
   runNote?: (binding: RunNoteBinding, input: unknown, requestId: string, now: string) => unknown
   privateRunNotes?: { model: NonNullable<ReturnType<typeof createDshPrivateNotes>>; capture: RunNotes['captureBrain'] }
-  rework?: (binding: DshCollaborationBinding, input: unknown) => unknown
+  rework?: (binding: DshCollaborationBinding, input: unknown, proof?:LocalReadProof) => unknown
   development?: DevelopmentPort
   publicationTargets?: (binding: DshCollaborationBinding) => PublicationTargets | null
   executionPermissionMode?: () => ExecutionPermissionMode
@@ -319,14 +320,9 @@ export function createDshExecutor(options: ExecutionCatalogOptions & {
     })
     if (issue) roleWait(issue)
     const requiresSourceTool = role.endpoint === 'local' || options.pairedAttempt
-    const missingTool = job.role.tools.some(name => {
-      if (!role.tools.includes(name)) return true
-      if (commands.includes(name)) return false
-      // The AI HOT reader is registered on the attempt after checking the source skill.
-      if (requiresSourceTool && name !== PUBLIC_READ_TOOL && !parent.ctx.tools.get(name, parent)) return true
-      return !(role.endpoint === 'local' && isLocalRoleReadTool(name)) && !granted.tools.includes(name)
-    })
-    if(missingTool||job.role.mcp.some(t=>!role.mcp.includes(t)||!granted.mcp.includes(t)||(role.endpoint==='local'||options.pairedAttempt)&&!parent.ctx.tools.get(t,parent)))roleWait('角色业务工具尚未获得来源项目或执行端授权')
+    if (!roleToolsReady(job,role,granted,commands,Boolean(requiresSourceTool),name=>!!parent.ctx.tools.get(name,parent))) {
+      roleWait('角色业务工具尚未获得来源项目或执行端授权')
+    }
     if(role.endpoint==='independent'&&!options.pairedAttempt&&!installedRoleRuntime(options.context)?.acquire)roleWait('独立 DSH 执行端尚未连接')
     return {parent,granted}
   }
@@ -938,7 +934,10 @@ export function createDshExecutor(options: ExecutionCatalogOptions & {
               }
               const key = typeof target === 'number' ? 'text:' + target : 'file:' + target
               const operationId = target !== undefined && request.operation_id === undefined ? issuedPublicationIds.get(key) ?? uuidv7() : undefined
-              const receipt = await feedback(binding, operationId ? { ...request, operation_id: operationId } : request)
+              const proof = native && !fixedRole && !developmentRole && typeof target==='string' && /\.pdf$/iu.test(target)
+                ? exportReadProof(child?.nativeTrace??[],agent.session.snapshotEvents(),parent.session.header.cwd) : undefined
+              const payload = operationId ? { ...request, operation_id: operationId } : request
+              const receipt = await (proof ? feedback(binding,payload,proof) : feedback(binding,payload))
               if (operationId) issuedPublicationIds.set(key, operationId)
               const text = JSON.stringify(receipt)
               const registered=target!==undefined&&progress?.issued(execution.callId,target,receipt,text)
@@ -1078,7 +1077,8 @@ export function createDshExecutor(options: ExecutionCatalogOptions & {
     prompt(agent, params.instruction
       + (child.developmentRole ? '\n这是已确认的隔离研发节点（'+child.developmentRole+'）。先调用 orchestra_development(info)，遵循 allowed_actions/next_action。analysis 只读；edit 直接 read 批准文件后 CAS write、seal；verify 首次直接 verify，list 只显示绑定路径，repair_required 时仅按 allowed_files 修改再 verify。读自身宿主证据用 read_evidence（不要用 orchestra_rework.read）；回执中的 check_statuses 区分 passed、failed、skipped、pending、unknown；unknown/blocked 不是确定检查失败，不得修复或宣称验收成功。宿主已封存的补丁、日志、回执不重复发布。仅交付计划中额外获批的普通文件。edit/verify 在有效宿主封存回执后无需补交 JSON；简短结束本轮即可，宿主在停止确认及验收后收口。没有有效封存回执时仍须报告阻断。blocked 或最终 failed 立即报告失败，禁止反复调用、擅自创建新尝试。成功返回 {\"status\":\"done\",\"output\":{\"completion\":{\"outcome\":\"completed\"},\"summary\":\"实际完成事项\"}}；失败返回 {\"status\":\"failed\",\"output\":{\"completion\":{\"outcome\":\"blocked\",\"reason\":\"具体阻断原因\",\"next_action\":\"由操作者处理的事项\",\"missing\":[]},\"summary\":\"实际未完成事项\"}}。真实测试失败用 outcome failed。reason/next_action 各不超过 600 字。禁止 run_code、原生写工具、任意 shell 或修改来源工作区。' : '')
       + (child.nativeMode && !child.developmentRole && !child.fixedRole ? '\n本会话已继承来源的宿主能力。原生插件、skill 和读取工具使用各自的工具接口。固定只读命令才使用 orchestra_read_tool。工具可见不等于已获每种操作授权；遵守当前节点和任务约束。' : '')
-      + (child.developmentRole ? '' : '\n接单后核实本步骤所需的工具，只使用当前会话实际可用且已获授权的能力。必需工具缺失时停止受影响的操作，在 output.completion 用 blocked 上报具体原因、未完成项和下一步。不得绕过限制或虚报成功。') + rolePrompt(child)
+      + (child.developmentRole ? '' : '\n接单后核实本步骤所需的工具，只使用当前会话实际可用且已获授权的能力。可用能力包括 DSH 插件、宿主和用户提供的本机程序或脚本。仅在用户未限定实现、原权限与质量均满足、没有未决副作用时才选等价办法。禁止借换工具绕过拒绝、外发资料、安装程序或试跑未知脚本。必需工具缺失时停止受影响的操作，在 output.completion 用 blocked 上报具体原因、未完成项和下一步。不得绕过限制或虚报成功。') + rolePrompt(child)
+      + (child.nativeMode && !child.fixedRole && !child.developmentRole && /\.pdf\b/iu.test(params.instruction) ? '\n本机纯文本导出 PDF 仅支持一份完整原件。用 read 一次读完工作区内指定的 .txt，按原行顺序逐字将正文交给 publish，文件名使用计划中的 PDF 名称。只有登记回执能证明成功。' : '')
       + (child.coordination ? '\n'+COORDINATION_GUIDE : '')
       + (child.restrictedAccess ? '\n本任务具有网络或工作区读取限制。只使用当前已授权的能力、消息中的数据及绑定的内部材料；不要尝试受限工具或通用代码执行。内部文本成果登记和获准的协作不受此限制。' : '\n使用固定只读命令时调用 orchestra_read_tool，args 传空数组，由宿主执行获准的固定命令。')
       + (child.assist ? '\n可用 orchestra_assist 分派独立文本复核。每项都要传入它所需的资料，只依据返回结果汇总。' : '')
@@ -1326,9 +1326,10 @@ export function createDshExecutor(options: ExecutionCatalogOptions & {
       if (job.role.endpoint === 'local') return
       const runtime = installedRoleRuntime(options.context)
       const assertCurrent = () => {
-        readyRole(job, commands)
+        const { granted } = readyRole(job, commands)
         if (options.parentForNode(job.node_run_id) !== parent || installedRoleRuntime(options.context) !== runtime
           || options.isCurrentRoleAttempt?.(job) !== true) roleWait('独立执行端的原任务、尝试或母会话授权已变更')
+        return granted
       }
       assertCurrent()
       const names = z.array(z.string().max(128)).max(512)
@@ -1341,8 +1342,7 @@ export function createDshExecutor(options: ExecutionCatalogOptions & {
       const reviewCall=createRoleCallReviewer({
         job,sourceSession:parent.session.id,
         policy(name,args){
-          assertCurrent()
-          const policy=options.nativeToolPolicyForNode?.(job.node_run_id)
+          const policy=peerRoleGrants(options.nativeToolPolicyForNode?.(job.node_run_id),assertCurrent())
           const mode=options.executionPermissionMode?.()
           if(!mode||!policy?.role||policy.sideEffectPolicy!=='pure')throw new OrchError('FORBIDDEN','执行授权不可用')
           const fixed=name==='orchestra_read_tool'
@@ -1371,7 +1371,7 @@ export function createDshExecutor(options: ExecutionCatalogOptions & {
         reviewCall,
         scope: (body: unknown) => options.onToolScope?.(scopeReceipt.parse(body)),
         policy: () => ({
-          ...options.nativeToolPolicyForNode?.(job.node_run_id),
+          ...peerRoleGrants(options.nativeToolPolicyForNode?.(job.node_run_id),assertCurrent()),
           permission_mode: options.executionPermissionMode?.(),
           session_model_ref: nodeSessionModelRef(job.node_run_id) ?? null,
         }),

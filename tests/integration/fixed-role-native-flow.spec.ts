@@ -65,8 +65,9 @@ it.each([
   { correctDraft: false, paired: true, denyWorker: false, revokeOwner:false, auxFailure: false }, { correctDraft: false, paired: true, denyWorker: true, revokeOwner:false, auxFailure: false },
   { correctDraft: false, paired: false, denyWorker: false, revokeOwner:false, auxFailure: true },
   { correctDraft: false, paired: false, denyWorker: false, revokeOwner:false, auxFailure: false, quota: true },
+  ...[true,false].map(paired=>({correctDraft:false,paired,denyWorker:false,revokeOwner:false,auxFailure:false,optional:true})),
   ...(['user','brain'] as const).flatMap(review=>[false,true].map(useTool=>({correctDraft:false,paired:true,denyWorker:false,revokeOwner:false,auxFailure:false,review,useTool}))),
-])('credits one native /orc publication (report correction $correctDraft, tool name $wrongEvidence, default agent $defaultAgent, paired worker $paired, denied $denyWorker, suggestion owner revoked $revokeOwner, skill revoked $revokeSkill, missing reader $missingReader)', async scenario => {
+])('credits one native /orc publication (optional $optional, report correction $correctDraft, tool name $wrongEvidence, default agent $defaultAgent, paired worker $paired, denied $denyWorker, suggestion owner revoked $revokeOwner, skill revoked $revokeSkill, missing reader $missingReader)', async scenario => {
   const {correctDraft,paired,denyWorker,revokeOwner,auxFailure}=scenario
   const revokeSkill='revokeSkill' in scenario && scenario.revokeSkill
   const missingReader = 'missingReader' in scenario && scenario.missingReader
@@ -355,6 +356,10 @@ it.each([
         brief: defaultAgent ? '调整演示稿版式' : '核验任务材料并登记报告',
         instructions: defaultAgent ? '统一字体和段落间距' : instructions,
         endpoint: paired ? 'independent' : 'local', skills: paired || revokeSkill ? ['review'] : [],
+        ...('optional' in scenario && scenario.optional && {
+          tools:['optional_missing'],mcp:['mcp__local__optional'],
+          optional_tools:['optional_missing'],optional_mcp:['mcp__local__optional'],
+        }),
         ...(review&&{tools:['bili_video'],plugins:['fixture-review'],memory:'project'}),
         template: { ...defaultRole.template, expression, require_attachment: true }
       }
@@ -482,6 +487,8 @@ it.each([
       })
       expect(stored.assigned_role).toBe(name+' · v1')
       expect(stored.tool_count).toBe(stored.tools.length)
+    expect(stored.tools).not.toContain('optional_missing')
+    expect(stored.tools).not.toContain('mcp__local__optional')
       if(review){
         expect(actualCalls).toHaveLength(useTool?1:0);expect(memoryCalls).toEqual(useTool?[session]:[])
         const snapshot=await (await request('plugin-diagnostics','/v1/settings/run-diagnostics',

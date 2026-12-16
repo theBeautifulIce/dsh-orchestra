@@ -241,10 +241,10 @@ export async function serveDshOrchestra(options: Omit<Parameters<typeof serveOrc
     } } } : {}),
     ...(serviceOptions.phase === 'S5' || serviceOptions.phase === 'S6' ? {
       publicationTargets(binding) { return installed ? readPublicationTargets(installed.db, binding) : null },
-      rework(binding, input) {
+      rework(binding, input, proof) {
         if (!installed) throw new OrchError('SERVICE_UNAVAILABLE', '成果审核服务尚未就绪')
         return callDshRework(installed.db, installed.feedback, binding, input, undefined,
-          serviceOptions.phase === 'S6' ? serviceOptions.secret : undefined)
+          serviceOptions.phase === 'S6' ? serviceOptions.secret : undefined, proof)
       },
     } : {}), ...(serviceOptions.collaboration ? {
     collaboration: (binding, input) => {

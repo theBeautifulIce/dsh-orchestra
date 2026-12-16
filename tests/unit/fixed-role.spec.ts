@@ -7,7 +7,8 @@ import { applySteps } from '../../src/infra/db/migrate.ts'
 import { openDb } from '../../src/infra/sqlite/driver.ts'
 import { inspectLegacySnapshot } from '../../src/service/engine-v2-legacy-inventory.ts'
 import { withReadTx } from '../../src/service/queries/read-tx.ts'
-import { defaultRole, roleDefinitionSchema, roleDeliverySchema, roleGrade } from '../../src/core/fixed-role.ts'
+import { optionalTool } from '../../src/executor/fixed-role-runtime.ts'
+import { effectiveRole, defaultRole, roleDefinitionSchema, roleDeliverySchema, roleGrade } from '../../src/core/fixed-role.ts'
 
 const definition = {
   ...defaultRole,
@@ -19,6 +20,19 @@ const definition = {
 }
 
 describe('fixed role schemas and grade', () => {
+  it('preserves the old digest input and never marks fixed commands or skill readers optional',()=>{
+    const old={...definition,tools:['a','b'],mcp:['remote']}
+    const before=effectiveRole(old,'project-a')
+    expect(Object.hasOwn(before,'optional_tools')).toBe(false)
+    expect(optionalTool(before,'tools','a',[])).toBe(false)
+    const next=effectiveRole({...old,optional_tools:['a','orchestra_public_read'],optional_mcp:['remote']},'project-a')
+    expect(optionalTool(next,'tools','a',[])).toBe(true)
+    expect(optionalTool(next,'tools','b',[])).toBe(false)
+    expect(optionalTool(next,'tools','a',['a'])).toBe(false)
+    expect(optionalTool(next,'mcp','remote',[])).toBe(true)
+    expect(optionalTool(next,'tools','orchestra_public_read',[])).toBe(false)
+    expect(effectiveRole(old,'project-a')).toStrictEqual(before)
+  })
   it('accepts a complete role definition and rejects unknown root fields', () => {
     expect(roleDefinitionSchema.parse(definition)).toEqual(definition)
     expect(roleDefinitionSchema.safeParse({ ...definition, legacy: true }).success).toBe(false)

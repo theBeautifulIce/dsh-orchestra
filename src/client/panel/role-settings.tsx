@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import type { EffectiveRole, FixedRole } from '../../core/fixed-role.ts'
-import { ROLE_CAPABILITY_FIELDS, roleCapabilityChoices, roleToolChoice, type RoleCapabilityField, type RoleOptions } from '../../core/role-options.ts'
+import { effectiveRole, type EffectiveRole, type FixedRole } from '../../core/fixed-role.ts'
+import { genericRoleTool } from '../../core/role-eligibility.ts'
+import { AI_HOT_ROLE_TOOL, ROLE_CAPABILITY_FIELDS, roleCapabilityChoices, roleToolChoice, type RoleCapabilityField, type RoleOptions } from '../../core/role-options.ts'
 import { RoleIcon, type RoleDirectory, type RoleEntry } from './role-overview.tsx'
 import { RoleChoicePicker } from './role-choice-picker.tsx'
 
@@ -41,6 +42,10 @@ export function RoleSettings({
     if (project&&!ids.includes(project))setProject('')
   }
   const [capability,setCapability] = useState<RoleCapabilityField>('tools')
+  const optionalField = capability==='tools'?'optional_tools':capability==='mcp'?'optional_mcp':undefined
+  const selectable = settings[capability].filter(name=>!genericRoleTool(name)&&name!==AI_HOT_ROLE_TOOL)
+  const optional = optionalField ? (settings[optionalField]??[]).filter(name=>selectable.includes(name)) : []
+  const previous = entry && optionalField ? effectiveRole(entry.definition,project)[optionalField]??[] : []
   const [expanded,setExpanded] = useState(false)
   const wide = expanded && section==='edit'
   const id = useId()
@@ -155,6 +160,23 @@ export function RoleSettings({
             empty={capability==='skills'&&!project?'当前范围没有可选技能。项目里的技能可在该项目的配置中选择。':'当前范围没有可选项。'}
             onChange={values=>setting(capability,values)}/>
           <small>{capabilityHint[capability]}</small>{inherit(capability)}
+          {optionalField && selectable.length>0 && <fieldset className="role-optional-tools">
+            <legend>缺少哪些工具时，仍可开工？</legend>
+            <small>勾选后仅在已授权且可用时使用。流程固定命令仍须具备。</small>
+            {selectable.map(name=>{
+              const checked=optional.includes(name)
+              const was=previous.includes(name)
+              return <label key={name} style={{display:'flex',alignItems:'center',gap:8,overflowWrap:'anywhere'}}>
+                <input type="checkbox" aria-label={name+' 设为可选'} checked={checked} onChange={()=>{
+                  const next=checked?optional.filter(id=>id!==name):[...optional,name]
+                  setting(optionalField,next)
+                }}/>
+                <span>{name} · {was!==checked?(checked?'必需 → 可选':'可选 → 必需'):checked?'可选':'必需'}</span>
+              </label>
+            })}
+            {inherit(optionalField)}
+            {entry && <small>保存为新版本，历史任务仍按原版本执行。</small>}
+          </fieldset>}
         </div>
       </section>
     <section className="role-section" {...panel('device')}>

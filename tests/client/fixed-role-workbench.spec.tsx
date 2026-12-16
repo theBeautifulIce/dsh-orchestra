@@ -285,6 +285,11 @@ it('allows explicit project selection, groups tools by source, and saves the sel
     await choose('项目','项目甲')
     await view.click(button(view,'可用能力'))
     await choose('工具','查看综合热门视频')
+    const optional = view.findAll('input[aria-label="bili_hot 设为可选"]')[0] as HTMLInputElement
+    expect(optional.checked).toBe(false)
+    await act(async()=>optional.click())
+    expect(view.text()).toContain('必需 → 可选')
+    expect(view.findAll('input[aria-label="read 设为可选"]')).toHaveLength(0)
     const chooseKind=async (name:string)=>view.click(view.findAll('.role-kind-switch button').find(b=>b.textContent?.startsWith(name))!)
     await chooseKind('技能')
     await choose('技能','AI HOT')
@@ -292,7 +297,7 @@ it('allows explicit project selection, groups tools by source, and saves the sel
     expect(view.findAll('.role-choice-group').map(el=>el.textContent)).toContainEqual(expect.stringContaining('B 站插件'))
     expect(view.findAll('.role-choice-group').map(el=>el.textContent)).toContainEqual(expect.stringContaining('DSH 内置工具'))
     await view.click(button(view,'保存角色设定'))
-    expect(backend.writes.at(-1)).toMatchObject({definition:{projects:[project],tools:['read','bili_hot'],skills:['aihot'],plugins:[]}})
+    expect(backend.writes.at(-1)).toMatchObject({definition:{projects:[project],tools:['read','bili_hot'],optional_tools:['bili_hot'],skills:['aihot'],plugins:[]}})
   }finally{view.unmount();vi.unstubAllGlobals()}
 })
 

@@ -1,5 +1,7 @@
 import type { AgentHandle } from '@deepseek-ai/dsh-agent'
 import type { Context } from '@deepseek-ai/cordis'
+import { AI_HOT_ROLE_TOOL } from '../core/role-options.ts'
+import { isLocalRoleReadTool } from './fixed-role-tools.ts'
 import { z } from 'zod'
 import type { ResolvedRole } from '../service/fixed-roles.ts'
 import { OrchError } from '../core/errors.ts'
@@ -29,3 +31,32 @@ export function roleCapabilities(ctx:Context,parent:Agent,role:BoundRole){
 }
 export { genericRoleTool } from '../core/role-eligibility.ts'
 export function roleWait(message:string):never{throw new OrchError('RESOLUTION_NOT_AVAILABLE',message,{reason:'fixed_role_wait'})}
+
+/** An optional entry tolerates absence. It never supplies a grant. Fixed
+ * workflow commands and the dedicated skill-backed reader remain mandatory. */
+export function optionalTool(role: Pick<BoundRole,'optional_tools'|'optional_mcp'>,
+  channel: 'tools'|'mcp', name:string, commands:readonly string[]) {
+  return !commands.includes(name) && name !== AI_HOT_ROLE_TOOL
+    && (channel === 'tools' ? role.optional_tools : role.optional_mcp)?.includes(name) === true
+}
+
+export function roleToolsReady(job:RoleJob, live:BoundRole, grants:ReturnType<typeof roleCapabilities>,
+    commands:readonly string[], local:boolean, present:(name:string)=>boolean) {
+  return (['tools','mcp'] as const).every(channel => job.role[channel].every(name => {
+    if (optionalTool(job.role,channel,name,commands)) return true
+    if (!live[channel].includes(name)) return false
+    if (channel==='tools' && commands.includes(name)) return true
+    if (local && !(channel==='tools' && name===AI_HOT_ROLE_TOOL) && !present(name)) return false
+    return grants[channel].includes(name)
+      || (channel==='tools' && live.endpoint==='local' && isLocalRoleReadTool(name))
+  }))
+}
+
+// A paired worker sees only the intersection, even for optional entries.
+// Recalculate at call review and again when consuming the review ticket.
+export function peerRoleGrants<T extends {role?:BoundRole}>(policy:T|undefined, grants:ReturnType<typeof roleCapabilities>) {
+  if (!policy?.role) return policy
+  const role = policy.role
+  return {...policy,role:{...role, tools:role.tools.filter(name=>grants.tools.includes(name)),
+    mcp:role.mcp.filter(name=>grants.mcp.includes(name))}}
+}

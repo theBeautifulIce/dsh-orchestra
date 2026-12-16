@@ -8,7 +8,7 @@ import { canonicalJson } from '../core/canonical.ts'
 import { OrchError } from '../core/errors.ts'
 import { createDshExecutor } from '../executor/dsh-host.ts'
 import { startRolePeer,connectRolePeer } from '../executor/fixed-role-peer.ts'
-import { genericRoleTool,roleWait,type RoleRuntime,type RoleJob } from '../executor/fixed-role-runtime.ts'
+import { genericRoleTool,roleWait,optionalTool,type RoleRuntime,type RoleJob } from '../executor/fixed-role-runtime.ts'
 import type { NativeExecutionPolicy } from '../executor/dsh-execution-capabilities.ts'
 
 type Agent=AgentHandle['agent']
@@ -87,8 +87,17 @@ export function mountRolePeers(ctx:Context,profile:string,lookup:(id:string)=>Ag
       sourceModel=raw.session_model_ref??undefined
       const requirements=raw.requirementsContract&&storedRequirementsContractSchema.parse(raw.requirementsContract)
       const current=registered.projects[job.role.project]!.capabilities
-      if(job.role.plugins.some(id=>!current.plugins.includes(id)||!raw.role!.plugins.includes(id))||job.role.skills.some(id=>!Object.hasOwn(current.skills,id)||!raw.role!.skills.includes(id))||job.role.mcp.some(id=>!current.mcp.includes(id)||!raw.role!.mcp.includes(id))||job.role.tools.some(id=>!raw.role!.tools.includes(id)||!current.tools.includes(id)))throw denied()
-      policy={sideEffectPolicy:'pure',requirementsContract:requirements,role:{...job.role,tools:raw.role.tools.filter(t=>job.role.tools.includes(t)&&current.tools.includes(t)),memory:job.role.memory==='project'&&raw.role.memory==='project'?'project':'off'}}
+      const source=raw.role
+      if (job.role.plugins.some(id=>!current.plugins.includes(id)||!source.plugins.includes(id))
+        ||job.role.skills.some(id=>!Object.hasOwn(current.skills,id)||!source.skills.includes(id)))throw denied()
+      const intersection=(channel:'tools'|'mcp')=>job.role[channel].filter(id=>{
+        if (source[channel].includes(id)&&current[channel].includes(id))return true
+        if (!optionalTool(job.role,channel,id,[]) || !optionalTool(source,channel,id,[]))throw denied()
+        return false
+      })
+      policy={sideEffectPolicy:'pure',requirementsContract:requirements,role:{...job.role,
+        tools:intersection('tools'),mcp:intersection('mcp'),
+        memory:job.role.memory==='project'&&source.memory==='project'?'project':'off'}}
       session.throwIfAborted()
     }
     await check()
