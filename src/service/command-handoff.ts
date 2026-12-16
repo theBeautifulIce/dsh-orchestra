@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { sha256Hex } from '../core/canonical.ts'
-import { assignmentConflict, assignmentNeedsReview, hasStandingLimit } from './assignment-guard.ts'
+import { deliveryMismatch, handoffConflict, handoffNeedsReview, missingStandingLimit } from './assignment-guard.ts'
+import { unquotedInstruction } from '../core/source-instructions.ts'
 import { assignmentSchema, boundAssignment } from './worker-assignment.ts'
 import { selectHandoffMaterials, sourceRequiresMaterialReview, type HandoffMaterialRef } from '../core/handoff-materials.ts'
 import { adoptsPreviousInstruction, hasCompleteMaterialSourceContext, resolveFinalHandoffReferences, handoffOmittedCount, orcIssueFields, sourceRequiresPlanOnly, type HandoffSnapshot } from '../core/command-handoff.ts'
@@ -181,12 +182,19 @@ export function compileCommandHandoff(snapshot: HandoffSnapshot, raw: unknown): 
   const fileBinding=bindWorkspaceFileRequirements([snapshot.current,...(adopted?[adopted]:[]),...(answer?[answer]:[])],byId,r.workspace_file_requirements,snapshot.current.text)
   if(fileBinding.needsClarification)return {kind:'clarify',reason:'handoff_open_conditions',fields:['workspace_file_requirements'],message:checkFileScope}
   const workspace_file_requirements=fileBinding.requirements
-  if (r.assignment && !refs.length && hasStandingLimit(snapshot.context))
+  // Optional execution hints cannot decide whether an instruction applies.
+  // Check the original message even when the ordinary planner will do the work.
+  if (missingStandingLimit(snapshot.context, refs))
     return {kind:'clarify', reason:'handoff_context_unresolved', fields:['source_message_ids'], message:'上文的执行限制仍适用于这次任务吗？'}
-  const conflict = r.assignment && assignmentConflict(snapshot.current.text, r.assignment, constraints, !!r.workflow, !!refs.length)
+  const currentConstraints = constraints.filter(c => c.source_message_id === snapshot.current.message_id)
+  const conflict = handoffConflict(snapshot.current.text, currentConstraints, !!r.workflow, !!refs.length)
   if (conflict) return { kind:'clarify', reason:'handoff_open_conditions', fields:['assignment'], message:conflict }
-  const missingReview = r.assignment && (assignmentNeedsReview(snapshot.current.text) || sourceRequiresMaterialReview(snapshot.current.text)
-    || explicitApprovalNames(snapshot.current.text).length > 0) && !constraints.some(c => c.kind === 'approval_before')
+  if (r.assignment && deliveryMismatch(snapshot.current.text,
+    r.assignment.results.flatMap(result => result.kind === 'artifact' ? [result.file_name] : []))) {
+    return {kind:'clarify', reason:'handoff_open_conditions', fields:['assignment'], message:'交付文件与原要求不一致，暂不执行。'}
+  }
+  const missingReview = (handoffNeedsReview(snapshot.current.text) || sourceRequiresMaterialReview(unquotedInstruction(snapshot.current.text))
+    || explicitApprovalNames(snapshot.current.text).length > 0) && !currentConstraints.some(c => c.kind === 'approval_before')
   const planOnly = !!answer || sourceRequiresPlanOnly(snapshot) || r.plan_only || r.workflow || materials.length > 0 || missingReview
   const contract=requirementsContractSchema.safeParse({version:1,start_policy:planOnly?'plan_only':'immediate',sources,...(r.workflow&&{workflow_references:[r.workflow]}),
     constraints,

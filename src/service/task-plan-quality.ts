@@ -1,3 +1,4 @@
+import { deliveryMismatch } from './assignment-guard.ts'
 import { localTextExport } from './local-text-export.ts'
 import { storedExplicitFormSources, type FormSource } from '../core/explicit-form-intake.ts'
 import { readWorkspaceFileDirective } from '../core/workspace-file-directive.ts'
@@ -143,6 +144,12 @@ export function evaluateTaskPlanQuality(brief: PlanInput, proposal: TaskPlanProp
       const current = contract.sources.find(source => source.message_id === contract.handoff?.command_message_id)
       const adopted = contract.sources.find(source => source.message_id === contract.handoff?.adopted_message_id)
       const answer = contract.sources.find(source=>source.message_id===contract.handoff?.panel_answer?.message_id)
+      // Full planning may omit the optional single-worker result hints entirely.
+      // Compare the actual file contract, not the presence of those hints.
+      if (current && !contract.workspace_file_requirements?.length && deliveryMismatch(current.text, proposal.deliverables.flatMap(({ acceptance }) =>
+        acceptance.kind === 'artifact' && acceptance.file_name ? [acceptance.file_name] : []))) {
+        issues.deliverables.push('交付文件与原要求不一致，请核对文件名和格式。')
+      }
       const form = storedExplicitFormSources(brief)
       const sourceTexts = new Map(contract.sources.map(source => [source.message_id, source.text]))
       const legacy = form.pinned ? contract.sources.filter(source => /^legacy-form-[0-9a-f]{64}$/u.test(source.message_id)) : []

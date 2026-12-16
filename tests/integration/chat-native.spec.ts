@@ -904,6 +904,15 @@ it('consumes each dispatch in one native batch as its own turn and run', async (
     const human = test.session('work', 'parent')
     const firstGoal = '整理第一份办公室事项并交付 first.md'
     const secondGoal = '整理第二份办公室事项并交付 second.md'
+    // The two plans need different files. A shared report.md would now fail
+    // the original filename check before the second turn can be exercised.
+    const proposal = test.planner.getMockImplementation()!
+    test.planner.mockImplementation(async input => {
+      const plan = await proposal(input)
+      const file_name = input.goal === firstGoal ? 'first.md' : 'second.md'
+      return {...plan,deliverables: [{title:file_name,node_id:'draft',goal_ids:['goal'],
+        acceptance:{kind:'artifact' as const,file_name,minimum_bytes:8}}]}
+    })
     const first = user('/orc ' + firstGoal)
     const second = user('/orc ' + secondGoal)
     const admitted = await human.admitMany([first, second])
@@ -3767,6 +3776,85 @@ it.each([
     expect(count(test.profileService!,'runs')).toBe(0)
     if(kind!=='operator'&&kind!=='me')expect(count(test.profileService!,'task_plans')).toBe(0)
   }finally{await test.close()}
+})
+
+it.each([
+  ['preview', '整理数字', '下一条 /orc 只生成计划，暂不执行。'],
+  ['standing', '整理数字', '以下任务须经我审批。严禁联网和读取工作区。'],
+  ['owner', '等我确认后再整理材料，生成报告'],
+  ['named', '须经财务小林审批，才能生成报告'],
+  ['network', '整理这份报告，严禁联网'],
+  ['role', '只允许固定角色「财务复核员」整理数字'],
+  ['workflow', '请按已有流程「财务复核」v2 生成报告'],
+  ['history', '按上文限制整理表格'],
+  ['pdf', '把报告导出为 PDF'],
+  ['wrong-name', '整理事项并交付 first.md'],
+] as const)('retains source limits without a single worker order (%s)',async(kind,text,prior?:string)=>{
+  const test=await fixture({handoff:s=>({
+    proposed_brief:s.current.text,source_message_ids:[s.current.message_id],constraints:[],open_conditions:[],
+  })})
+  try {
+    const h=test.session('work','unassigned-'+kind)
+    if(prior)await h.admit(user(prior))
+    await h.admit(user('/orc '+text))
+    const outcome=await h.call()
+    expect(outcome.state).not.toBe('started')
+    expect(count(test.profileService!,'runs')).toBe(0)
+    if(kind==='owner')expect(outcome.state).toBe('plan_ready')
+  } finally {await test.close()}
+})
+
+it.each(['只回复文字，整理数字','整理数字，只在聊天中回复，不要生成任何文件'])(
+  'prevents file substitution in either planner for %s', async text => {
+    for (const shortcut of [true,false]) {
+      const test=await fixture({handoff:s=>({
+        proposed_brief:s.current.text,source_message_ids:[s.current.message_id],constraints:[],open_conditions:[],
+        ...(shortcut && {assignment:{results:[{kind:'artifact',title:'报告',file_name:'report.md',minimum_bytes:1}]}}),
+      })})
+      try {
+        const h=test.session('work','text-only-'+shortcut)
+        await h.admit(user('/orc '+text))
+        const result=await h.call()
+        expect(result.state).not.toBe('started')
+        expect(count(test.profileService!,'runs')).toBe(0)
+      } finally {await test.close()}
+    }
+  })
+
+it('does not use an unrelated reference to hide a standing instruction or restore a spent one',()=>{
+  const prior=user('下一条 /orc 只生成计划，暂不执行。')
+  const casual=user('天气不错')
+  const current=user('/orc 整理数字')
+  const compile=(history:ReturnType<typeof user>[],order:boolean)=>{
+    const snap=captureOrcHandoff(history.map(data=>({type:'user/message',data})),current.id,parseOrcCommand('/orc 整理数字')!,[],current)
+    return compileCommandHandoff(snap,{
+      proposed_brief:snap.current.text,source_message_ids:[casual.id,snap.current.message_id],
+      constraints:[],open_conditions:[],...(order&&{assignment:defaultOrder(snap).assignment}),
+    })
+  }
+  for (const order of [true,false]) {
+    expect(compile([prior,casual],order)).toMatchObject({kind:'clarify',reason:'handoff_context_unresolved'})
+    expect(compile([prior,user('/orc 整理上月数据'),casual],order).kind).toBe('ready')
+  }
+})
+
+it.each([
+  ['@角色「原排版员」 整理数字', true],
+  ['@角色「原排版员」 严禁联网，整理数字', false],
+  ['@角色「原排版员」 只允许该角色整理数字', false],
+  ['请交给@角色「财务复核员」整理数字', false],
+  ['请交给角色「财务复核员」整理数字', false],
+] as const)('preserves a bare role mention without treating it as authority (%s)',(text,ordinary)=>{
+  const m=user('/orc '+text)
+  const snap=captureOrcHandoff([],m.id,parseOrcCommand('/orc '+text)!,[],m)
+  for(const include of [true,false]){
+    const result=compileCommandHandoff(snap,{
+      proposed_brief:text,source_message_ids:[m.id],constraints:[],open_conditions:[],
+      ...(include&&{assignment:defaultOrder(snap).assignment}),
+    })
+    expect(result.kind==='ready').toBe(ordinary)
+    if(result.kind==='ready')expect(result.request.requirements_contract.sources[0]?.text).toBe(text)
+  }
 })
 
 it('routes an explicit team to coordination and keeps quoted instructions as data', () => {

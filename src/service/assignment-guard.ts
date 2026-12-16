@@ -1,8 +1,9 @@
 import { unquotedInstruction, withholdsTaskLaunch } from '../core/source-instructions.ts'
 import { contractAgentRoster, type TaskRequirement } from '../core/task-requirements.ts'
-import type { WorkerAssignment } from './worker-assignment.ts'
+import { describesWorkspaceExample } from '../core/workspace-file-directive.ts'
+import type { HandoffMessage } from '../core/command-handoff.ts'
 
-// Veto inconsistent shortcuts. None of these observations grants authority,
+// Veto inconsistent handoffs before choosing a planner. No check grants authority,
 // selects an executor, starts a task, or substitutes for approval.
 // An omitted binding is a reason to reject this proposal. The order of the
 // name and the designator, quotation marks and whitespace are immaterial.
@@ -14,8 +15,8 @@ const otherReviewer = /(?:经|待|等|让|由|交给|请|取得|获得|通过|�
 const accessLimits: Array<[TaskRequirement['kind'],RegExp]> = [
   ['no_network', /(?:不(?:得|要|可|许|允许)?|禁止|严禁|勿)(?:使用)?(?:联网|网络|访问网络|上网)|\b(?:offline only|no network|without (?:the )?internet)\b/iu],
   ['no_external_send', /(?:不(?:得|要|可|许|允许)?|禁止|严禁|勿)(?:对外发送|外发|外传|上传)|\b(?:do not|never) (?:send|upload|share)\b/iu],
-  ['no_workspace_read', /(?:不(?:得|要|可|许|允许)?|禁止|严禁|勿)(?:读取|访问)(?:本地|项目|工作区|文件)/u],
-  ['no_workspace_files', /(?:不(?:得|要|可|许|允许)?|禁止|严禁|勿)(?:修改|写入|写|新增|创建|生成)(?:本地|项目|工作区|文件)/u],
+  ['no_workspace_read', /(?:不(?:得|要|可|许|允许)?|禁止|严禁|勿)(?:读取|访问)(?:任何)?(?:本地|项目|工作区|文件)/u],
+  ['no_workspace_files', /(?:不(?:得|要|可|许|允许)?|禁止|严禁|勿)(?:修改|写入|写|读写|新增|创建|生成)(?:任何)?(?:本地|项目|工作区|文件)/u],
   ['no_external_tools', /(?:不(?:得|要|可|许|允许)?|禁止|严禁|勿)(?:使用|调用)(?:外部)?工具/u],
 ]
 const resultVerb = /(?:保存|另存|导出|输出|转换成|转换|转存|交付|写入|存为|返回文件|生成|转成|整理成|创建|制作|转为|写成|做成|产出|提供|给我|发我|文件名为?|\b(?:save|generate|convert|deliver|export|produce|create|write)\b)/iu
@@ -49,9 +50,13 @@ function outputSuffix(verb:string, suffix:string) {
   return initial?.segment === match[0] ? suffix.slice(match[0].length) : suffix
 }
 
-function deliveryMismatch(text: string, assignment: WorkerAssignment) {
-  const files = assignment.results.flatMap(r => r.kind === 'artifact' ? [r.file_name.normalize('NFC').toLowerCase()] : [])
+const chatDelivery = /(?:只|仅|只需|只要|只用|仅需)(?:(?:在|用|通过)(?:当前)?(?:对话|会话|聊天)(?:中|里)?)?(?:回复|返回|输出)(?:纯)?(?:文字|文本|正文)|(?:只|仅)在(?:当前)?(?:对话|会话|聊天)(?:中|里)?回复|(?:不(?:要|得|允许)?|禁止)(?:生成|创建|交付|输出)(?:任何)?文件|\b(?:text only|reply only in chat|no files)\b/iu
+
+export function deliveryMismatch(text: string, names: readonly string[]) {
+  if (names.length && chatDelivery.test(unquotedInstruction(text))) return true
+  const files = names.map(name => name.normalize('NFC').toLowerCase())
   if (files.length !== new Set(files).size) return true
+  if (describesWorkspaceExample(text)) return false
   const extensions = new Set(files.map(name => name.split('.').at(-1)))
   if (extensions.has('md')) extensions.add('markdown')
   if (extensions.has('markdown')) extensions.add('md')
@@ -83,15 +88,20 @@ function deliveryMismatch(text: string, assignment: WorkerAssignment) {
 
 function bindingHints(text: string) {
   const source = text.normalize('NFKC')
-  const labeled = unquotedInstruction(source,undefined,'\u0002')
+  // A bare leading @ mention is a legacy hint. Keep it in the evidence.
+  // A directive to use that person (or any further restriction) still binds.
+  const labeled = unquotedInstruction(source.replace(/^\s*@角色「[^」\r\n]+」[ \t]+(?=\S)/u,''),undefined,'\u0002')
   const instruction = unquotedInstruction(source).replace(/[\t ]+/gu,' ').replace(/(?<=[\p{Script=Han}]) +(?=[\p{Script=Han}])/gu,'')
   return {instruction, role:namedRole.test(instruction) || namedRole.test(labeled),
-    workflow:pinnedWorkflow.test(instruction) || pinnedWorkflow.test(labeled)}
+    workflow:[instruction,labeled].some(s => pinnedWorkflow.test(s.replace(/按(?:照)?正常流程(?=生成|创建|处理|操作|执行)/gu,'')))}
 }
 
-export function assignmentConflict(text: string, order: WorkerAssignment, constraints: TaskRequirement[], hasWorkflow: boolean, hasContext: boolean) {
+export function handoffConflict(text: string, constraints: TaskRequirement[], hasWorkflow: boolean, hasContext: boolean) {
   const {instruction,role,workflow} = bindingHints(text)
-  if (!hasContext && contextual.test(instruction)) return '这次要沿用上文的哪些限制？'
+  // “上述三份” can point at the list in this very message.
+  const contextText = /(?:^|\n)\s*1[.、][^\n]+\n\s*2[.、]/u.test(instruction)
+    ? instruction.replace(/上述(?=[一二三四五六七八九十数几多0-9]+(?:份|项|个|条))/gu,'') : instruction
+  if (!hasContext && contextual.test(contextText) && !describesWorkspaceExample(text)) return '这次要沿用上文的哪些限制？'
   if (role && !contractAgentRoster([{text}])) return '指定的执行角色尚未绑定，暂不派给默认代理。'
   if (!hasWorkflow && workflow) return '指定的工作流和版本尚未核实，暂不改用其他流程。'
   if (otherReviewer.test(instruction) && !constraints.some(c => c.kind === 'approval_before' && c.reviewer.kind === 'named')) {
@@ -102,16 +112,16 @@ export function assignmentConflict(text: string, order: WorkerAssignment, constr
       return '执行范围与原文限制不一致，暂不执行。'
     }
   }
-  if (deliveryMismatch(text,order)) return '交付文件与原要求不一致，暂不执行。'
 }
 
 // Only an explicit, still prospective instruction from a human can
 // invalidate the evidence that the current command is self-contained.
-export function hasStandingLimit(context: readonly {role:string;text:string}[]) {
+export function missingStandingLimit(context: readonly HandoffMessage[], references: readonly HandoffMessage[]) {
+  const cited = new Set(references.filter(m => m.role === 'user').map(m => m.message_id))
   const isCommand = (m:{role:string;text:string}) => m.role === 'user' && /^\s*\/orc(?:\s|$)/iu.test(m.text)
   const lastCommand = context.findLastIndex(isCommand)
   return context.some((m,index) => {
-    if (m.role !== 'user' || isCommand(m)) return false
+    if (m.role !== 'user' || isCommand(m) || cited.has(m.message_id)) return false
     const {instruction:text,role,workflow} = bindingHints(m.text)
     const ongoing = /(?:以后|今后|之后的|往后|后续|以下任务|接下来|所有任务|每次|一律|始终|从现在|全程|一直|从下一[^，。\n]{0,24}起|from now on|all future|every task)/iu.test(text)
     const oneOff = index > lastCommand && /(?:下一(?:次|条|项|个)|next task)/iu.test(text)
@@ -121,7 +131,9 @@ export function hasStandingLimit(context: readonly {role:string;text:string}[]) 
   })
 }
 
-export function assignmentNeedsReview(text: string) {
+export function handoffNeedsReview(text: string) {
   const instruction = unquotedInstruction(text).replace(/(?:^|[，。；,\n])\s*(?:无需|不必|不用|不需要)(?:再次|重复|额外)?(?:确认|审批|批准)(?=\s*(?:[，。；,\n]|$))/gu,' ')
-  return review.test(instruction) || review.test(instruction.replace(/\s+/gu,''))
+  // A requested deliverable can itself be an audit report.
+  const action = instruction.replace(/(?:交付|生成|撰写|编写|输出|制作)(?:一份)?审核报告/gu,' ')
+  return review.test(action) || review.test(action.replace(/\s+/gu,''))
 }

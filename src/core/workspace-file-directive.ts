@@ -33,12 +33,19 @@ export function abandonsEarlierWorkspaceInstruction(text: string): boolean {
   return abandonsEarlier.test(unquotedInstruction(text).trimStart())
 }
 
+function exampleClauses(clauses: string[]): boolean {
+  return !!clauses[0] && (example.test(clauses[0]) || clauses.some(clause => precedingExample.test(clause)))
+}
+
+export function describesWorkspaceExample(text: string): boolean {
+  return exampleClauses(instructionClauses(unquotedInstruction(planningPreamble(text).remainder)))
+}
+
 export function workspaceInstructionDisposition(text: string): 'operative' | 'inactive' | 'conflict' {
   const clauses = instructionClauses(unquotedInstruction(planningPreamble(text).remainder))
   const first = clauses[0]
-  if (!first || example.test(first) || precedingExample.test(first) || textOnly.test(first)) return 'inactive'
+  if (!first || exampleClauses(clauses) || textOnly.test(first)) return 'inactive'
   const negation = clauses.findIndex(clause => noOperation.test(clause))
-  if (clauses.slice(1).some(clause => precedingExample.test(clause))) return 'inactive'
   if (negation === 0) return workspaceCitationSignals(clauses.slice(1).join('。')) ? 'conflict' : 'inactive'
   return negation > 0 ? 'conflict' : 'operative'
 }
