@@ -498,3 +498,15 @@ G1–G5 签署依赖的专项从 `01b3571` 开始。候选范围、默认联检�
 | [补充审批 第 1 轮](audits/S6-two-step-interaction-independent-audit-round1.md) | `daecbb94c` | 未通过 | 0 | 3 | 2 | — | 有反例，需复审 |
 | [补充审批 第 2 轮](audits/S6-two-step-interaction-independent-audit-round2.md) | `de0723aed` | 未通过 | 0 | 0 | 1 | — | 有反例，需复审 |
 | [补充审批 第 3 轮](audits/S6-two-step-interaction-independent-audit-round3.md) | `30a00d2f9` | 通过 | 0 | 0 | 0 | — | 候选核验，发布另审 |
+
+### 2026-12-16 · 两步派工 · 最终验收
+
+| 审计范围 | 候选 | 结论 | P0 | P1 | P2 | P3 | 性质 |
+|---|---|---|---|---|---|---|---|
+| [全链路 第 1 轮](audits/S6-two-step-release-independent-audit-round1.md) | `73f16a857` | 未通过 | 0 | 1 | 0 | — | 交接缺少简化派工信息时遗漏原文约束 |
+| [全链路 第 2 轮](audits/S6-two-step-release-independent-audit-round2.md) | `85369b150` | 未通过 | 0 | 3 | 1 | — | 补齐读写限制、角色与成果核验 |
+| [全链路 第 3 轮](audits/S6-two-step-release-independent-audit-round3.md) | `ee63489de` | 未通过 | 0 | 2 | 0 | — | 人数与人选必须分别核对 |
+| [全链路 第 4 轮](audits/S6-two-step-release-independent-audit-round4.md) | `a26e194a8` | 未通过 | 0 | 2 | 0 | — | 冒号和后置并行写法可漏检 |
+| [全链路 第 5 轮](audits/S6-two-step-release-independent-audit-round5.md) | `852321dfe` | 未通过 | 0 | 1 | 0 | — | 未加引号的人名可被忽略 |
+| [全链路 第 6 轮](audits/S6-two-step-release-independent-audit-round6.md) | `63eb53245` | 未通过 | 0 | 0 | 1 | — | 独立复审无阻断，修正误问后再做同版全量 |
+| [全链路 第 7 轮](audits/S6-two-step-release-independent-audit-round7.md) | `edcaebacd` | 通过 | 0 | 0 | 0 | — | 同一候选独立复核及完整回归，保留性能与平台范围 |
