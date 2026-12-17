@@ -287,7 +287,7 @@ export function PanelApp(props: PanelAppProps) {
   } else if (route === 'memory') {
     screen = props.additionalScreens?.memory
       ?? <MemoryPanel api={api} commands={taskCommands} recovery={memoryRecovery} memoryEnabled={props.memoryEnabled} proposalOnly={props.memoryProposalOnly}
-        reloadVersion={reloadVersion} onSnapshot={onSnapshot} onOpenDecisions={() => navigate('decisions')} onOpenTasks={() => navigate('tasks')} />
+        reloadVersion={reloadVersion} onSnapshot={onSnapshot} onOpenDecisions={id => id ? openDecision(id) : navigate('decisions')} onOpenTasks={() => navigate('tasks')} />
   } else if (route === 'settings' && props.focusOnly && props.initialRoute === 'settings') {
     screen = <section className="ops-page ops-settings-page">
       <header className="ops-page-header"><div><h1>审批设置</h1>

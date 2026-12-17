@@ -86,8 +86,8 @@ export const REVIEW_LAYOUT_CSS = `
 .ops-memory-page .ops-memory-entry-header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 14px; }
 .ops-memory-page .ops-memory-entry-title { margin: 0; font-size: ${FONT_PX.body}px; font-weight: 600; }
 .ops-memory-page .ops-memory-entry-content { margin: 0; color: ${COLOR.inkMuted}; font-size: ${FONT_PX.body}px; line-height: 1.8; white-space: pre-wrap; }
-.ops-memory-page .ops-memory-detail { margin: 4px 0 0; padding: 14px 16px; border-left: 2px solid #b7c7df; background: ${COLOR.sidebar}; border-radius: 5px; }
-.ops-memory-page .ops-memory-detail p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ops-decisions-page .ops-memory-detail, .ops-memory-page .ops-memory-detail { margin: 4px 0 0; padding: 14px 16px; border-left: 2px solid #b7c7df; background: ${COLOR.sidebar}; border-radius: 5px; }
+.ops-decisions-page .ops-memory-detail p, .ops-memory-page .ops-memory-detail p { margin: 6px 0 0; color: ${COLOR.inkMuted}; font-size: ${FONT_PX.body}px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ops-memory-page .ops-memory-batch { display: grid; gap: 10px; min-width: 0; margin-top: 16px; padding-top: 16px; border-top: 1px solid ${COLOR.line}; }
 .ops-memory-page .ops-memory-section > .ops-memory-batch:first-of-type { margin-top: 0; padding-top: 0; border-top: 0; }
 .ops-memory-page .ops-memory-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }

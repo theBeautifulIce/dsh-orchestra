@@ -167,6 +167,9 @@ describe('记忆批次只读投影', () => {
       expect(listMemoryBatches(db,{projection:'preview'}).items[0]?.source_run_id).toBe('source')
       expect(listMemoryBatches(db).items[0]!.items[0]!.content).toBe(content)
       expect(()=>getMemoryItem(db,{batch_id:'another',client_key:'entry'})).toThrow(/未找到/)
+      withTx(db, tx => { tx.run("UPDATE runs SET status='failed' WHERE run_id='source'") })
+      expect(getMemoryItem(db,{batch_id:'batch',client_key:'entry'}).item.source).toBeNull()
+      expect(listMemoryBatches(db,{projection:'preview'}).items[0]?.source_run_id).toBeUndefined()
     } finally {db.raw.close()}
   })
 

@@ -229,6 +229,16 @@ it('真实 HTTP 事件入口要求认证，固定版本，重放同一事件；�
     expect((await request(service, '/enabled', { ...pause, operation_id: uuidv7() })).status).toBe(409)
     const paused = { ...firstEvent, event_id: 'project-ready-2' }
     expect(await (await request(service, '/event', paused)).json()).toMatchObject({ data: { replayed: false, items: [] } })
+    const archived = { ...pause, expected_revision: rule.revision + 1, enabled: true, operation_id: uuidv7() }
+    const archive = (at: string | null) => withTx(service.orchestra.db, tx => {
+      tx.run('UPDATE tasks SET archived_at=? WHERE task_id=?', [at, rule.task_id])
+    })
+    archive(NOW)
+    expect(await (await request(service, '/enabled', archived)).json()).toMatchObject({error:{code:'STALE_GENERATION'}})
+    expect(await (await request(service, '?task_id=' + rule.task_id)).json()).toMatchObject({
+      data:{items:[{enabled:false,revision:rule.revision+1}]},
+    })
+    archive(null)
     service.orchestra.commands.setWorkflowStatus({
       workflowId,status:'disabled',expectedStatus:'active',now:NOW,actor:'tester',operationId:uuidv7(),
     })

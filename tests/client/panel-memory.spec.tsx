@@ -726,3 +726,45 @@ it('requests one memory body only when its preview is expanded', async () => {
     expect(details).toEqual([['batch-77','item-1']])
   }finally{view.unmount()}
 })
+
+it.each(['memory', 'decisions'])('从 %s 在审批前核对同批次提议，读取失败可重试，未展开时不取全文', async (entry) => {
+  const reads: string[][] = []
+  const item = memoryItem({ status: 'proposed', content: null, source: null, content_deferred: true })
+  const { api, posts } = panelService(q => {
+    if (q.path === '/v1/memory/items/get') {
+      reads.push([q.params.get('batch_id')!, q.params.get('client_key')!])
+      if (reads.length === 1) return { ok: false, error: { code: 'NOT_FOUND', message: '暂时无法读取', retryable: true } }
+      return { ok: true, data: { item: memoryItem({ status:'proposed', content: '尚未写入的提议全文', source: '任务记录 · 来源运行 run-123' }) } }
+    }
+    if (q.path === '/v1/decisions') return { ok: true, data: page([decisionView({
+      decision_id: 'dec-123', kind: 'audit_result',
+      payload: approvalCardPayload({ batch_id: 'batch-77', items: [item] }),
+    })]) }
+    return { ok: true, data: page([memoryBatch({ status: 'awaiting_human', decision_id: 'dec-123',
+      applied_count: 0, pending_count: 1, source_run_id: 'run-123', items: [item] })]) }
+  })
+  let target: string | undefined
+  const view = await renderPanel(entry === 'memory'
+    ? <MemoryPanel api={api} onOpenDecisions={id => { target = id }} /> : <DecisionInbox api={api} />)
+  const click = (label: string) => view.click(view.findAll('button').find(b => b.textContent === label)!)
+  try {
+    if (entry === 'decisions') await openApprovalDetail(view)
+    await view.flush()
+    expect(reads).toHaveLength(0)
+    expect(view.text()).not.toContain('尚未写入的提议全文')
+    await click('展开看全文与来源')
+    await view.flush()
+    await click('重试')
+    await view.flush()
+    expect(reads).toEqual([['batch-77','item-1'], ['batch-77','item-1']])
+    expect(view.text()).toContain('尚未写入的提议全文')
+    expect(view.text()).toContain('任务记录 · 来源运行 run-123')
+    await click('收起')
+    expect(view.text()).not.toContain('尚未写入的提议全文')
+    if (entry === 'memory') {
+      await click('查看审批')
+      expect(target).toBe('dec-123')
+    }
+    expect(posts).toHaveLength(0)
+  } finally { view.unmount() }
+})

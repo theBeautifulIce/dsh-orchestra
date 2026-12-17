@@ -1,3 +1,4 @@
+import { MemoryDisclosure } from './memory-disclosure.tsx'
 import { ApprovalRegister } from './approval-register.tsx'
 import { ReworkPanel } from './rework-panel.tsx'
 import type { ReworkApi } from '../api/rework.ts'
@@ -218,6 +219,7 @@ export function DecisionInbox({ api, commands, rework, reworkPlannerEnabled, rel
   const renderCard = (decision: DecisionView) => <div key={decision.decision_id}>
     {!decisionId && checks(decision.decision_id)}
     <DecisionCard
+      api={api}
       decision={decision}
       commands={history || failed || loading || !canWrite ? undefined : commands}
       onManage={!history&&!failed&&!loading&&onManageDecision ? ()=>onManageDecision(decision) : undefined}
@@ -326,6 +328,7 @@ export function readMemoryApprovalCard(payload: unknown): MemoryApprovalCard | n
     title: payload.title,
     summary_line: payload.summary_line,
     items: rawItems.map((item) => ({
+      client_key: typeof item.client_key === 'string' ? item.client_key : undefined,
       layer: typeof item.layer === 'string' ? item.layer : '',
       title: typeof item.title === 'string' ? item.title : '',
       digest: typeof item.digest === 'string' ? item.digest : '',
@@ -349,6 +352,7 @@ export function readMemoryApprovalCard(payload: unknown): MemoryApprovalCard | n
 }
 
 function DecisionCard(props: {
+  api: ResourcesApi
   decision: DecisionView
   commands?: DecisionCommandsApi
   developerView: boolean
@@ -389,6 +393,7 @@ function DecisionCard(props: {
   const memoryCard = useMemo(() => readMemoryApprovalCard(decision.payload), [decision.payload])
   if (memoryCard && decision.status !== 'resolved') {
     return <MemoryApprovalCardView
+      api={props.api}
       decision={decision}
       card={memoryCard}
       commands={props.commands}
@@ -488,6 +493,7 @@ function DecisionCard(props: {
 
 /** 记忆审批卡：标题、首行、每条一行、两个按钮；技术编号只在开发者视图里出现。 */
 function MemoryApprovalCardView(props: {
+  api: ResourcesApi
   decision: DecisionView
   card: MemoryApprovalCard
   onManage?: ()=>void
@@ -499,6 +505,7 @@ function MemoryApprovalCardView(props: {
   confirmation?: ReactNode
 }) {
   const { decision, card } = props
+  const [opened, setOpened] = useState<string | null>(null)
   const actionDescriptionId = useId()
   const missing = decision.projection_missing ?? []
   // 按标签找服务端给的按钮与 resolution；找不到就是服务端没投影出来，这里不替它编。
@@ -521,11 +528,15 @@ function MemoryApprovalCardView(props: {
       {decision.task_title && <><dt>所属任务</dt><dd>{decision.task_title}</dd></>}
       {decision.expires_at && <><dt>处理期限</dt><dd>{formatDate(decision.expires_at)} · 到期未批准，批次关闭。</dd></>}
     </dl>}
+    {card.batch_id && card.items.some(item => !item.client_key) &&
+      <p className="ops-meta">历史审批卡未记录条目编号，可在记忆管理中按批次核对原文。</p>}
     <ul className="ops-memory-proposals">
       {card.items.map((item, index) => <li key={`${item.layer}-${index}`}>
         <p className="ops-memory-item-title"><span className="ops-memory-layer">层：{item.layer}</span><span> · </span><strong>{item.title}</strong></p>
         <p style={mutedStyle}>{item.digest}</p>
         <p className="ops-memory-proposal-reason"><span>建议依据</span>{optionalReason(item.judge_reason)}</p>
+        {card.batch_id && item.client_key && <MemoryDisclosure api={props.api} batchId={card.batch_id}
+          item={{ ...item, client_key: item.client_key }} opened={opened} onOpen={setOpened} />}
       </li>)}
     </ul>
     {props.developerView && <dl className="ops-review-technical">

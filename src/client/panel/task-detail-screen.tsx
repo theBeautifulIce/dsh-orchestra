@@ -354,19 +354,25 @@ function TaskTriggerCard({ api, task, commands, reloadVersion }: {
   if (readError) return <ReadError onRetry={() => setRetry((count) => count + 1)} />
   if (trigger === undefined) return <p role="status" style={mutedStyle}>正在读取触发配置…</p>
   if (!trigger) return <div className="task-drawer-card task-schedule-card" data-orchestra-motion="block">此任务没有已登记的触发配置。</div>
+  const archived = task.archived_at != null
+  const deleted = !!task.controls?.deleted_at
   const scheduled = trigger.kind === 'scheduled'
   const zone = trigger.time_zone ?? undefined
   return <div className="task-drawer-card task-schedule-card" data-orchestra-motion="block">
     <dl className="task-run-facts">
       <div><dt>{scheduled ? '排期' : '事件类型'}</dt><dd>{scheduled ? `每天 ${trigger.daily_time}` : trigger.event_type}</dd></div>
       <div><dt>{scheduled ? '下次触发' : '触发器状态'}</dt><dd>{!trigger.enabled ? '已暂停'
+        : deleted ? '已删除，不再触发'
+        : archived ? '已归档，触发将跳过'
         : trigger.workflow_available === false ? '绑定流程不可用，触发将跳过'
         : scheduled ? (trigger.next_fire_at ? formatTaskDate(trigger.next_fire_at, zone) : '暂无排期') : '等待匹配事件'}</dd></div>
       {zone && <div><dt>时区</dt><dd>{zone}</dd></div>}
       {trigger.last_fired_at && <div><dt>上次触发</dt><dd>{formatTaskDate(trigger.last_fired_at, zone)}</dd></div>}
     </dl>
-    {trigger.workflow_available === false && <p role="status" className="ops-meta">流程 {trigger.workflow_id} · v{trigger.workflow_version} 已停用或不可用。请先在流程管理中恢复该版本。</p>}
-    {commands && <PanelCommandButton disabled={writing || (!trigger.enabled && trigger.workflow_available === false)} style={{ ...quietButtonStyle, marginTop: 9 }} onClick={() => { void toggle(trigger) }}>
+    {archived && !deleted && <p role="status" className="ops-meta">{trigger.enabled
+      ? '取回任务后，规则将按原配置继续生效。' : '请先取回任务，再恢复触发。'}</p>}
+    {!deleted && trigger.workflow_available === false && <p role="status" className="ops-meta">流程 {trigger.workflow_id} · v{trigger.workflow_version} 已停用或不可用。请先在流程管理中恢复该版本。</p>}
+    {commands && !deleted && <PanelCommandButton disabled={writing || (!trigger.enabled && (archived || trigger.workflow_available === false))} style={{ ...quietButtonStyle, marginTop: 9 }} onClick={() => { void toggle(trigger) }}>
       {writing ? '正在更新…' : trigger.enabled ? '暂停触发' : '恢复触发'}
     </PanelCommandButton>}
     {writeError && <p role="alert" data-orchestra-motion="notice" style={mutedStyle}>{writeError}</p>}

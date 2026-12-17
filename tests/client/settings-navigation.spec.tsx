@@ -101,3 +101,40 @@ it('模型菜单仅指向当前宿主实际渲染的标题', async () => {
     }
   } finally { view.unmount() }
 })
+
+it('保存期间请求离开，回执抵达后同步更新退出提示，不再警告放弃已保存的设置', async () => {
+  const writing = deferred<Response>()
+  let saved = false
+  const defaults = { task_seconds: 30, workflow_seconds: 45, idle_seconds: 30, stage_seconds: 120, request_seconds: 180 }
+  const limits = { task_seconds: 600, workflow_seconds: 600, idle_seconds: 300, stage_seconds: 600, request_seconds: 900 }
+  const client = createApiClient('http://panel.test', async (input, init) => {
+    if (new URL(String(input)).pathname !== '/v1/settings/planning-timeouts') return success({ items: [], next_cursor: null })
+    if (init?.method === 'POST') return writing.promise
+    return success({ revision: Number(saved), values: saved ? { ...defaults, task_seconds: 31 } : defaults, defaults, limits,
+      overridden: saved, legacy_timeout_ms: null, branches: { task: 'streaming', automatic_workflow: 'streaming', standalone_workflow: 'streaming' } })
+  })
+  const view = await renderPanel(<PanelApp client={client} serviceConnected planningTimeoutsEnabled />)
+  const click = (label: string) => view.click(view.findAll('button').find(b => b.textContent === label)!)
+  try {
+    await click('设置')
+    await view.flush()
+    await click('规划时限')
+    const input = view.container.querySelector<HTMLInputElement>('input[type=number]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '31')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await click('保存规划时限')
+    await click('任务')
+    const dialog = () => view.container.querySelector('dialog')?.textContent
+    expect(dialog()).toContain('正在提交')
+    await act(async () => { saved = true; writing.resolve(success({ revision: 1 })) })
+    await view.flush()
+    expect(view.text()).toContain('已保存。')
+    expect(dialog()).not.toContain('正在提交')
+    expect(dialog()).not.toContain('放弃并离开')
+    expect(dialog()).toContain('没有未保存的修改')
+    await click('离开设置')
+    expect(view.findAll('nav button').find(b => b.textContent === '任务')?.getAttribute('aria-current')).toBe('page')
+  } finally { view.unmount() }
+})

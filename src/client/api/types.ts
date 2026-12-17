@@ -75,6 +75,7 @@ export type MemoryBatchView = {
 
 /** 审批卡上的一条建议。 */
 export type MemoryApprovalCardItem = {
+  client_key?: string
   layer: string
   title: string
   digest: string

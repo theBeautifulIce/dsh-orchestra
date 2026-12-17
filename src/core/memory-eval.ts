@@ -288,7 +288,7 @@ export function buildEvaluateRequest(input: BuildEvaluateRequestInput): BuildEva
 
 // ---------------------------------------------------------------- 审批卡文案（规格 9.6 行 725-734）
 
-export type ApprovalCardItem = { layer: string; title: string; digest: string; judge_reason: string }
+export type ApprovalCardItem = { client_key?: string; layer: string; title: string; digest: string; judge_reason: string }
 
 export type ApprovalCardButton = { label: string; resolution: 'approved' | 'rejected' }
 
@@ -321,6 +321,7 @@ export function buildApprovalCard(prepared: MemoryItemInput[], items: EvalItem[]
     items: written.map((item) => {
       const src = prepared.find((candidate) => candidate.client_key === item.client_key)
       return {
+        client_key: src?.client_key,
         layer: src?.layer ?? '',
         title: src?.title ?? '',
         digest: (src?.content ?? '').slice(0, 80),

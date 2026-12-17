@@ -430,7 +430,7 @@ describe('记忆审批卡：拒绝与过期', () => {
       const { data: { items: [batch] } } = await batchResponse.json() as { data: { items: MemoryBatchView[] } }
       expect(batch).toMatchObject({ batch_id: batchId, decision_id: decisionId, status: 'expired', outcome: 'expired', allowed_resolutions: null,
         pending_count: 0, applied_count: 0, skipped_count: 1, items: [{ client_key: proposed.client_key, status: 'skipped' }] })
-      expect(memoryCopy(batch!)).toEqual({ text: '超过 24 小时没确认，这次没写', tone: 'warn' })
+      expect(memoryCopy(batch!)).toEqual({ text: '审批已过期，本批未写入', tone: 'warn' })
       expect(writeMemory).not.toHaveBeenCalled()
       expect(countOf(db, 'decisions')).toBe(1)
     } finally {

@@ -336,7 +336,7 @@ export function getMemoryItem(db: Db, params: MemoryItemParams): { item: MemoryI
     const item=ctx.tx.get<ItemRow>(`SELECT i.batch_id,i.client_key,i.layer,i.title,i.content,i.status,i.verdict,i.judge_reason,
         r.run_id AS source_run_id, t.title AS source_title
       FROM memory_items i JOIN memory_batches ON memory_batches.batch_id=i.batch_id
-      LEFT JOIN runs r ON r.run_id=memory_batches.source_run_id AND r.task_id=memory_batches.task_id
+      LEFT JOIN runs r ON r.run_id=memory_batches.source_run_id AND r.task_id=memory_batches.task_id AND r.status='succeeded'
       LEFT JOIN tasks t ON t.task_id=r.task_id
       WHERE i.batch_id=? AND i.client_key=?` + (scope ? ' AND '+profileTaskPredicate(scope,'memory') : ''),
       [params.batch_id,params.client_key,...(scope?[scope]:[])]);

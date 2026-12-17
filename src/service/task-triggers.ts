@@ -192,6 +192,9 @@ export function createTaskTriggerHost(db: Db, catalog: WorkflowCatalog, options?
       }, () => {
         const row = loadRule(tx, input.trigger_id)
         if (row.revision !== input.expected_revision) throw new OrchError('STALE_GENERATION', '触发规则已变化，请刷新')
+        if (input.enabled && row.archived_at !== null) {
+          throw new OrchError('STALE_GENERATION', '任务已归档，请先取回任务再恢复触发。')
+        }
         if (input.enabled && !publishedReusable(tx, row.workflow_id, row.workflow_version)) {
           throw new OrchError('WORKFLOW_NOT_PUBLISHED', '绑定的流程版本已停用或不可用，请先恢复流程。')
         }

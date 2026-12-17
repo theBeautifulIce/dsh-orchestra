@@ -165,7 +165,7 @@ describe('审批卡（规格 9.6 行 727-730；计划 Task 13 行 2011）', () =
     expect(card.allowed_resolutions).toEqual([])
     expect(card.resolve_payload).toEqual({})
     expect(card.items).toHaveLength(2)
-    expect(card.items[0]).toEqual({ layer: 'L4', title: '标题 a', digest: '内容 a', judge_reason: '值得记' })
+    expect(card.items[0]).toEqual({ client_key: 'a', layer: 'L4', title: '标题 a', digest: '内容 a', judge_reason: '值得记' })
   })
 })
 

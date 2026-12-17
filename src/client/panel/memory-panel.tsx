@@ -1,6 +1,7 @@
 import type { TaskCommands } from '../api/task-commands.ts'
 import { StartMemory } from './start-memory.tsx'
-import { Fragment, useEffect, useId, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
+import { MemoryDisclosure } from './memory-disclosure.tsx'
 import { ApiError } from '../api/client.ts'
 import { describeDecisionError } from '../api/decision-commands.ts'
 import type { MemoryRecoveryApi, MemoryRecoveryView, RecoveryChoice } from '../api/memory-recovery.ts'
@@ -58,7 +59,7 @@ export type MemoryPanelProps = {
   reloadVersion?: number
   onSnapshot?: (asOfSeq: number) => void
   /** 跳到「等你决定」去看同一张审批卡。 */
-  onOpenDecisions?: () => void
+  onOpenDecisions?: (decisionId?: string) => void
   onOpenTasks?: () => void
 }
 
@@ -97,7 +98,6 @@ export function MemoryPanel(props: MemoryPanelProps) {
 }
 
 function MemoryPanelContent({ api, commands, recovery, memoryEnabled, proposalOnly, reloadVersion = 0, onSnapshot, onOpenDecisions, onOpenTasks }: MemoryPanelProps) {
-  const itemDetailsId = useId()
   const [readResult, setReadResult] = useState<ReadResult | null>(null)
   const [retry, setRetry] = useState(0)
   const [history, setHistory] = useState(false)
@@ -143,7 +143,7 @@ function MemoryPanelContent({ api, commands, recovery, memoryEnabled, proposalOn
   // ① 已经写进去的条目。
   const writtenItems = useMemo(() => batches.flatMap((batch) => batch.items
     .filter((item) => item.status === 'applied')
-    .map((item) => ({ item, batchId:batch.batch_id, key: JSON.stringify([batch.batch_id, item.client_key]) }))), [batches])
+    .map((item) => ({ item, batchId: batch.batch_id }))), [batches])
   // ② 还有什么没定。
   const awaitingBatches = useMemo(() => batches.filter((batch) => batch.status === 'awaiting_human'), [batches])
   const pendingTotal = useMemo(() => awaitingBatches.reduce((sum, batch) => sum + batch.pending_count, 0), [awaitingBatches])
@@ -182,6 +182,18 @@ function MemoryPanelContent({ api, commands, recovery, memoryEnabled, proposalOn
     }
   }
 
+  function entry(item: MemoryItemView, batchId: string, pending = false) {
+    return <li key={JSON.stringify([batchId, item.client_key])} data-orchestra-motion="row">
+      <div className="ops-memory-entry-header">
+        <p className="ops-memory-entry-title">{item.title}</p>
+        <span className="ops-memory-layer">层：{item.layer}</span>
+      </div>
+      <p className="ops-memory-entry-content">{item.digest}</p>
+      {pending && item.status === 'skipped' && <p style={mutedStyle}>本批不写入 · {item.judge_reason ?? '未提供原因'}</p>}
+      <MemoryDisclosure api={api} batchId={batchId} item={item} history={history} opened={openedItem} onOpen={setOpenedItem} />
+    </li>
+  }
+
   return <section aria-labelledby="memory-panel-title" className="ops-page ops-memory-page">
     <style>{REVIEW_LAYOUT_CSS}</style>
     <header className="ops-page-header">
@@ -215,23 +227,7 @@ function MemoryPanelContent({ api, commands, recovery, memoryEnabled, proposalOn
       {writtenItems.length === 0
         ? <p style={mutedStyle}>这次还没有记下东西。</p>
         : <ul className="ops-memory-entries">
-          {writtenItems.map(({ item, batchId, key }, index) => <li key={key} data-orchestra-motion="row">
-            <div className="ops-memory-entry-header">
-              <p className="ops-memory-entry-title">{item.title}</p>
-              <span className="ops-memory-layer">层：{item.layer}</span>
-            </div>
-            <p className="ops-memory-entry-content">{item.digest}</p>
-            <button
-              type="button"
-              onClick={() => setOpenedItem(openedItem === key ? null : key)}
-              className="ops-review-button"
-              aria-expanded={openedItem === key}
-              aria-controls={`${itemDetailsId}-${index}`}
-            >{openedItem === key ? '收起' : '展开看全文与来源'}</button>
-            {openedItem === key && <div id={`${itemDetailsId}-${index}`} className="ops-memory-detail" data-orchestra-motion="detail">
-              <MemoryItemContent api={api} batchId={batchId} item={item} history={history} />
-            </div>}
-          </li>)}
+          {writtenItems.map(({ item, batchId }) => entry(item, batchId))}
         </ul>}
     </section>
 
@@ -243,9 +239,17 @@ function MemoryPanelContent({ api, commands, recovery, memoryEnabled, proposalOn
         : <>
           <p style={statusStyle}>{readOnly ? `有 ${pendingTotal} 条提议待确认，当前仅可查看。`
             : proposalOnly ? `有 ${pendingTotal} 条记忆提议可查看` : `有 ${pendingTotal} 条待审批`}</p>
-          {!readOnly && <button type="button" onClick={() => onOpenDecisions?.()} disabled={!onOpenDecisions} className="ops-review-button">
-            {proposalOnly ? '查看提议' : '查看审批'}
-          </button>}
+          {awaitingBatches.map(batch => <div key={batch.batch_id} className="ops-memory-batch">
+            <p className="ops-meta">第 {batch.attempt} 次整理 · 待审批 {batch.pending_count} 条</p>
+            {batch.source_run_id && <p className="ops-meta">来源运行 {batch.source_run_id}</p>}
+            {batch.items.length > 0 && <ul className="ops-memory-entries">
+              {batch.items.map(item => entry(item, batch.batch_id, true))}
+            </ul>}
+            {!readOnly && <button type="button" onClick={() => onOpenDecisions?.(batch.decision_id ?? undefined)}
+              disabled={!onOpenDecisions} className="ops-review-button">
+              {proposalOnly ? '查看提议' : '查看审批'}
+            </button>}
+          </div>)}
         </>}
       {!readOnly && batches.filter((batch) => batch.recovery_available).map((batch) => {
         const inspection = proof?.batch_id === batch.batch_id ? proof : null
@@ -315,25 +319,6 @@ function MemoryPanelContent({ api, commands, recovery, memoryEnabled, proposalOn
   </section>
 }
 
-function MemoryItemContent({api,batchId,item,history}: {api:ResourcesApi;batchId:string;item:MemoryItemView;history:boolean}) {
-  const [attempt,setAttempt]=useState(0)
-  const [read,setRead]=useState<{item:MemoryItemView}|{error:string}>()
-  useEffect(()=>{
-    if(!item.content_deferred)return
-    const controller=new AbortController()
-    setRead(undefined)
-    void api.getMemoryItem(batchId,item.client_key,history,controller.signal).then(result=>{
-      if(!controller.signal.aborted)setRead({item:result.data.item})
-    }).catch((error:unknown)=>{
-      if(!controller.signal.aborted)setRead({error:error instanceof Error?error.message:'记忆全文读取失败'})
-    })
-    return ()=>controller.abort()
-  },[api,batchId,item.client_key,item.content_deferred,history,attempt])
-  if(item.content_deferred && !read)return <p role="status">正在读取全文…</p>
-  if(read && 'error' in read)return <div role="alert">{read.error} <button type="button" onClick={()=>setAttempt(n=>n+1)}>重试</button></div>
-  const full=read && 'item' in read?read.item:item
-  return <><p style={mutedStyle}>全文：{full.content ?? NOT_PROVIDED}</p><p style={mutedStyle}>来源：{full.source ?? NOT_PROVIDED}</p></>
-}
 
 function batchStateText(batch: MemoryBatchView, readOnly: boolean, proposalOnly?: boolean): string {
   if (batch.status === 'awaiting_human' && (readOnly || proposalOnly)) {
