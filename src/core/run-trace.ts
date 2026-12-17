@@ -18,6 +18,7 @@ export type TraceRef = {
   id: string; step: number; title: string; actor: string; attempt: number; status: string
   evidence: 'input' | 'consumed' | 'indirect' | 'dependency' | 'unknown' | 'output' | 'history'
   file?: TraceFile
+  revision?: 'revise'|'keep'
   delivery?: 'complete' | 'partial' | 'unknown' | 'unverified'
 }
 export type RunTrace<NodeRunView> = {

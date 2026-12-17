@@ -1,3 +1,4 @@
+import { readRunTrace } from '../../src/service/queries/run-trace.ts'
 import { listenSamples, type Sample } from '../../src/service/diagnostic-collector.ts'
 import { expect, it } from 'vitest'
 import { sha256Hex } from '../../src/core/canonical.ts'
@@ -153,4 +154,25 @@ it('binds delivery acceptance to the displayed hold and the latest same-name ver
     expect('pending' in accepted && accepted.pending).toEqual(['data.csv','obsolete.txt'])
     expect(()=>review.change({...command,operation_id:uuidv7(),hold_id:hold.hold_id,expected_revision:hold.revision},OWNER,LATER)).toThrow(/留验已更新/)
   } finally {db.raw.close()}
+})
+
+it('projects the exact frozen revision inputs in both directions, excluding removed originals',()=>{
+  const {db,host,body,preserved,removed}=fixture()
+  try{
+    const row=host.request(body,OWNER,NOW)
+    const binding=start(db,row)
+    withTx(db,tx=>snapshotArtifactInputs(tx,binding.node_run_id,[],NOW))
+    const read=(id:string,hash:string)=>callDshRework(db,host,binding,{action:'read',artifact_id:id,artifact_hash:hash},NOW,TEST_SECRET)
+    expect(read('original',body.source_artifact_hash)).toMatchObject({text:'old report'})
+    expect(read(preserved.artifact_id,preserved.sha256)).toMatchObject({text:'name,value\nA,1'})
+    expect(()=>read(removed.artifact_id,removed.sha256)).toThrow(/输入范围/)
+    for(const section of ['inputs','impact'] as const){
+      const node_run_id=section==='inputs'?binding.node_run_id:'old'
+      const trace=readRunTrace(db,{run_id:'r',node_run_id,section},undefined,{secret:TEST_SECRET,actor:OWNER}).data
+      expect(trace.links.filter(x=>x.revision).map(x=>[x.file?.artifact_id,x.revision,x.delivery])).toEqual([
+        ['original','revise','complete'],['preserved','keep','complete']])
+      expect(JSON.stringify(trace.links)).not.toContain('obsolete.txt')
+    }
+    expect(db.raw.prepare("SELECT 1 FROM artifact_consumptions").get()).toBeUndefined()
+  }finally{db.raw.close()}
 })

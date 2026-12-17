@@ -2,6 +2,7 @@ import { OrchError } from '../core/errors.ts'
 import { appendEvent, appendNodeRunEvent } from '../infra/db/ledger.ts'
 import type { Tx } from '../infra/sqlite/driver.ts'
 import type { ReworkBinding } from './rework-coordinator.ts'
+import { verifiedReceipts } from './queries/verified-receipts.ts'
 import { assertReworkExecutionAllowed } from './rework-guards.ts'
 
 export const inputEvent = 'artifact.input_served'
@@ -9,14 +10,18 @@ export const inputChunk = 8192
 type Slice = { artifact_id:string; artifact_hash:string; offset:number; end:number; length:number; upstream:string }
 
 /** Validate again under the write lock. A request already on the bridge may be stale. */
-export function assertInputReader(tx:Tx, binding:ReworkBinding, run:string, now:string, signed:boolean) {
+export function assertInputReader(tx:Tx, binding:ReworkBinding, run:string, now:string, secret?:string) {
   const row=tx.get<{lease_id:string|null; lease_expires_at:string|null}>(`SELECT lease_id,lease_expires_at FROM node_runs
     WHERE run_id=? AND node_run_id=? AND attempt=? AND action_generation=? AND status IN ('started','verifying')
     AND replacement_node_run_id IS NULL AND cancel_requested_at IS NULL`,
     [run,binding.node_run_id,binding.attempt,binding.action_generation])
-  if (!row || ((signed || row.lease_id || row.lease_expires_at) &&
+  if (!row || ((secret!==undefined || row.lease_id || row.lease_expires_at) &&
     !(row.lease_id && row.lease_expires_at && Date.parse(row.lease_expires_at)>Date.parse(now))))
     throw new OrchError('STALE_GENERATION','当前执行已失效，无法读取原件')
+  // Production readers are dispatched on a signed, nonempty chain. Check even
+  // duplicate requests and EOF before opening the bytes or advancing its head.
+  if(secret!==undefined && (!secret || !verifiedReceipts(tx,secret)(binding.node_run_id).length))
+    throw new OrchError('FORBIDDEN','缺少当前执行的签名记录，无法读取原件')
   assertReworkExecutionAllowed(tx,binding.node_run_id)
 }
 

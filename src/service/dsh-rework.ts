@@ -180,7 +180,7 @@ export function callDshRework(db: Db, host: ReworkHost, binding: ReworkBinding, 
     }
     if (action !== 'read') throw new OrchError('PAYLOAD_SCHEMA_INVALID', '未知成果操作')
     const data = read.parse(body)
-    assertInputReader(tx,binding,runId,now,!!secret)
+    assertInputReader(tx,binding,runId,now,secret)
     const row = tx.get<{ bytes: Uint8Array; file_name: string; upstream:string }>(`SELECT c.bytes,c.file_name,c.node_run_id AS upstream FROM artifacts a JOIN artifact_contents c USING(artifact_id)
       WHERE a.run_id=? AND a.artifact_id=? AND a.sha256=? AND (a.retain_until IS NULL OR a.retain_until>?)
       AND (EXISTS (SELECT 1 FROM artifact_consumptions i JOIN input_snapshots s

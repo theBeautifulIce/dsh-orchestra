@@ -1,4 +1,5 @@
-import type { TraceRef } from '../../core/run-trace.ts'
+import { readFileManifest } from '../rework-manifest.ts'
+import type { TraceRef, TraceFile } from '../../core/run-trace.ts'
 import { inputChunk, inputEvent } from '../input-receipt.ts'
 import { resolved } from '../rework-guards.ts'
 import type { ReadTx } from './read-tx.ts'
@@ -45,4 +46,37 @@ export function handoffReceipts(tx:ReadTx,secret:string,links:TraceRef[],selecte
     if(length!==undefined && link.delivery!=='unverified')
       link.delivery=chunks.size===Math.max(1,Math.ceil(length/inputChunk))?'complete':'partial'
   }
+}
+
+// Revision originals are a separate, frozen grant. Showing them must not change
+// the dependency graph used by dispatch or make a removed attachment accessible.
+export function revisionHandoffs(tx:ReadTx, selected:Consumer, files:Map<string,{source:string;file:TraceFile}>) {
+  type Pair={old_node_run_id:string;new_node_run_id:string;source_artifact_id:string;source_artifact_hash:string;
+    file_manifest_json:string|null;matched:number}
+  const pairs=tx.all<Pair>(`SELECT a.old_node_run_id,a.new_node_run_id,a.source_artifact_id,a.source_artifact_hash,a.file_manifest_json,
+    v.run_id=? AND v.run_id=u.run_id AND v.node_id=u.node_id AND v.origin_node_run_id=u.node_run_id
+      AND u.replacement_node_run_id=v.node_run_id AND v.attempt=u.attempt+1 AND r.run_id=v.run_id AS matched
+    FROM rework_attempts a JOIN rework_requests r ON r.request_id=a.request_id
+    JOIN node_runs u ON u.node_run_id=a.old_node_run_id JOIN node_runs v ON v.node_run_id=a.new_node_run_id
+    WHERE a.old_node_run_id=? OR a.new_node_run_id=? LIMIT 3`,[selected.run_id,selected.node_run_id,selected.node_run_id])
+  const links:{source:string;target:string;file:TraceFile;revision:'revise'|'keep'}[]=[]
+  let incomplete=false
+  for(const pair of pairs){
+    const source=pair.old_node_run_id, target=pair.new_node_run_id
+    const original=files.get(pair.source_artifact_id)
+    if(!pair.matched||!original||original.source!==source||original.file.sha256!==pair.source_artifact_hash){incomplete=true;continue}
+    try{
+      const manifest=readFileManifest(pair.file_manifest_json)
+      if(!manifest){links.push({source,target,file:original.file,revision:'revise'});continue}
+      if(!manifest.originals.some(e=>e.action==='revise'&&e.artifact_id===pair.source_artifact_id&&e.sha256===pair.source_artifact_hash)
+        || new Set(manifest.originals.map(e=>e.artifact_id)).size!==manifest.originals.length){incomplete=true;continue}
+      for(const file of manifest.originals){
+        if(file.action==='remove')continue
+        const found=files.get(file.artifact_id)
+        if(found?.source!==source||found.file.sha256!==file.sha256||found.file.file_name!==file.file_name){incomplete=true;continue}
+        links.push({source,target,file:found.file,revision:file.action})
+      }
+    }catch{incomplete=true}
+  }
+  return {links,incomplete}
 }

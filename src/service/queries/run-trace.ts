@@ -5,7 +5,7 @@ import { intParam, stringParam } from '../http-query-params.ts'
 import { readRunBinding, pinnedRunTopology } from '../run-topology.ts'
 import { runtimeEdges } from '../rework-edges.ts'
 import { readNodeAssignees, readRunNodeDisplay, readTraceNodes, type NodeRunView } from './nodes.ts'
-import { handoffReceipts, pendingHandoffs } from './handoff.ts'
+import { handoffReceipts, pendingHandoffs, revisionHandoffs } from './handoff.ts'
 import { returnDigest, type TraceIdentity } from './return-digest.ts'
 import { withReadTx } from './read-tx.ts'
 
@@ -134,6 +134,14 @@ export function readRunTrace(db: Db, q: TraceQuery, waiting?: (id: string) => bo
       }
       if (target === selected) links.inputs.push(ref(source, 'input', found.file))
       bucket(consumed, r.source, { target, file: found.file })
+    }
+    const revisions=revisionHandoffs(tx,selected,catalog)
+    incomplete ||= revisions.incomplete
+    for(const r of revisions.links){
+      const from=byId.get(r.source),to=byId.get(r.target)
+      if(!from||!to){incomplete=true;continue}
+      if(to===selected)links.inputs.push({...ref(from,'input',r.file),revision:r.revision})
+      if(from===selected)links.impact.push({...ref(to,'consumed',r.file),revision:r.revision})
     }
     const seen = new Set([selected.node_run_id]), work = [selected]
     for (const entry of work) {

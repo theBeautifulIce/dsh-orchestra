@@ -140,3 +140,32 @@ it('marks the last visible event and restores only its signed position, then fol
     expect(v.text()).toContain('执行 nr1')
   }finally{v.unmount();vi.unstubAllGlobals()}
 })
+
+it('recovers from a failed jump to the current version without losing the original page',async()=>{
+  const svc=createFakeService(({params})=>{
+    const id=params.get('node_run_id')??'nr987'
+    if(id==='new27')return {ok:false,error:{code:'NOT_FOUND',message:'已变化',retryable:false}}
+    const historical=id==='old27', step=historical?27:987
+    return {ok:true,data:{
+      task_id:'t1',run_id:'r1',start:step,step,total:1120,completed:986,selected:id,current:historical?'new27':id,
+      items:[nodeRunView({node_run_id:id,title:'执行 '+id})],topology:true,
+      input_recorded:true,section:'inputs',page:Number(params.get('page')??1),counts:{inputs:8},
+      links:[{id:'old27',actor:'主编',title:'双语排版',status:'done',attempt:1,evidence:'input',step:27}]
+    }}
+  })
+  const v=await renderPanel(<TaskRunSteps api={apiFor(svc)} nodes={[nodeRunView({})]} run={runSummary()}/>)
+  const click=async(label:string)=>{await v.click(button(v,label));await v.flush()}
+  try{
+    await v.flush()
+    await click('下一页')
+    await click('双语排版')
+    await click('查看当前执行')
+    await click('返回上次定位')
+    expect(v.text()).toContain('执行 old27')
+    await click('返回来源步骤')
+    expect(svc.lastCall()?.params.get('node_run_id')).toBe('nr987')
+    expect(svc.lastCall()?.params.get('page')).toBe('2')
+    expect(button(v,'返回来源步骤')).toBeUndefined()
+    expect(v.findAll('.task-step-inspector')).toHaveLength(1)
+  }finally{v.unmount()}
+})

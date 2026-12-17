@@ -3,7 +3,7 @@ import { createReworkHost } from '../../src/service/rework-coordinator.ts'
 import { rmSync } from 'node:fs'
 import { expect, it } from 'vitest'
 import { sha256Hex } from '../../src/core/canonical.ts'
-import { appendEvent } from '../../src/infra/db/ledger.ts'
+import { appendEvent, appendNodeRunEvent } from '../../src/infra/db/ledger.ts'
 import { withTx, type Db } from '../../src/infra/sqlite/driver.ts'
 import { localTaskRead } from '../../src/service/local-task-reads.ts'
 import { localProfileAuthority, profileAuthorityRecord, PROFILE_AUTHORITY_KEY } from '../../src/service/local-profile-authority.ts'
@@ -117,6 +117,7 @@ function handoff(db:Db){
     tx.run("INSERT INTO artifacts(artifact_id,run_id,uri,sha256,created_at) VALUES('v','r1','v',?,?)",[hash,now])
     tx.run("INSERT INTO artifact_contents VALUES('v','交接.txt','nr1',?)",[Buffer.from(text)])
     tx.run("UPDATE node_runs SET status='started',lease_id='lease',lease_expires_at='2026-12-17T08:05:00.000Z',action_generation=2 WHERE node_run_id='nr2'")
+    appendNodeRunEvent(tx,TEST_SECRET,'nr2','started',{attempt:1,action_generation:2})
     snapshotArtifactInputs(tx,'nr2',['nr1'],now)
   })
   const host=createReworkHost(db,TEST_SECRET)
@@ -186,4 +187,13 @@ it('limits the digest to the authorized run and rejects foreign or changed bookm
     expect(other.state).toBe('reset')
   }
   expect(digest(latest.cursor+'0').state).toBe('reset')
+}))
+
+it('refuses new, repeated and EOF reads if the signed consumer history is broken',()=>sample(db=>{
+  const {get,text,trace}=handoff(db)
+  get(0)
+  withTx(db,tx=>appendNodeRunEvent(tx,'bad signature','nr2','status_changed',{attempt:1}))
+  for(const offset of [0,8192,text.length]) expect(()=>get(offset)).toThrow(/签名/)
+  expect(trace().links[0]?.delivery).toBe('unverified')
+  expect(db.raw.prepare("SELECT 1 FROM node_run_events WHERE type='artifact.input_served'").all()).toHaveLength(1)
 }))

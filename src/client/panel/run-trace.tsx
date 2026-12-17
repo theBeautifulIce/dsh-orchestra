@@ -12,7 +12,8 @@ type Trace = RunTrace<NodeRunView>
 type Local = Omit<TraceQuery, 'run_id'>
 type Hit = { query: string; match: number; matches: number }
 type Bookmark = { here: Local; hit?: Hit }
-type Position = Bookmark & { origin?: Bookmark; recovery?: Bookmark }
+type Location = Bookmark & { origin?: Bookmark }
+type Position = Location & { recovery?: Location }
 type Result = { api: ResourcesApi; runId: string; taskId: string; data?: Trace; error?: string }
 
 export function useRunTrace(api?: ResourcesApi, run?: RunSummary, reload = 0, initial?: string) {
@@ -70,12 +71,14 @@ export function useRunTrace(api?: ResourcesApi, run?: RunSummary, reload = 0, in
     moveFocus.current = true
     setPosition(next)
   }
-  const move = (here: Local) => navigate({ here, recovery: bookmark ?? position.recovery })
+  // A single recovery point retains the source, never another chain of recoveries.
+  const recovery = bookmark ? { ...bookmark, origin:position.origin } : position.recovery
+  const move = (here: Local) => navigate({ here, recovery })
   const jump = (node_run_id: string) => navigate({
-    here: { node_run_id }, origin: position.origin ?? bookmark, recovery: bookmark,
+    here: { node_run_id }, origin: position.origin ?? bookmark, recovery,
   })
   const show = (section: TraceSection, page = 1) => {
-    if (data) setPosition({ ...position, hit, recovery: bookmark, here: { node_run_id: data.selected, section, page } })
+    if (data) setPosition({ ...position, hit, recovery, here: { node_run_id: data.selected, section, page } })
   }
   return { data, error: view?.error, busy, nav, hit, position, jump, move, show, navigate, retry: () => setRetry(n => n + 1) }
 }
@@ -84,7 +87,7 @@ type Controller = ReturnType<typeof useRunTrace>
 export function TraceNavigation({ trace }: { trace: Controller }) {
   const { data, busy, position, move, error, hit } = trace
   const [term, setTerm] = useState('')
-  function restore(source: Bookmark) {
+  function restore(source: Location) {
     setTerm(source.hit?.query ?? '')
     trace.navigate(source)
   }
@@ -154,7 +157,7 @@ export function TraceRelations({ api, trace }: { api: ResourcesApi; trace: Contr
     {(!d.topology || d.incomplete) && <p>部分依赖或原件版本无法核验，影响范围可能不完整。</p>}
     {d.section==='inputs' && d.input_recorded && d.counts.inputs>0 && <p>仅列本次执行获准的输入版本。返回回执不代表执行者已采纳内容。</p>}
     {d.section === 'impact' && <p>输入快照记录了绑定的版本，无法证明执行者已经读过。查看影响范围不会发起返工。</p>}
-    {d.section === 'inputs' && !d.input_recorded ? <p>缺少本次执行的输入快照，无法确认绑定了哪些原件。</p> :
+    {d.section === 'inputs' && !d.input_recorded ? <p>缺少本次执行的普通输入快照，无法确认全部原件。</p> :
       !d.links.length && <p>{empty[d.section]}</p>}
     {d.links.map((link, index) => {
       const file = link.file
@@ -163,7 +166,7 @@ export function TraceRelations({ api, trace }: { api: ResourcesApi; trace: Contr
           {link.id === d.selected ? <strong>{link.title}</strong> : <button type="button" className="rt-link"
             onClick={() => trace.jump(link.id)}>第 {link.step} 步 · {link.title} ›</button>}
           <span>{link.actor}</span><span>{link.attempt > 1 && `第 ${link.attempt} 次 · `}{operatorStatus(link.status)}</span>
-          <strong>{evidenceLabels[link.evidence]}</strong>
+          <strong>{link.revision==='revise'?'返工原件 · 修改':link.revision==='keep'?'返工原件 · 保留':evidenceLabels[link.evidence]}</strong>
         </div>
         {link.delivery && <div className="rt-line rt-receipt"><b>{deliveryLabels[link.delivery]}</b>
           {file?.retain_until&&!file.expired&&<span>有效至 {new Date(file.retain_until).toLocaleString('zh-CN',{hour12:false})}</span>}
