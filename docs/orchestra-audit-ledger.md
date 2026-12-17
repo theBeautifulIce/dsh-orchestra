@@ -560,3 +560,10 @@ G1–G5 签署依赖的专项从 `01b3571` 开始。候选范围、默认联检�
 | --- | --- | --- | --- | --- | --- | --- |
 | [第 1 轮](audits/S6-handoff-independent-audit-round1.md) | `3e4ba318` | 未通过 | 0 | 1 | 2 | 已有签名损坏仍返回内容，遗漏返工原件，跳转失败后根来源丢失 |
 | [第 2 轮](audits/S6-handoff-independent-audit-round2.md) | `3fec7a75` | 通过 | 0 | 0 | 0 | 20 次损坏链读取被拒，两轮返工重开，987 页码和焦点恢复 |
+
+### 返工问题与复核 REPAIR
+
+| 轮次 | 候选 | 结论 | P0 | P1 | P2 | 复核要点 |
+| --- | --- | --- | --- | --- | --- | --- |
+| [第 1 轮](audits/S6-repair-independent-audit-round1.md) | `7318b3f4` | 未通过 | 0 | 1 | 4 | 已完成历史丢失仍可重建、零额度调用、失败计量及多文件与重试 |
+| [第 2 轮](audits/S6-repair-independent-audit-round2.md) | `bcc58da3` | 通过 | 0 | 0 | 0 | 断链连续恢复不放行，零额度零调用，异常计费与逐件确认复验 |
