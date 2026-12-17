@@ -574,3 +574,11 @@ G1–G5 签署依赖的专项从 `01b3571` 开始。候选范围、默认联检�
 | --- | --- | --- | --- | --- | --- | --- |
 | [第 1 轮](audits/S6-queue-independent-audit-round1.md) | `4430bb20` | 待复验 | 0 | 0 | 4 | 长分支期间角色不补位，失效命令占位，计数及返回落点 |
 | [第 2 轮](audits/S6-queue-independent-audit-round2.md) | `c3ae5516` | 通过 | 0 | 0 | 0 | 定时补位，不重派，拒绝错代，分列派发，恢复条目 |
+
+### 模型选择与受控协作 FLEX
+
+| 轮次 | 候选 | 结论 | P0 | P1 | P2 | 复核要点 |
+| --- | --- | --- | --- | --- | --- | --- |
+| [第 1 轮](audits/S6-flex-independent-audit-round1.md) | `7d0e90b6` | 待复验 | 0 | 3 | 3 | 模型恢复、目录、回执、预览、焦点和反馈 |
+| [第 2 轮](audits/S6-flex-independent-audit-round2.md) | `081df38f` | 待复验 | 0 | 1 | 1 | 合法返工后继误拦、已替代误报超时 |
+| [第 3 轮](audits/S6-flex-independent-audit-round3.md) | `e4feeb2a` | 通过 | 0 | 0 | 0 | 后继、迟报、签收和 22 条隔离用量记录 |
