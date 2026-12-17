@@ -522,3 +522,10 @@ G1–G5 签署依赖的专项从 `01b3571` 开始。候选范围、默认联检�
 | [第 1 轮](audits/S6-team-management-independent-audit-round1.md) | `7695b2b9` | 未通过 | 0 | 1 | 1 | TEAM-01 角色转移后旧职责可见。TEAM-02 新建相近队名误入编辑 |
 | [第 2 轮](audits/S6-team-management-independent-audit-round2.md) | `5ab533d8` | 有条件通过 | 0 | 0 | 1 | 原版和当前角色权限共同生效。近似名称先澄清。余 TEAM-03 空格导致的名称匹配歧义 |
 | [第 3 轮](audits/S6-team-management-independent-audit-round3.md) | `3a044a57` | 通过 | 0 | 0 | 0 | 去重与识别共用名称规则。三项均独立复核。隔离升级、真实构建入口和模拟模型验证，未发版 |
+
+### 2026-12-17 · 任务执行用量与耗时 USAGE
+
+| 轮次 | 候选 | 结论 | P0 | P1 | P2 | 复核要点 |
+| --- | --- | --- | --- | --- | --- | --- |
+| [第 1 轮](audits/S6-run-usage-independent-audit-round1.md) | `4e907802` | 有条件通过 | 0 | 0 | 4 | 未派发误计、位置丢失、切组竞态、调用排序无次数 |
+| [第 2 轮](audits/S6-run-usage-independent-audit-round2.md) | `51f647ba` | 通过 | 0 | 0 | 0 | 原路径独立复验，154 项回归通过。主脑独立用量和全量验收另计 |
