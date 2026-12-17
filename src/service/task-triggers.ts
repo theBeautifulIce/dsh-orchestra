@@ -1,3 +1,4 @@
+import { nextDailyFire } from './trigger-schedule.ts'
 import { isRunTerminal } from '../core/task-controls.ts'
 import { z } from 'zod'
 import { OrchError } from '../core/errors.ts'
@@ -29,14 +30,11 @@ export const taskTriggerEventSchema = z.strictObject({ event_id: ID, event_type:
 
 type TriggerEnabled = z.infer<typeof taskTriggerEnabledSchema>
 type TriggerEvent = z.infer<typeof taskTriggerEventSchema>
-type TriggerRow = Omit<TaskTriggerView, 'enabled'> & { enabled: number; autonomy: Autonomy; archived_at: string | null; run_status: string | null }
+type TriggerRow = Omit<TaskTriggerView, 'enabled'> & { enabled: number; autonomy: Autonomy; archived_at: string | null; deleted_at: string | null; run_status: string | null }
 const MAX_RULES = 100
 const DUE_PAGE = 16
-const HOUR_MS = 3_600_000
-const DAY_MS = 24 * HOUR_MS
-const DAILY_TIME = /^([01]\d|2[0-3]):[0-5]\d$/
 const RULE_SELECT = `SELECT a.trigger_id,a.task_id,a.workflow_id,a.workflow_version,a.kind,a.enabled,a.revision,a.daily_time,a.time_zone,
- a.event_type,a.next_fire_at,a.last_fired_at,a.created_at,a.updated_at,t.title,t.autonomy,t.archived_at,r.status AS run_status
+ a.event_type,a.next_fire_at,a.last_fired_at,a.created_at,a.updated_at,t.title,t.autonomy,t.archived_at,t.deleted_at,r.status AS run_status
  FROM task_triggers a JOIN tasks t ON t.task_id = a.task_id LEFT JOIN runs r ON r.run_id = t.current_run_id`
 
 /** 触发执行就绪态：规则已配置 / 触发已发生 / 执行器未就绪 / 运行已派发 */
@@ -54,7 +52,7 @@ type StateReader = { get<T = Record<string, unknown>>(sql: string, params?: unkn
 const RULE_STATE_KEY = ''
 const STATE_SELECT = 'SELECT trigger_id, occurrence_key, run_id, state, reason, fired_at, updated_at FROM task_trigger_execution_state'
 
-function view(tx: StateReader, { enabled, autonomy: _autonomy, archived_at: _archive, run_status: _run, ...row }: TriggerRow): TriggerView {
+function view(tx: StateReader, { enabled, autonomy: _autonomy, archived_at: _archive, deleted_at: _deleted, run_status: _run, ...row }: TriggerRow): TriggerView {
   return { ...row, enabled: enabled === 1, workflow_available: publishedReusable(tx, row.workflow_id, row.workflow_version), readiness: readinessOf(tx, row.trigger_id) }
 }
 
@@ -89,45 +87,6 @@ function loadRule(tx: Pick<Tx, 'get'>, ruleId: string): TriggerRow {
   const row = tx.get<TriggerRow>(RULE_SELECT + ' WHERE a.trigger_id = ?', [ruleId])
   if (!row) throw new OrchError('NOT_FOUND', '找不到这条任务触发规则')
   return row
-}
-
-function localFormatter(timeZone: string): Intl.DateTimeFormat {
-  // Offset strings are accepted by some Intl runtimes but do not carry DST rules.
-  if (!/^[A-Za-z][A-Za-z0-9_+/-]{0,99}$/.test(timeZone)) {
-    throw new OrchError('PAYLOAD_SCHEMA_INVALID', '时区须为 IANA 名称，例如 Asia/Shanghai')
-  }
-  try {
-    return new Intl.DateTimeFormat('en-GB', {
-      timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-    })
-  } catch {
-    throw new OrchError('PAYLOAD_SCHEMA_INVALID', '无法识别此 IANA 时区')
-  }
-}
-
-function wallMinute(formatter: Intl.DateTimeFormat, at: number): number {
-  const parts = Object.fromEntries(formatter.formatToParts(at).map(({ type, value }) => [type, Number(value)]))
-  return Date.UTC(parts.year!, parts.month! - 1, parts.day!, parts.hour!, parts.minute!)
-}
-
-/** A wall-clock minute occurs once per local day. In a fold use the first instant, and in a gap skip that day. */
-export function nextDailyFire(dailyTime: string, timeZone: string, after: string): string {
-  const start = Date.parse(after)
-  if (!DAILY_TIME.test(dailyTime) || !Number.isFinite(start)) {
-    throw new OrchError('PAYLOAD_SCHEMA_INVALID', '每日时间或计算起点无效')
-  }
-  const formatter = localFormatter(timeZone)
-  const [hour, minute] = dailyTime.split(':').map(Number)
-  const localDay = Math.floor(wallMinute(formatter, start) / DAY_MS) * DAY_MS
-  for (let day = 0; day < 4; day += 1) {
-    const wall = localDay + day * DAY_MS + hour! * HOUR_MS + minute! * 60_000
-    const candidateOffsets = [wall - DAY_MS, wall, wall + DAY_MS].map((near) => wallMinute(formatter, near) - near)
-    const first = candidateOffsets.map((offset) => wall - offset)
-      .filter((instant) => wallMinute(formatter, instant) === wall)
-      .sort((left, right) => left - right)[0]
-    if (first !== undefined && first > start) return new Date(first).toISOString()
-  }
-  throw new OrchError('PAYLOAD_SCHEMA_INVALID', '无法计算下一次触发时间')
 }
 
 function publishedReusable(tx: Pick<Tx, 'get'>, workflowId: string, version: string): boolean {
@@ -192,6 +151,7 @@ export function createTaskTriggerHost(db: Db, catalog: WorkflowCatalog, options?
       }, () => {
         const row = loadRule(tx, input.trigger_id)
         if (row.revision !== input.expected_revision) throw new OrchError('STALE_GENERATION', '触发规则已变化，请刷新')
+        if (row.deleted_at !== null) throw new OrchError('STALE_GENERATION', '任务已删除，无法更改触发规则。')
         if (input.enabled && row.archived_at !== null) {
           throw new OrchError('STALE_GENERATION', '任务已归档，请先取回任务再恢复触发。')
         }

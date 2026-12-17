@@ -54,3 +54,22 @@ it('keeps the entire action, trailing external recipient, amount and second dead
   expect(changed).not.toEqual(compact)
   expect(changed).toContain('李四')
 })
+
+it('同一句原文同时禁止读写时只展示一次，保留所有独立条件和不同条款', () => {
+  const constraints = [
+    { kind: 'no_workspace_read', quote: '不读写工作区文件', source_message_id: 'source1' },
+    { kind: 'no_workspace_files', quote: '不读写工作区文件', source_message_id: 'source1' },
+    { kind: 'no_external_send', quote: '不外发', source_message_id: 'source1' },
+  ]
+  const text = formatChatApproval({
+    decision: 'launch', task: '蓝桥月报', step: '启动', reason: '复核范围', operation: '启动', consequence: '按计划执行',
+    plan: {
+      plan_id: 'first', content_hash: 'hash', brief: { goal: '交付月报', requirements: [],
+        requirements_contract: { start_policy: 'confirm', constraints } },
+      proposal: { title: '月报', workflow_id: 'blue', workflow_version: '1', steps: [], deliverables: [], risks: [] },
+    },
+  })
+  expect(text.split('用户限制：不读写工作区文件')).toHaveLength(2)
+  expect(text).toContain('用户限制：不外发')
+  expect(constraints.map(item => item.kind)).toEqual(['no_workspace_read', 'no_workspace_files', 'no_external_send'])
+})

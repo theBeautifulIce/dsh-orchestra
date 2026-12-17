@@ -4,7 +4,7 @@ import { canPauseTask, terminalRunStatuses, type TaskControlAction } from '../..
 import { appendEvent } from '../../infra/db/ledger.ts'
 import { withTx, type Db } from '../../infra/sqlite/driver.ts'
 import { UNVERIFIED_EFFECT_OCCURRED } from '../../infra/db/unverified-effects.ts'
-import { nextDailyFire } from '../task-triggers.ts'
+import { skipInactiveSchedules } from '../trigger-schedule.ts'
 import { assertOperationId, requestHashOf, runIdempotentCommand } from './idempotency.ts'
 
 export type TaskControlInput = {
@@ -23,9 +23,9 @@ export function controlTask(db: Db, input: TaskControlInput, actor: string, now:
   }, () => {
     const task = tx.get<{ control_revision: number; current_run_id: string | null; operator_paused_at: string | null
       archived_at: string | null; deleted_at: string | null; workflow_id: string | null; run_status: string | null
-      cancel_requested_at: string | null; enabled: number | null; daily_time: string | null; time_zone: string | null; next_fire_at: string | null }>(
+      cancel_requested_at: string | null; enabled: number | null }>(
       `SELECT t.control_revision,t.current_run_id,t.operator_paused_at,t.archived_at,t.deleted_at,t.workflow_id,
-        r.status AS run_status,r.cancel_requested_at,a.enabled,a.daily_time,a.time_zone,a.next_fire_at FROM tasks t
+        r.status AS run_status,r.cancel_requested_at,a.enabled FROM tasks t
         LEFT JOIN runs r ON r.run_id=t.current_run_id LEFT JOIN task_triggers a ON a.task_id=t.task_id WHERE t.task_id=?`, [task_id])
     if (!task) throw new OrchError('NOT_FOUND', '找不到这项任务')
     if (task.control_revision !== request.expected_revision || task.current_run_id !== request.expected_run_id
@@ -46,9 +46,7 @@ export function controlTask(db: Db, input: TaskControlInput, actor: string, now:
         throw new OrchError('RESOLUTION_NOT_AVAILABLE', '这项任务当前没有可以暂停的执行')
       }
       tx.run('UPDATE tasks SET operator_paused_at=?,control_revision=control_revision+1 WHERE task_id=?', [action === 'pause' ? now : null, task_id])
-      if (action === 'resume' && task.enabled && task.daily_time && task.time_zone && task.next_fire_at && task.next_fire_at <= now) {
-        tx.run('UPDATE task_triggers SET next_fire_at=? WHERE task_id=?', [nextDailyFire(task.daily_time,task.time_zone,now), task_id])
-      }
+      if (action === 'resume') skipInactiveSchedules(tx, { taskId: task_id }, now)
     } else {
       if (action === 'trash') {
         const active = tx.get(`SELECT 1 FROM runs r WHERE r.task_id=? AND r.status NOT IN (${terminalRunStatuses.map(() => '?').join(',')}) LIMIT 1`, [task_id, ...terminalRunStatuses])

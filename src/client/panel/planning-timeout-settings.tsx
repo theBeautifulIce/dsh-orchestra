@@ -1,4 +1,4 @@
-import { useSettingsEdit, useEditRevision } from './settings-drafts.tsx'
+import { useRevisionedSettings } from './settings-drafts.tsx'
 import { useEffect, useState } from 'react'
 import type { PlanningSettingsView, PlanningTimeoutValues } from '../../service/planning-settings.ts'
 import { ApiError, type ApiClient } from '../api/client.ts'
@@ -40,8 +40,7 @@ export function PlanningTimeoutSettings({ client, reloadVersion = 0, onSnapshot 
   const [notice, setNotice] = useState<{ message: string; error?: boolean; field?: Field }>()
   const version = reloadVersion + ':' + reload
   const dirty = !!(saved && draft && Object.entries(toDraft(saved.values)).some(([key, value]) => draft[key as Field] !== value))
-  useSettingsEdit('规划时限', dirty, busy, pending)
-  const refresh = useEditRevision(client, reload, dirty || !!pending, saved?.revision)
+  const { refresh, markCommitted } = useRevisionedSettings('规划时限', client, reload, saved?.revision, dirty, busy, pending)
   useEffect(() => {
     let active = true
     void client.get<PlanningSettingsView>(PATH).then(({ data, as_of_seq }) => {
@@ -75,6 +74,7 @@ export function PlanningTimeoutSettings({ client, reloadVersion = 0, onSnapshot 
     setBusy(true); setNotice(undefined)
     try {
       await postWithOperationReceipt(client, PATH, 'planning_timeouts.save', command)
+      markCommitted()
       setPending(undefined)
       setNotice({ message: command.values ? '已保存。仅从新发起的规划请求开始生效。' : '已恢复默认。仅从新发起的规划请求开始生效。' })
       setReload((value) => value + 1)

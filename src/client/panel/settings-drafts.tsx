@@ -65,17 +65,26 @@ export function useSettingsEdit(label: string, dirty: boolean, busy: boolean, pe
   }, [update, label, state])
 }
 
-// A background health check may refresh the view, but must never rebase unsaved
-// input on a newer revision. Only explicit reload or a completed save replaces it.
-export function useEditRevision(client: object, reload: number, dirty: boolean, revision?: number) {
+// These forms lock editing until the next read. Once the POST receipt is
+// confirmed the old snapshot may still differ, but it is no longer a draft.
+export function useRevisionedSettings(label: string, client: object, reload: number, revision: number | undefined,
+  dirty: boolean, busy: boolean, pending?: unknown) {
+  const [committed, setCommitted] = useState(false)
+  const editing = dirty && !committed
+  useSettingsEdit(label, editing, busy, pending)
   const edit = useRef<{ client: object; reload: number; revision: number } | undefined>(undefined)
   useLayoutEffect(() => {
-    if (!dirty || revision === undefined) edit.current = undefined
+    if (!dirty) setCommitted(false)
+    if ((!editing && !pending) || revision === undefined) edit.current = undefined
     else if (!edit.current) edit.current = { client, reload, revision }
-  }, [client, reload, dirty, revision])
-  return (incoming: number) => {
+  }, [client, reload, dirty, editing, pending, revision])
+
+  // A background health check must never rebase unsaved input on a newer
+  // revision. Only explicit reload or a completed save replaces it.
+  function refresh(incoming: number) {
     const current = edit.current
     if (!current || current.client !== client || current.reload !== reload) return 'replace'
     return current.revision === incoming ? 'keep' : 'conflict'
   }
+  return { refresh, markCommitted: () => setCommitted(true) }
 }

@@ -1,4 +1,4 @@
-import { useSettingsEdit, useEditRevision } from './settings-drafts.tsx'
+import { useRevisionedSettings } from './settings-drafts.tsx'
 import { useEffect, useState } from 'react'
 import type { ResultReviewState } from '../../service/result-review-settings.ts'
 import { ApiError, type ApiClient } from '../api/client.ts'
@@ -25,8 +25,7 @@ export function ResultReviewSettings({ client,reloadVersion=0,onSnapshot }:{
   const [notice,setNotice] = useState('')
   const [reload,setReload] = useState(0)
   const dirty = Boolean(state && draft !== state.mode)
-  useSettingsEdit('成果复核', dirty, busy, pending)
-  const refresh = useEditRevision(client, reload, dirty || !!pending, state?.revision)
+  const { refresh, markCommitted } = useRevisionedSettings('成果复核', client, reload, state?.revision, dirty, busy, pending)
   const [conflict, setConflict] = useState(false)
   const [reading, setReading] = useState(true)
   useEffect(()=>{
@@ -53,6 +52,7 @@ export function ResultReviewSettings({ client,reloadVersion=0,onSnapshot }:{
     try {
       await postWithOperationReceipt(client,path,'result_review.save',command)
       setNotice('已保存，后续新提交的正文按此设置检查。')
+      markCommitted()
       setPending(undefined)
       setReload(n=>n+1)
     } catch (err) {

@@ -4,6 +4,7 @@
 // - create / update 只做保存层校验（结构性问题阻断，图语义问题作为 validation.errors 返回）；
 // - publish 做发布层全量校验，并在同一笔事务里完成「插版本 + 上调 current_version + 消费草稿 + 事件」；
 // - 版本行不可变（027/028 的触发器兜底），current_version 只许上调。
+import { skipInactiveSchedules } from '../trigger-schedule.ts'
 import { type Tx } from '../../infra/sqlite/driver.ts'
 import { appendEvent } from '../../infra/db/ledger.ts'
 import { OrchError } from '../../core/errors.ts'
@@ -52,6 +53,7 @@ export function setWorkflowStatus(tx: Tx, p: SetWorkflowStatusParams) {
     if (row.status !== p.status) {
       tx.run('UPDATE workflows SET status = ?, updated_at = ?, updated_by = ? WHERE workflow_id = ?',
         [p.status, p.now, p.actor, p.workflowId])
+      if (p.status === 'active') skipInactiveSchedules(tx, { workflowId: p.workflowId }, p.now)
       appendEvent(tx, { type: 'workflow.status_changed', payload: { workflow_id: p.workflowId, from: row.status, to: p.status } })
     }
     return { workflow_id: p.workflowId, status: p.status }

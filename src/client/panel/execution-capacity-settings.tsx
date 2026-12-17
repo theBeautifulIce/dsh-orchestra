@@ -1,4 +1,4 @@
-import { useSettingsEdit, useEditRevision } from './settings-drafts.tsx'
+import { useRevisionedSettings } from './settings-drafts.tsx'
 import { useEffect, useState } from 'react'
 import type { ExecutionCapacitySettingsView, ExecutionCapacityValues } from '../../service/execution-capacity-settings.ts'
 import { ApiError, type ApiClient } from '../api/client.ts'
@@ -52,8 +52,7 @@ export function ExecutionCapacitySettings({ client, reloadVersion = 0, onSnapsho
   const version = reloadVersion + ':' + reload
   const ready = saved && draft && loaded === version
   const dirty = !!(saved && draft && Object.entries(toDraft(saved.values)).some(([key, value]) => draft[key as Field] !== value))
-  useSettingsEdit('执行与排队', dirty, busy, pending)
-  const refresh = useEditRevision(client, reload, dirty || !!pending, saved?.revision)
+  const { refresh, markCommitted } = useRevisionedSettings('执行与排队', client, reload, saved?.revision, dirty, busy, pending)
   useEffect(() => {
     let active = true
     void client.get<ExecutionCapacitySettingsView>(path).then(({ data, as_of_seq }) => {
@@ -91,6 +90,7 @@ export function ExecutionCapacitySettings({ client, reloadVersion = 0, onSnapsho
     setNotice(undefined)
     try {
       await postWithOperationReceipt(client, path, 'execution_capacity.save', command)
+      markCommitted()
       setPending(undefined)
       setNotice({ message: command.values ? '已保存并生效。' : '已恢复宿主默认值并生效。' })
       setReload((value) => value + 1)

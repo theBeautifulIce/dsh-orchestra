@@ -1,3 +1,4 @@
+import { skipInactiveSchedules } from '../trigger-schedule.ts'
 import { OrchError } from '../../core/errors.ts'
 import { appendEvent } from '../../infra/db/ledger.ts'
 import { withTx, type Db } from '../../infra/sqlite/driver.ts'
@@ -20,6 +21,7 @@ export function setTaskArchive(db: Db, input: SetTaskArchive, actor: string, now
     const archivedAt = archived ? row.archived_at ?? now : null
     if (archivedAt !== row.archived_at) {
       tx.run('UPDATE tasks SET archived_at = ?, control_revision=control_revision+1 WHERE task_id = ?', [archivedAt, task_id])
+      if (!archived) skipInactiveSchedules(tx, { taskId: task_id }, now)
       appendEvent(tx, { type: archived ? 'task.archived' : 'task.restored', runId: row.current_run_id,
         payload: { task_id, archived_at: archivedAt, actor } })
     }

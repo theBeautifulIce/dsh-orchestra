@@ -58,6 +58,16 @@ function proposedConditionFields(plan: ReviewPlan, risk: ReviewPlan['proposal'][
 /** Lossless with respect to approval scope. Technical identities are shown once
  * per distinct value, rather than repeated inside every deliverable. Exact argv
  * stays JSON-encoded (not an executable shell string). No model-generated summary. */
+// One sentence can bind several restrictions. Group only identical text
+// from the same source for display, leaving every binding in the plan.
+function constraintQuotes(brief: ReviewPlan['brief']) {
+  const quotes = new Map<string, string>()
+  for (const { source_message_id, quote } of brief.requirements_contract?.constraints ?? []) {
+    quotes.set(JSON.stringify([source_message_id, quote]), quote)
+  }
+  return [...quotes.values()]
+}
+
 export function buildPlanApprovalReview(plan:ReviewPlan): ReviewSection[] {
   const {brief,proposal}=plan
   const sections:ReviewSection[]=[]
@@ -79,8 +89,7 @@ export function buildPlanApprovalReview(plan:ReviewPlan): ReviewSection[] {
     const tools=[...new Set(proposal.steps.flatMap(s=>s.tools))]
     scope.push(field('计划声明工具',tools.length?tools.join('、'):'未列出；不代表额外授权'))
   }
-  const constraints=brief.requirements_contract?.constraints??[]
-  for(const c of constraints) scope.push(field('用户限制',c.quote))
+  for (const quote of constraintQuotes(brief)) scope.push(field('用户限制', quote))
   for(const ref of brief.requirements_contract?.workflow_references??[]) scope.push(field('文字流程引用（非选择）',`${ref.name}${ref.version?' · v'+ref.version:''}；原文：${ref.quote}`))
   if(brief.requirements_contract?.workflow_references?.length) scope.push(field('请核对实际流程',`${proposal.workflow_id} · v${proposal.workflow_version}；文字引用不是已解析的固定版本。如需不同固定版本，请重新选择，不能将本次审批视为对其他版本的批准。`))
   if(requiresPanelLaunch(brief.requirements_contract))scope.push(field('启动方式','原请求仅规划；执行须另行确认。'))
@@ -146,8 +155,8 @@ export function buildDevelopmentApprovalSummary(plan:ReviewPlan):ReviewField[]|u
   const budgets=verifiers.map(r=>r.max_repair_rounds===undefined?'未记录':r.max_repair_rounds===0?'0 轮，真实失败即停止':`最多 ${r.max_repair_rounds} 轮，仅 ${previewList(r.repair_files??[],80)||'无'}，重跑全部检查`)
   const risks=plan.proposal.risks,high=risks.filter(r=>r.severity==='high').length
   const fields=[field('允许修改',`${files.length} 个文件：${previewList(files)||'无'}`),field('固定检查',`${checks.length} 项：${previewList(checkLabels)||'无'}（精确命令见下方）`),field('修复预算',previewList(budgets)||'未记录'),field('执行边界',managed.every(r=>r.execution_environment==='trusted-local-test')?'独立 Git 副本；本机同一 OS 用户执行，非操作系统安全沙箱；限受信项目，不自动写回或推送原仓库。':'存在历史策略，执行环境未记录，须核对下方完整内容。')]
-  const limits=plan.brief.requirements_contract?.constraints??[]
-  if(limits.length)fields.push(field('用户限制',previewList(limits.map(c=>c.quote),120)))
+  const limits = constraintQuotes(plan.brief)
+  if (limits.length) fields.push(field('用户限制', previewList(limits, 120)))
   const critical=risks.find(r=>r.severity==='high')
   const riskPreview=critical
     ? isProposedStartupCondition(plan.proposal,critical)
