@@ -1,3 +1,4 @@
+import { requireIndependentAssignments } from './independent-assignment.ts'
 import { draftModels, pinAlternatives, type RouteSource } from './plan-model-options.ts'
 import { DEV_PREFIX } from '../core/development-contract.ts'
 import { assertEngineV2Contract, compileEngineV2Contract } from '../core/engine-v2-contract.ts'
@@ -131,7 +132,7 @@ function context(tx: ReadTx, systems: Services, actor: string, base: DraftRefere
     const base=alternatives[0]?.base.ref??prior?.base.ref
     const models=base?{base,prior:prior?.alternative.ref,alternatives:alternatives.map(m=>m.alternative.ref)}:undefined
     return [{ id: node.id, models, fromTeam: brief.assignment_stamp?.team?.nodes?.includes(node.id), title: titles.get(node.id) || step.description.slice(0,100), ordinal: i + 1, eligible, locked,
-      current: existing?.name ?? '默认执行者', dependencies: node.dependsOn.map(id => titles.get(id) || id) }]
+      current_role_id:existing?.role_id,current: existing?.name ?? '默认执行者', dependencies: node.dependsOn.map(id => titles.get(id) || id) }]
   })
   const options: AssignmentOptions = { kind:'options', plan_id:row.plan_id, content_hash:row.content_hash,
     steps, teams, roles:roles.map(r => ({ id:r.role_id, version:r.version, name:r.name, endpoint:r.endpoint })) }
@@ -190,11 +191,7 @@ function compile(tx: ReadTx, systems: Services, ctx: ReturnType<typeof context>,
   if(models)brief.assignment_stamp!.models=models
   if (selected.size || !changes.length || (team && (!prior || replacing) && !intent.assignments.length)) invalid('请指定本次要调整的执行步骤')
   const agents = steps.filter(s => options.steps.some(a => a.id === s.node_id))
-  for (const role of team?.definition.members ?? []) {
-    if (role.kind !== 'existing' || !role.independent) continue
-    const linked = agents.filter(s => s.role_binding?.role_id === role.role_id)
-    if (linked.length > 1) conflict('独立复核岗位不能同时负责其他步骤')
-  }
+  requireIndependentAssignments(team,agents.map(s=>s.role_binding?.role_id))
   const proposal: TaskPlanProposal = { ...ctx.proposal, steps }
   proposal.engine_contract = compileEngineV2Contract(brief, proposal, workflowHash, scope)
   assertAssignmentCurrent(tx, scope, brief, proposal)

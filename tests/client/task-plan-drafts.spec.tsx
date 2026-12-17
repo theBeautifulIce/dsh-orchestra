@@ -276,6 +276,7 @@ it('opens the requested draft, carries the first suggestion across pages and und
       const cmd=calls.at(-1)!
       if(cmd.action==='options')return {ok:true,data:{...ref,kind:'options',teams:[],roles:[{id:'r',version:1,name:'主编'}],
         steps:Array.from({length:7},(_,i)=>({id:'n'+i,title:'校对',ordinal:i+1,eligible:['r'],current:'默认执行者',dependencies:[]}))}}
+      if(cmd.action==='preview')return {ok:true,data:{...ref,kind:'preview',changes:[{title:'校对',before:'默认执行者',after:'主编'}],preview_hash:'b'}}
       if(cmd.action==='suggest')return {ok:true,data:{...ref,kind:'suggestion',request_id:cmd.request_id,
         assignments:[{node_id:calls.length===2?'n1':'n6',role_id:'r',version:1}],meter:{tokens:31,elapsed:260}}}
     }
@@ -290,12 +291,15 @@ it('opens the requested draft, carries the first suggestion across pages and und
       <TaskPlanForm api={createResourcesApi(client)} commands={createTaskCommands(client)}/>
     </TeamPlanContext.Provider></PanelShell>)
   const button=(label:string)=>view.findAll('button').find(b=>b.textContent===label)!
-  const ask=async(text:string)=>{
+  const enter=async(text:string)=>{
     const target=view.container.querySelector('.pa-advice textarea')!
     await act(async()=>{
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(target,text)
       target.dispatchEvent(new Event('input',{bubbles:true}))
     })
+  }
+  const ask=async(text:string)=>{
+    await enter(text)
     await view.click(button('生成分工建议'));await view.flush()
   }
   try{
@@ -308,11 +312,16 @@ it('opens the requested draft, carries the first suggestion across pages and und
     expect(view.text()).toContain('31 Token')
     const value=(n:number)=>(view.container.querySelector('[aria-label="第 '+n+' 步执行角色"]') as HTMLSelectElement).value
     expect(value(7)).toBe('r')
+    await enter('接下来只调整正文')
+    await view.click(button('预览变更'));await view.flush()
+    await view.click(button('继续编辑'))
+    expect((view.container.querySelector('.pa-advice textarea') as HTMLTextAreaElement).value).toBe('接下来只调整正文')
+    expect(view.text()).toContain('31 Token')
     await view.click(button('撤销本次建议'))
     expect(value(7)).toBe('')
     await view.click(button('上一页'))
     expect(value(2)).toBe('r')
     await view.click(button('取消调整'))
-    expect(calls.map(c=>c.action)).toEqual(['options','suggest','suggest'])
+    expect(calls.map(c=>c.action)).toEqual(['options','suggest','suggest','preview'])
   }finally{view.unmount()}
 })

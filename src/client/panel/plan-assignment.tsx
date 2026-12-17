@@ -150,7 +150,7 @@ export function PlanAssignment({ plan, commands, disabled, onEditing, onPlan }: 
         <h3 tabIndex={-1} ref={focus}>{review ? '分工变更预览' : '设置本次分工'}</h3>
         <button type="button" onClick={close}>取消调整</button>
       </header>
-      {review ? <>
+      {review && <>
         <p>{review.preview.team && review.preview.team.name + ' · v' + review.preview.team.revision + '　'}
           保存将替换这份草稿，团队模板保持不变。任务仍需单独确认启动。</p>
         <ol className="pa-diff">{review.preview.changes.map((change,i)=><li key={i}>
@@ -164,7 +164,8 @@ export function PlanAssignment({ plan, commands, disabled, onEditing, onPlan }: 
           <button type="button" onClick={()=>{setReview(undefined);setError('')}}>继续编辑</button>
           <PanelCommandButton className="pa-primary" type="button" onClick={()=>void send(review.request)}>{pending?'正在保存…':'应用到草稿'}</PanelCommandButton>
         </div>
-      </> : <>
+      </>}
+      <div hidden={!!review}>
         <p>仅修改选中的步骤。固定审批与依赖沿用原流程，调整顺序需重新规划。</p>
         <div className="pa-line pa-tools">
           <label>候选范围<select value={teamId} disabled={advising||!!requested||selection.size>0} onChange={e=>chooseTeam(e.target.value)}>
@@ -237,7 +238,7 @@ export function PlanAssignment({ plan, commands, disabled, onEditing, onPlan }: 
             onClick={()=>void send({...intent(),action:'preview'})}>{pending?'正在核对…':'预览变更'}</button>
         </footer>
         </fieldset>
-      </>}
+      </div>
     </fieldset>}
   </section>
 }

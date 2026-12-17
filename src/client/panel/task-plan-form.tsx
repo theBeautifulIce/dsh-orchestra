@@ -1,5 +1,5 @@
 import { PlanDraftShelf, DiscardDraft } from './plan-draft-shelf.tsx'
-import { TeamPlanContext, selectedTeam } from './team-plan-context.ts'
+import { TeamPlanContext, selectedTeam, type PlanGuard } from './team-plan-context.ts'
 import { PlanAssignment } from './plan-assignment.tsx'
 import { CURRENT_SOURCE_BOUND_PLANNING, isSourceBoundPlanning } from '../../core/source-bound-planning.ts'
 import { safeOrcFields, safeOrcIssueCodes, safePlanningTimeout, planningTimeoutText } from '../../core/diagnostic-fields.ts'
@@ -115,6 +115,7 @@ export type WorkflowPlanRequest = { id: string; version: string; goal: string }
 type PlanFormBusy = 'propose' | 'start' | 'discard' | 'materials' | 'assignment' | null
 
 type TaskPlanFormProps = {
+  planGuard?:PlanGuard
   api: ResourcesApi; commands: TaskCommands; onStarted?: (taskId: string) => void
   onOpenRun?: (taskId: string, trigger: HTMLButtonElement, runId: string) => void
   workflowRequest?: WorkflowPlanRequest
@@ -128,7 +129,7 @@ export function TaskPlanForm(props:TaskPlanFormProps) {
   return <TaskPlanFormBody key={source.epoch} {...props}/>
 }
 
-function TaskPlanFormBody({api,commands,onStarted,onOpenRun,workflowRequest,onClearWorkflow}:TaskPlanFormProps) {
+function TaskPlanFormBody({api,commands,planGuard,onStarted,onOpenRun,workflowRequest,onClearWorkflow}:TaskPlanFormProps) {
   const active=useRef(true)
   useEffect(()=>{active.current=true;return()=>{active.current=false}},[])
   const hint=useContext(TeamPlanContext)
@@ -160,7 +161,7 @@ function TaskPlanFormBody({api,commands,onStarted,onOpenRun,workflowRequest,onCl
     setBusyState(next)
   }
   const dirty = (!plan && !!(goal.trim() || criteria.trim())) || busy !== null
-  const guard = hint?.leaveGuard
+  const guard = hint?.leaveGuard??planGuard
   useLayoutEffect(() => {
     if (!guard || !dirty) return
     const check = (go:()=>void, keep?:()=>void) => setLeaving({go, keep})

@@ -1,3 +1,4 @@
+import { requireIndependentAssignments } from './independent-assignment.ts'
 import { z } from 'zod'
 import { OrchError } from '../core/errors.ts'
 import type { AssignmentAdvice, AssignmentOptions, AdviceRequest } from '../core/plan-assignment.ts'
@@ -52,8 +53,10 @@ export async function adviseAssignment(db:Db, advise:Adviser|undefined, source:(
   })
   if(chosen.size)mismatch()
   if(!items.length)throw new OrchError('CONFIRMATION_REQUIRED','此范围没有可调整的步骤或角色')
+  const picked=new Map(request.assignments.map(a=>[a.node_id,a.role_id]))
+  const independent=new Set(team?.definition.members.flatMap(m=>m.kind==='existing'&&m.independent?[m.role_id]:[]))
   const data={instruction:request.instruction,steps:items,
-    roles:candidates.flatMap((r,i)=>items.some(s=>s.eligible.includes(i+1))?[{role:i+1,name:r.name}]:[])}
+    roles:candidates.flatMap((r,i)=>items.some(s=>s.eligible.includes(i+1))?[{role:i+1,name:r.name,...(independent.has(r.id)&&{max_steps:1,assigned:steps.filter(s=>(picked.get(s.id)??s.current_role_id)===r.id).map(s=>s.ordinal)})}]:[])}
   const {plan_id,content_hash,request_id,advice_hash}=request
   const key='assignment-advice:'+plan_id+':'+request_id
   withTx(db,tx=>{
@@ -76,6 +79,8 @@ export async function adviseAssignment(db:Db, advise:Adviser|undefined, source:(
           seen.add(step)
           return {node_id:steps.find(s=>s.ordinal===step)!.id,role_id:candidate.id,version:candidate.version}
         })
+        for(const a of assignments)picked.set(a.node_id,a.role_id)
+        requireIndependentAssignments(team,steps.map(s=>picked.get(s.id)??s.current_role_id))
         accepted=true
         return {kind:'suggestion' as const,plan_id,content_hash,request_id,advice_hash,assignments,
           meter:planningMeasurement(scope)}

@@ -33,7 +33,7 @@ export type PlanAssignmentCommand = z.infer<typeof planAssignmentCommand>
 export type AssignmentIntent = Omit<Extract<PlanAssignmentCommand, { action: 'preview' }>, 'action'>
 export type AssignmentStamp = { version: 1; models?:RoutePin[]; team?: { id: string; revision: number; name: string; nodes: string[] } }
 export type AssignmentStep = {
-  id: string; title: string; ordinal: number; current: string
+  id: string; title: string; ordinal: number; current: string; current_role_id?:string
   models?:RouteOptions; fromTeam?: boolean; eligible: string[]; dependencies: string[]; locked?: string
 }
 export type AssignmentOptions = {

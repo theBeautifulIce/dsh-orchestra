@@ -1,3 +1,4 @@
+import { usePlanGuard, leavePlan, type PlanGuard } from './team-plan-context.ts'
 import { Component, createRef, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import type { ListTasksParams, ResourcesApi } from '../api/resources.ts'
 import type { TaskNextAction, TaskSummary } from '../api/types.ts'
@@ -25,6 +26,7 @@ const ATTENTION_LABEL: Record<string, string> = {
 const EFFECT_LABEL: Record<string, string> = { pure: '只读步骤', compensable: '可能需要补偿', irreversible: '涉及不可逆操作' }
 
 export type TaskListScreenProps = {
+  planGuard?:PlanGuard
   api: ResourcesApi
   onSelectTask: (taskId: string, trigger: HTMLButtonElement, runId?: string, action?: TaskNextAction) => void
   selectedTaskId?: string | null
@@ -86,7 +88,8 @@ class TaskBoardScroll extends Component<{ children: ReactNode }> {
   }
 }
 
-export function TaskListScreen({ api, onSelectTask, selectedTaskId, reloadVersion = 0, onSnapshot, commands, triggerManager, reworkEnabled, collaborationEnabled, workflowLaunchRequiresPlan, scopeLabel = '当前连接' }: TaskListScreenProps) {
+export function TaskListScreen({ api, planGuard, onSelectTask, selectedTaskId, reloadVersion = 0, onSnapshot, commands, triggerManager, reworkEnabled, collaborationEnabled, workflowLaunchRequiresPlan, scopeLabel = '当前连接' }: TaskListScreenProps) {
+  const guard=usePlanGuard(planGuard)
   const [search, setSearch] = useState('')
   const [view, setView] = useState(() => readDisplayPreferences().preferences.taskView)
   const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null)
@@ -198,16 +201,16 @@ export function TaskListScreen({ api, onSelectTask, selectedTaskId, reloadVersio
       </div>}
     </header>
     {!filter.archived && commands && startOpen && <TaskStartForm api={api} commands={commands} onCreated={refresh}
-      onOpenRun={onSelectTask} collaborationEnabled={collaborationEnabled} onPlanWorkflow={workflowLaunchRequiresPlan ? (workflow, title) => {
+      onOpenRun={onSelectTask} collaborationEnabled={collaborationEnabled} onPlanWorkflow={workflowLaunchRequiresPlan ? (workflow, title) => leavePlan(guard,()=>{
         setWorkflowPlan((previous) => ({ sequence: (previous?.sequence ?? 0) + 1, request: {
           id: workflow.workflow_id,
           version: String(workflow.current_version),
           goal: `请使用已发布流程「${workflow.name}」v${workflow.current_version}（${workflow.workflow_id}）完成任务「${title}」。`,
         } }))
         setStartOpen(false)
-      } : undefined} />}
-    {!filter.archived && commands && <div className="task-plan-entry"><TaskPlanForm key={workflowPlan?.sequence}
-      workflowRequest={workflowPlan?.request} onClearWorkflow={() => setWorkflowPlan(undefined)}
+      }) : undefined} />}
+    {!filter.archived && commands && <div className="task-plan-entry"><TaskPlanForm key={workflowPlan?.sequence} planGuard={guard}
+      workflowRequest={workflowPlan?.request} onClearWorkflow={() => leavePlan(guard,()=>setWorkflowPlan(undefined))}
       api={api} commands={commands} onStarted={refresh} onOpenRun={onSelectTask} /></div>}
     <div className="task-toolbar">
       <label>状态 <select value={status} onChange={(event) => {
@@ -229,7 +232,7 @@ export function TaskListScreen({ api, onSelectTask, selectedTaskId, reloadVersio
         <label>至 <input type="date" aria-label="结束日期" value={dateTo} onChange={(event) => { setDateTo(event.target.value); changePeriod('custom', dateFrom, event.target.value) }} /></label>
       </div>}
       <TaskFolders current={filter.archived==='2'?'trash':filter.archived?'archive':'active'}
-        onChange={folder=>{setActionNotice('');updateFilter({archived:folder==='trash'?'2':folder==='archive'?'1':undefined})}} />
+        onChange={folder=>leavePlan(guard,()=>{setActionNotice('');updateFilter({archived:folder==='trash'?'2':folder==='archive'?'1':undefined})})} />
     </div>
     {actionNotice && <p role="status">{actionNotice}</p>}
     {dateInvalid && <p role="alert" data-orchestra-motion="notice" style={mutedStyle}>开始日期应早于或等于结束日期。</p>}

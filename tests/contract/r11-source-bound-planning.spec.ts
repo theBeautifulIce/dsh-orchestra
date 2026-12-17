@@ -638,12 +638,12 @@ it.each(['valid','expired','restart'])('完整重验已完成的并行步骤并�
   },definition)
 })
 
-async function assignmentFixture(f:FixtureContext, planInput=input) {
+async function assignmentFixture(f:FixtureContext, planInput=input, independent=false) {
   const { host,db,sourceScope }=f
   const {teamDirectory, saveTeam}=await import('../../src/service/role-teams.ts')
   const {localWorkflowWorkspace}=await import('../../src/service/local-workflow-directory.ts')
   const role_id=uuidv7(), name='交付校验员'
-  const members=[{kind:'existing' as const,role_id,version:1,name,duty:'核验计算结果',independent:false}]
+  const members=[{kind:'existing' as const,role_id,version:1,name,duty:'核验计算结果',independent}]
   const team=withTx(db,tx=>{
     const ws=localWorkflowWorkspace(tx,sourceScope)!
     const projects=[{id:ws.workspace_id,path:ws.workspace_path}]
@@ -744,7 +744,7 @@ it('keeps local materials out of independent steps regardless of the order of as
   })
 })
 
-it.each(['manual','removed','pinned'])('narrows only material recipients and protects existing team assignments (%s)',async mode=>{
+it.each(['manual','removed','pinned','independent'])('narrows only material recipients and protects existing team assignments (%s)',async mode=>{
   const {authorizeLocalProfileHttp}=await import('../../src/service/local-profile-http.ts')
   const ids=['calc','finish']
   const requirements_contract=requirementsContractSchema.parse({version:1,start_policy:'plan_only',
@@ -755,7 +755,29 @@ it.each(['manual','removed','pinned'])('narrows only material recipients and pro
   const steps=ids.map((node_id,i)=>({...ir.steps[0],node_id,source_fragment_ids:['s1.'+(i+1)]}))
   await fixture(async()=>({...ir,steps,deliverables:ids.map(node_id=>({...ir.deliverables[0],node_id}))}),async f=>{
     const {host,db,sourceScope}=f
-    const setup=await assignmentFixture(f,{...input,requirements_contract})
+    const setup=await assignmentFixture(f,{...input,requirements_contract},mode==='independent')
+    if(mode==='independent'){
+      let changes=[{step:1,role:1},{step:2,role:1}]
+      let context:unknown
+      const proposing=createTaskPlanningHost(db,f.catalog,f.registry,{localSourceScope:()=>sourceScope,propose:async()=>ir,
+        advise:async data=>{context=data;return {changes}}})
+      function ask(ref:typeof setup.base,assignments:typeof setup.intent.assignments){
+        const o=proposing.assignment({...ref,action:'options'},actor,now)
+        if(o.kind!=='options'||!o.advice_hash)throw Error('missing advice')
+        return proposing.suggestAssignment({...ref,action:'suggest',advice_hash:o.advice_hash,request_id:uuidv7(),
+          team:setup.intent.team,assignments,instruction:'两步都交给同一位复核员'},actor,new AbortController().signal)
+      }
+      await expect(ask(setup.base,[])).rejects.toThrow('独立复核岗位')
+      changes=[{step:2,role:1}]
+      await expect(ask(setup.base,setup.intent.assignments)).rejects.toThrow('独立复核岗位')
+      expect(context).toMatchObject({roles:[{max_steps:1,assigned:[1]}]})
+      const saved=host.assignment(setup.apply,actor,now)
+      if(saved.kind!=='applied')throw Error('missing draft')
+      const {plan_id,content_hash}=saved.plan
+      await expect(ask({plan_id,content_hash},[])).rejects.toThrow('独立复核岗位')
+      expect(host.listDrafts(actor).items.map(p=>p.plan_id)).toEqual([plan_id])
+      return
+    }
     const change=mode==='manual'?null:host.assignment(setup.apply,actor,now)
     const view=change?.kind==='applied'?change.plan:setup.view
     const granted=host.grantMaterials({operation_id:uuidv7(),plan_id:view.plan_id,content_hash:view.content_hash,

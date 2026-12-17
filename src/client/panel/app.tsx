@@ -1,3 +1,4 @@
+import { usePlanGuard, leavePlan } from './team-plan-context.ts'
 import { RunDiagnostics } from './run-diagnostics.tsx'
 import { createReworkApi } from '../api/rework.ts'
 import { createModelEscalationApi } from '../api/model-escalation.ts'
@@ -102,6 +103,7 @@ export function PanelApp(props: PanelAppProps) {
   const writableTriggers = props.taskTriggersEnabled === true ? triggerCommands : undefined
   const [approvalTab,setApprovalTab]=useState<ApprovalTab>('pending')
   const [resultTab,setResultTab]=useState<'results'|'deliveries'>('results')
+  const planGuard=usePlanGuard()
   const [route, setRoute] = useState<PanelRoute>(props.initialLocation?.kind === 'decision' ? 'decisions' : props.initialRoute ?? 'tasks')
   const [taskId, setTaskId] = useState<string | null>(props.initialLocation?.kind === 'task' ? props.initialLocation.taskId : props.initialLocation?.kind === 'decision' ? null : props.initialTaskId ?? null)
   const [taskRunId, setTaskRunId] = useState<string | undefined>(props.initialLocation?.kind === 'task' ? props.initialLocation.runId : undefined)
@@ -209,9 +211,7 @@ export function PanelApp(props: PanelAppProps) {
   }
 
   function openDecision(id: string) {
-    setTaskId(null)
-    setDecisionId(id)
-    setRoute('decisions')
+    leavePlan(planGuard,()=>{setTaskId(null);setDecisionId(id);setRoute('decisions')})
   }
 
   const openTask: TaskListScreenProps['onSelectTask'] = (id, trigger, runId, action) => {
@@ -241,16 +241,20 @@ export function PanelApp(props: PanelAppProps) {
 
   function navigate(next: PanelRoute) {
     if (props.onGlobalNavigate && (isGlobalTaskView(next)||next==='mind'||next==='roles'||next==='workflows')) { props.onGlobalNavigate(next); return }
-    setDecisionId(undefined); setRoute(next)
-    if (next !== 'tasks') setTaskId(null)
-    if (next !== 'workflows') setWorkflowId(null)
+    const go=()=>{
+      setDecisionId(undefined); setRoute(next)
+      if (next !== 'tasks') setTaskId(null)
+      if (next !== 'workflows') setWorkflowId(null)
+    }
+    if(next!==route)leavePlan(planGuard,go)
+    else go()
   }
   let screen: ReactNode
   if (route === 'overview') {
     screen = <OverviewScreen api={api} reloadVersion={reloadVersion} onSnapshot={onSnapshot} onNavigate={navigate} onSelectTask={openTask} />
   } else if (route === 'tasks') {
     screen = <div className="task-workspace">
-      <TaskListScreen reworkEnabled={props.reworkEnabled} collaborationEnabled={props.collaborationEnabled}
+      <TaskListScreen planGuard={planGuard} reworkEnabled={props.reworkEnabled} collaborationEnabled={props.collaborationEnabled}
         workflowLaunchRequiresPlan={props.workflowLaunchRequiresPlan} scopeLabel={props.scopeLabel} api={api} commands={taskCommands} selectedTaskId={taskId}
         triggerManager={!writableTriggers ? undefined :
           <TaskTriggerManager api={api} commands={writableTriggers} onChanged={() => setReloadVersion((version) => version + 1)} />} onSelectTask={openTask}
@@ -341,7 +345,7 @@ export function PanelApp(props: PanelAppProps) {
       onOpenDecision={openDecision}
       notesClient={props.runNotesEnabled ? client : undefined}
       stopRun={props.runStopEnabled ? taskCommands.stopRun : undefined}
-      onOpenMemory={props.memoryEnabled && !props.focusOnly ? () => { setTaskId(null); setRoute('memory') } : undefined}
+      onOpenMemory={props.memoryEnabled && !props.focusOnly ? () => navigate('memory') : undefined}
       reloadVersion={reloadVersion} onSnapshot={onSnapshot} />}
   </PanelShell>
 }
