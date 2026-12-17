@@ -55,7 +55,6 @@ export function PlanAssignment({ plan, commands, disabled, onEditing, onPlan }: 
 
   function chooseTeam(id:string) {
     setTeamId(id)
-    setAlternates(new Map())
     setSelection(new Map())
     setQuery('')
     setPage(0)
@@ -66,6 +65,7 @@ export function PlanAssignment({ plan, commands, disabled, onEditing, onPlan }: 
     setOptions(undefined)
     setReview(undefined)
     chooseTeam('')
+    setAlternates(new Map())
     setRemoved(new Map())
     onEditing(false)
     closing.current=true
@@ -109,6 +109,7 @@ export function PlanAssignment({ plan, commands, disabled, onEditing, onPlan }: 
             throw Error('所选团队版本已变化或不适用于当前工作区。请返回团队目录重新选择。')
           chooseTeam(requested?.id ?? result.teams.find(t => t.id === stamp?.team?.id && t.revision === stamp.team.revision)?.id ?? '')
           setRemoved(new Map())
+          setAlternates(new Map())
           setOptions(result)
           return
         }

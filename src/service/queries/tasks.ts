@@ -373,6 +373,7 @@ export function listTaskSummaries(db: Db, params: ListTaskParams = {}, isWaiting
 
 export type TaskNextAction = {
   kind: 'review' | 'decision' | 'rework' | 'progress'
+  focus?: 'model'
   /** 一句话说明要办什么，直接进按钮文案。 */
   label: string
   run_id: string | null

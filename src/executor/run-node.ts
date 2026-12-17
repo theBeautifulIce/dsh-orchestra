@@ -443,6 +443,9 @@ async function runNodeActions(
     if (supervision) leaseState.allowRenew = () => !lifecycle?.hasMonitor || supervision.mayUseTools()
     const envelope = await lifecycle.run(deps.cancelSignal ?? new AbortController().signal)
     const late = lifecycle.hasMonitor ? supervision?.lateStatus() : undefined
+    if (assignment?.requires_usage_receipt && !envelope.modelUse) {
+      throw new OrchError('PROTOCOL_VERSION_MISMATCH', '宿主未提供已批准模型的实际请求回执')
+    }
     if (typeof assignment?.reasoning_effort === 'string' && !envelope.modelUse) {
       throw new OrchError('PROTOCOL_VERSION_MISMATCH', '宿主未提供指定思考深度的实际请求回执')
     }

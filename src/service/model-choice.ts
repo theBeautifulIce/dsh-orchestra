@@ -3,7 +3,7 @@ import { OrchError } from '../core/errors.ts'
 import { modelChoiceInput, type ChoiceView, type ModelChoiceInput } from '../core/model-choice.ts'
 import type { ModelAssignment, ModelProfile } from '../executor/model-routing.ts'
 import { appendEvent, appendNodeRunEvent } from '../infra/db/ledger.ts'
-import { withTx, type Db } from '../infra/sqlite/driver.ts'
+import { withTx, type Db, type Tx } from '../infra/sqlite/driver.ts'
 import { requestHashOf, runIdempotentCommand } from './commands/idempotency.ts'
 import { loadNodeRun, type NodeRunRow } from './commands/lease.ts'
 import { requireReviewOperator } from './delivery-review.ts'
@@ -12,6 +12,7 @@ import { localBoundSource } from './local-task-authority.ts'
 import { modelOptions, verifyRoutePin } from './plan-model-options.ts'
 import type { ReadTx } from './queries/read-tx.ts'
 import { verifiedReceipts } from './queries/verified-receipts.ts'
+import { resolvePinnedNodeId } from './rework-extra-steps.ts'
 import { reworkBlocksNode } from './rework-guards.ts'
 import { readApprovedTaskPlanForRun } from './task-plan-snapshot.ts'
 
@@ -21,7 +22,12 @@ const mismatch=():never=>{throw new OrchError('CONFIRMATION_MISMATCH','模型选
 type Intent={attempt:number;generation:number;plan:string;ref:string;run:string;revision:number}
 export type Profiles=readonly ModelProfile[] | ((tx:ReadTx)=>readonly ModelProfile[])
 
-export function hasModelChoice(tx:ReadTx,id:string) {
+export function hasModelChoice(tx:Tx,id:string) {
+  if(isProfileLedger(tx)){
+    const node=loadNodeRun(tx,id)
+    const pins=readApprovedTaskPlanForRun(tx,node.run_id)?.brief.assignment_stamp?.models
+    if(pins?.some(pin=>pin.node_id===resolvePinnedNodeId(tx,id)))return true
+  }
   return Boolean(tx.get('SELECT 1 FROM node_run_events WHERE node_run_id=? AND type=? LIMIT 1',[id,event])
     || tx.get('SELECT 1 FROM events WHERE node_run_id=? AND type=? LIMIT 1',[id,event]))
 }
@@ -39,12 +45,16 @@ function saved(tx:ReadTx,secret:string,node:NodeRunRow):Intent|undefined{
 }
 
 function planRoute(tx:ReadTx,node:NodeRunRow,profiles:Profiles){
-  if(!isProfileLedger(tx)||node.node_type!=='agent'||node.attempt!==1||node.parent_node_run_id)return
+  if(!isProfileLedger(tx)||node.node_type!=='agent')return
   const plan=readApprovedTaskPlanForRun(tx,node.run_id)
-  const pin=plan?.brief.assignment_stamp?.models?.find(m=>m.node_id===node.node_id)
-  if(!plan||!pin||!plan.proposal.engine_contract)return
+  const pins=plan?.brief.assignment_stamp?.models
+  if(!plan||!pins?.length)return
+  const id=resolvePinnedNodeId(tx,node.node_run_id)
+  const pin=pins.find(m=>m.node_id===id)
+  if(!pin)return
+  if(!plan.proposal.engine_contract)return mismatch()
   const scope=localBoundSource(tx,'plan',plan.plan_id)
-  const step=plan.proposal.steps.find(s=>s.node_id===node.node_id)
+  const step=plan.proposal.steps.find(s=>s.node_id===id)
   if(!scope||!step)return mismatch()
   const current=typeof profiles==='function'?profiles(tx):profiles
   verifyRoutePin(pin,modelOptions(tx,scope,plan.brief,current)(step))
@@ -59,6 +69,8 @@ function available(tx:ReadTx,n:NodeRunRow){
 }
 export function previewChoice(tx:ReadTx,secret:string,node:NodeRunRow,profiles:Profiles):ChoiceView{
   if(node.status!=='queued'||node.lease_id||!available(tx,node))return locked('此步骤已派发或不可调整。正在运行的执行保持原模型。')
+  if(node.attempt!==1||node.parent_node_run_id||node.node_id!==resolvePinnedNodeId(tx,node.node_run_id))
+    return locked('备选只适用于计划中的首次执行。重试与返工沿用批准范围。')
   const route=planRoute(tx,node,profiles)
   if(!route)return locked('此步骤没有可用的备选模型。可在新计划的「选择团队与分工」中预先指定。')
   const prior=saved(tx,secret,node)
@@ -71,6 +83,12 @@ export function previewChoice(tx:ReadTx,secret:string,node:NodeRunRow,profiles:P
     expected_action_generation:node.action_generation,ref:next}
   const preview_hash=sha256Hex(canonicalJson({route,preview,revision:node.revision,prior:prior??null}))
   return {state:'available',current,next,provider:base.provider,preview:{...preview,preview_hash}}
+}
+
+function recordIntent(tx:Tx,secret:string,n:NodeRunRow,intent:Intent,from:string,key:string){
+  const record=appendNodeRunEvent(tx,secret,n.node_run_id,event,intent)
+  appendEvent(tx,{type:event,runId:n.run_id,nodeRunId:n.node_run_id,idempotencyKey:key,
+    payload:{node_event_seq:record.seq,hash:record.hash,from,to:intent.ref}})
 }
 
 export function chooseForStep(db:Db,secret:string,profiles:Profiles,input:ModelChoiceInput,actor:string,now:string){
@@ -91,22 +109,45 @@ export function chooseForStep(db:Db,secret:string,profiles:Profiles,input:ModelC
       const events=verifiedReceipts(tx,secret)(n.node_run_id)
       const intent:Intent={attempt:n.attempt,generation:n.action_generation,run:n.run_id,plan:route.plan,
         ref:view.next,revision:events.filter(e=>e.type===event).length+1}
-      const record=appendNodeRunEvent(tx,secret,n.node_run_id,event,intent)
-      appendEvent(tx,{type:event,runId:n.run_id,nodeRunId:n.node_run_id,idempotencyKey:'model:'+operation_id,
-        payload:{node_event_seq:record.seq,hash:record.hash,from:view.current,to:view.next}})
+      recordIntent(tx,secret,n,intent,view.current,'model:'+operation_id)
       return {run_id:n.run_id,node_run_id:n.node_run_id,selected:view.next,revision:intent.revision}
     }).result
   })
 }
 
-/** Called only inside the existing transaction that writes model_selected. */
-export function requestedModel(tx:ReadTx,secret:string,node:NodeRunRow,profiles:readonly ModelProfile[],base:ModelAssignment):ModelAssignment|undefined{
-  const intent=saved(tx,secret,node)
-  if(!intent||intent.attempt!==node.attempt)return
-  if(intent.generation+1!==node.action_generation)return mismatch()
-  if(node.status!=='dispatched'||!node.lease_id||!available(tx,node))return mismatch()
+/** The only model selection route, including a pinned default without a manual switch. */
+function selection(tx:ReadTx,secret:string,node:NodeRunRow,profiles:readonly ModelProfile[],base:ModelAssignment){
+  const prior=saved(tx,secret,node)
+  const intent=prior?.attempt===node.attempt?prior:undefined
   const route=planRoute(tx,node,profiles)
-  if(!route||route.plan!==intent.plan||route.pin.base.ref!==base.model_ref)return mismatch()
-  if(![route.pin.base.ref,route.pin.alternative.ref].includes(intent.ref))return mismatch()
-  return {model_ref:intent.ref,complexity:base.complexity,settings_revision:route.pin.revision,reason:'用户指定本次执行模型，已核对计划与供应商'}
+  if(!intent&&!route)return
+  if(!route||route.pin.base.ref!==base.model_ref||!available(tx,node))return mismatch()
+  if(intent&&(intent.plan!==route.plan||intent.generation+1!==node.action_generation))return mismatch()
+  const {base:primary,alternative}=route.pin
+  const chosen=!intent||intent.ref===primary.ref?primary:intent.ref===alternative.ref?alternative:mismatch()
+  const assignment:ModelAssignment={model_ref:chosen.ref,provider:chosen.provider,model:chosen.model,
+    complexity:base.complexity,settings_revision:route.pin.revision,requires_usage_receipt:true,
+    reason:intent?'本次执行使用用户指定模型，已核对计划和供应商':'本次执行使用已批准的默认模型'}
+  return {assignment,intent}
+}
+
+export function requestedModel(tx:ReadTx,secret:string,node:NodeRunRow,profiles:readonly ModelProfile[],base:ModelAssignment):ModelAssignment|undefined{
+  const result=selection(tx,secret,node,profiles,base)
+  if(result&&(node.status!=='dispatched'||!node.lease_id))return mismatch()
+  return result?.assignment
+}
+
+/** Only the signed chat recovery transaction can renew an unspent choice.
+ * The caller proves that the lease closed before spawn and enforces one requeue. */
+export function recoverySelection(tx:ReadTx,secret:string,node:NodeRunRow,profiles:readonly ModelProfile[],base:ModelAssignment){
+  if(node.status!=='blocked_pre'||node.lease_id||node.executor_session_id||node.executor_agent_id)return mismatch()
+  const result=selection(tx,secret,node,profiles,base)
+  const prior=result?.intent
+  if(!prior)return {assignment:result?.assignment??base}
+  const receipts=verifiedReceipts(tx,secret)(node.node_run_id)
+  if(receipts.some(e=>['executor.model_selected','executor.model_confirmed','executor.model_used','model_assignment_requeued'].includes(e.type)))return mismatch()
+  return {assignment:result.assignment,renew:(writer:Tx)=>{
+    const renewed={...prior,generation:node.action_generation,revision:prior.revision+1,recovered_from:prior.generation}
+    recordIntent(writer,secret,node,renewed,prior.ref,'model-recovery:'+node.node_run_id+':'+node.action_generation)
+  }}
 }

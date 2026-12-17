@@ -106,7 +106,7 @@ it.each(['full', 'inherit', 'brain', 'user', 'local-role'] as const)('真实DSH 
     expect((await execute()).isError).toBe(false)
     expect(body).toHaveBeenCalledTimes(1)
     expect(nativeReviews).toHaveBeenCalledTimes(mode === 'brain' ? 1 : 0)
-    if (mode === 'brain') expect(nativeReviews).toHaveBeenCalledWith(expect.objectContaining({tool:'bili_hot',actor:'brain',decision:'allow',model:{...route,reasoning_effort:null,completed:true}}))
+    if (mode === 'brain') expect(nativeReviews).toHaveBeenCalledWith(expect.objectContaining({tool:'bili_hot',actor:'brain',decision:'allow',model:{...route,reasoning_effort:null,completed:true,meter:{elapsed:expect.any(Number),tokens:null,partial:true}}}))
     expect(approval).toHaveBeenCalledTimes(mode === 'user' ? 1 : 0)
     if(mode==='full'){
       const second=await host.bridge.spawn({nodeRunId:'node-two',attempt:1,actionGeneration:1,input:{},outputSchema:{},toolPolicy:{allow:[]},inheritHistory:false,modelRef:'fixture/fixture'})

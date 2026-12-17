@@ -5,6 +5,7 @@ import { appendNodeRunEvent, chainIsIntact, readChain, readChainHead } from '../
 import { makeTx, withTx, type Db, type Tx } from '../infra/sqlite/driver.ts'
 import { loadNodeRun } from './commands/lease.ts'
 import { transitionNode } from './commands/node-state.ts'
+import { recoverySelection } from './model-choice.ts'
 import { assertReworkExecutionAllowed } from './rework-runtime.ts'
 import { resolvePinnedNodeId } from './rework-extra-steps.ts'
 
@@ -110,9 +111,14 @@ export async function recoverChatModelAssignment(db: Db, secret: string, routing
         }
       } catch { scheduleRetry(candidateKey(node));continue }
       let assignment
+      let renew:((writer:Tx)=>void)|undefined
       try {
         assertReworkExecutionAllowed(tx, id)
-        assignment = resolveModelAssignment(tx, db, row, routing)
+        assignment = resolveModelAssignment(tx, db, row, routing, (profiles,base)=>{
+          const selected=recoverySelection(tx,secret,row,profiles,base)
+          renew=selected.renew
+          return selected.assignment
+        })
       } catch (error) {
         if (error instanceof OrchError) continue
         throw error
@@ -121,6 +127,7 @@ export async function recoverChatModelAssignment(db: Db, secret: string, routing
         revision: row.revision, now, reason: requeued, actionGeneration: row.action_generation })
       appendNodeRunEvent(tx, secret, id, requeued, { attempt: row.attempt, action_generation: row.action_generation,
         model_ref: assignment.model_ref, reason: assignment.reason })
+      renew?.(tx)
       resumed++
     }
     return resumed

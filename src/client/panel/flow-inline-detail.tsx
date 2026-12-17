@@ -83,7 +83,7 @@ function FlowInlineDetailContent({api,task,reloadVersion,onManage,initialRunId,i
      <button type="button" aria-pressed={stepView==='table'} onClick={()=>setStepView('table')}>步骤表</button>
    </div>{stepView==='map'?<TaskRunSteps api={api} reloadVersion={refreshVersion} key={runId} initialNodeRunId={runId===initialRunId?initialNodeRunId:undefined} nodes={data.nodes??[]} run={run} renderEvidence={node=>
      <>{onManage&&!readOnly&&task.current_run_id===runId&&node.node_type==='agent'&&node.status==='queued'&&
-       <button type="button" className="ops-button" onClick={e=>onManage(e.currentTarget,runId,{kind:'progress',run_id:runId,node_run_id:node.node_run_id,label:'调整本步骤模型'})}>调整本步骤模型</button>}
+       <button type="button" className="ops-button" onClick={e=>onManage(e.currentTarget,runId,{kind:'progress',run_id:runId,node_run_id:node.node_run_id,focus:'model',label:'调整本步骤模型'})}>调整本步骤模型</button>}
        <ExecutionHistory key={node.node_run_id} api={api} nodeId={node.node_run_id} reloadVersion={refreshVersion}/></>}/>:<div className="flow-inline-table">
     <table aria-label="执行步骤详情">
      <thead><tr><th scope="col">步骤 / 尝试</th><th scope="col">状态</th><th scope="col">说明</th><th scope="col">开始</th></tr></thead>

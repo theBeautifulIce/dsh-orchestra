@@ -193,7 +193,7 @@ export function TaskDetailScreen({
           ? <RunCoordination api={api} key={`coordination:${run.run_id}`} client={notesClient} runId={run.run_id} reloadVersion={reloadVersion} />
           : runTab === '便条' && notesClient
           ? <RunNotes key={`notes:${run.run_id}`} client={notesClient} runId={run.run_id} reloadVersion={reloadVersion} />
-          : <RunDetails initialNodeRunId={initialAction?.kind === 'progress' && actionRunId === run.run_id ? initialAction.node_run_id ?? undefined : undefined} key={`details:${run.run_id}`} run={run} task={task} api={api} tab={runTab === '便条' || runTab === '协作' ? '步骤' : runTab} reworkEnabled={Boolean(rework)} modelEscalation={modelEscalation}
+          : <RunDetails focusModel={initialAction?.focus==='model'} initialNodeRunId={initialAction?.kind === 'progress' && actionRunId === run.run_id ? initialAction.node_run_id ?? undefined : undefined} key={`details:${run.run_id}`} run={run} task={task} api={api} tab={runTab === '便条' || runTab === '协作' ? '步骤' : runTab} reworkEnabled={Boolean(rework)} modelEscalation={modelEscalation}
           reloadVersion={reloadVersion} onSnapshot={onSnapshot} onOpenDecision={onOpenDecision}
           onOpenResult={() => { setReviewRunId(run.run_id); setTab('结果'); resetScroll() }} />}
         {rework && (reviewRunId === run.run_id || runTab === '结果') && <div hidden={runTab !== '结果'}><ReworkPanel key={run.run_id} api={api} commands={rework} runId={run.run_id} runStatus={run.status} plannerEnabled={reworkPlannerEnabled} reloadVersion={reloadVersion} onSnapshot={onSnapshot}
@@ -519,10 +519,11 @@ function ArchiveAction({ task, commands, onChange }: { task: TaskSummary; comman
 }
 
 type RunDetailsProps = Pick<TaskDetailScreenProps, 'api' | 'onSnapshot' | 'onOpenDecision' | 'modelEscalation'> & {
-  initialNodeRunId?: string; run: RunSummary; task: TaskSummary; tab: RunTab; reloadVersion: number; reworkEnabled: boolean; onOpenResult: () => void
+  focusModel?:boolean; initialNodeRunId?: string; run: RunSummary; task: TaskSummary; tab: RunTab; reloadVersion: number; reworkEnabled: boolean; onOpenResult: () => void
 }
 
-function RunDetails({ api, initialNodeRunId, run, task, tab, reloadVersion, onSnapshot, onOpenDecision, onOpenResult, modelEscalation, reworkEnabled }: RunDetailsProps) {
+function RunDetails({ api, focusModel, initialNodeRunId, run, task, tab, reloadVersion, onSnapshot, onOpenDecision, onOpenResult, modelEscalation, reworkEnabled }: RunDetailsProps) {
+  const focusOnce=useRef(false)
   const [nodes, setNodes] = useState<NodeRunView[] | null>(null)
   const [failed, setFailed] = useState(false)
   const [retry, setRetry] = useState(0)
@@ -576,7 +577,7 @@ function RunDetails({ api, initialNodeRunId, run, task, tab, reloadVersion, onSn
         renderEvidence={(node) => <>
           {(node.declared_effect || node.verified_effect || node.evidence_state_reason || node.status === 'done') && <NodeEffectFacts node={node} onOpenDecision={onOpenDecision} />}
           {node.node_type==='agent' && node.status==='queued' && run.run_id===task.current_run_id &&
-            (modelEscalation ? <StepModelChoice key={node.node_run_id+':'+node.attempt} api={modelEscalation} node={node} reloadVersion={reloadVersion}/> :
+            (modelEscalation ? <StepModelChoice focusOnce={focusModel&&node.node_run_id===initialNodeRunId?focusOnce:undefined} key={node.node_run_id+':'+node.attempt} api={modelEscalation} node={node} reloadVersion={reloadVersion}/> :
               <p>本次运行未启用模型选择。</p>)}
           {modelEscalation && node.node_type === 'agent' && node.model_assignment && <ModelEscalation key={node.node_run_id} api={modelEscalation} node={node} reloadVersion={reloadVersion} />}
           <ExecutionHistory api={api} nodeId={node.node_run_id} reloadVersion={reloadVersion} />

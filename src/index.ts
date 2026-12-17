@@ -750,14 +750,14 @@ export function createOrchestra(opts: OrchestraOptions & { db?: Db }, proof?: sy
       if (opts.phase !== 'S6' || !executorDeps) throw new OrchError('RESOLUTION_NOT_AVAILABLE', '当前执行服务暂不可用')
       return withReadTx(db, ({ tx, as_of_seq }) => ({
         as_of_seq, preview: previewRecovery(tx, {
-          runtime, embeddedRoleSkills: opts.planning?.embeddedRoleSkills, registryForRun: id => localExecutionResourceRouter?.forRun(id).registry ?? registry,
+          runtime, executionModels:routing, embeddedRoleSkills: opts.planning?.embeddedRoleSkills, registryForRun: id => localExecutionResourceRouter?.forRun(id).registry ?? registry,
         }, request, actor, scope, now),
       }))
     },
     controlTask: (body, actor, now) => {
       requireCapability(opts.phase, 'panel')
       return controlTask(db, body, actor, now, opts.phase === 'S6' && executorDeps ? {
-        runtime, embeddedRoleSkills: opts.planning?.embeddedRoleSkills, registryForRun: id => localExecutionResourceRouter?.forRun(id).registry ?? registry,
+        runtime, executionModels:routing, embeddedRoleSkills: opts.planning?.embeddedRoleSkills, registryForRun: id => localExecutionResourceRouter?.forRun(id).registry ?? registry,
       } : undefined)
     },
     setTaskArchive: (body, actor, now) => {

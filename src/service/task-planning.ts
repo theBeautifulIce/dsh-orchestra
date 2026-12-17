@@ -908,7 +908,7 @@ export type TaskPlanningHost = ReturnType<typeof createTaskPlanningHost>
 
 /** The panel supplies no plan fields. Only a confirmed, still executable plan can be repeated. */
 export function inspectTaskRestart(tx: ReadTx, catalog: WorkflowCatalog, registry: ToolRegistry | undefined,
-  runId: string, taskId: string, actor: string, scope: string, embedded?: EmbeddedRoleSkills) {
+  runId: string, taskId: string, actor: string, scope: string, embedded?: EmbeddedRoleSkills, executionModels?:RouteSource) {
   const view = readApprovedTaskPlanForRun(tx, runId)
   if (!view || view.launch?.task_id !== taskId || view.contract_version !== 2
     || view.proposal.planning_protocol !== CURRENT_SOURCE_BOUND_PLANNING || view.brief.materials?.length
@@ -934,6 +934,7 @@ export function inspectTaskRestart(tx: ReadTx, catalog: WorkflowCatalog, registr
     throw new OrchError('RESOLUTION_NOT_AVAILABLE', '仅能原地重跑只读智能体任务，审批、写入和专用流程请重新规划')
   }
   assertAssignmentCurrent(tx, scope, brief, proposal)
+  verifyDraftModels(tx,scope,brief,proposal,executionModels)
   assertRolesAcceptNewRun(tx, proposal.steps)
   assertRoleAssignments(tx, choice.workflow, brief, proposal, scope, { embedded })
   if (proposal.steps.some(step => step.role_binding)) {
@@ -946,8 +947,8 @@ export function inspectTaskRestart(tx: ReadTx, catalog: WorkflowCatalog, registr
 }
 
 export function prepareTaskRestart(tx: Tx, catalog: WorkflowCatalog, registry: ToolRegistry | undefined,
-  runId: string, taskId: string, actor: string, scope: string, now: string, embedded?: EmbeddedRoleSkills) {
-  const view = inspectTaskRestart(tx, catalog, registry, runId, taskId, actor, scope, embedded)
+  runId: string, taskId: string, actor: string, scope: string, now: string, embedded?: EmbeddedRoleSkills, executionModels?:RouteSource) {
+  const view = inspectTaskRestart(tx, catalog, registry, runId, taskId, actor, scope, embedded, executionModels)
   const planId = uuidv7(), operationId = uuidv7()
   tx.run(`INSERT INTO task_plans(plan_id,created_by,input_json,proposal_json,quality_json,workflow_hash,content_hash,
       launch_operation_id,created_at,owner_task_id,auto_workflow_id,contract_version)

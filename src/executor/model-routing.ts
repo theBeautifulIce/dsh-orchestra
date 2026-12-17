@@ -61,6 +61,7 @@ export type ModelAssignment = {
   model_ref: string; complexity: ModelComplexity; reason: string; usage?: ModelUse; settings_revision?: number
   provider?: string; model?: string
   session_model_fallback?: true
+  requires_usage_receipt?: true
   reasoning_effort?: string | null
 }
 

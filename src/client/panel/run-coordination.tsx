@@ -18,7 +18,7 @@ function CoordinationBody({api,client,runId,reloadVersion,readOnly}:{api?:Resour
   const [loading,setLoading]=useState(true)
   const [refresh,setRefresh]=useState(0)
   const [error,setError]=useState(false)
-  const [writeError,setWriteError]=useState('')
+  const [uncertain,setUncertain]=useState<Pick<CoordinationItem,'id'|'revision'>>()
   const [busy,setBusy]=useState<string>()
   const current=useRef(true), inFlight=useRef(false)
   const writable=usePanelCommandsEnabled()&&!readOnly&&!!client.post
@@ -27,18 +27,23 @@ function CoordinationBody({api,client,runId,reloadVersion,readOnly}:{api?:Resour
     let active=true
     setError(false);setLoading(true)
     void client.get<{items:CoordinationItem[];peer_allowed?:boolean;run_id?:string}>('/v1/run-coordination',{run_id:runId})
-      .then(({data})=>{if(!active)return;if(data.run_id!==undefined&&data.run_id!==runId)throw Error();setData(data)})
+      .then(({data})=>{
+        if(!active)return
+        if(data.run_id!==undefined&&data.run_id!==runId)throw Error()
+        setData(data)
+        setUncertain(prior=>prior&&data.items.some(row=>row.id===prior.id&&row.state==='acknowledged'&&row.revision>prior.revision)?undefined:prior)
+      })
       .catch(()=>{if(active)setError(true)}).finally(()=>{if(active)setLoading(false)})
     return()=>{active=false}
   },[client,runId,reloadVersion,refresh])
   const pending=items?.filter(row=>['reported','expired','unavailable'].includes(row.state))??[]
   async function acknowledge(row:CoordinationItem) {
     if(!writable||inFlight.current||error||loading)return
-    inFlight.current=true;setBusy(row.id);setWriteError('')
+    inFlight.current=true;setBusy(row.id)
     try {
       await client.post!('/v1/run-coordination?run_id='+encodeURIComponent(runId),{id:row.id,revision:row.revision})
-      if(current.current){setRefresh(value=>value+1);setLoading(true)}
-    } catch {if(current.current){setWriteError('暂未确认知悉结果，请刷新后重试。');setRefresh(value=>value+1)}}
+      if(current.current){setUncertain(prior=>prior?.id===row.id?undefined:prior);setRefresh(value=>value+1);setLoading(true)}
+    } catch {if(current.current){setUncertain({id:row.id,revision:row.revision});setLoading(true);setRefresh(value=>value+1)}}
     finally{inFlight.current=false;if(current.current)setBusy(undefined)}
   }
   const groups=['全部','待关注','待回应','已回应'] as const
@@ -60,7 +65,7 @@ function CoordinationBody({api,client,runId,reloadVersion,readOnly}:{api?:Resour
       <p>{data?.peer_allowed===false?'本次运行限制角色间转发。':'角色可在执行期间答疑。'}可直接核对原件，查看记录不会唤醒已结束的角色。答复仅供参考。</p>
     </header>
     {error&&<p role="alert">无法读取当前协作记录。请刷新。{items?'以下为上次读取内容。':''}</p>}
-    {writeError&&<p role="alert">{writeError}</p>}
+    {uncertain&&!loading&&<p role="alert">暂未确认知悉结果，请刷新后重试。</p>}
     {items?.length===0&&<p className="coord-empty">本次运行暂无协作记录。</p>}
     {!!items?.length&&<>
       <div className="coord-options coord-filters" role="group" aria-label="筛选协作记录">{groups.map(f=>

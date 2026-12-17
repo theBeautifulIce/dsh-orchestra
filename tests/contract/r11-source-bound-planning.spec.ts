@@ -834,9 +834,11 @@ it('freezes only an approved peer model into the user draft, then selects once b
       ref,provider:ref==='foreign'?'elsewhere':'same',model:ref,capacity:ref==='other-tier'?'standard' as const:'routine' as const,
     }))
     let unavailable:string[]=[]
-    const routing={profiles,recommend:()=>({complexity:'routine' as const,reason:'base'}),catalog:()=>({profiles,unavailable_providers:unavailable})}
+    const routing={profiles,recommend:()=>({complexity:'routine' as const,reason:'base'}),catalog:()=>({profiles,unavailable_providers:unavailable,session_execution_model_ref:'primary'})}
     const host=createTaskPlanningHost(db,catalog,registry,{propose:async()=>ir,localSourceScope:()=>sourceScope,executionModels:routing})
-    const {view}=await host.propose(input,actor,now)
+    const origin={sourceScope,messageKey:'model-proposal',requestKey:'model-origin',inputHash:'e'.repeat(64),
+      signal:new AbortController().signal,assertCurrent(){},materials:[]}
+    const {view}=await host.proposeFromChat(input,actor,now,origin)
     const base={plan_id:view.plan_id,content_hash:view.content_hash}
     expect(host.assignment({...base,action:'options'},actor,now)).toMatchObject({steps:[{models:{base:'primary',alternatives:['backup']}}]})
     const edit={...base,assignments:[],restrict:[],models:[{node_id:'calc',ref:'backup'}]}
@@ -881,7 +883,25 @@ it('freezes only an approved peer model into the user draft, then selects once b
       const row=loadNodeRun(tx,id)
       return resolveModelAssignment(tx,db,row,routing,(all,base)=>service.select(tx,row,all,base,now))
     })
-    expect(select()).toMatchObject({model_ref:'backup'})
+    expect(select()).toMatchObject({model_ref:'backup',provider:'same',model:'backup',requires_usage_receipt:true})
+    withTx(db,tx=>{
+      const row=loadNodeRun(tx,id)
+      transitionNode(tx,secret,{nodeRunId:id,from:'dispatched',to:'blocked_pre',attempt:1,revision:row.revision,now,
+        reason:'model_assignment_unavailable',actionGeneration:1,verifyHuman:{reason:'model_assignment_unavailable',missing:[]}})
+      releaseLease(tx,{nodeRunId:id,now})
+    })
+    const {recoverChatModelAssignment}=await import('../../src/service/chat-model-recovery.ts')
+    const restore=()=>recoverChatModelAssignment(db,secret,routing,{actor,sourceScope,runId:run.run_id,signal:origin.signal,checked:new Map(),isCurrent:()=>true})
+    unavailable=['same']
+    expect((await restore()).resumed).toBe(0)
+    unavailable=[]
+    expect((await restore()).resumed).toBe(1)
+    expect((await restore()).resumed).toBe(0)
+    expect(inspect()).toMatchObject({current:'backup',preview:{expected_action_generation:1}})
+    expect(db.raw.prepare("SELECT json_extract(payload,'$.model_ref') model FROM node_run_events WHERE type='model_assignment_requeued'").get()).toMatchObject({model:'backup'})
+    expect(()=>service.choose({...change,...b.preview,operation_id:uuidv7()},actor,now)).toThrow()
+    withTx(db,tx=>acquireLease(tx,secret,{nodeRunId:id,ownerEpoch:db.epoch,now,leaseTtlMs:60_000}))
+    expect(select()).toMatchObject({model_ref:'backup',provider:'same',model:'backup'})
     unavailable=['same']
     expect(select).toThrow()
     unavailable=[]
@@ -890,5 +910,47 @@ it('freezes only an approved peer model into the user draft, then selects once b
     profiles[1]!.provider='same'
     db.raw.exec("DROP TRIGGER trg_node_run_chain_heads_no_delete;DELETE FROM node_run_chain_heads")
     expect(select).toThrow(/签名/)
+  })
+})
+
+it.each(['restart','retry_failed'] as const)('enforces the approved pair before %s and when no user switch exists',async action=>{
+  await fixture(async()=>ir,async f=>{
+    const {db,catalog,secret,sourceScope,registry}=f
+    const profiles=['primary','backup'].map(ref=>({ref,model:ref,provider:'local',capacity:'routine' as const}))
+    const routing={profiles,recommend:()=>({complexity:'routine' as const,reason:'approved'})}
+    const host=createTaskPlanningHost(db,catalog,registry,{propose:async()=>ir,localSourceScope:()=>sourceScope,executionModels:routing})
+    const {view}=await host.propose(input,actor,now)
+    const edit={plan_id:view.plan_id,content_hash:view.content_hash,assignments:[],restrict:[],models:[{node_id:'calc',ref:'backup'}]}
+    const preview=host.assignment({...edit,action:'preview'},actor,now)
+    if(preview.kind!=='preview')throw Error('no preview')
+    const result=host.assignment({...edit,action:'apply',operation_id:uuidv7(),confirmed:true,preview_hash:preview.preview_hash},actor,now)
+    if(result.kind!=='applied')throw Error('no plan')
+    const run=host.confirm({plan_id:result.plan.plan_id,content_hash:result.plan.content_hash,confirmed:true},actor,now)
+    const service=createModelEscalationHost(db,secret,profiles,undefined,undefined,undefined,true)
+    const id=String(db.raw.prepare("SELECT node_run_id FROM node_runs WHERE run_id=? AND node_id='calc'").get(run.run_id)?.node_run_id)
+    function check(expected:boolean){
+      const rollback=new Error('test rollback')
+      try{withTx(db,tx=>{
+        acquireLease(tx,secret,{nodeRunId:id,ownerEpoch:db.epoch,now,leaseTtlMs:60_000})
+        const row=loadNodeRun(tx,id)
+        const acquire=()=>resolveModelAssignment(tx,db,row,routing,(all,base)=>service.select(tx,row,all,base,now))
+        if(expected)expect(acquire()).toMatchObject({model_ref:'primary',provider:'local',model:'primary',requires_usage_receipt:true})
+        else expect(acquire).toThrow()
+        throw rollback
+      })}catch(err){if(err!==rollback)throw err}
+    }
+    check(true)
+    const frozen=profiles.splice(0,2,{ref:'other',provider:'changed',model:'other',capacity:'routine'})
+    check(false)
+    const command=failRemaining(f,run,action)
+    const recovery={...recoveryFor(f).recovery,executionModels:routing}
+    const inspect=()=>restartSnapshot(db,({tx})=>previewRecovery(tx,recovery,
+      {task_id:run.task_id,run_id:run.run_id,revision:0,action},actor,sourceScope,now))
+    const submit=()=>withLocalProfileOperation(db,sourceScope,command.operation_id,()=>controlTask(db,command,actor,now,recovery))
+    expect(inspect).toThrow()
+    expect(submit).toThrow()
+    profiles.splice(0,1,...frozen)
+    expect(inspect().allowed).toBe(true)
+    expect(submit).not.toThrow()
   })
 })

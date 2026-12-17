@@ -13,6 +13,8 @@ it('Q-17 / Q-18 面板用快照续传，重复不增行，断号丢弃旧读并�
   let currentSequence = 40
   let nextReadIsStale = false
   const event = (seq: number) => ({ seq, event_id: `event-${seq}`, type: `测试事件 ${seq}`, occurred_at: '2026-11-19T00:00:00Z', details: [] })
+  const activity=(seq:number)=>({items:[event(seq)],next_before_seq:null,
+    page_info:{page:1,pages:1,count:1,through:seq,counts:{all:1,attention:0,brain:0,collaboration:0,rework:0,model:0,delivery:0,decision:0}}})
   const service = createFakeService(({ path }) => {
     if (path === '/v1/events') return { ok: true, asOfSeq: currentSequence, data: { items: [], next_cursor: null } }
     if (path !== '/v1/activity') throw new Error('unexpected query ' + path)
@@ -20,7 +22,7 @@ it('Q-17 / Q-18 面板用快照续传，重复不增行，断号丢弃旧读并�
       nextReadIsStale = false
       return staleRead.promise
     }
-    return { ok: true, asOfSeq: currentSequence, data: { items: [event(currentSequence)], next_before_seq: null } }
+    return { ok: true, asOfSeq: currentSequence, data: activity(currentSequence) }
   })
   const createEventStream = (onInvalidate: (type: string) => void, onStatus: (status: StreamStatus) => void) => new EventStream({
     subscribe(afterSeq, onEvent, _, _error, onOpen) {
@@ -56,7 +58,7 @@ it('Q-17 / Q-18 面板用快照续传，重复不增行，断号丢弃旧读并�
   await bubble(44)
   expect(subscriptions).toEqual([40, 44])
   expect(view.text()).toContain('测试事件 44')
-  staleRead.resolve({ ok: true, asOfSeq: 42, data: { items: [event(42)], next_before_seq: null } })
+  staleRead.resolve({ ok: true, asOfSeq: 42, data: activity(42) })
   await view.flush()
   expect(view.text()).not.toContain('测试事件 42')
   currentSequence = 45

@@ -11,7 +11,7 @@ it('shows literal coordination text, uses the shared buttons, and scopes acknowl
   const client=createApiClient('http://panel.test',async(input,init)=>{
     const url=new URL(String(input));expect(url.pathname).toBe('/v1/run-coordination')
     const run=url.searchParams.get('run_id')!
-    if(init?.method==='POST'){writes.push({run,body:JSON.parse(String(init.body))});acknowledged.add(run)}
+    if(init?.method==='POST'){writes.push({run,body:JSON.parse(String(init.body))});acknowledged.add(run);if(run==='second')throw Error('lost after commit')}
     const data={items:[{id:'row-'+run,kind:'blocker',state:acknowledged.has(run)?'acknowledged':'reported',revision:acknowledged.has(run)?2:1,
       source:'source',target:null,body:run+' <img src=x onerror=alert(1)>',reply:null,reason:null,created_ms:0,expires_ms:120000,evidence_strength:'none'}]}
     return {ok:true,status:200,json:async()=>({ok:true,schema_version:1,as_of_seq:1,data})} as Response
@@ -25,7 +25,7 @@ it('shows literal coordination text, uses the shared buttons, and scopes acknowl
     await view.rerender(panel('first',false));expect(ack()?.disabled).toBe(true);expect(writes).toEqual([])
     await view.rerender(panel('second'));await view.flush();expect(view.text()).not.toContain('first <img');expect(view.text()).toContain('second <img')
     expect(ack()?.disabled).toBe(false);await view.click(ack()!);await view.flush()
-    expect(writes).toEqual([{run:'second',body:{id:'row-second',revision:1}}]);expect(view.text()).toContain('操作人已知悉');expect(ack()).toBeUndefined()
+    expect(writes).toEqual([{run:'second',body:{id:'row-second',revision:1}}]);expect(view.text()).toContain('操作人已知悉');expect(ack()).toBeUndefined();expect(view.text()).not.toContain('暂未确认知悉结果')
   }finally{view.unmount()}
 })
 
@@ -63,18 +63,18 @@ it('previews before choosing, cancels cleanly and checks an uncertain receipt wi
   const {StepModelChoice}=await import('../../src/client/panel/model-choice.tsx')
   const {createModelEscalationApi}=await import('../../src/client/api/model-escalation.ts')
   const writes:unknown[]=[]
-  let selected='primary'
+  let selected='primary',wrong=false
   const client=createApiClient('http://panel.test',async(input,init)=>{
     const id=new URL(String(input)).searchParams.get('node_run_id')
     const next=selected==='primary'?'backup':'primary'
     const data=init?.method==='POST'?{run_id:'run',node_run_id:'n',selected:'backup',revision:1}:
-      {choice:{state:'available',current:selected,next,provider:'local',preview:{run_id:'run',node_run_id:id,expected_attempt:1,expected_action_generation:0,ref:next,preview_hash:'f'.repeat(64)}}}
+      {choice:{state:'available',current:selected,next,provider:'local',preview:{run_id:'run',node_run_id:id,expected_attempt:wrong?2:1,expected_action_generation:0,ref:next,preview_hash:'f'.repeat(64)}}}
     if(init?.method==='POST'){writes.push(JSON.parse(String(init.body)));selected='backup';if(writes.length===1)throw Error('lost')}
     return {ok:true,status:200,json:async()=>({ok:true,schema_version:1,as_of_seq:1,data})} as Response
   })
   const api=createModelEscalationApi(client)
-  const panel=(connected=true,id='n')=><PanelShell activeRoute="tasks" onNavigate={()=>{}} serviceConnected={connected}>
-    <StepModelChoice api={api} node={{run_id:'run',node_run_id:id,attempt:1} as import('../../src/client/api/types.ts').NodeRunView} reloadVersion={0}/>
+  const panel=(connected=true,id='n',version=0)=><PanelShell activeRoute="tasks" onNavigate={()=>{}} serviceConnected={connected}>
+    <StepModelChoice api={api} node={{run_id:'run',node_run_id:id,attempt:1} as import('../../src/client/api/types.ts').NodeRunView} reloadVersion={version}/>
   </PanelShell>
   const view=await renderPanel(panel())
   const btn=(text:string)=>view.findAll('button').find(b=>b.textContent===text) as HTMLButtonElement
@@ -95,5 +95,13 @@ it('previews before choosing, cancels cleanly and checks an uncertain receipt wi
     await view.rerender(panel(true,'other'));await view.flush()
     expect(view.text()).not.toContain('已记录选择')
     expect(btn('确认更改模型')).toBeUndefined()
+    wrong=true
+    await view.rerender(panel(true,'other',1));await view.flush()
+    expect(view.text()).toContain('未能核对模型')
+    expect(btn('改用 primary')).toBeUndefined()
+    wrong=false
+    await view.rerender(panel(true,'other',2));await view.flush()
+    expect(view.text()).not.toContain('未能核对模型')
+    expect(btn('改用 primary').disabled).toBe(false)
   }finally{view.unmount()}
 })

@@ -20,6 +20,7 @@ function setup() {
     withTx(db,tx=>{
       tx.run('INSERT INTO tasks(task_id,title,status,created_at,updated_at) VALUES (?,?,?,?,?)',[run+'t',run,'running',stamp,stamp])
       tx.run('INSERT INTO runs(run_id,task_id,status,created_at,updated_at) VALUES (?,?,?,?,?)',[run,run+'t','running',stamp,stamp])
+      tx.run('UPDATE tasks SET current_run_id=? WHERE task_id=?',[run,run+'t'])
       for (const [seq,id] of nodes.entries()) {
         tx.run(`INSERT INTO node_runs(node_run_id,run_id,node_id,seq,node_type,status,attempt,action_generation,side_effect_policy,owner_epoch,executor_session_id,lease_expires_at,created_at,updated_at)
           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,[id,run,id,seq+1,'agent','started',1,1,'pure',db.epoch,id+':session',new Date(initial+600_000).toISOString(),stamp,stamp])
