@@ -78,6 +78,8 @@ export function PlanningProgressPanel({ api, onResume, disabled = false }: {
   const generation = useRef(0)
   const answered = useRef(new Set<string>())
   const selection = useRef(0)
+  const latestResume = useRef(onResume)
+  useLayoutEffect(() => { latestResume.current = onResume }, [onResume])
   const blocked = useRef(disabled)
   blocked.current = disabled
   const [reading, setReading] = useState<string | null>(null)
@@ -123,7 +125,7 @@ export function PlanningProgressPanel({ api, onResume, disabled = false }: {
       const result = await api.getTaskPlan(planId)
       if (current !== generation.current || choice !== selection.current || blocked.current) return
       if (result.data?.plan_id !== planId) throw new Error('Returned plan does not match the selected plan')
-      onResume(result.data)
+      latestResume.current(result.data)
     } catch {
       if (current === generation.current && choice === selection.current && !blocked.current) {
         setFailure('未能取回这份计划，请重新读取')

@@ -316,7 +316,7 @@ function TaskPlanFormBody({api,commands,onStarted,onOpenRun,workflowRequest,onCl
         <button className="ops-button" type="button" onClick={()=>{setLeaving(undefined);leaving.go()}}>{leaving.draftTitle?'放弃输入并打开':'放弃并离开'}</button>
       </div>
     </dialog>}
-    <PlanningProgressPanel api={api} disabled={busy !== null} onResume={value=>{
+    <PlanningProgressPanel api={api} disabled={busy !== null || !!leaving} onResume={value=>{
     if (busyRef.current !== null) return
     setOpen(true);resume(value)
   }}/><details style={panelStyle} open={open} onToggle={(event) => {

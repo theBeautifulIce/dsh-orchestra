@@ -211,3 +211,21 @@ it('submits a short panel answer by keyboard only once, and opens the bound plan
     expect(box.started).not.toHaveBeenCalled()
   }finally{box.close()}
 })
+
+it('protects input typed after a planning progress read starts and before it resolves',async()=>{
+  const frame=await setup()
+  const {view}=frame
+  try {
+    await view.click(view.findAll('summary').find(item => item.textContent === '用自然语言规划任务')!)
+    await view.flush()
+    await view.click(progressButton(view))
+    const [goal,criteria]=view.findAll('textarea') as HTMLTextAreaElement[]
+    await fill(goal!,'新发布包')
+    await fill(criteria!,'保留脚注')
+    await frame.resolveB()
+    expect(currentTitle(view)).toBeUndefined()
+    await view.click(button(view,'继续编辑'))
+    expect([goal?.value,criteria?.value]).toEqual(['新发布包','保留脚注'])
+    expect(frame.posts).toEqual([])
+  } finally {frame.close()}
+})
