@@ -553,3 +553,10 @@ G1–G5 签署依赖的专项从 `01b3571` 开始。候选范围、默认联检�
 | --- | --- | --- | --- | --- | --- | --- |
 | [第 1 轮](audits/S6-brain-desk-independent-audit-round1.md) | `a7ea57e5` | 有条件通过 | 0 | 0 | 3 | 复查无效时漏计，审批返回丢失来源，审核返回丢失筛选 |
 | [第 2 轮](audits/S6-brain-desk-independent-audit-round2.md) | `c254feb6` | 通过 | 0 | 0 | 0 | 三项关闭，150 项回归与独立复验 |
+
+### 2026-12-17 · 版本交接与离开摘要 HANDOFF
+
+| 轮次 | 候选 | 结论 | P0 | P1 | P2 | 复核要点 |
+| --- | --- | --- | --- | --- | --- | --- |
+| [第 1 轮](audits/S6-handoff-independent-audit-round1.md) | `3e4ba318` | 未通过 | 0 | 1 | 2 | 已有签名损坏仍返回内容，遗漏返工原件，跳转失败后根来源丢失 |
+| [第 2 轮](audits/S6-handoff-independent-audit-round2.md) | `3fec7a75` | 通过 | 0 | 0 | 0 | 20 次损坏链读取被拒，两轮返工重开，987 页码和焦点恢复 |
