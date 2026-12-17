@@ -13,14 +13,15 @@ import { withTx } from '../../src/infra/sqlite/driver.ts'
 import { uuidv7 } from '../../src/core/ids.ts'
 import { sha256Hex } from '../../src/core/canonical.ts'
 import { resolveRegisteredReportConflict } from '../../src/service/commands/apply-report.ts'
-import { openDecision, resolveDecision } from '../../src/service/commands/decisions.ts'
+import { resolveDecision } from '../../src/service/commands/decisions.ts'
 import { loadNodeRun } from '../../src/service/commands/lease.ts'
-import { acquireNodeRun, submitReport } from '../../src/service/commands/runtime.ts'
+import { acquireNodeRun, submitReport, sweepNow } from '../../src/service/commands/runtime.ts'
 import { failQueuedNode } from '../../src/service/dispatcher.ts'
 import { callDshRework } from '../../src/service/dsh-rework.ts'
 import { registerRunArtifact } from '../../src/service/artifact-store.ts'
 import { verifyArtifactCompletion } from '../../src/service/artifact-completion.ts'
 import { readOutstandingFiles } from '../../src/service/chat-expected-files.ts'
+import { seedHistoricalStartupFinding } from '../fixtures/historical-startup.ts'
 import { fakeAgentBridge } from '../fixtures/agent-bridge.ts'
 
 import { describeChatRun } from '../../src/service/chat-display.ts'
@@ -35,7 +36,7 @@ const descriptor = { name: 'ro.check', capability: 'read_only' as const, command
 const goal = '分别核对十类交付内容，然后汇总审核结论'
 const secondTextTitle = 'A/B 方案：成本? ' + '分项评估'.repeat(62)
 
-it.each(['完成', '纯成果', '固定会话正文', '合流有工具权限但仅验收成果', '成果门槛', '取消', '重启与重试', '分支失败', '部分汇合', '停机后续跑'] as const)('具名分支共享一个运行与并发上限：%s', async (scenario) => {
+it.each(['完成', '纯成果', '固定会话正文', '合流有工具权限但仅验收成果', '成果门槛', '取消', '重启与重试', '重启后缺少停止凭据', '分支失败', '部分汇合', '停机后续跑'] as const)('具名分支共享一个运行与并发上限：%s', async (scenario) => {
   const dir = mkdtempSync(join(tmpdir(), 'orch-parallel-plan-'))
   const secret = 'parallel-plan-contract-secret'
   const registry = new ToolRegistry()
@@ -45,7 +46,8 @@ it.each(['完成', '纯成果', '固定会话正文', '合流有工具权限但�
   const joinSources = partialJoin ? branchIds.slice(0, 2) : branchIds
   const joinAllowsTool = scenario === '合流有工具权限但仅验收成果'
   const textPlan = scenario === '固定会话正文'
-  const outputOnly = textPlan || partialJoin || scenario === '纯成果' || joinAllowsTool || scenario === '成果门槛' || scenario === '重启与重试'
+  const lostStartup = scenario === '重启与重试' || scenario === '重启后缺少停止凭据'
+  const outputOnly = textPlan || partialJoin || scenario === '纯成果' || joinAllowsTool || scenario === '成果门槛' || lostStartup
   const blockedOutputs = scenario === '成果门槛'
   const toolsFor = (nodeId: string) => !outputOnly || (blockedOutputs && nodeId === branchIds[4]) ? [descriptor.name] : []
   if (!outputOnly || blockedOutputs || joinAllowsTool) registry.register(descriptor)
@@ -62,7 +64,7 @@ it.each(['完成', '纯成果', '固定会话正文', '合流有工具权限但�
         const input = params as SpawnParams
         const agentId = 'agent_' + input.nodeRunId
         spawned.push(input)
-        if (scenario === '重启与重试' && stepOf(input) === names.at(-1) && input.attempt === 1) {
+        if (lostStartup && stepOf(input) === names.at(-1) && input.attempt === 1) {
           throw new Error('宿主在确认分支启动前失联')
         }
         agents.set(agentId, fakeAgentBridge({ agentId, steps: outputOnly ? [] : [{ tool: descriptor.name }],
@@ -329,7 +331,13 @@ it.each(['完成', '纯成果', '固定会话正文', '合流有工具权限但�
       return
     }
 
+    // Only the legacy conflict case begins with a human finding in the ledger.
+    const prior = scenario === '重启与重试'
+      ? seedHistoricalStartupFinding(service.orchestra.db, secret, run_id,
+        inProgress.find(node => node.node_id === branchIds.at(-1))!.node_run_id)
+      : undefined
     releaseInitialBranches.resolve()
+    const priorId = await prior
     if (blockedOutputs) {
       const blockedIds = branchIds.slice(0, 7)
       await expect.poll(async () => {
@@ -358,7 +366,7 @@ it.each(['完成', '纯成果', '固定会话正文', '合流有工具权限但�
       expect(spawned.map(stepOf).toSorted()).toEqual(names.toSorted())
       return
     }
-    if (scenario === '重启与重试') {
+    if (lostStartup) {
       await expect.poll(async () => (await nodes()).filter((node) => node.status === 'done').length,
         { timeout: 8_000 }).toBe(9)
       const uncertain = (await nodes()).find((node) => node.node_id === branchIds.at(-1))!
@@ -370,27 +378,41 @@ it.each(['完成', '纯成果', '固定会话正文', '合流有工具权限但�
       expect((await nodes()).find((node) => node.node_id === 'join_review')?.execution_state).toBe('waiting_dependencies')
 
       const now = new Date().toISOString()
-      const reportId = 'uncertain-branch-report'
-      const report = { report_id: reportId, node_run_id: uncertain.node_run_id, attempt: 1, status: 'done' }
-      withTx(service.orchestra.db, tx => {
-        const current = tx.get<{ decision_id: string; revision: number }>(
-          "SELECT decision_id,revision FROM decisions WHERE kind='startup_unknown' AND node_run_id=? AND status IN ('pending','acknowledged','blocked_for_human')",
-          [uncertain.node_run_id],
-        )
-        const prior = current?.decision_id ?? 'd-fixture-original'
-        if (!current) openDecision(tx, { decisionId: prior, kind: 'startup_unknown', nodeRunId: uncertain.node_run_id, runId: run_id,
-          approver: 'human', createdAt: now })
-        resolveDecision(tx, secret, { decisionId: prior, revision: current?.revision ?? 1, now, resolution: 'confirm_not_started',
-          actor: { kind: 'human', id: 'test:operator' }, confirm: true })
-        tx.run("UPDATE decisions SET status='resolved',closed_reason='approved',decided_at=? WHERE decision_id=?", [now, prior])
+      // Run the real scan even on fast machines. A fresh card cannot substitute
+      // for the historical finding, and the lost response alone proves no stop.
+      sweepNow(service.orchestra.runtime, now)
+      const sql = service.orchestra.db.raw
+      const decision = sql.prepare("SELECT decision_id, revision, payload_json FROM decisions WHERE kind='startup_unknown'"
+        + " AND node_run_id=? AND status='pending'").get(uncertain.node_run_id)!
+      expect(JSON.parse(String(decision.payload_json)).ordinary_recovery).toMatchObject({
+        node_run_id: uncertain.node_run_id, attempt: 1,
       })
+      const current = { decisionId: String(decision.decision_id), revision: Number(decision.revision) }
+      expect(() => withTx(service.orchestra.db, tx => resolveDecision(tx, secret, {
+        ...current, now, resolution: 'confirm_not_started', actor: { kind: 'human', id: 'test:operator' }, confirm: true,
+      }))).toThrow(expect.objectContaining({ code: 'RESOLUTION_NOT_AVAILABLE' }))
+      const readCard = (id: string) => sql.prepare('SELECT status, revision, closed_reason FROM decisions WHERE decision_id=?').get(id)
+      expect(readCard(current.decisionId)).toEqual({ status: 'pending', revision: current.revision, closed_reason: null })
+      expect((await nodes()).filter(node => node.node_id === uncertain.node_id)).toMatchObject([
+        { attempt: 1, status: 'startup_unknown' },
+      ])
+      expect(spawned.map(stepOf).filter(step => step === names.at(-1))).toHaveLength(1)
+      expect(spawned.map(stepOf)).not.toContain('汇总审核')
+      if (scenario === '重启后缺少停止凭据') {
+        expect(sql.prepare("SELECT COUNT(*) AS n FROM node_run_events WHERE node_run_id=? AND type='decision.original_finding'")
+          .get(uncertain.node_run_id)).toEqual({ n: 0 })
+        return
+      }
+
+      expect(readCard(priorId!)).toEqual({ status: 'resolved', revision: 2, closed_reason: 'approved' })
+      const report = { report_id: 'uncertain-branch-report', node_run_id: uncertain.node_run_id, attempt: 1, status: 'done' }
       expect(submitReport(service.orchestra.runtime, { nodeRunId: uncertain.node_run_id, attempt: 1, generation: 1,
         expectedStatus: 'startup_unknown', report, now })).toMatchObject({ reason: 'report_contradicted' })
       const decisionId = String(service.orchestra.db.raw.prepare('SELECT contradiction_decision_id FROM node_runs WHERE node_run_id=?')
         .get(uncertain.node_run_id)?.contradiction_decision_id)
-      const decision = service.orchestra.db.raw.prepare('SELECT revision FROM decisions WHERE decision_id=?').get(decisionId) as { revision: number }
+      const conflict = readCard(decisionId)!
       withTx(service.orchestra.db, (tx) => resolveRegisteredReportConflict(tx, secret, {
-        decisionId, revision: decision.revision, resolution: 'uphold_decision', now, actor: { kind: 'human', id: 'test:operator' },
+        decisionId, revision: Number(conflict.revision), resolution: 'uphold_decision', now, actor: { kind: 'human', id: 'test:operator' },
       }, service.orchestra.catalog))
       await expect.poll(async () => (await nodes()).find((node) => node.node_id === 'join_review')?.status,
         { timeout: 10_000 }).toBe('done')
@@ -398,6 +420,7 @@ it.each(['完成', '纯成果', '固定会话正文', '合流有工具权限但�
         { attempt: 1, status: 'superseded', execution_state: 'superseded', status_label: '已由新尝试接替' }, { attempt: 2, status: 'done' },
       ])
       expect(spawned.map(stepOf).filter((step) => step === names.at(-1))).toHaveLength(2)
+      expect(readCard(current.decisionId)).toMatchObject({ status: 'resolved', closed_reason: 'cancelled' })
       expect(joinTexts.toSorted()).toEqual(names.map((name) => name + '完成').toSorted())
       await expect.poll(async () => (await reads.getRun(run_id)).data.status).toBe('succeeded')
     } else {
