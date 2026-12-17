@@ -288,12 +288,21 @@ it('cold global route reads all workspaces without execution dependencies and is
     expect(selected.data.total).toBe(2)
     const detail = await (await test.request('/v1/tasks/get?task_id=' + b.task_id, { ledgerId: b.identity })).json()
     expect(detail.data.task_id).toBe(b.task_id)
+    const trace = '/v1/run-trace?run_id=' + b.run_id + '&step=1'
+    const focused = await test.request(trace, { ledgerId: b.identity })
+    expect(focused.status).toBe(200)
+    expect(await focused.json()).toMatchObject({ ok:true, data:{ task_id:b.task_id, selected:b.nodes[0]!.node_run_id } })
+    expect((await test.request(trace, { ledgerId:a.identity })).status).toBe(404)
+    expect((await test.request('/v1/run-usage?run_id='+b.run_id, { ledgerId:b.identity })).status).toBe(200)
+    const events = await test.request('/v1/activity?page=1&limit=7&run_id='+b.run_id, { ledgerId:b.identity })
+    expect(await events.json()).toMatchObject({ok:true,data:{page_info:{page:1}}})
     expect((await test.request('/v1/tasks/get?task_id=' + foreign.task_id, { ledgerId: foreign.identity })).status).toBe(403)
     expect((await test.request('/v1/tasks/get?task_id=' + b.task_id, { ledgerId: a.identity })).status).toBe(404)
     workspaces.splice(1, 1)
     const revoked = await (await test.request()).json()
     expect(revoked.data.items.map((row: { task_id: string }) => row.task_id)).toEqual([a.task_id])
     expect(revoked.data.unavailable_ledgers).toBe(2)
+    expect((await test.request(trace, { ledgerId:b.identity })).status).toBe(403)
     expect((await test.request('/v1/tasks/get?task_id=' + b.task_id, { ledgerId: b.identity })).status).toBe(403)
     for (const path of ['/v1/decisions/resolve', '/v1/task-plans/materials', '/v1/runs/start', '/v1/runs/stop']) {
       expect((await test.request(path, { method: 'POST' })).status).toBe(403)
@@ -590,6 +599,9 @@ it('cold V2 reads verify published profile authority without attaching any sourc
     expect(detail.data.draft.definition.name).toBe('任务流程')
     const other = profileSourceKey(authority, refs[1]!.identity)
     expect((await test.request(detailPath, { ledgerId: other })).ok).toBe(false)
+    const trace = '/v1/run-trace?run_id=' + refs[0]!.run_id
+    expect(await (await test.request(trace,{ ledgerId:pinned })).json()).toMatchObject({ok:true,data:{task_id:refs[0]!.task_id}})
+    expect((await test.request(trace, {ledgerId:other})).ok).toBe(false)
     const runs = '/v1/runs?workflow_id=cold-history-alpha'
     expect((await (await test.request(runs, { ledgerId: pinned })).json()).data.items).toMatchObject([{ run_id: refs[0]!.run_id }])
     expect((await test.request(runs, { ledgerId: other })).ok).toBe(false)

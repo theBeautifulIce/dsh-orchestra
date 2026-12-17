@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { activityKinds, type ActivityKind, type ActivityPage, type ActivitySearch } from '../../core/activity-browse.ts'
 import type { ActivityItem, ResourcesApi } from '../api/resources.ts'
+import type { TaskNextAction } from '../api/types.ts'
 import { taskDetailRead } from '../api/task-detail-read.ts'
 import { activityTitle } from './activity-title.ts'
 import { EventDetails } from './execution-history.tsx'
 import { activityStyles } from './activity-styles.ts'
 
-export type OpenActivityTask = (id: string, trigger: HTMLButtonElement, run?: string) => void
+export type OpenActivityTask = (id: string, trigger: HTMLButtonElement, run?: string, action?: TaskNextAction) => void
 type Props = {
   api: ResourcesApi; reloadVersion: number; taskId?: string; runId?: string
   onSnapshot?: (seq: number) => void; onOpen?: OpenActivityTask
@@ -14,8 +15,8 @@ type Props = {
 }
 type Search = ActivitySearch & { page: number; category: ActivityKind }
 type View = { query: Search; selected?: number }
-type Read = { api: ResourcesApi; key: string; items: ActivityItem[]; info?: ActivityPage; error?: boolean }
-const size = 10
+type Read = { api: ResourcesApi; key: string; items: ActivityItem[]; info?: ActivityPage; newer?: boolean; error?: boolean }
+const size = 7
 const initial = (category: ActivityKind = 'all'): View => ({ query: { category, page: 1 } })
 const kinds = Object.keys(activityKinds) as ActivityKind[]
 const time = (value: string) => {
@@ -32,12 +33,14 @@ function EventPageNav({ info, change }: { info: ActivityPage; change: (n: number
     if (page !== info.page) change(page)
   }
   return <nav aria-label="日志翻页" className="ae-actions">
+    <button type="button" disabled={info.page === 1} onClick={() => change(1)}>首页</button>
     <button type="button" disabled={info.page === 1} onClick={() => change(info.page - 1)}>上一页</button>
     <input aria-label="日志页码" type="number" min={1} max={info.pages} value={input} onChange={e => setInput(e.target.value)}
       onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); jump() } }}/>
     <span>/ {info.pages}</span>
     <button type="button" onClick={jump}>跳转</button>
     <button type="button" disabled={info.page === info.pages} onClick={() => change(info.page + 1)}>下一页</button>
+    <button type="button" disabled={info.page === info.pages} onClick={() => change(info.pages)}>末页</button>
   </nav>
 }
 
@@ -57,7 +60,8 @@ function Entry({ item, expanded, toggle, context, open }: {
     </button>
     {expanded && <div className="ae-detail">
       <div className="ae-actions">
-        {open && item.task_id && <button type="button" onClick={e => open(item.task_id!, e.currentTarget, item.run_id ?? undefined)}>打开任务</button>}
+        {open && item.task_id && <button type="button" onClick={e => open(item.task_id!, e.currentTarget, item.run_id ?? undefined,
+          item.run_id && item.node_run_id ? { kind: 'progress', label: '查看步骤', run_id: item.run_id, node_run_id: item.node_run_id } : undefined)}>打开任务{item.run_id && item.node_run_id && '步骤'}</button>}
         {context && <button type="button" onClick={context}>查看前后事件</button>}
         <button type="button" onClick={toggle}>收起详情</button>
       </div>
@@ -97,7 +101,7 @@ function SearchView({ api, taskId, runId, reloadVersion, onSnapshot, onOpen, ini
         if (anchor.current !== undefined && through === undefined && data.page_info?.through !== anchor.current) return
         if (!data.page_info || data.items.length > size || data.items.some(i => (runId && i.run_id !== runId) ||
           (i.task_id && taskId && i.task_id !== taskId) || i.seq > data.page_info!.through)) throw Error('无法确认日志范围')
-        setRead({ api, key, items: data.items, info: data.page_info })
+        setRead({ api, key, items: data.items, info: data.page_info, newer: as_of_seq > data.page_info.through })
         onSnapshot?.(as_of_seq)
       }).catch(() => { if (!ctl.signal.aborted) setRead({ api, key, items: [], error: true }) })
     return () => ctl.abort()
@@ -148,7 +152,7 @@ function SearchView({ api, taskId, runId, reloadVersion, onSnapshot, onOpen, ini
         }}/>
       <button type="button" className="ae-primary" onClick={() => search(draft, query.category)}>搜索</button>
       {(query.query || query.category !== 'all' || draft) && <button type="button" onClick={() => search('', 'all')}>清除筛选</button>}
-      <button type="button" onClick={() => search(query.query ?? '', query.category)}>刷新到最新</button>
+      <button type="button" onClick={() => search(query.query ?? '', query.category)}>{current?.newer && '账本已更新 · '}刷新到最新</button>
     </div>
     <div className="ae-actions ae-filters" role="group" aria-label="事件分类">
       {kinds.map(kind => <button type="button" key={kind} aria-pressed={kind === query.category}

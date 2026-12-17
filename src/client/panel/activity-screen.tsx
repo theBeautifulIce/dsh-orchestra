@@ -9,7 +9,7 @@ type Props = { api: ResourcesApi; reloadVersion: number; onSnapshot: (seq: numbe
 export function ActivityScreen(props: Props) {
   return <section aria-labelledby="activity-title" className="ops-page">
     <header className="ops-page-header"><div><h1 data-orchestra-motion="title" id="activity-title">事件日志</h1>
-      <p className="ops-meta">按任务或事件号追溯处理过程。异常记录包含已处理的历史事件。</p>
+      <p className="ops-meta">按任务或事件号追溯处理过程。「需关注」也包含已处理的历史事件。</p>
     </div></header>
     <ActivityExplorer {...props}/>
   </section>

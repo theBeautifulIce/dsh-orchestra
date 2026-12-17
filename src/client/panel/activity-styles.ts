@@ -15,6 +15,7 @@ export const activityStyles = `
 .activity-explorer li+li{border-top:1px solid var(--al-line)}
 .activity-explorer button.ae-entry{display:grid;width:100%;border:none;border-radius:0;grid-template-columns:minmax(7ch,.36fr) minmax(0,1fr) minmax(0,1.4fr) max-content 15px;align-items:center;gap:12px;text-align:left;min-height:51px;padding:10px 14px}
 .activity-explorer button.ae-entry:is(:hover,[aria-expanded=true]){background:var(--al-soft);box-shadow:inset 3px 0 var(--al-ink)}
+.activity-explorer button.ae-entry[aria-expanded=true] .ae-id{padding:1px 4px;justify-self:start;background:#fff200;color:#171717;font-weight:700}
 .ae-entry :is(.ae-id,time,small){font-size:12px;color:var(--al-sub)}
 .ae-entry small{margin-inline-start:8px;color:#a23526}.ae-subject{color:var(--al-sub);font-size:13px}
 .ae-entry[aria-expanded=false] :is(.ae-subject,strong){display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}

@@ -15,12 +15,13 @@ it('keeps the expanded event stable on background updates, locates its context a
     const seq = params.get('task_id') === 'other' ? 111 : 987
     const context = params.has('locate')
     return { ok: true, data: {
-      items:[{seq, task_id:params.get('task_id'), type:'approval.native_review', attention:true, occurred_at:'2026-12-17T00:00:00Z'}],
+      items:[{seq, node_run_id:'nr986', run_id:'r1', task_id:params.get('task_id'), type:'approval.native_review', attention:true, occurred_at:'2026-12-17T00:00:00Z'}],
       page_info:{ page:context?3:1, through:1013, count:context?1013:1, pages:context?102:1, counts:{brain:1,all:1013} },
     } }
   })
   const api = apiFor(svc)
-  const render = (version: number, id='t1')=><ActivityExplorer api={api} reloadVersion={version} taskId={id} initialCategory="brain"/>
+  const targets: unknown[]=[]
+  const render = (version: number, id='t1')=><ActivityExplorer onOpen={(_id,_trigger,_run,action)=>targets.push(action)} api={api} reloadVersion={version} taskId={id} initialCategory="brain"/>
   const v=await renderPanel(render(0))
   try {
     await v.flush()
@@ -33,6 +34,8 @@ it('keeps the expanded event stable on background updates, locates its context a
     expect(button(v,'E987')).toBe(first)
     expect(first.getAttribute('aria-expanded')).toBe('true')
     expect(first.textContent).not.toContain('异常')
+    await v.click(button(v,'打开任务步骤'))
+    expect(targets).toEqual([{kind:'progress',run_id:'r1',label:'查看步骤',node_run_id:'nr986'}])
     await v.click(button(v,'查看前后事件'))
     await v.flush()
     expect(v.text()).toContain('第 3 页')
@@ -53,7 +56,7 @@ it('follows steps in one inspector, rejects stale results and hides a missing or
   const delay=deferred<FakeReply>()
   const at = (id:string):FakeReply=>({ok:true,data:{
     task_id:'t1',run_id:'r1',start:981,step:Number(id.slice(2)),total:1120,completed:986,selected:id,current:id,
-    items:[nodeRunView({node_run_id:id,title:'执行 '+id})],links:[{id:'nr985',actor:'技术编辑',title:'核对版本',status:'done',attempt:1,evidence:'dependency',step:985}],
+    items:[nodeRunView({node_run_id:id,title:'执行 '+id})],links:[{id:id==='nr985'?'nr984':'nr985',actor:'技术编辑',title:'核对版本',status:'done',attempt:1,evidence:'dependency',step:985}],
     section:'upstream',page:1,counts:{upstream:1},topology:true,
   }})
   const svc=createFakeService(({params})=>{
@@ -78,6 +81,9 @@ it('follows steps in one inspector, rejects stale results and hides a missing or
     for(let i=0;i<5;i++){
       await v.click(button(v,'核对版本'))
       await v.flush()
+      await v.click(button(v,'核对版本'))
+      await v.flush()
+      expect(v.text()).toContain('执行 nr984')
       await v.click(button(v,'返回来源步骤'))
       await v.flush()
     }

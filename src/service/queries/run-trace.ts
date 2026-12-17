@@ -13,7 +13,7 @@ const missing = () => new OrchError('NOT_FOUND', '此运行中没有对应的步
 const tooLarge = () => new OrchError('RANGE_TOO_LARGE', '交接记录超出单次核对范围')
 type Row = {
   node_run_id: string; node_id: string; node_type: string; run_id: string; status: string; attempt: number
-  executor_session_id: string | null; replacement_node_run_id: string | null; captured: number; rework: number
+  executor_session_id: string | null; replacement_node_run_id: string | null; captured: number; rework: number; skipped: number; cancel_requested_at: string | null
 }
 
 export function traceParams(url: URL): TraceQuery {
@@ -41,7 +41,9 @@ export function readRunTrace(db: Db, q: TraceQuery, waiting?: (id: string) => bo
     const task = tx.get<{ task_id: string }>('SELECT task_id FROM runs WHERE run_id=?', [run])
     if (!task) throw missing()
     const rows = tx.all<Row>(`SELECT n.node_run_id,n.node_id,n.node_type,n.run_id,n.status,n.attempt,n.executor_session_id,
-      n.replacement_node_run_id,EXISTS(SELECT 1 FROM input_snapshots s WHERE s.consumer_node_run_id=n.node_run_id
+      n.replacement_node_run_id,n.cancel_requested_at,
+      CASE WHEN n.status='superseded' THEN EXISTS(SELECT 1 FROM node_run_events e WHERE e.node_run_id=n.node_run_id
+        AND e.type='branch.skipped') ELSE 0 END AS skipped,EXISTS(SELECT 1 FROM input_snapshots s WHERE s.consumer_node_run_id=n.node_run_id
         AND s.consumer_attempt=n.attempt) AS captured,
       EXISTS(SELECT 1 FROM rework_attempts w WHERE w.new_node_run_id=n.node_run_id) AS rework
       FROM node_runs n WHERE run_id=? ORDER BY seq,attempt,node_run_id LIMIT ?`, [run, maxNodes + 1])
@@ -86,7 +88,7 @@ export function readRunTrace(db: Db, q: TraceQuery, waiting?: (id: string) => bo
     if (items.length !== ids.size) throw missing()
     const ref = (n: Row, evidence: TraceRef['evidence'], file?: TraceFile): TraceRef => ({
       id: n.node_run_id, step: rank.get(n.node_id)!, title: title(n), actor: actor(n), attempt: n.attempt,
-      status: n.status, evidence, ...(file && { file }),
+      status: n.skipped ? 'skipped' : n.status === 'superseded' && n.cancel_requested_at && !n.replacement_node_run_id ? 'cancelled' : n.status, evidence, ...(file && { file }),
     })
     const binding = readRunBinding(tx, run)
     const topology = binding?.definition_json ? pinnedRunTopology(binding) : null

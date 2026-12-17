@@ -9,7 +9,9 @@ import { traceStyles } from './trace-styles.ts'
 
 type Trace = RunTrace<NodeRunView>
 type Local = Omit<TraceQuery, 'run_id'>
-type Position = { here: Local; previous?: Local }
+type Hit = { query: string; match: number; matches: number }
+type Bookmark = { here: Local; hit?: Hit }
+type Position = Bookmark & { origin?: Bookmark; recovery?: Bookmark }
 type Result = { api: ResourcesApi; runId: string; taskId: string; data?: Trace; error?: string }
 
 export function useRunTrace(api?: ResourcesApi, run?: RunSummary, reload = 0, initial?: string) {
@@ -23,6 +25,11 @@ export function useRunTrace(api?: ResourcesApi, run?: RunSummary, reload = 0, in
   const runId = run?.run_id, taskId = run?.task_id
   const view = result?.api === api && result?.runId === runId && result?.taskId === taskId ? result : undefined
   const data = view?.data
+  const hit = position.here.query && data
+    ? { query: position.here.query, match: data.match, matches: data.matches } : position.hit
+  const bookmark: Bookmark | undefined = data && {
+    here: { node_run_id: data.selected, section: data.section, page: data.page }, hit,
+  }
   useEffect(() => { if (!busy && revision !== reload) setRevision(reload) }, [busy, reload, revision])
   useEffect(() => {
     if (!api || !runId || !taskId) return
@@ -46,25 +53,32 @@ export function useRunTrace(api?: ResourcesApi, run?: RunSummary, reload = 0, in
     target?.focus({ preventScroll: true })
     target?.scrollIntoView?.({ block: 'nearest' })
   }, [busy, view])
-  const move = (here: Local, previous?: Local) => {
+  const navigate = (next: Position) => {
     moveFocus.current = true
-    setPosition({ here, previous })
+    setPosition(next)
   }
-  const jump = (node_run_id: string) => move({ node_run_id }, data && { node_run_id: data.selected, section: data.section, page: data.page })
+  const move = (here: Local) => navigate({ here, recovery: bookmark ?? position.recovery })
+  const jump = (node_run_id: string) => navigate({
+    here: { node_run_id }, origin: position.origin ?? bookmark, recovery: bookmark,
+  })
   const show = (section: TraceSection, page = 1) => {
-    if (data) setPosition({ ...position, here: { node_run_id: data.selected, section, page } })
+    if (data) setPosition({ ...position, hit, recovery: bookmark, here: { node_run_id: data.selected, section, page } })
   }
-  return { data, error: view?.error, busy, nav, position, jump, move, show, retry: () => setRetry(n => n + 1) }
+  return { data, error: view?.error, busy, nav, hit, position, jump, move, show, navigate, retry: () => setRetry(n => n + 1) }
 }
 type Controller = ReturnType<typeof useRunTrace>
 
 export function TraceNavigation({ trace }: { trace: Controller }) {
-  const { data, busy, position, move, error } = trace
+  const { data, busy, position, move, error, hit } = trace
   const [term, setTerm] = useState('')
+  function restore(source: Bookmark) {
+    setTerm(source.hit?.query ?? '')
+    trace.navigate(source)
+  }
   function search() {
     const v = term.trim()
     if (/^\d+$/.test(v)) move({ step: Number(v) })
-    else if (v) move({ query: v, match: data && position.here.query === v ? data.match + 1 : 1 })
+    else if (v) move({ query: v, match: hit?.query === v ? hit.match + 1 : 1 })
     else move({})
   }
   return <div className="rt-line rt-nav" tabIndex={-1} ref={trace.nav}>
@@ -74,10 +88,11 @@ export function TraceNavigation({ trace }: { trace: Controller }) {
         if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); search() }
       }}/>
     <button type="button" disabled={!term.trim()} onClick={search}>
-      {data && position.here.query === term.trim() && data.matches > 1 ? '下一个 ' + data.match + '/' + data.matches : '定位步骤'}
+      {data && hit?.query === term.trim() && hit.matches > 1 ? '下一个 ' + hit.match + '/' + hit.matches : '定位步骤'}
     </button>
     <button type="button" onClick={() => { setTerm(''); move({}) }}>当前步骤</button>
-    {position.previous && <button type="button" onClick={() => move(position.previous!)}>返回来源步骤</button>}
+    {position.origin && <button type="button" onClick={() => restore(position.origin!)}>返回来源步骤</button>}
+    {!busy && error && position.recovery && <button type="button" onClick={() => restore(position.recovery!)}>返回上次定位</button>}
     {data && data.total > traceSize && <div className="rt-line rt-window">
       <button type="button" disabled={data.start === 1} onClick={() => move({ step: data.start - traceSize })}>上一组</button>
       <span>{data.start}–{Math.min(data.start + traceSize - 1, data.total)} / {data.total}</span>

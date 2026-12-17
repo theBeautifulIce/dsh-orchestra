@@ -15,7 +15,7 @@ import { listExecutionHistory } from './queries/execution-history.ts'
 import { listEventHistory } from './queries/list_events.ts'
 import { listDecisions, getDecisionSnapshot } from './queries/decisions.ts'
 import { createReworkHost } from './rework-coordinator.ts'
-export const LOCAL_TASK_READS=new Set(['/v1/run-notes','/v1/run-coordination','/v1/activity','/v1/execution-history','/v1/run-usage','/v1/tasks/get','/v1/runs','/v1/runs/get','/v1/node-runs','/v1/node-runs/get','/v1/artifacts','/v1/artifacts/get','/v1/artifacts/content','/v1/decisions','/v1/decisions/get','/v1/rework'])
+export const LOCAL_TASK_READS=new Set(['/v1/run-notes','/v1/run-coordination','/v1/activity','/v1/execution-history','/v1/run-usage','/v1/run-trace','/v1/tasks/get','/v1/runs','/v1/runs/get','/v1/node-runs','/v1/node-runs/get','/v1/artifacts','/v1/artifacts/get','/v1/artifacts/content','/v1/decisions','/v1/decisions/get','/v1/rework'])
 export function localTaskRead(db:Db,target:URL,human:string,secret:string,localSourceScope?:string){
  if(localSourceScope)authorizeLocalProfileHttp({db,assertCurrent:()=>{}},localSourceScope,'GET',target)
  const p=target.searchParams,required=(key:string)=>{const v=p.get(key);if(!v||v.length>256)throw new OrchError('PAYLOAD_SCHEMA_INVALID',`缺少 ${key}`);return v},opt=(key:string)=>p.get(key)??undefined,limit=()=>{const n=Number(p.get('limit')??50);if(!Number.isSafeInteger(n)||n<1||n>100)throw new OrchError('PAYLOAD_SCHEMA_INVALID','分页大小无效');return n},now=Date.now()

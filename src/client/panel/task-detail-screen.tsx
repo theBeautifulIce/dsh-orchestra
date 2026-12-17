@@ -436,7 +436,7 @@ function TaskOrchestration({ api, task, run, reloadVersion, reworkEnabled, onOpe
     {failed && <ReadError onRetry={() => setRetry((n) => n + 1)} />}
     {!failed && run && !nodes && <p role="status" style={mutedStyle}>正在读取执行步骤…</p>}
     {workflow?.error && <p role="status" style={mutedStyle}>固定版本流程定义暂时不可读取。</p>}
-    {(nodes || !run) && <TaskRunSteps key={run?.run_id ?? 'planned'} nodes={nodes ?? []} doc={runtimeDoc} run={run} onOpenDecision={onOpenDecision}
+    {(nodes || !run) && <TaskRunSteps api={api} reloadVersion={reloadVersion} key={run?.run_id ?? 'planned'} nodes={nodes ?? []} doc={runtimeDoc} run={run} onOpenDecision={onOpenDecision}
       renderEvidence={(node) => <><ExecutionHistory key={node.node_run_id} api={api} nodeId={node.node_run_id} reloadVersion={reloadVersion} />
         <section><h4>执行证据</h4><NodeEvidence key={node.node_run_id} api={api} node={node} reloadVersion={reloadVersion} onOpenDecision={onOpenDecision} /></section></>} />}
     {topology.loading && <p role="status">正在读取本次运行拓扑…</p>}
