@@ -313,6 +313,7 @@ function readExecutionStates(tx: ReadTx, runId: string, isWaiting?: (nodeRunId: 
 export function readFlowStepProjector(tx: ReadTx, runId: string, isWaiting?: (nodeRunId: string) => boolean) {
   const { nodes } = readRunNodeDisplay(tx, runId)
   const state = readExecutionStates(tx, runId, isWaiting)
+  const identify = readNodeAssignees(tx, runId)
   const additions = new Map(tx.all<{node_id: string; before_node_id: string}>(
     'SELECT node_id,before_node_id FROM rework_extra_steps WHERE run_id=? ORDER BY created_at,node_id',[runId])
     .map((row,index) => [row.node_id, `返工新增步骤 ${index+1}${nodes.get(row.before_node_id)?.title ? ` · ${nodes.get(row.before_node_id)!.title} 前` : ''}`]))
@@ -369,6 +370,8 @@ export function readFlowStepProjector(tx: ReadTx, runId: string, isWaiting?: (no
   }
   return (row: NodeRow & { parent_node_run_id: string | null; branch_skipped?: number }): FlowStep => {
     const projection = state(row)
+    const assignment = identify(row)
+    const actor = row.node_type === 'approval' ? '用户' : assignment?.kind === 'role' ? assignment.name : undefined
     const id = String(row.node_id)
     const label = row.branch_skipped === 1 ? '分支未选中' : wasCancelled(row) ? '已取消' : NODE_LABEL[row.status] ?? row.status
     const execution_state=row.branch_skipped === 1 ? 'skipped' : projection.execution_state ?? row.status
@@ -389,7 +392,7 @@ export function readFlowStepProjector(tx: ReadTx, runId: string, isWaiting?: (no
       node_run_id: row.node_run_id, run_id: row.run_id, node_id: id,
       title: nodes.get(id)?.title || additions.get(id) || `步骤 ${Number(row.seq ?? 0) || '?'}`,
       node_type: String(row.node_type), attempt: Number(row.attempt), status: row.status,
-      status_label: label, execution_state,
+      status_label: label, execution_state, ...(actor && { actor }),
       ...(projection.depends_on !== undefined ? { depends_on: projection.depends_on } : {}),
       ...(projection.waiting_on !== undefined ? { waiting_on: projection.waiting_on } : {}),
       started_at: typeof row.started_at === 'string' ? row.started_at : null,
@@ -404,6 +407,30 @@ export function readFlowStepProjector(tx: ReadTx, runId: string, isWaiting?: (no
   }
 }
 
+function projectNodePage(ctx: ReadCtx, runId: string, page: NodeRow[], isWaiting?: (nodeRunId: string) => boolean) {
+  const { settling, nodes } = readRunNodeDisplay(ctx.tx, runId)
+  const executionState = readExecutionStates(ctx.tx, runId, isWaiting)
+  const assignee=readNodeAssignees(ctx.tx,runId)
+  const details=pageDetails(ctx,page)
+  return page.map((row) => {
+    const {decisions,executions,model}=details.get(row.node_run_id)!
+    const actor=assignee(row,model)
+    return {
+      ...toNodeView(row, settling, decisions, executions,
+        model, nodes.get(String(row.node_id))),
+      ...executionState(row), ...(actor&&{assignee:actor}),
+    }
+  })
+}
+
+/** Keep the source and run predicates on every detail, even when ids came from the trace index. */
+export function readTraceNodes(ctx: ReadCtx, runId: string, ids: string[], isWaiting?: (id: string) => boolean) {
+  const rows = ctx.tx.all<NodeRow>(NODE_VIEW_SELECT
+    + ' WHERE n.run_id=? AND n.node_run_id IN (SELECT value FROM json_each(?)) ORDER BY n.seq,n.attempt,n.node_run_id',
+    [runId, JSON.stringify(ids)])
+  return projectNodePage(ctx, runId, rows, isWaiting)
+}
+
 /**
  * 运行节点清单：稳定游标，第 201 条尝试也能翻到（T05）。
  * 游标按 (seq, attempt, node_run_id) 升序推进，与展示顺序一致。
@@ -415,8 +442,6 @@ export function listNodes(db: Db, runId: string, limit = 100, isWaiting?: (nodeR
   const filter = { run_id: runId, ...(only ? { only } : {}) }
   const now = Date.now()
   return withReadTx(db, (ctx) => {
-    const { settling, nodes } = readRunNodeDisplay(ctx.tx, runId)
-    const executionState = readExecutionStates(ctx.tx, runId, isWaiting)
     const where = ['n.run_id = ?']
     const values: unknown[] = [runId]
     if (only === 'attention') {
@@ -440,17 +465,7 @@ export function listNodes(db: Db, runId: string, limit = 100, isWaiting?: (nodeR
       [...values, limit + 1],
     )
     const page = rows.slice(0, limit)
-    const assignee=readNodeAssignees(ctx.tx,runId)
-    const details=pageDetails(ctx,page)
-    const items = page.map((row) => {
-      const {decisions,executions,model}=details.get(row.node_run_id)!
-      const actor=assignee(row,model)
-      return {
-        ...toNodeView(row, settling, decisions, executions,
-          model, nodes.get(String(row.node_id))),
-        ...executionState(row), ...(actor&&{assignee:actor}),
-      }
-    })
+    const items = projectNodePage(ctx, runId, page, isWaiting)
     const last = page[page.length - 1]
     const next_cursor = rows.length > limit && last
       ? encodeCursor(makeCursor('nodes', filter, `${Number(last.seq ?? 0)}\t${Number(last.attempt ?? 0)}`, String(last.node_run_id), ctx.as_of_seq, now))

@@ -1,3 +1,5 @@
+import type { ActivitySearch } from '../../core/activity-browse.ts'
+import { browseEvents, browseFields } from './activity-browse.ts'
 import { profileQueryScope, profileEventPredicate } from '../local-query-scope.ts'
 // 事件分页：seq 升序、单页强一致、跨页不承诺同一快照；limit 上限 200（规格 8.3 行 637）
 import { OrchError } from '../../core/errors.ts'
@@ -14,7 +16,7 @@ const attention = `(type IN ('executor.model_rejected','task.trigger_skipped','m
       OR json_extract(payload_redacted,'$.status') IN ('failed','failed_with_unverified','succeeded_with_unverified','orphaned')
     ELSE 0 END)`
 
-export function listEventHistory(db: Db, opts: { localSourceScope?:string; beforeSeq?: number; runId?: string; taskId?: string; limit?: number; filter?: string }) {
+export function listEventHistory(db: Db, opts: ActivitySearch & { localSourceScope?:string; beforeSeq?: number; runId?: string; taskId?: string; limit?: number; filter?: string }) {
   const limit = opts.limit ?? 40
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new OrchError('RANGE_TOO_LARGE', '活动记录每页 1 到 100 条')
   const before = opts.beforeSeq ?? Number.MAX_SAFE_INTEGER
@@ -38,14 +40,16 @@ export function listEventHistory(db: Db, opts: { localSourceScope?:string; befor
       params.push(opts.taskId, opts.taskId)
     }
     if (opts.filter === 'attention') conditions.push(attention)
+    const info = opts.page === undefined ? undefined : browseEvents({ tx, as_of_seq }, opts, limit, attention, { conditions, params })
     const rows = tx.all<{
       seq: number; event_id: string; type: string; occurred_at: string
       run_id: string | null; node_run_id: string | null; decision_id: string | null
-      payload_redacted: string | null; attention?: number
+      payload_redacted: string | null; attention?: number; task_id?: string | null; task_title?: string | null
     }>('SELECT seq, event_id, type, occurred_at, run_id, node_run_id, decision_id, '
-      + (opts.filter === undefined ? '' : `CASE WHEN ${attention} THEN 1 ELSE 0 END AS attention, `)
+      + (info ? browseFields + ', ' : '')
+      + (opts.filter === undefined && !info ? '' : `CASE WHEN ${attention} THEN 1 ELSE 0 END AS attention, `)
       + 'CASE WHEN LENGTH(payload_redacted) <= 512000 THEN payload_redacted END AS payload_redacted FROM events WHERE '
-      + conditions.join(' AND ') + ' ORDER BY seq DESC LIMIT ?', [...params, limit + 1])
+      + conditions.join(' AND ') + ' ORDER BY seq DESC LIMIT ? OFFSET ?', [...params, limit + 1, info ? (info.page - 1) * limit : 0])
     const items = rows.slice(0, limit).map(({ payload_redacted, attention: flagged, ...row }) => {
       let displayPayload = payload_redacted
       if ((row.type.startsWith('executor.model_')||row.type==='executor.tool_scope') && row.node_run_id && row.run_id) {
@@ -69,7 +73,7 @@ export function listEventHistory(db: Db, opts: { localSourceScope?:string; befor
       }
       return { ...row, details, ...(flagged === undefined ? {} : { attention: flagged === 1 }) }
     })
-    return { items, next_before_seq: rows.length > limit ? items.at(-1)?.seq ?? null : null, as_of_seq }
+    return { items, ...(info && { page_info: info }), next_before_seq: rows.length > limit ? items.at(-1)?.seq ?? null : null, as_of_seq }
   })
 }
 

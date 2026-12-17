@@ -1189,7 +1189,7 @@ export async function serveOrchestra(opts: OrchestraOptions & {
         listEvents: (fromSeq, limit, localSourceScope) => listEventPage(orchestra.db, { fromSeq, limit,localSourceScope }),
         listEventHistory: (params) => listEventHistory(orchestra.db, params),
         listSourceRecords: params=>listSourceRecords(orchestra.db,params),
-        ...executionReads(orchestra.db, opts.secret),
+        ...executionReads(orchestra.db, opts.secret, isWaitingForExecution),
         listTaskSummaries: (params) => listTaskSummaries(orchestra.db, params, isWaitingForExecution),
         getTaskSummary: (taskId, now, actor) => getTaskSummarySnapshot(orchestra.db, taskId, now, actor),
         getWorkspaceOverview: (scope) => getWorkspaceOverview(orchestra.db, Boolean(orchestra.release),scope),

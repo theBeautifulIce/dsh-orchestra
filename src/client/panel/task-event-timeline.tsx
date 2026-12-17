@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { ActivityItem, ResourcesApi } from '../api/resources.ts'
 import type { ExecutionEntry } from '../../service/queries/execution-history.ts'
-import { activityTitle } from './activity-screen.tsx'
+import { activityTitle } from './activity-title.ts'
+import { ActivityExplorer } from './activity-explorer.tsx'
 import { EventDetails } from './execution-history.tsx'
 import { THEMED_COLOR as COLOR, FONT_PX } from './tokens.ts'
 import { readDisplayPreferences } from './display-preferences.ts'
@@ -85,6 +86,7 @@ function Timeline({ api, scope, reloadVersion }: Props) {
   const [pageSize] = useState(() => readDisplayPreferences().preferences.eventPageSize)
   const pageHeading = useRef<HTMLParagraphElement>(null)
   const head = useRef<Page>(undefined)
+  const [searching, setSearching] = useState(false)
   const [source, setSource] = useState<Source>('activity')
   const [filter, setFilter] = useState<Filter>('all')
   const [trail, setTrail] = useState<{ headVersion?: number; cursors: number[] }>({ cursors: [] })
@@ -155,13 +157,18 @@ function Timeline({ api, scope, reloadVersion }: Props) {
     setFilter(nextFilter)
     reset()
   }
+  if (searching) return <section className="ops-surface" aria-label="查找事件" style={surface}>
+    <div style={toolbar}><button type="button" className="ops-button" onClick={() => setSearching(false)}>‹ 返回事件时间线</button></div>
+    <ActivityExplorer api={api} taskId={taskId} runId={runId} reloadVersion={reloadVersion}/>
+  </section>
   return <section className="ops-surface" aria-labelledby={heading} style={surface}>
     <header style={header}>
       <div>
         <h3 id={heading} style={title}>{taskId ? '任务事件' : '运行事件'}</h3>
         <p className="ops-meta" style={caption}>最新记录在前，每页最多 {pageSize} 条。</p>
       </div>
-      <button type="button" className="ops-button" onClick={reset}>刷新到最新</button>
+      <div style={toolbar}><button type="button" className="ops-button" onClick={() => setSearching(true)}>查找事件</button>
+        <button type="button" className="ops-button" onClick={reset}>刷新到最新</button></div>
     </header>
     <div style={toolbar}>
       <div style={toolbar} role="group" aria-label="事件来源">

@@ -1,3 +1,5 @@
+import type { ActivitySearch, ActivityPage } from '../../core/activity-browse.ts'
+import type { RunTrace, TraceQuery } from '../../core/run-trace.ts'
 import type { RunUsage, UsageQuery } from '../../core/run-usage.ts'
 import type { ApiClient, ApiResult } from './client.ts'
 import type { TaskLane, TaskOrigin } from '../../core/task-workspace.ts'
@@ -19,7 +21,7 @@ export type ListWorkflowsParams = { limit?: number; cursor?: string; status?: st
 export type ListEventsParams = { from_seq?: number; limit?: number; cursor?: string }
 export type ListMemoryBatchesParams = { task_id?: string; limit?: number; cursor?: string; projection?: 'preview' | 'full' }
 export type ActivityItem = Pick<EventView, 'seq' | 'event_id' | 'type' | 'occurred_at' | 'run_id' | 'node_run_id' | 'decision_id'> & {
-  details?: ExecutionEntry['details']; attention?: boolean
+  details?: ExecutionEntry['details']; attention?: boolean; task_id?: string | null; task_title?: string | null
 }
 export type EffectReview = {
   node_run_id: string; run_id: string; revision: number
@@ -56,6 +58,8 @@ export function createResourcesApi(client: ApiClient) {
       client.get('/v1/runs', compact(params), signal),
     getRun: (run_id: string, signal?: AbortSignal): Promise<ApiResult<RunSummary>> =>
       client.get('/v1/runs/get', { run_id }, signal),
+    runTrace: (query: TraceQuery, signal?: AbortSignal): Promise<ApiResult<RunTrace<NodeRunView>>> =>
+      client.get('/v1/run-trace', compact(query), signal),
     runUsage: (query: UsageQuery, signal?: AbortSignal): Promise<ApiResult<RunUsage>> =>
       client.get('/v1/run-usage', compact(query), signal),
     listNodes: (run_id: string, limit?: number, cursor?: string, only?: 'attention', signal?: AbortSignal):
@@ -89,8 +93,8 @@ export function createResourcesApi(client: ApiClient) {
     verifyLedger: (): Promise<ApiResult<LedgerVerify>> => client.get('/v1/ledger/verify'),
     listEvents: (params: ListEventsParams = {}): Promise<ApiResult<Page<EventView>>> =>
       client.get('/v1/events', compact(params)),
-    listActivity: (params: { run_id?: string; task_id?: string; before_seq?: number; limit?: number; filter?: 'all' | 'attention' } = {}): Promise<ApiResult<{ items: ActivityItem[]; next_before_seq: number | null }>> =>
-      client.get('/v1/activity', compact(params)),
+    listActivity: (params: ActivitySearch & { run_id?: string; task_id?: string; before_seq?: number; limit?: number; filter?: 'all' | 'attention' } = {}, signal?: AbortSignal): Promise<ApiResult<{ items: ActivityItem[]; next_before_seq: number | null; page_info?: ActivityPage }>> =>
+      client.get('/v1/activity', compact(params), signal),
     listExecutionHistory: (params: { run_id?: string; task_id?: string; node_run_id?: string; before?: number; limit?: number;
       filter?: 'all' | 'attention' | 'tool' | 'report' | 'model' }, signal?: AbortSignal): Promise<ApiResult<{ items: ExecutionEntry[]; next_before: number | null }>> =>
       client.get('/v1/execution-history', compact(params), signal),

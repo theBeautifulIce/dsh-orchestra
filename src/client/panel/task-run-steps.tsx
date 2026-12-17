@@ -1,3 +1,4 @@
+import { TraceNavigation, TraceRelations, useRunTrace } from './run-trace.tsx'
 import { currentAttempts } from './runtime-topology.ts'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import type { ResourcesApi } from '../api/resources.ts'
@@ -23,15 +24,15 @@ const stepPitch=72
 
 type Step = { id: string; nodeId: string; title: string; type: string; attempt: NodeRunView | null; definition?: CanvasNode }
 
-function stepsFor(nodes: readonly NodeRunView[], doc?: CanvasDoc | null): Step[] {
+function stepsFor(nodes: readonly NodeRunView[], doc?: CanvasDoc | null, start?: number): Step[] {
   const actual = currentAttempts(nodes)
   const documented = new Map(doc?.nodes.map((node) => [node.node_id, node]))
   if (actual.size) {
-    const order = doc ? topologicalOrder(doc) : null
+    const order = doc && !start ? topologicalOrder(doc) : null
     const rank = new Map(order?.ok ? order.order.map((id, index) => [id, index]) : [])
     const ordered = Array.from(actual.values()).sort((a, b) => (rank.get(a.node_id) ?? Number.MAX_SAFE_INTEGER) - (rank.get(b.node_id) ?? Number.MAX_SAFE_INTEGER))
     return ordered.map((node, index) => ({
-      id: node.node_run_id, nodeId: node.node_id, title: humanStepTitle(node.node_id, index, node.title, documented.get(node.node_id)?.title),
+      id: node.node_run_id, nodeId: node.node_id, title: humanStepTitle(node.node_id, index + (start ?? 1) - 1, node.title, documented.get(node.node_id)?.title),
       type: node.node_type, attempt: node, definition: documented.get(node.node_id),
     }))
   }
@@ -57,25 +58,31 @@ export function usePinnedWorkflow(api: ResourcesApi, workflowId: string | null |
   return key === loaded?.key ? loaded : undefined
 }
 
-export function TaskRunSteps({ nodes, doc, run, initialNodeRunId, runDetails = false, onOpenRun, onOpenResult, onOpenDecision, renderEvidence }: {
-  nodes: readonly NodeRunView[]; doc?: CanvasDoc | null
+export function TaskRunSteps({ nodes: provided, api, reloadVersion, doc, run, initialNodeRunId, runDetails = false, onOpenRun, onOpenResult, onOpenDecision, renderEvidence }: {
+  api?: ResourcesApi; reloadVersion?: number; nodes: readonly NodeRunView[]; doc?: CanvasDoc | null
   run?: RunSummary; runDetails?: boolean; initialNodeRunId?:string
   onOpenRun?: (trigger: HTMLButtonElement) => void
   onOpenResult?: () => void
   onOpenDecision?: (id: string) => void
   renderEvidence?: (node: NodeRunView) => ReactNode
 }) {
-  const steps = useMemo(() => stepsFor(nodes, doc), [nodes, doc])
+  const trace = useRunTrace(api, run, reloadVersion, initialNodeRunId)
+  const focused = trace.data
+  const locating = !!(api && run && !focused && Object.values(trace.position.here).some(v => v !== undefined))
+  const nodes = focused?.items ?? (locating ? [] : provided)
+  const selectedNode = focused && nodes.find(n => n.node_run_id === focused.selected)
+  const steps = useMemo(() => locating ? [] : stepsFor(nodes, doc, focused?.start), [locating, nodes, doc, focused?.start])
+  const total = focused?.total ?? steps.length
   const titles = useMemo(() => new Map([...(doc?.nodes ?? []).map((node) => [node.node_id, node.title] as const),
     ...steps.map((step) => [step.nodeId, step.title] as const)]), [steps, doc])
   const [selectedId, setSelectedId] = useState<string>(()=>nodes.find(n=>n.node_run_id===initialNodeRunId)?.node_id??'')
   const attention = steps.filter(({ attempt }) => needsAttention(attempt))
   const active = steps.filter(({ attempt }) => nodeExecutionPhase(attempt).tone === 'active')
   const waiting = steps.filter(({ attempt }) => attempt?.execution_state === 'waiting_capacity' || attempt?.execution_state === 'waiting_dependencies')
-  const selected = steps.find((step) => step.nodeId === selectedId) ?? attention[0] ?? active[0] ?? waiting[0] ?? steps[0]
-  const done = steps.filter((step) => step.attempt?.status === 'done').length
+  const selected = steps.find((step) => step.nodeId === (selectedNode?.node_id ?? selectedId)) ?? attention[0] ?? active[0] ?? waiting[0] ?? steps[0]
+  const done = focused?.completed ?? steps.filter((step) => step.attempt?.status === 'done').length
   const parallel = useMemo(() => sameLayerWidth(doc, steps), [doc, steps])
-  const progress = steps.length > 1 ? nodes.length ? `${done} / ${steps.length} 步完成` : `${steps.length} 个计划步骤` : null
+  const progress = total > 1 ? nodes.length ? `${done} / ${total} 步完成` : `${steps.length} 个计划步骤` : null
   const picker = useRef<HTMLDivElement>(null)
   const edges = useMemo(()=>{
     const index = new Map(steps.map((step,i)=>[step.nodeId,i]))
@@ -89,7 +96,7 @@ export function TaskRunSteps({ nodes, doc, run, initialNodeRunId, runDetails = f
   },[steps,doc])
   const [chosenAttempt,setChosenAttempt]=useState(initialNodeRunId)
   const attempts=selected?nodes.filter(n=>n.node_id===selected.nodeId).sort((a,b)=>b.attempt-a.attempt):[]
-  const inspected=selected&&attempts.find(n=>n.node_run_id===chosenAttempt)
+  const inspected=selected&&attempts.find(n=>n.node_run_id===(focused?.selected ?? chosenAttempt))
   const inspectedStep=selected&&inspected?{...selected,id:inspected.node_run_id,attempt:inspected}:selected
   const selectedNodeId = selected?.nodeId
   useLayoutEffect(() => {
@@ -105,19 +112,21 @@ export function TaskRunSteps({ nodes, doc, run, initialNodeRunId, runDetails = f
   return <section className="task-run-steps" aria-label="执行步骤">
     <style>{TASK_RUN_STEPS_CSS}</style>
     <header className="task-run-steps-head">
-      <h3>执行步骤{runDetails && ` · ${steps.length}`}</h3>
+      <h3>执行步骤{runDetails && !locating && ` · ${total}`}</h3>
       {runDetails && run?.settling && <p>正在收尾</p>}
-      {progress && <span className="task-step-progress">{nodes.length>0&&<progress aria-label="步骤完成进度" max={steps.length} value={done}/>} {progress}</span>}
+      {progress && <span className="task-step-progress">{nodes.length>0&&<progress aria-label="步骤完成进度" max={total} value={done}/>} {progress}</span>}
     </header>
+    {api && run && <TraceNavigation trace={trace}/>}
     {(attention.length > 0 || active.length > 1 || waiting.length > 0 || parallel > 1) && steps.length > 1 &&
       <ul className="task-step-totals" aria-label="步骤状态概况">
+        {focused && total > steps.length && <li>当前组</li>}
         {attention.length > 0 && <li data-tone="blocked">{attention.length} 步需关注</li>}
         {active.length > 0 && <li data-tone="active">{active.length} 步执行中</li>}
         {waiting.length > 0 && <li>{waiting.length} 步等待</li>}
         {parallel > 1 && <li>同层最多 {parallel} 步</li>}
       </ul>}
     {!runDetails && run?.scheduled_for && <p className="task-flow-trigger-record">定时触发 · 计划时间 <time dateTime={run.scheduled_for}>{formatTaskDate(run.scheduled_for)}</time></p>}
-    {steps.length === 0 ? <p className="task-flow-empty">{runDetails ? '这次运行没有执行步骤。' : '执行步骤会在运行排入后出现在这里。'}</p>
+    {locating ? null : steps.length === 0 ? <p className="task-flow-empty">{runDetails ? '这次运行没有执行步骤。' : '执行步骤会在运行排入后出现在这里。'}</p>
       : <div className="task-run-grid" data-single={steps.length === 1}>
       {steps.length > 1 && <div className="task-step-map" ref={picker}>
         <h4 className="task-step-map-heading">步骤关系</h4>
@@ -135,18 +144,18 @@ export function TaskRunSteps({ nodes, doc, run, initialNodeRunId, runDetails = f
           const phase = nodeExecutionPhase(step.attempt)
           const type = NODE_TYPE_LABEL[step.type] ?? '步骤类型未记录'
           return <li key={step.id}>
-            <button className="task-flow-step" type="button" data-tone={phase.tone} aria-pressed={selected === step} onClick={() => {setSelectedId(step.nodeId);setChosenAttempt(undefined)}}>
-              <span className="task-flow-step-number" aria-hidden="true">{index + 1}</span>
+            <button className="task-flow-step" type="button" data-tone={phase.tone} aria-pressed={selected === step} onClick={() => { if (focused) trace.jump(step.id); else {setSelectedId(step.nodeId);setChosenAttempt(undefined)} }}>
+              <span className="task-flow-step-number" aria-hidden="true">{index + (focused?.start ?? 1)}</span>
               <strong title={step.title+' · '+type}>{step.title}</strong>
-              <span className="task-flow-step-result"><i aria-hidden="true"/>{step.attempt ? nodeExecutionLabel(step.attempt) : '尚无执行记录'}</span>
+              <span className="task-flow-step-result"><i aria-hidden="true"/>{step.type === 'approval' ? '用户 · ' : step.attempt?.assignee?.kind === 'role' ? step.attempt.assignee.name + ' · ' : ''}{step.attempt ? nodeExecutionLabel(step.attempt) : '尚无执行记录'}</span>
             </button>
           </li>
         })}
       </ol></div></div>}
       <aside className="task-step-inspector" aria-label="步骤执行详情">
-        {attempts.length>1&&<label className="task-attempt-choice">查看尝试 <select className="ops-field" value={inspectedStep?.id} onChange={event=>setChosenAttempt(event.target.value)}>
+        {!focused && attempts.length>1&&<label className="task-attempt-choice">查看尝试 <select className="ops-field" value={inspectedStep?.id} onChange={event=>setChosenAttempt(event.target.value)}>
           {attempts.map(n=><option key={n.node_run_id} value={n.node_run_id}>第 {n.attempt} 次 · {nodeExecutionLabel(n)}</option>)}</select></label>}
-        {inspectedStep && <StepInspection key={inspectedStep.id} step={inspectedStep} steps={steps} doc={doc} titles={titles} renderEvidence={renderEvidence}
+        {inspectedStep && <StepInspection key={inspectedStep.id} relations={focused && api && <TraceRelations api={api} trace={trace}/>} step={inspectedStep} steps={steps} doc={doc} titles={titles} renderEvidence={renderEvidence}
           onOpenRun={onOpenRun} onOpenResult={onOpenResult} onOpenDecision={onOpenDecision} />}
       </aside>
     </div>}
@@ -164,8 +173,8 @@ function sameLayerWidth(doc: CanvasDoc | null | undefined, steps: readonly Step[
   return Math.max(0, ...counts.values())
 }
 
-function StepInspection({ step, steps, doc, titles, onOpenRun, onOpenResult, onOpenDecision, renderEvidence }: {
-  step: Step; steps: readonly Step[]; doc?: CanvasDoc | null; onOpenRun?: (trigger: HTMLButtonElement) => void
+function StepInspection({ step, steps, relations, doc, titles, onOpenRun, onOpenResult, onOpenDecision, renderEvidence }: {
+  step: Step; steps: readonly Step[]; relations?: ReactNode; doc?: CanvasDoc | null; onOpenRun?: (trigger: HTMLButtonElement) => void
   titles: ReadonlyMap<string, string>
   renderEvidence?: (node: NodeRunView) => ReactNode
   onOpenResult?: () => void
@@ -202,13 +211,13 @@ function StepInspection({ step, steps, doc, titles, onOpenRun, onOpenResult, onO
     : assignment.provider && assignment.model ? `${assignment.provider} / ${assignment.model}` : assignment.model_ref)
   const [open, setOpen] = useState(false)
   return <div className="task-step-inspect-body">
-    <header className="task-step-head"><h4>{step.title}</h4><span data-tone={phase.tone}>{status}</span></header>
+    <header tabIndex={-1} className="task-step-head"><h4>{step.title}</h4><span data-tone={phase.tone}>{status}</span></header>
     <p className="task-step-meta">{NODE_TYPE_LABEL[step.type] ?? '步骤类型未记录'}{node && ` · 第 ${node.attempt} 次尝试`}
       {node?.started_at && <> · 开始于 <time dateTime={node.started_at}>{formatTaskDate(node.started_at)}</time></>}
       {node && node.execution_count > 0 && ` · ${node.execution_count} 条工具执行记录`}
       {node && Boolean(node.projection_missing?.length) && ' · 部分信息暂不可用'}
     </p>
-    {assignee && <div className="task-step-assignee">
+    {step.type === 'approval' ? <div className="task-step-assignee"><span>审批人</span><strong>用户</strong></div> : assignee && <div className="task-step-assignee">
       <span>{assignee.kind==='unknown' ? '执行者' : assignee.stage==='planned' ? '计划执行者' : assignee.stage==='assigned' ? '已分派给' : '本步执行者'}</span>
       <strong>{assignee.kind==='role' ? assignee.name : assignee.kind==='default' ? '默认智能体' : '暂无可核验记录'}</strong>
       {assignee.kind==='role' && <small>角色第 {assignee.version} 版 · {assignee.endpoint==='local'?'当前 DSH':'已配对的独立端'}</small>}
@@ -227,10 +236,10 @@ function StepInspection({ step, steps, doc, titles, onOpenRun, onOpenResult, onO
       </button>)}
       {verifying && onOpenResult && <button type="button" className="task-quiet-button" onClick={onOpenResult}>查看已登记产物</button>}
     </div>}
-    {((!allUpstreamWaiting && !!incoming?.length) || outgoing.length > 0) && <dl className="task-step-dependencies">
+    {relations ?? (((!allUpstreamWaiting && !!incoming?.length) || outgoing.length > 0) && <dl className="task-step-dependencies">
       {!allUpstreamWaiting && !!incoming?.length && <><dt>上游</dt><dd>{incoming.join('、')}</dd></>}
       {outgoing.length > 0 && <><dt>下游</dt><dd>{outgoing.join('、')}</dd></>}
-    </dl>}
+    </dl>)}
     {(assignment || node?.node_type === 'agent') && <div className="task-step-model">
       {assignment && <p><strong>{modelLabel}</strong> · {modelName}</p>}
       <details><summary>模型用量与思考深度</summary>

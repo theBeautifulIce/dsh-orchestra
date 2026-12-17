@@ -28,7 +28,7 @@ import { ATTENTION_ORDER, type Attention } from './queries/attention.ts'
 import type { ListTaskParams, TaskSummary, WorkspaceOverview } from './queries/tasks.ts'
 import type { listEventHistory } from './queries/list_events.ts'
 import type { listSourceRecords } from './queries/operator-records.ts'
-import { executionHistoryParams, type ExecutionReads } from './execution-reads.ts'
+import { readExecutionRoute, type ExecutionReads } from './execution-reads.ts'
 import type { NodeRunView } from './queries/nodes.ts'
 import type { ArtifactView, RunArtifact, getArtifactContent } from './queries/artifacts.ts'
 import type { AttestationView } from './queries/attestations.ts'
@@ -125,6 +125,7 @@ export type ServerQueries = {
   listSourceRecords?: (params: Parameters<typeof listSourceRecords>[1]) => ReturnType<typeof listSourceRecords>
   listExecutionHistory: ExecutionReads['listExecutionHistory']
   runUsage?: ExecutionReads['runUsage']
+  runTrace?: ExecutionReads['runTrace']
   listTaskSummaries: (params: ListTaskParams) =>
     { items: TaskSummary[]; next_cursor: string | null; lane_counts?: Partial<Record<string, number>>; as_of_seq: number }
   getTaskSummary: (taskId: string, now: number, actor?: string) => { item: TaskSummary; as_of_seq: number }
@@ -941,21 +942,9 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
       sendJson(res,200,okEnvelope(as_of_seq,data))
       return
     }
-    if (req.method === 'GET' && url.pathname === '/v1/execution-history' && deps.queries) {
-      const { as_of_seq, ...data } = deps.queries.listExecutionHistory(executionHistoryParams(url))
-      sendJson(res, 200, okEnvelope(as_of_seq, data))
-      return
-    }
-    if (req.method === 'GET' && url.pathname === '/v1/run-usage' && deps.queries?.runUsage) {
-      const { as_of_seq, data } = deps.queries.runUsage(url)
-      sendJson(res, 200, okEnvelope(as_of_seq, data))
-      return
-    }
-    if (req.method === 'GET' && url.pathname === '/v1/activity' && deps.queries) {
-      const { as_of_seq, ...data } = deps.queries.listEventHistory({ ...scopeFields, runId: stringParam(url, 'run_id', 256), taskId: stringParam(url, 'task_id', 256),
-        beforeSeq: intParam(url, 'before_seq', Number.MAX_SAFE_INTEGER), limit: Math.min(intParam(url, 'limit', 40), 100), filter: stringParam(url, 'filter', 24) })
-      sendJson(res, 200, okEnvelope(as_of_seq, data))
-      return
+    if (req.method === 'GET' && deps.queries) {
+      const read = readExecutionRoute(deps.queries, url, scopeFields)
+      if (read) { sendJson(res, 200, read); return }
     }
     if (req.method === 'GET' && url.pathname === '/v1/events') {
       // 游标与 from_seq 二选一；游标按 kind=events、无过滤条件绑定（规格 8.3 行 638）

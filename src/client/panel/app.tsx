@@ -267,7 +267,7 @@ export function PanelApp(props: PanelAppProps) {
   } else if (route === 'effects') {
     screen = <UnverifiedEffects api={api} client={client} reloadVersion={reloadVersion} onSnapshot={onSnapshot} onOpenDecision={openDecision} />
   } else if (route === 'activity') {
-    screen = <ActivityScreen api={api} reloadVersion={reloadVersion} onSnapshot={onSnapshot} />
+    screen = <ActivityScreen onOpen={openTask} api={api} reloadVersion={reloadVersion} onSnapshot={onSnapshot} />
   } else if (route === 'collaboration' && props.collaborationEnabled) {
     screen = <CollaborationScreen client={client} reloadVersion={reloadVersion} onSnapshot={onSnapshot}
       onOpenRun={(task, run) => { setTaskAction(undefined); setTaskId(task); setTaskRunId(run) }} />
@@ -325,7 +325,7 @@ export function PanelApp(props: PanelAppProps) {
   >{props.focusOnly && route === 'tasks' ? null : screen}
     {taskId && <TaskDetailScreen rework={rework} modelEscalation={modelEscalation} reworkPlannerEnabled={props.reworkPlannerEnabled} key={taskId + ':' + (taskRunId ?? '')} api={api} taskId={taskId} initialRunId={taskRunId} initialAction={taskAction} onBack={() => {
       setTaskId(null)
-      if(props.focusOnly){props.onExitFocus?.();return}
+      if(props.focusOnly && route !== 'activity'){props.onExitFocus?.();return}
       taskTrigger.current?.focus({ preventScroll: true })
     }} taskCommands={taskCommands} triggerCommands={writableTriggers} onArchiveChanged={() => setReloadVersion((version) => version + 1)}
       onOpenDecision={openDecision}

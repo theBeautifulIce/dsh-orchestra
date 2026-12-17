@@ -1,0 +1,143 @@
+import { useEffect, useRef, useState } from 'react'
+import { traceSections, traceSize, traceGroupSize, type RunTrace, type TraceQuery, type TraceRef, type TraceSection } from '../../core/run-trace.ts'
+import { operatorStatus } from '../../core/operator-language.ts'
+import type { NodeRunView, RunSummary } from '../api/types.ts'
+import type { ResourcesApi } from '../api/resources.ts'
+import { taskDetailRead } from '../api/task-detail-read.ts'
+import { ArtifactContent } from './artifact-content.tsx'
+import { traceStyles } from './trace-styles.ts'
+
+type Trace = RunTrace<NodeRunView>
+type Local = Omit<TraceQuery, 'run_id'>
+type Position = { here: Local; previous?: Local }
+type Result = { api: ResourcesApi; runId: string; taskId: string; data?: Trace; error?: string }
+
+export function useRunTrace(api?: ResourcesApi, run?: RunSummary, reload = 0, initial?: string) {
+  const [position, setPosition] = useState<Position>({ here: { node_run_id: initial } })
+  const [result, setResult] = useState<Result>()
+  const [busy, setBusy] = useState(false)
+  const [revision, setRevision] = useState(reload)
+  const [retry, setRetry] = useState(0)
+  const nav = useRef<HTMLDivElement>(null)
+  const moveFocus = useRef(false)
+  const runId = run?.run_id, taskId = run?.task_id
+  const view = result?.api === api && result?.runId === runId && result?.taskId === taskId ? result : undefined
+  const data = view?.data
+  useEffect(() => { if (!busy && revision !== reload) setRevision(reload) }, [busy, reload, revision])
+  useEffect(() => {
+    if (!api || !runId || !taskId) return
+    const ctl = new AbortController()
+    setBusy(true)
+    void taskDetailRead('步骤关系', signal => api.runTrace({ ...position.here, run_id: runId }, signal), ctl.signal).then(({ data: d }) => {
+      if (ctl.signal.aborted) return
+      if (d.run_id !== runId || d.task_id !== taskId || !d.items?.some(i => i.node_run_id === d.selected) ||
+        d.items.some(n => n.run_id !== runId) || d.links.some(link => link.file && link.file.run_id !== runId) ||
+        (position.here.node_run_id && d.selected !== position.here.node_run_id)) throw Error('步骤身份不符')
+      setResult({ api, runId, taskId, data: d })
+    }).catch(e => {
+      if (!ctl.signal.aborted) setResult({ api, runId, taskId, error: e?.code === 'NOT_FOUND' ? '没有找到对应步骤' : '暂时无法核对步骤关系' })
+    }).finally(() => { if (!ctl.signal.aborted) setBusy(false) })
+    return () => ctl.abort()
+  }, [api, runId, taskId, position, retry, revision])
+  useEffect(() => {
+    if (busy || !moveFocus.current || !view) return
+    moveFocus.current = false
+    const target = (view.data && nav.current?.closest('.task-run-steps')?.querySelector<HTMLElement>('.task-step-head')) ?? nav.current
+    target?.focus({ preventScroll: true })
+    target?.scrollIntoView?.({ block: 'nearest' })
+  }, [busy, view])
+  const move = (here: Local, previous?: Local) => {
+    moveFocus.current = true
+    setPosition({ here, previous })
+  }
+  const jump = (node_run_id: string) => move({ node_run_id }, data && { node_run_id: data.selected, section: data.section, page: data.page })
+  const show = (section: TraceSection, page = 1) => {
+    if (data) setPosition({ ...position, here: { node_run_id: data.selected, section, page } })
+  }
+  return { data, error: view?.error, busy, nav, position, jump, move, show, retry: () => setRetry(n => n + 1) }
+}
+type Controller = ReturnType<typeof useRunTrace>
+
+export function TraceNavigation({ trace }: { trace: Controller }) {
+  const { data, busy, position, move, error } = trace
+  const [term, setTerm] = useState('')
+  function search() {
+    const v = term.trim()
+    if (/^\d+$/.test(v)) move({ step: Number(v) })
+    else if (v) move({ query: v, match: data && position.here.query === v ? data.match + 1 : 1 })
+    else move({})
+  }
+  return <div className="rt-line rt-nav" tabIndex={-1} ref={trace.nav}>
+    <style>{traceStyles}</style>
+    <input aria-label="定位步骤" type="search" value={term} maxLength={100} placeholder="步骤号、标题或角色"
+      onChange={e => setTerm(e.target.value)} onKeyDown={e => {
+        if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); search() }
+      }}/>
+    <button type="button" disabled={!term.trim()} onClick={search}>
+      {data && position.here.query === term.trim() && data.matches > 1 ? '下一个 ' + data.match + '/' + data.matches : '定位步骤'}
+    </button>
+    <button type="button" onClick={() => { setTerm(''); move({}) }}>当前步骤</button>
+    {position.previous && <button type="button" onClick={() => move(position.previous!)}>返回来源步骤</button>}
+    {data && data.total > traceSize && <div className="rt-line rt-window">
+      <button type="button" disabled={data.start === 1} onClick={() => move({ step: data.start - traceSize })}>上一组</button>
+      <span>{data.start}–{Math.min(data.start + traceSize - 1, data.total)} / {data.total}</span>
+      <button type="button" disabled={data.start + traceSize > data.total} onClick={() => move({ step: data.start + traceSize })}>下一组</button>
+    </div>}
+    {busy && <span role="status">正在核对…</span>}
+    {!busy && error && <span role="status">{error} <button type="button" onClick={trace.retry}>重试</button></span>}
+  </div>
+}
+
+const evidenceLabels: Record<TraceRef['evidence'], string> = {
+  consumed: '已接收此版本', indirect: '间接影响', dependency: '流程依赖', unknown: '缺少交接记录',
+  input: '输入版本', output: '产出版本', history: '执行记录',
+}
+const empty: Record<TraceSection, string> = {
+  upstream: '没有已记录的直接前置。', downstream: '没有已记录的后续步骤。', inputs: '输入清单中没有原件。',
+  outputs: '本次执行尚无可核对的原件。', impact: '没有查到关联的下游记录。', attempts: '没有历史记录。',
+}
+
+export function TraceRelations({ api, trace }: { api: ResourcesApi; trace: Controller }) {
+  const d = trace.data
+  if (!d) return null
+  const pages = Math.ceil(d.counts[d.section] / traceGroupSize)
+  const selected = d.items.find(i => i.node_run_id === d.selected)!
+  return <section className="rt-panel" aria-label="步骤协作关系">
+    <div className="rt-line rt-handoff">
+      <strong>第 {d.step} 步{selected.attempt > 1 && ` · 第 ${selected.attempt} 次尝试`}</strong>
+      {d.returned && <span>返工</span>}
+      {d.current !== d.selected && <button type="button" onClick={() => trace.jump(d.current)}>历史版本 · 查看当前执行</button>}
+      {d.prior && <button type="button" onClick={() => trace.jump(d.prior!)}>上次执行</button>}
+      {d.later && <button type="button" onClick={() => trace.jump(d.later!)}>下次执行</button>}
+    </div>
+    <div className="rt-line rt-tabs" role="group" aria-label="交接记录分类">
+      {(Object.keys(traceSections) as TraceSection[]).map(k =>
+        <button key={k} type="button" aria-pressed={k === d.section} onClick={() => trace.show(k)}>
+          {traceSections[k]} {d.counts[k]}
+        </button>)}
+    </div>
+    {(!d.topology || d.incomplete) && <p>部分依赖或原件版本无法核验，影响范围可能不完整。</p>}
+    {d.section === 'impact' && <p>按输入快照追溯已交接的版本。仅有流程依赖的步骤还需要核对，查看不会发起返工。</p>}
+    {d.section === 'inputs' && !d.input_recorded ? <p>缺少本次执行的输入快照，无法确认收到哪些原件。</p> :
+      !d.links.length && <p>{empty[d.section]}</p>}
+    {d.links.map((link, index) => {
+      const file = link.file
+      return <div key={JSON.stringify([d.selected,d.section,link.id,file?.artifact_id,index])} className="rt-reference">
+        <div className="rt-line">
+          {link.id === d.selected ? <strong>{link.title}</strong> : <button type="button" className="rt-link"
+            onClick={() => trace.jump(link.id)}>第 {link.step} 步 · {link.title} ›</button>}
+          <span>{link.actor}</span><span>{link.attempt > 1 && `第 ${link.attempt} 次 · `}{operatorStatus(link.status)}</span>
+          <strong>{evidenceLabels[link.evidence]}</strong>
+        </div>
+        {file && <details><summary>{file.file_name} · <code title={file.sha256}>{file.sha256.slice(0, 12)}</code>{file.expired && ' · 已过期'}</summary>
+          <p>SHA-256 <code>{file.sha256}</code></p><ArtifactContent api={api} artifact={file}/>
+        </details>}
+      </div>
+    })}
+    {pages > 1 && <div className="rt-line rt-pages">
+      <button type="button" disabled={d.page <= 1} onClick={() => trace.show(d.section, d.page - 1)}>上一页</button>
+      <span>{d.page} / {pages}</span>
+      <button type="button" disabled={d.page >= pages} onClick={() => trace.show(d.section, d.page + 1)}>下一页</button>
+    </div>}
+  </section>
+}

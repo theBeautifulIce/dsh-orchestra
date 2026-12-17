@@ -2,6 +2,7 @@ import { classifyDevelopmentCheck, repairableCheckFailure } from './development-
 
 /** Read-only, bounded projection of a task's current execution tree. No execution authority. */
 export type FlowStep = {
+  actor?: string
   node_run_id: string
   run_id: string
   node_id: string

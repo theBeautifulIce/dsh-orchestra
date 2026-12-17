@@ -37,11 +37,11 @@ function reviewLabel(step:FlowStep, capturedAt:string) {
   const next=r.next_ms>0&&elapsedMs>=0&&elapsedMs<r.next_ms?' · '+Math.ceil((r.next_ms-elapsedMs)/1000)+' 秒后复查':''
   return '上次复查 · '+label+wait+next
 }
-function StepButton({step,capturedAt,onOpen,style,labels}:{step:FlowStep;capturedAt:string;onOpen:(button:HTMLButtonElement,runId:string)=>void;style?:{left:number;top:number;width:number;height:number};labels:ReadonlyMap<string,string>}){
-  const p=phase(step),duration=elapsed(step,capturedAt),waits=step.waiting_on?.map(id=>labels.get(id)||id),timing=step.observed_timing,review=reviewLabel(step,capturedAt),details=[step.title,p.label,duration,review,step.block_reason&&operatorReason(step.block_reason),waits?.length?'等待 '+waits.join('、'):'',step.attempt>1?'第 '+step.attempt+' 次尝试':'',step.node_run_id,timing?.started_at&&`开始 ${timing.started_at}`,timing?.ended_at&&`结束 ${timing.ended_at}`].filter(Boolean).join(' · ')
-  return <button type="button" className="flow-monitor-node" style={style} data-tone={p.tone} data-flow-node={step.node_run_id} data-flow-focus={flowFocus(step)??undefined} title={details} aria-label={details} onClick={e=>onOpen(e.currentTarget,step.run_id)}><span className="flow-monitor-node-main"><i aria-hidden="true">{statusSymbol[p.tone]??'○'}</i><strong>{step.title}</strong>{duration&&<small>{duration}</small>}</span><span className="flow-monitor-node-fact">{review??p.label}{step.attempt>1?` · 第 ${step.attempt} 次`:''}</span></button>
+function StepButton({step,capturedAt,onOpen,style,labels}:{step:FlowStep;capturedAt:string;onOpen:(button:HTMLButtonElement,runId:string,action?:TaskNextAction)=>void;style?:{left:number;top:number;width:number;height:number};labels:ReadonlyMap<string,string>}){
+  const p=phase(step),duration=elapsed(step,capturedAt),waits=step.waiting_on?.map(id=>labels.get(id)||id),timing=step.observed_timing,review=reviewLabel(step,capturedAt),details=[step.title,step.actor,p.label,duration,review,step.block_reason&&operatorReason(step.block_reason),waits?.length?'等待 '+waits.join('、'):'',step.attempt>1?'第 '+step.attempt+' 次尝试':'',step.node_run_id,timing?.started_at&&`开始 ${timing.started_at}`,timing?.ended_at&&`结束 ${timing.ended_at}`].filter(Boolean).join(' · ')
+  return <button type="button" className="flow-monitor-node" style={style} data-tone={p.tone} data-flow-node={step.node_run_id} data-flow-focus={flowFocus(step)??undefined} title={details} aria-label={details} onClick={e=>onOpen(e.currentTarget,step.run_id,{kind:'progress',label:'查看步骤',run_id:step.run_id,node_run_id:step.node_run_id,node_id:step.node_id})}><span className="flow-monitor-node-main"><i aria-hidden="true">{statusSymbol[p.tone]??'○'}</i><strong>{step.title}</strong>{duration&&<small>{duration}</small>}</span><span className="flow-monitor-node-fact">{step.actor && step.actor + ' · '}{review??p.label}{step.attempt>1?` · 第 ${step.attempt} 次`:''}</span></button>
 }
-function RunStrip({steps,title,capturedAt,onOpen,showTitle}:{steps:FlowStep[];title:string;capturedAt:string;onOpen:(button:HTMLButtonElement,runId:string)=>void;showTitle:boolean}){
+function RunStrip({steps,title,capturedAt,onOpen,showTitle}:{steps:FlowStep[];title:string;capturedAt:string;onOpen:(button:HTMLButtonElement,runId:string,action?:TaskNextAction)=>void;showTitle:boolean}){
   const [expanded,setExpanded]=useState(false),strip=useRef<HTMLDivElement>(null)
   const window=flowLinearWindow(steps),graph=flowGraphLayout(steps),labels=new Map(steps.map(s=>[s.node_id,s.title]))
   const focused=flowFocusTargets(steps),focusId=focused[0]?.node_run_id
@@ -104,6 +104,7 @@ function CurrentSituation({steps,task}:{steps:FlowStep[];task:TaskSummary}){
   if(reason&&!(top.development?.failed_check&&reason==='现有记录未能说明具体原因。'))notes.push(top.block_reason==='execution_report_invalid'?'完成报告无法核验':reason)
   // The recorded test failure and skipped count are already visible on the node.
   if(!notes.length&&!top.development?.failed_check&&task.lane==='attention'&&task.attention_reason)notes.push(task.attention_reason)
+  if(top.actor)notes.unshift(`${top.title} · ${top.actor}`)
   if(!notes.length)return null
   const full=[...attention.map(s=>`${s.title}：${phase(s).label}${s.block_reason?' · '+operatorReason(s.block_reason):''}`),task.attention_reason].filter(Boolean).join('\n')
   return <p className="flow-monitor-note" data-tone={phase(top).tone==='failed'?'failed':'blocked'} title={full}>{notes.join(' · ')}</p>

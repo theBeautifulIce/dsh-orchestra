@@ -1,0 +1,107 @@
+import { rmSync } from 'node:fs'
+import { expect, it } from 'vitest'
+import { sha256Hex } from '../../src/core/canonical.ts'
+import { appendEvent } from '../../src/infra/db/ledger.ts'
+import { withTx, type Db } from '../../src/infra/sqlite/driver.ts'
+import { localTaskRead } from '../../src/service/local-task-reads.ts'
+import { localProfileAuthority, profileAuthorityRecord, PROFILE_AUTHORITY_KEY } from '../../src/service/local-profile-authority.ts'
+import { readRunTrace, traceParams } from '../../src/service/queries/run-trace.ts'
+import { listEventHistory } from '../../src/service/queries/list_events.ts'
+import { snapshotArtifactInputs } from '../../src/service/rework-runtime.ts'
+import { freshLedger, seed, TEST_SECRET } from '../fixtures/ledger.ts'
+
+const now = '2026-12-17T08:00:00.000Z'
+function sample(fn: (db: Db) => void) {
+  const { db, dir } = freshLedger()
+  try { seed(db); fn(db) } finally { db.raw.close(); rmSync(dir, { recursive: true, force: true }) }
+}
+function steps(db: Db, count: number) {
+  withTx(db, tx => {
+    tx.run("UPDATE node_runs SET status='done',side_effect_policy='pure' WHERE node_run_id='nr1'")
+    for (let i = 2; i <= count; i++) tx.run(`INSERT INTO node_runs
+      (node_run_id,run_id,node_id,seq,node_type,attempt,status,side_effect_policy,created_at,updated_at)
+      VALUES (?,'r1',?,?,'agent',1,?,'pure',?,?)`, ['nr'+i,'n'+i,i,i===987?'started':'done',now,now])
+  })
+}
+const address = (q: string) => new URL('http://localhost/v1/run-trace?run_id=r1' + q)
+
+it('finds step 987 in a bounded window and keeps actual consumers separate from dependencies', () => sample(db => {
+  steps(db,1120)
+  withTx(db, tx => {
+    const edges = [{ from: 'n12', to: 'n15' },{ from: 'n15', to: 'n16' },{ from: 'n12', to: 'n17' }]
+    tx.run("UPDATE runs SET workflow_id='w',workflow_version='1' WHERE run_id='r1'")
+    tx.run('INSERT INTO workflow_versions(workflow_id,version,content_hash,definition_json,created_at) VALUES(?,?,?,?,?)',
+      ['w','1','legacy',JSON.stringify({ edges }),now])
+    for (const n of [12,15]) {
+      const id = 'v'+n
+      tx.run("INSERT INTO artifacts(artifact_id,run_id,uri,sha256,created_at) VALUES(?,'r1',?,?,?)",[id,id,sha256Hex(id),now])
+      tx.run('INSERT INTO artifact_contents VALUES(?,?,?,?)',[id,id+'.txt','nr'+n,Buffer.from(id)])
+    }
+    snapshotArtifactInputs(tx,'nr15',['nr12'],now)
+    snapshotArtifactInputs(tx,'nr16',['nr15'],now)
+  })
+  const query = (q: string) => readRunTrace(db, traceParams(address(q))).data
+  const head = query('')
+  expect(head).toMatchObject({ selected: 'nr987', start: 981, total: 1120, completed: 1119 })
+  expect(head.items).toHaveLength(10)
+  expect(query('&step=1120').selected).toBe('nr1120')
+  const inputs = query('&node_run_id=nr15&section=inputs')
+  expect(inputs.links).toMatchObject([{ id: 'nr12', evidence: 'input', file: { file_name: 'v12.txt', sha256: sha256Hex('v12') } }])
+  const impact = query('&step=12&section=impact')
+  expect(impact.links.map(r=>[r.id,r.evidence])).toEqual([['nr15','consumed'],['nr16','indirect'],['nr17','unknown']])
+  expect(query('&step=12&section=downstream').links.map(r=>r.id)).toEqual(['nr15','nr17'])
+  expect(query('&step=12&section=outputs').links[0]?.file?.artifact_id).toBe('v12')
+  expect(query('&query=n987').selected).toBe('nr987')
+  expect(localTaskRead(db,address('&step=12&section=impact'),'test',TEST_SECRET)).toMatchObject({ data: impact })
+  expect(() => query('&step=0')).toThrow()
+  expect(() => query('&node_run_id=nr12&step=1')).toThrow()
+  expect(() => query('&section=constructor')).toThrow()
+  expect(() => query('&step=1121')).toThrow()
+}))
+
+it('fails closed on mismatched input versions and never returns an unrelated run', () => sample(db => {
+  steps(db,3)
+  withTx(db,tx=>{
+    tx.run("INSERT INTO artifacts(artifact_id,run_id,uri,sha256,created_at) VALUES('v','r1','v','good',?)",[now])
+    tx.run("INSERT INTO artifact_contents VALUES('v','private.txt','nr1',?)",[Buffer.from('private')])
+    tx.run("INSERT INTO input_snapshots VALUES('nr2',1,?)",[now])
+    tx.run("INSERT INTO artifact_consumptions VALUES('nr2','nr1','v','other',1,?)",[now])
+    tx.run("INSERT INTO runs(run_id,task_id,status,created_at,updated_at) VALUES('other','t1','running',?,?)",[now,now])
+    tx.run("UPDATE node_runs SET run_id='other' WHERE node_run_id='nr3'")
+  })
+  const { data } = readRunTrace(db, { run_id: 'r1', node_run_id: 'nr2', section: 'inputs' })
+  expect(data).toMatchObject({ incomplete: true, links: [] })
+  expect(JSON.stringify(data)).not.toContain('private.txt')
+  expect(() => localTaskRead(db,address('&node_run_id=nr3'),'test',TEST_SECRET)).toThrow()
+}))
+
+it('locates a sparse event, keeps a stable 1,013-event snapshot and filters counts by authorized task', () => sample(db => {
+  const a='a'.repeat(64), b='b'.repeat(64)
+  const authority = localProfileAuthority(process.cwd(),'test-owner')
+  withTx(db,tx=>{
+    tx.run('INSERT INTO local_execution_sources VALUES(?,?,?,?)',[a,'wa','/work/a','sa'])
+    tx.run('INSERT INTO local_execution_sources VALUES(?,?,?,?)',[b,'wb','/work/b','sb'])
+    tx.run('INSERT INTO local_task_sources VALUES(?,?)',['t1',a])
+    tx.run('INSERT INTO service_meta(key,value,updated_at) VALUES(?,?,?)',[PROFILE_AUTHORITY_KEY,profileAuthorityRecord(authority,'f'.repeat(64)),now])
+    for(let i=2;i<=1013;i++) appendEvent(tx,{ runId:'r1', type: i===987?'approval.native_review':i%45===0?'rework.proposed':'run.created',
+      payload:{ actor:'brain',decision:'ask',arguments:'private-needle' } })
+  })
+  const opts={localSourceScope:a,page:1,limit:10}
+  const first = listEventHistory(db,opts)
+  expect(first.page_info).toMatchObject({ count:1013, pages:102, counts:{ brain:1, attention:1, rework:22 } })
+  expect(listEventHistory(db,{...opts,category:'rework'}).page_info?.count).toBe(22)
+  expect(listEventHistory(db,{...opts,query:'样本任务'}).page_info?.count).toBe(1013)
+  expect(listEventHistory(db,{...opts,query:'private-needle'}).items).toHaveLength(0)
+  const target=listEventHistory(db,{...opts,query:'E987'})
+  expect(target.items).toMatchObject([{seq:987,task_id:'t1',task_title:'样本任务',attention:true}])
+  expect(JSON.stringify(target)).not.toContain('private-needle')
+  const through=first.page_info!.through
+  withTx(db,tx=>{appendEvent(tx,{runId:'r1',type:'run.closed'})})
+  const second=listEventHistory(db,{...opts,page:2,through})
+  expect(second.items[0]?.seq).toBe(first.items.at(-1)!.seq-1)
+  expect(listEventHistory(db,{...opts,locate:987,through}).page_info).toMatchObject({page:3,located:true})
+  expect(listEventHistory(db,{...opts,localSourceScope:b,query:'样本任务',locate:987}).page_info).toMatchObject({count:0,located:false,counts:{brain:0}})
+  expect(() => listEventHistory(db,{page:1})).toThrow()
+  expect(() => localTaskRead(db,address('&node_run_id=nr1'),'test',TEST_SECRET,b)).toThrow()
+  expect(localTaskRead(db,address('&node_run_id=nr1'),'test',TEST_SECRET,a)).toMatchObject({data:{selected:'nr1'}})
+}))

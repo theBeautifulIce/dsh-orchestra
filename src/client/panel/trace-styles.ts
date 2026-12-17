@@ -1,0 +1,28 @@
+export const traceStyles = `
+.task-run-steps .rt-line{display:flex;align-items:center;flex-wrap:wrap;gap:7px 10px;min-width:0;font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+.task-run-steps .rt-line :is(input,button){box-sizing:border-box;max-width:100%;min-width:0;border:1px solid var(--orchestra-line,#d9dade);border-radius:3px;font:inherit;color:var(--orchestra-ink,#191919);background:var(--orchestra-surface,#fff);min-height:34px;padding:5px 10px}
+.task-run-steps .rt-line button{cursor:pointer;text-align:start}
+.task-run-steps .rt-line button:disabled{opacity:.55;cursor:default}
+.task-run-steps .rt-line button[aria-pressed=true]{background:var(--orchestra-ink,#191919);color:#fff}
+.task-run-steps .rt-line button.rt-link{padding-inline:0;border:0;background:none;min-height:30px;font-weight:650;text-decoration:underline;text-underline-offset:3px}
+.rt-nav{padding:10px 14px;border-bottom:1px solid var(--orchestra-line,#d9dade)}
+.rt-nav input{flex:1 1 160px}.rt-window{margin-inline-start:auto}
+.rt-panel{border-block:1px solid var(--orchestra-line,#d9dade);padding-block:10px;overflow-wrap:anywhere;min-width:0}
+.rt-panel .rt-tabs{margin:8px 0;gap:4px}.rt-panel .rt-tabs button{font-size:12px;padding:5px 7px}
+.rt-panel .rt-reference{padding-block:7px;border-top:1px solid var(--orchestra-line,#d9dade)}
+.rt-panel .rt-reference summary{font-size:13px;cursor:pointer}
+.rt-panel .rt-reference code{white-space:normal;overflow-wrap:anywhere}
+.rt-panel .rt-line span,.rt-panel p{color:var(--orchestra-inkMuted,#565966);font-size:13px}
+.rt-panel .rt-line strong{font-weight:600}
+.rt-panel .rt-pages{justify-content:flex-end}
+@container task-run-steps (max-width:480px){
+ .task-run-steps .rt-nav{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+ .task-run-steps .rt-nav>input,.rt-nav .rt-window,.rt-nav>[role=status]{grid-column:1/-1;width:100%}
+ .task-run-steps .rt-nav button{text-align:center}
+ .task-run-steps .rt-window{justify-content:space-between}
+ .rt-reference .rt-link{flex-basis:100%}
+ .task-run-steps .rt-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+ .task-run-steps .rt-tabs button{padding-inline:3px;text-align:center}
+}
+.rt-nav :focus-visible,.rt-panel :focus-visible,.task-step-head:focus-visible{outline:2px solid var(--orchestra-ink,#191919);outline-offset:-2px}
+`

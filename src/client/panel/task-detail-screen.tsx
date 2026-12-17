@@ -192,7 +192,7 @@ export function TaskDetailScreen({
           ? <RunCoordination key={`coordination:${run.run_id}`} client={notesClient} runId={run.run_id} reloadVersion={reloadVersion} />
           : runTab === '便条' && notesClient
           ? <RunNotes key={`notes:${run.run_id}`} client={notesClient} runId={run.run_id} reloadVersion={reloadVersion} />
-          : <RunDetails key={`details:${run.run_id}`} run={run} task={task} api={api} tab={runTab === '便条' || runTab === '协作' ? '步骤' : runTab} reworkEnabled={Boolean(rework)} modelEscalation={modelEscalation}
+          : <RunDetails initialNodeRunId={initialAction?.kind === 'progress' && actionRunId === run.run_id ? initialAction.node_run_id ?? undefined : undefined} key={`details:${run.run_id}`} run={run} task={task} api={api} tab={runTab === '便条' || runTab === '协作' ? '步骤' : runTab} reworkEnabled={Boolean(rework)} modelEscalation={modelEscalation}
           reloadVersion={reloadVersion} onSnapshot={onSnapshot} onOpenDecision={onOpenDecision}
           onOpenResult={() => { setReviewRunId(run.run_id); setTab('结果'); resetScroll() }} />}
         {rework && (reviewRunId === run.run_id || runTab === '结果') && <div hidden={runTab !== '结果'}><ReworkPanel key={run.run_id} api={api} commands={rework} runId={run.run_id} runStatus={run.status} plannerEnabled={reworkPlannerEnabled} reloadVersion={reloadVersion} onSnapshot={onSnapshot}
@@ -518,10 +518,10 @@ function ArchiveAction({ task, commands, onChange }: { task: TaskSummary; comman
 }
 
 type RunDetailsProps = Pick<TaskDetailScreenProps, 'api' | 'onSnapshot' | 'onOpenDecision' | 'modelEscalation'> & {
-  run: RunSummary; task: TaskSummary; tab: RunTab; reloadVersion: number; reworkEnabled: boolean; onOpenResult: () => void
+  initialNodeRunId?: string; run: RunSummary; task: TaskSummary; tab: RunTab; reloadVersion: number; reworkEnabled: boolean; onOpenResult: () => void
 }
 
-function RunDetails({ api, run, task, tab, reloadVersion, onSnapshot, onOpenDecision, onOpenResult, modelEscalation, reworkEnabled }: RunDetailsProps) {
+function RunDetails({ api, initialNodeRunId, run, task, tab, reloadVersion, onSnapshot, onOpenDecision, onOpenResult, modelEscalation, reworkEnabled }: RunDetailsProps) {
   const [nodes, setNodes] = useState<NodeRunView[] | null>(null)
   const [failed, setFailed] = useState(false)
   const [retry, setRetry] = useState(0)
@@ -570,7 +570,7 @@ function RunDetails({ api, run, task, tab, reloadVersion, onSnapshot, onOpenDeci
     {(tab === '步骤' || tab === '证据') && <>
       {failed && <ReadError onRetry={() => setRetry((value) => value + 1)} />}
       {!failed && !nodes && <p role="status" style={mutedStyle}>正在读取执行步骤…</p>}
-      {!failed && nodes && tab === '步骤' && <TaskRunSteps nodes={nodes} run={run} runDetails onOpenDecision={onOpenDecision} onOpenResult={onOpenResult}
+      {!failed && nodes && tab === '步骤' && <TaskRunSteps api={api} reloadVersion={reloadVersion} initialNodeRunId={initialNodeRunId} nodes={nodes} run={run} runDetails onOpenDecision={onOpenDecision} onOpenResult={onOpenResult}
         doc={!nodes.length || topology.failed || topology.loading ? null : runtimeCanvasDoc(workflow?.definition, topology.data)}
         renderEvidence={(node) => <>
           {(node.declared_effect || node.verified_effect || node.evidence_state_reason || node.status === 'done') && <NodeEffectFacts node={node} onOpenDecision={onOpenDecision} />}
@@ -580,7 +580,7 @@ function RunDetails({ api, run, task, tab, reloadVersion, onSnapshot, onOpenDeci
       {tab === '证据' && <DeliveryChecks checks={run.delivery_checks} />}
       {!failed && nodes && tab === '证据' && <EvidenceList api={api} nodes={nodes} reloadVersion={reloadVersion} onOpenDecision={onOpenDecision} />}
       {run.project_context && <RunProjectContext context={run.project_context} />}
-      {!failed && nodes && run.total > nodes.length && (nodeCursor
+      {tab === '证据' && !failed && nodes && run.total > nodes.length && (nodeCursor
         ? <button type="button" className="task-quiet-button" disabled={readingMore} onClick={() => {
           setReadingMore(true)
           void api.listNodes(run.run_id, 200, nodeCursor).then(({ data }) => {

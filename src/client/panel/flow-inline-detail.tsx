@@ -77,7 +77,7 @@ function FlowInlineDetailContent({api,task,reloadVersion,onManage,initialRunId,i
    {tab==='步骤'&&<><div role="group" aria-label="步骤展示" className="flow-inline-tabs">
      <button type="button" aria-pressed={stepView==='map'} onClick={()=>setStepView('map')}>步骤图与时间线</button>
      <button type="button" aria-pressed={stepView==='table'} onClick={()=>setStepView('table')}>步骤表</button>
-   </div>{stepView==='map'?<TaskRunSteps key={runId} initialNodeRunId={runId===initialRunId?initialNodeRunId:undefined} nodes={data.nodes??[]} run={run} renderEvidence={node=>
+   </div>{stepView==='map'?<TaskRunSteps api={api} reloadVersion={refreshVersion} key={runId} initialNodeRunId={runId===initialRunId?initialNodeRunId:undefined} nodes={data.nodes??[]} run={run} renderEvidence={node=>
      <ExecutionHistory key={node.node_run_id} api={api} nodeId={node.node_run_id} reloadVersion={refreshVersion}/>}/>:<div className="flow-inline-table">
     <table aria-label="执行步骤详情">
      <thead><tr><th scope="col">步骤 / 尝试</th><th scope="col">状态</th><th scope="col">说明</th><th scope="col">开始</th></tr></thead>
@@ -116,7 +116,7 @@ function FlowInlineDetailContent({api,task,reloadVersion,onManage,initialRunId,i
    {tab==='协作'&&<RunCoordination client={api.reader} runId={runId} reloadVersion={refreshVersion} readOnly/>}
    {tab==='便条'&&<RunNotes client={api.reader} runId={runId} reloadVersion={refreshVersion} readOnly/>}
    {tab==='技术信息'&&<><TaskEventTimeline api={api} scope={{runId}} reloadVersion={refreshVersion}/><details><summary>运行编号与固定流程</summary><dl className="flow-monitor-technical"><div><dt>任务编号</dt><dd>{task.task_id}</dd></div><div><dt>运行编号</dt><dd>{runId}</dd></div><div><dt>固定流程</dt><dd>{[task.flow?.run_id===runId?task.flow.workflow_name:undefined,run?.workflow_id,run?.workflow_version!=null?`v${run.workflow_version}`:null].filter(Boolean).join(' · ')||'未记录'}</dd></div><div><dt>启动时间</dt><dd>{run?.started_at?formatTaskDate(run.started_at):'未启动'}</dd></div></dl></details></>}
-   {data.next&&<button type="button" className="flow-inline-more" onClick={()=>{setCursor(data.next??undefined);setSelectedArtifact(undefined)}}>下一页</button>}{cursor&&<button type="button" className="flow-inline-more" onClick={()=>setCursor(undefined)}>返回第一页</button>}
+   {!(tab==='步骤'&&stepView==='map') && <>{data.next&&<button type="button" className="flow-inline-more" onClick={()=>{setCursor(data.next??undefined);setSelectedArtifact(undefined)}}>下一页</button>}{cursor&&<button type="button" className="flow-inline-more" onClick={()=>setCursor(undefined)}>返回第一页</button>}</>}
   </>}
  </section>
 }

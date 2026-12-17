@@ -103,7 +103,7 @@ function TaskRunFlow({ api, task, reloadVersion, onOpenTask, reworkEnabled }: {
     {partial && <p className="task-flow-empty">部分步骤或较新的尝试未显示。{loadMore && <button type="button" className="task-quiet-button" onClick={loadMore}>继续读取步骤</button>}</p>}
     {runtimeDoc && !topology.failed && !topology.loading && <WorkflowDependencyView doc={runtimeDoc} nodes={nodes} />}
     {hasRun && !nodes && !nodeError && <p role="status" className="task-flow-empty">正在读取执行步骤…</p>}
-    {(!hasRun || nodes) && <TaskRunSteps nodes={nodes ?? []} doc={runtimeDoc} run={run}
+    {(!hasRun || nodes) && <TaskRunSteps api={api} key={run?.run_id} reloadVersion={reloadVersion} nodes={nodes ?? []} doc={runtimeDoc} run={run}
       onOpenRun={run ? (trigger) => onOpenTask(trigger, run.run_id) : undefined}
       renderEvidence={(node) => <><ExecutionHistory key={node.node_run_id} api={api} nodeId={node.node_run_id} reloadVersion={reloadVersion} />
         <section><h4>执行证据</h4><NodeEvidence key={node.node_run_id} api={api} node={node} reloadVersion={reloadVersion} /></section></>} />}
