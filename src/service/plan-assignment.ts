@@ -48,8 +48,13 @@ export function assertAssignmentCurrent(tx: ReadTx, scope: string | undefined, b
     if (binding && roles.get(binding.role_id) !== binding.version) conflict('角色版本或可用范围已变化，请重新核对分工')
   }
   const pin = stamp.team
-  if (pin && !directory(tx, scope).some(t => t.id === pin.id && t.revision === pin.revision)) {
-    conflict('团队版本或可用范围已变化，请重新核对分工')
+  if (!pin) return
+  const team = directory(tx, scope).find(t => t.id === pin.id && t.revision === pin.revision)
+  if (!team || !pin.nodes?.length) conflict('团队版本或可用范围已变化，请重新核对分工')
+  for (const id of pin.nodes) {
+    const binding = proposal.steps.find(step => step.node_id === id)?.role_binding
+    if (!binding || !team.definition.members.some(m => m.kind === 'existing' &&
+      m.role_id === binding.role_id && m.version === binding.version)) conflict('团队分工已变化，请重新核对')
   }
 }
 
@@ -97,7 +102,7 @@ function context(tx: ReadTx, systems: Services, actor: string, base: DraftRefere
       roleFitsStep(workflow, node, r, step.tools, access, proposal.deliverables) &&
       (r.endpoint === 'local' || !brief.materials?.some(m => m.nodes.includes(node.id)))
     ).map(r => r.role_id)
-    return [{ id: node.id, title: titles.get(node.id) || step.description.slice(0,100), ordinal: i + 1, eligible, locked,
+    return [{ id: node.id, fromTeam: brief.assignment_stamp?.team?.nodes?.includes(node.id), title: titles.get(node.id) || step.description.slice(0,100), ordinal: i + 1, eligible, locked,
       current: existing?.name ?? '默认执行者', dependencies: node.dependsOn.map(id => titles.get(id) || id) }]
   })
   const options: AssignmentOptions = { kind:'options', plan_id:row.plan_id, content_hash:row.content_hash,
@@ -107,12 +112,20 @@ function context(tx: ReadTx, systems: Services, actor: string, base: DraftRefere
 
 function compile(tx: ReadTx, systems: Services, ctx: ReturnType<typeof context>, intent: AssignmentIntent, scope: string) {
   const { options, workflow, workflowHash, frozen } = ctx
-  const team = intent.team && options.teams.find(t => t.id === intent.team!.id && t.revision === intent.team!.revision)
-  if (intent.team && !team) conflict('团队已变化，请重新选择')
+  const prior = ctx.brief.assignment_stamp?.team
+  const target = intent.team ?? (intent.assignments.length ? undefined : prior)
+  const team = target && options.teams.find(t => t.id === target.id && t.revision === target.revision)
+  if (target && !team) conflict('原团队已变化，请重新指定标记为原团队的步骤，或重新规划')
+  const replacing = prior && (prior.id !== team?.id || prior.revision !== team.revision)
   const selected = new Map(intent.assignments.map(a => [a.node_id, a]))
   const restricted = new Map(intent.restrict.map(r => [r.id, r.nodes]))
   if (selected.size !== intent.assignments.length || restricted.size !== intent.restrict.length) invalid('不能重复指定同一项')
   const changes: AssignmentDiff[] = []
+  if (replacing) {
+    if (!prior.nodes?.length || prior.nodes.some(id => !selected.has(id))) conflict('更换或解除团队时，请重新指定原团队的全部步骤')
+    changes.push({ title:'本次执行团队', before:prior.name+' v'+prior.revision,
+      after:team ? team.definition.name+' v'+team.revision : '解除团队绑定，按项目角色执行' })
+  }
   const materials = ctx.brief.materials?.map(material => {
     const nodes = restricted.get(material.id)
     if (!nodes) return material
@@ -124,7 +137,8 @@ function compile(tx: ReadTx, systems: Services, ctx: ReturnType<typeof context>,
     return { ...material, nodes }
   })
   if (restricted.size) invalid('材料不属于这份计划')
-  const pin = team && { id: team.id, revision: team.revision, name: team.definition.name }
+  const pin = team && { id: team.id, revision: team.revision, name: team.definition.name,
+    nodes: options.steps.filter(s => selected.has(s.id) || (!replacing && s.fromTeam)).map(s => s.id) }
   const brief: PlanInput = { ...ctx.brief, ...(materials && { materials }),
     assignment_stamp: { version: 1, ...(pin && { team: pin }) } }
   const steps = ctx.proposal.steps.map(step => {
@@ -144,7 +158,7 @@ function compile(tx: ReadTx, systems: Services, ctx: ReturnType<typeof context>,
       materials: materials?.filter(m => m.nodes.includes(step.node_id)).map(m => m.name) })
     return pinned
   })
-  if (selected.size || !changes.length || (team && !intent.assignments.length)) invalid('请指定本次要调整的执行步骤')
+  if (selected.size || !changes.length || (team && (!prior || replacing) && !intent.assignments.length)) invalid('请指定本次要调整的执行步骤')
   const agents = steps.filter(s => options.steps.some(a => a.id === s.node_id))
   for (const role of team?.definition.members ?? []) {
     if (role.kind !== 'existing' || !role.independent) continue

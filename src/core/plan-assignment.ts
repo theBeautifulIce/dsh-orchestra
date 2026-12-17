@@ -23,10 +23,10 @@ export const planAssignmentCommand = z.discriminatedUnion('action', [
 ])
 export type PlanAssignmentCommand = z.infer<typeof planAssignmentCommand>
 export type AssignmentIntent = Omit<Extract<PlanAssignmentCommand, { action: 'preview' }>, 'action'>
-export type AssignmentStamp = { version: 1; team?: { id: string; revision: number; name: string } }
+export type AssignmentStamp = { version: 1; team?: { id: string; revision: number; name: string; nodes: string[] } }
 export type AssignmentStep = {
   id: string; title: string; ordinal: number; current: string
-  eligible: string[]; dependencies: string[]; locked?: string
+  fromTeam?: boolean; eligible: string[]; dependencies: string[]; locked?: string
 }
 export type AssignmentOptions = {
   kind: 'options'; plan_id: string; content_hash: string; steps: AssignmentStep[]

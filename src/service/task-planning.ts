@@ -2,7 +2,7 @@ import type { PlanAssignmentCommand } from '../core/plan-assignment.ts'
 import { editPlanAssignment, assertAssignmentCurrent } from './plan-assignment.ts'
 import { roleFitHints } from '../core/role-fit-hints.ts'
 import { assertRolesAcceptNewRun, pinRoles, roleCandidates } from './fixed-roles.ts'
-import { roleAccess, roleFitsStep, assertRoleAssignments } from './task-plan-roles.ts'
+import { roleAccess, roleFitsStep, assertRoleAssignments, canGrantMaterial } from './task-plan-roles.ts'
 import { PLANNING_EVIDENCE_EVENT, withPlanningEvidence } from '../core/planning-evidence.ts'
 import { createExplicitFormPreparation, assertLegacyFormSources, type FormSource } from '../core/explicit-form-intake.ts'
 import { requiresPanelLaunch } from '../core/source-instructions.ts'
@@ -200,7 +200,9 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
     })
     try {
       const definition = catalog.get(view.proposal.workflow_id, view.proposal.workflow_version)
-      view.material_recipients = definition.nodes.filter(node => node.type === 'agent').map(node => node.node_id)
+      const scope = localBoundSource(tx, 'plan', row.plan_id)
+      view.material_recipients = definition.nodes.filter(node => node.type === 'agent'
+        && canGrantMaterial(tx, scope, view.proposal, node.node_id)).map(node => node.node_id)
     } catch (error) {
       if (!(error instanceof OrchError) || error.code !== 'NOT_FOUND' || view.quality.ready) throw error
       view.material_recipients = []
@@ -796,11 +798,12 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
           if(!scope)throw new OrchError('FORBIDDEN','计划缺少可信来源')
           assertEngineV2Binding(view.brief,view.proposal,row.workflow_hash,scope)
         }
+        assertAssignmentCurrent(tx, scope, view.brief, view.proposal)
         const def = catalog.get(view.proposal.workflow_id,view.proposal.workflow_version)
         const nodes = [...new Set(input.nodes)].sort()
-        if (nodes.some(id => !view.proposal.steps.some(step => step.node_id===id)
+        if (nodes.some(id => !canGrantMaterial(tx, scope, view.proposal, id)
           || !def.nodes.some(node => node.node_id===id && node.type==='agent')))
-          throw new OrchError('FORBIDDEN','只能授权本计划中的实际执行步骤')
+          throw new OrchError('FORBIDDEN','只能授权本计划中的本地执行步骤，独立执行端不可读取材料')
         if (new Set(input.items.map(item => item.name)).size !== input.items.length)
           throw new OrchError('PAYLOAD_SCHEMA_INVALID','同一次授权的材料名称不能重复')
         const pins = saveMaterials(tx, materialGrant(actor,input.plan_id), input.items, Date.parse(now))

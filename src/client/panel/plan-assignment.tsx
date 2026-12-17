@@ -35,6 +35,11 @@ export function PlanAssignment({ plan, commands, disabled, onEditing, onPlan }: 
   const roles = options?.roles.filter(r => !active || active.definition.members.some(m => m.kind === 'existing' && m.role_id === r.id)) ?? []
   const material = plan.brief.materials ?? []
   const stamp = plan.brief.assignment_stamp
+  const prior = stamp?.team
+  const sameTeam = !!prior && prior.id === active?.id && prior.revision === active.revision
+  const changedTeam = !!prior && !sameTeam
+  const unassigned = options?.steps.filter(s => s.fromTeam && !selection.has(s.id)) ?? []
+  const needsRole = !!active && !sameTeam && !selection.size
   const rows = options?.steps.filter(s => !query.trim() || String(s.ordinal)===query.trim() ||
     [s.title,s.current].some(v => v.toLowerCase().includes(query.trim().toLowerCase()))) ?? []
   const pages = Math.ceil(rows.length/pageSize)
@@ -99,7 +104,7 @@ export function PlanAssignment({ plan, commands, disabled, onEditing, onPlan }: 
         if (result.kind === 'options' && input.action === 'options') {
           if (requested && !result.teams.some(t => t.id===requested.id && t.revision===requested.revision))
             throw Error('所选团队版本已变化或不适用于当前工作区。请返回团队目录重新选择。')
-          chooseTeam(requested?.id ?? result.teams.find(t => t.id === stamp?.team?.id)?.id ?? '')
+          chooseTeam(requested?.id ?? result.teams.find(t => t.id === stamp?.team?.id && t.revision === stamp.team.revision)?.id ?? '')
           setRemoved(new Map())
           setOptions(result)
           return
@@ -158,6 +163,8 @@ export function PlanAssignment({ plan, commands, disabled, onEditing, onPlan }: 
           </select></label>
           <label>查找步骤<input type="search" value={query} placeholder="步骤号、名称或当前角色" onChange={e=>{setQuery(e.target.value);setPage(0)}}/></label>
         </div>
+        {changedTeam && <p role="status">原团队「{prior.name}」v{prior.revision}。更换团队或改用项目角色库，需要重新指定原团队负责的步骤。
+          {unassigned.length>0 && <button type="button" onClick={()=>{setPage(0);setQuery(String(unassigned[0]!.ordinal))}}>定位待指定步骤（{unassigned.length}）</button>}</p>}
         {active && <div className="pa-members">{active.definition.members.map(m=><span key={m.name}>
           <b>{m.name}</b> · {m.duty}{m.independent && ' · 独立复核'}{!roles.some(r=>r.name===m.name)&&' · 当前不可用'}</span>)}</div>}
         {!options.teams.length && <p>此项目暂无启用的团队。可先从角色库指定，或在「角色管理 → 团队」中创建。</p>}
@@ -165,7 +172,7 @@ export function PlanAssignment({ plan, commands, disabled, onEditing, onPlan }: 
         <ol className="pa-steps">{rows.slice(page*pageSize,(page+1)*pageSize).map(s=>{
           const available=roles.filter(r=>s.eligible.includes(r.id))
           return <li key={s.id} data-changed={selection.has(s.id)||undefined}>
-            <div className="pa-title"><b>第 {s.ordinal} 步　{s.title}</b>
+            <div className="pa-title"><b>第 {s.ordinal} 步　{s.title}{s.fromTeam && ' · 原团队'}</b>
               <small>当前 · {s.current}{s.dependencies.length>0 && '　前置 · '+s.dependencies.join('、')}</small></div>
             {s.locked || !available.length ? <small>{s.locked || '没有符合该步骤权限和交付条件的角色'}</small> :
               <select aria-label={'第 '+s.ordinal+' 步执行角色'} value={selection.get(s.id)??''} onChange={e=>{
@@ -193,9 +200,9 @@ export function PlanAssignment({ plan, commands, disabled, onEditing, onPlan }: 
           <button type="button" disabled={page+1>=pages} onClick={()=>setPage(page+1)}>下一页</button>
         </div>}
         <footer className="pa-line">
-          <span>已选 {selection.size} 步 · 调整 {removed.size} 份材料{active&&!selection.size&&' · 请指定团队成员'}</span>
+          <span>已选 {selection.size} 步 · 调整 {removed.size} 份材料{needsRole&&' · 请指定团队成员'}</span>
           {!!dirty && <button type="button" onClick={()=>{setSelection(new Map());setRemoved(new Map());setError('')}}>清空本次选择</button>}
-          <button className="pa-primary" type="button" disabled={!dirty||!!active&&!selection.size}
+          <button className="pa-primary" type="button" disabled={!dirty||needsRole||changedTeam&&unassigned.length>0}
             onClick={()=>void send({...intent(),action:'preview'})}>{pending?'正在核对…':'预览变更'}</button>
         </footer>
       </>}

@@ -137,6 +137,10 @@ function TaskPlanFormBody({api,commands,onStarted,onOpenRun,workflowRequest,onCl
   const [criteria, setCriteria] = useState('')
   const [plan, setPlan] = useState<TaskPlanView | null>(null)
   const applied = plan?.brief.assignment_stamp?.team
+  const legacy = !!plan && !plan.launch && plan.proposal.planning_protocol !== CURRENT_SOURCE_BOUND_PLANNING &&
+    (!!team || isSourceBoundPlanning(plan.proposal.planning_protocol))
+  const [leaving, setLeaving] = useState<{go():void; keep?():void}>()
+  const confirmLeave = useRef<HTMLDialogElement>(null)
   const pendingTeam = team && (team.id !== applied?.id || team.revision !== applied.revision)
   const [draftReadFailed, setDraftReadFailed] = useState(false)
   const [draftRetry, setDraftRetry] = useState(0)
@@ -155,6 +159,18 @@ function TaskPlanFormBody({api,commands,onStarted,onOpenRun,workflowRequest,onCl
     busyRef.current = next
     setBusyState(next)
   }
+  const dirty = (!plan && !!(goal.trim() || criteria.trim())) || busy !== null
+  const guard = team?.leaveGuard
+  useLayoutEffect(() => {
+    if (!guard || !dirty) return
+    const check = (go:()=>void, keep?:()=>void) => setLeaving({go, keep})
+    guard.current = check
+    return () => { if (guard.current === check) guard.current = undefined }
+  }, [guard, dirty])
+  useLayoutEffect(() => {
+    if (leaving) confirmLeave.current?.showModal?.()
+  }, [leaving])
+  function keepEditing() { leaving?.keep?.(); setLeaving(undefined) }
   const proposal = useRef<AbortController | null>(null)
   const [proposalCancelled, setProposalCancelled] = useState(false)
   const [failure, setFailure] = useState('')
@@ -281,7 +297,17 @@ function TaskPlanFormBody({api,commands,onStarted,onOpenRun,workflowRequest,onCl
     } finally { if (version === scopeVersion.current) setBusy(null) }
   }
 
-  return <><PlanningProgressPanel api={api} disabled={busy !== null} onResume={value=>{
+  return <>
+    {leaving && <dialog ref={confirmLeave} aria-labelledby="leave-team-plan" onCancel={keepEditing}
+      style={{maxWidth:'min(380px,90vw)',background:COLOR.surface,color:'inherit',border:'1px solid currentColor'}}>
+      <h3 id="leave-team-plan">离开当前任务计划？</h3>
+      <p>尚未保存的输入和分工选择将丢失。已提交的操作可能仍在处理，可在原会话核对。</p>
+      <div style={{display:'flex',flexWrap:'wrap',gap:12}}>
+        <button className="ops-button" type="button" onClick={keepEditing}>继续编辑</button>
+        <button className="ops-button" type="button" onClick={()=>{setLeaving(undefined);leaving.go()}}>放弃并离开</button>
+      </div>
+    </dialog>}
+    <PlanningProgressPanel api={api} disabled={busy !== null} onResume={value=>{
     if (busyRef.current !== null) return
     setOpen(true);resume(value)
   }}/><details style={panelStyle} open={open} onToggle={(event) => {
@@ -297,7 +323,7 @@ function TaskPlanFormBody({api,commands,onStarted,onOpenRun,workflowRequest,onCl
   }}>
     <summary>用自然语言规划任务</summary>
     <div style={contentStyle}>
-      {pendingTeam && <p role="status" style={descriptionStyle}>已选「{team.name}」v{team.revision}。生成计划后，请在「选择团队与分工」指定执行角色。应用到草稿后才能启动。</p>}
+      {pendingTeam && !legacy && (!plan || plan.quality.ready) && <p role="status" style={descriptionStyle}>已选「{team.name}」v{team.revision}。生成计划后，请在「选择团队与分工」指定执行角色。应用到草稿后才能启动。</p>}
       {workflowRequest && <button type="button" disabled={busy !== null} style={editStyle} onClick={onClearWorkflow}>
         不指定流程，从目标开始
       </button>}
@@ -351,7 +377,7 @@ function TaskPlanFormBody({api,commands,onStarted,onOpenRun,workflowRequest,onCl
             onPlan={next=>{setPlan(next);setConfirmed(false);setDraftPage(undefined);setDraftRetry(n=>n+1);setBusy(null)}}/>}
         <Brief plan={plan} />
         <div>
-          <strong>{plan.quality.ready ? '质量检查通过，待确认' : '质量检查发现阻断项'}</strong>
+          <strong>{legacy ? '旧版计划需重新规划。请选择「调整目标并重新规划」，原目标和要求将保留。' : plan.quality.ready ? '质量检查通过，待确认' : '质量检查发现阻断项'}</strong>
           {plan.proposal.engine_contract && plan.quality.checks.some(check => check.check === 'risks' && !check.passed) && <p style={descriptionStyle}>主脑报告的待核对条件不等于已证实的材料缺失。请仅核对实际缺口；固定审批、等待和检查结果在运行中处理。安全检查未通过时仍不能启动。</p>}
           {plan.quality.checks.filter(check => !check.passed).map(check => <div key={check.check}>
             {checkLabels[check.check]}需要调整
@@ -369,12 +395,12 @@ function TaskPlanFormBody({api,commands,onStarted,onOpenRun,workflowRequest,onCl
           </li>)}</ul>
 
         </details>
-        {!plan.launch && <div hidden={busy==='assignment'}><PlanMaterialPanel key={plan.plan_id} plan={plan} api={api} commands={commands}
+        {!legacy && !plan.launch && <div hidden={busy==='assignment'}><PlanMaterialPanel key={plan.plan_id} plan={plan} api={api} commands={commands}
           onPlan={next=>{setPlan(next);setConfirmed(false);setDraftPage(undefined);setDraftRetry(n=>n+1);setBusy(null)}}
           onBusy={value=>setBusy(value?'materials':null)}/></div>}
         {plan.launch && <PlanMaterialList plan={plan} api={api}/>}
         {!plan.launch && <div style={contentStyle}>
-          {plan.quality.ready && <>
+          {!legacy && plan.quality.ready && <>
             <label><input type="checkbox" checked={confirmed} disabled={!!pendingTeam || busy !== null}
               onChange={(event) => setConfirmed(event.target.checked)} /> 我已核对目标、执行约束、交付物、风险和固定流程版本。</label>
             <PanelCommandButton disabled={!!pendingTeam || !confirmed || busy !== null} onClick={() => { void start() }}>

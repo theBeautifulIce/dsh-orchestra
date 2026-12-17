@@ -146,6 +146,37 @@ it('shows persisted execution constraints and original wording before a saved dr
   } finally { view.unmount() }
 })
 
+it('guides old team drafts to replan and guards unsaved edits through navigation',async()=>{
+  const { TeamPlanContext } = await import('../../src/client/panel/team-plan-context.ts')
+  const guard:{current:((go:()=>void)=>void)|undefined}={current:undefined}
+  const old=draft('old','旧计划')
+  const service=createFakeService(({path})=>path.endsWith('capability')?{ok:true,data:{enabled:true}}:
+    {ok:true,data:page([{...old,proposal:{...old.proposal,planning_protocol:'source-bound-v1'}}])})
+  const client=createApiClient('https://panel.test',service.fetcher)
+  const view=await renderPanel(<PanelShell activeRoute="tasks" serviceConnected onNavigate={()=>{}}>
+    <TeamPlanContext.Provider value={{id:'t',name:'交付团队',revision:1,leaveGuard:guard}}>
+      <TaskPlanForm api={createResourcesApi(client)} commands={createTaskCommands(client)}/>
+    </TeamPlanContext.Provider>
+  </PanelShell>)
+  const button=(s:string)=>view.findAll('button').find(b=>b.textContent===s)!
+  try {
+    await view.flush()
+    await view.click(button('旧计划'))
+    expect(view.text()).toContain('旧版计划需重新规划')
+    expect(view.text()).not.toContain('选择团队与分工')
+    expect(button('确认后启动任务')).toBeUndefined()
+    await view.click(button('调整目标并重新规划'))
+    let left=false
+    await act(async()=>guard.current!(()=>{left=true}))
+    await view.click(button('继续编辑'))
+    expect(left).toBe(false)
+    expect((view.findAll('textarea')[0] as HTMLTextAreaElement).value).toBe('旧计划')
+    await act(async()=>guard.current!(()=>{left=true}))
+    await view.click(button('放弃并离开'))
+    expect(left).toBe(true)
+  } finally {view.unmount()}
+})
+
 it('keeps team launch gated through editing, preview and a retried apply, then requires an independent launch', async () => {
   const { TeamPlanContext } = await import('../../src/client/panel/team-plan-context.ts')
   const team={id:'team',name:'开发交付团队',revision:2}

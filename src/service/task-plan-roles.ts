@@ -26,6 +26,13 @@ export function roleFitsStep(workflow: WorkflowCandidate, node: WorkflowCandidat
   })
 }
 
+export function canGrantMaterial(tx: ReadTx, scope: string | undefined, proposal: TaskPlanProposal, nodeId: string) {
+  const step = proposal.steps.find(step => step.node_id === nodeId)
+  if (!step) return false
+  if (!step.role_binding) return true
+  return !!scope && resolveRole(tx, step.role_binding, scope).endpoint === 'local'
+}
+
 export function assertRoleAssignments(tx: ReadTx, workflow: WorkflowCandidate, brief: PlanInput, proposal: TaskPlanProposal,
   scope: string | undefined, stage: { embedded?: EmbeddedRoleSkills } | 'dispatch') {
   const assigned = proposal.steps.filter(step => step.role_binding)
@@ -37,6 +44,9 @@ export function assertRoleAssignments(tx: ReadTx, workflow: WorkflowCandidate, b
   const access = roleAccess(tx, scope, brief, stage === 'dispatch' ? undefined : stage.embedded)
   for (const step of assigned) {
     const role = resolveRole(tx, step.role_binding!, scope)
+    if (stage !== 'dispatch' && role.endpoint !== 'local' && brief.materials?.some(m => m.nodes.includes(step.node_id))) {
+      throw new OrchError('FORBIDDEN', '独立执行端不能读取本地任务材料，请调整分工后再启动')
+    }
     const node = workflow.nodes.find(node => node.id === step.node_id)
     if (!roleFitsStep(workflow, node, role, step.tools, access, proposal.deliverables, check)) {
       throw new OrchError('CONFIRMATION_MISMATCH', '计划中的角色无法执行「' + (node?.title ?? step.node_id) + '」，请重新准备计划', { node_id: step.node_id })

@@ -206,7 +206,7 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
    else setReceiptError('此来源工具需要活动会话；全局总览、任务及审批查询仍可使用。')
  }
  function navigate(next: PanelRoute) {
-   if(roleLeave.current && next!==directory){roleLeave.current(()=>navigateNow(next));return}
+   if(roleLeave.current && (teamPlan || next!==directory)){roleLeave.current(()=>navigateNow(next));return}
    navigateNow(next)
  }
  function navigateNow(next: PanelRoute) {
@@ -234,14 +234,15 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
  const back=()=>{dismissReceipt();setManage(undefined);setSourceRoute(undefined);setReadTarget(undefined)}
  if(teamPlan&&directory&&!readTarget&&!manage){
    const fetcher=sourceFetcher??resourceSource?.fetcher
+   const leave=(go:()=>void)=>{if(roleLeave.current)roleLeave.current(go);else go()}
    return <div className="local-center-focus" data-orchestra-style={preferences.panelStyle}>
      <style>{css}{PANEL_THEME_CSS}</style>
      <div className="local-center-back">
-       <button type="button" onClick={()=>setTeamPlan(undefined)}>{directory==='mind'?'返回主脑':'返回团队目录'}</button>
+       <button type="button" onClick={()=>leave(()=>setTeamPlan(undefined))}>{directory==='mind'?'返回主脑':'返回团队目录'}</button>
        <span>用「{teamPlan.name}」新建任务</span>
-       {!sourceFetcher&&<ResourcePicker sources={resourceSources} selected={resourceSource} onChange={setChosenSource}/>}
+       {!sourceFetcher&&<ResourcePicker sources={resourceSources} selected={resourceSource} onChange={id=>leave(()=>setChosenSource(id))}/>}
      </div>
-     {fetcher?<TeamPlanContext.Provider value={teamPlan}>
+     {fetcher?<TeamPlanContext.Provider value={{...teamPlan,leaveGuard:roleLeave}}>
        <PanelHost key={sourceFetcher?'active':chosenSource} baseUrl={localPanelBase} fetcher={fetcher} initialRoute="tasks"
          onGlobalNavigate={navigate} workflowLaunchRequiresPlan scopeLabel={resourceSource?.label??'当前来源会话'} clientCommands={clientCommands}/>
      </TeamPlanContext.Provider>:<p role="status">{resourceSources.length?'请选择本次使用的工作区与会话。':'请先在 DSH 打开工作区会话，原团队不会改变。'}</p>}

@@ -635,7 +635,7 @@ it.each(['valid','expired','restart'])('完整重验已完成的并行步骤并�
   },definition)
 })
 
-async function assignmentFixture(f:FixtureContext) {
+async function assignmentFixture(f:FixtureContext, planInput=input) {
   const { host,db,sourceScope }=f
   const {teamDirectory, saveTeam}=await import('../../src/service/role-teams.ts')
   const {localWorkflowWorkspace}=await import('../../src/service/local-workflow-directory.ts')
@@ -649,7 +649,7 @@ async function assignmentFixture(f:FixtureContext) {
     return saveTeam(tx,projects,{action:'team-save',scope,confirmed:true,request_id:uuidv7(),target:null,
       definition:{name:'开发交付团队',enabled:true,goal:'验证计算结果',members}},()=> 'manual')
   })
-  const {view}=await host.propose(input, actor, now)
+  const {view}=await host.propose(planInput, actor, now)
   const base={plan_id:view.plan_id,content_hash:view.content_hash}
   const intent={...base,team:{id:team.team_id,revision:1},assignments:[{node_id:'calc',role_id,version:1}],restrict:[]}
   const preview=host.assignment({...intent,action:'preview'},actor,now)
@@ -719,7 +719,29 @@ it('checks live role versions once more before the first launch of an edited pla
   })
 })
 
-it('narrows an authorized material to the original recipient subset, enforces profile routing and keeps the fixed graph',async()=>{
+it('keeps local materials out of independent steps regardless of the order of assignment and grant', async()=>{
+  await fixture(async()=>ir,async({host,db,sourceScope})=>{
+    const role_id=uuidv7()
+    withTx(db,tx=>mutateRole(tx,{action:'save',role_id,base:0,
+      definition:{...defaultRole,name:'远程校验员',brief:'核对',endpoint:'independent'}},new Set(),new Set([sourceScope])))
+    const {view}=await host.propose(input,actor,now)
+    const intent=(p:typeof view)=>({plan_id:p.plan_id,content_hash:p.content_hash,
+      assignments:[{node_id:'calc',role_id,version:1}],restrict:[]})
+    const grant=(p:typeof view)=>host.grantMaterials({operation_id:uuidv7(),plan_id:p.plan_id,content_hash:p.content_hash,
+      nodes:['calc'],items:[{name:'授权说明.txt',body:'本地授权'}]},actor,now)
+    const preview=host.assignment({...intent(view),action:'preview'},actor,now)
+    if(preview.kind!=='preview')throw Error('missing preview')
+    const changed=host.assignment({...intent(view),action:'apply',operation_id:uuidv7(),confirmed:true,preview_hash:preview.preview_hash},actor,now)
+    if(changed.kind!=='applied')throw Error('missing successor')
+    expect(changed.plan.material_recipients).toEqual([])
+    expect(()=>grant(changed.plan)).toThrow('独立执行端')
+    expect(db.raw.prepare('SELECT count(*) AS n FROM plan_materials').get()).toEqual({n:0})
+    const local=grant((await host.propose(input,actor,now)).view)
+    expect(()=>host.assignment({...intent(local),action:'preview'},actor,now)).toThrow()
+  })
+})
+
+it.each(['manual','removed','pinned'])('narrows only material recipients and protects existing team assignments (%s)',async mode=>{
   const {authorizeLocalProfileHttp}=await import('../../src/service/local-profile-http.ts')
   const ids=['calc','finish']
   const requirements_contract=requirementsContractSchema.parse({version:1,start_policy:'plan_only',
@@ -728,8 +750,11 @@ it('narrows an authorized material to the original recipient subset, enforces pr
     ...ids.map((node_id,i)=>({node_id,type:'agent' as const,title:node_id,position:{x:100+i*100,y:0},config:{side_effect_policy:'pure' as const}}))],
     edges:[{from:'start',to:'calc'},{from:'calc',to:'finish'}]}
   const steps=ids.map((node_id,i)=>({...ir.steps[0],node_id,source_fragment_ids:['s1.'+(i+1)]}))
-  await fixture(async()=>({...ir,steps,deliverables:ids.map(node_id=>({...ir.deliverables[0],node_id}))}),async({host,db,sourceScope})=>{
-    const {view}=await host.propose({...input,requirements_contract},actor,now)
+  await fixture(async()=>({...ir,steps,deliverables:ids.map(node_id=>({...ir.deliverables[0],node_id}))}),async f=>{
+    const {host,db,sourceScope}=f
+    const setup=await assignmentFixture(f,{...input,requirements_contract})
+    const change=mode==='manual'?null:host.assignment(setup.apply,actor,now)
+    const view=change?.kind==='applied'?change.plan:setup.view
     const granted=host.grantMaterials({operation_id:uuidv7(),plan_id:view.plan_id,content_hash:view.content_hash,
       nodes:ids,items:[{name:'金额说明.txt',body:'材料正文仅供校验'}]},actor,now)
     const material=granted.brief.materials![0]!
@@ -740,12 +765,29 @@ it('narrows an authorized material to the original recipient subset, enforces pr
     expect(authorizeLocalProfileHttp(gateway,sourceScope,'POST',path,preview)).toBe(sourceScope)
     expect(()=>authorizeLocalProfileHttp(gateway,'f'.repeat(64),'POST',path,preview)).toThrow()
     expect(()=>host.assignment({...preview,restrict:[{id:material.id,nodes:['start']}]},actor,now)).toThrow()
+    if(mode==='removed'){
+      const {localWorkflowWorkspace}=await import('../../src/service/local-workflow-directory.ts')
+      const {saveTeam,teamDirectory}=await import('../../src/service/role-teams.ts')
+      withTx(db,tx=>{
+        const ws=localWorkflowWorkspace(tx,sourceScope)!
+        const projects=[{id:ws.workspace_id,path:ws.workspace_path}]
+        saveTeam(tx,projects,{action:'team-remove',scope:teamDirectory(tx,projects).scope,request_id:uuidv7(),
+          confirmed:true,team_id:setup.team.team_id,base:1},()=> 'manual')
+      })
+      expect(()=>host.assignment(preview,actor,now)).toThrow('团队')
+      expect(()=>host.assignment({...preview,assignments:[{...setup.intent.assignments[0]!,node_id:'finish'}]},actor,now)).toThrow('原团队')
+      const detached=host.assignment({...preview,assignments:setup.intent.assignments},actor,now)
+      expect(detached).toMatchObject({kind:'preview',changes:[{title:'本次执行团队'}, {}, {}]})
+      expect(()=>host.confirm({plan_id:granted.plan_id,content_hash:granted.content_hash,confirmed:true},actor,now)).toThrow('团队')
+      return
+    }
     const result=host.assignment(preview,actor,now)
     expect(JSON.stringify(result)).not.toContain('材料正文仅供校验')
     if(result.kind!=='preview')throw Error('missing preview')
     const applied=host.assignment({...command,action:'apply',operation_id:uuidv7(),preview_hash:result.preview_hash,confirmed:true},actor,now)
     if(applied.kind!=='applied')throw Error('missing successor')
     const saved=applied.plan
+    if(mode==='pinned')expect(saved.brief.assignment_stamp?.team).toMatchObject({id:setup.team.team_id,nodes:['calc']})
     expect(saved.proposal.steps).toEqual(granted.proposal.steps)
     expect(saved.brief.materials).toEqual([{...material,nodes:['calc']}])
     const launched=host.confirm({plan_id:saved.plan_id,content_hash:saved.content_hash,confirmed:true},actor,now)

@@ -90,6 +90,7 @@ export function PlanMaterialPanel({ plan, api, commands, onPlan, onBusy }: {
     <p>先选择可读取材料的步骤，再选择文件或粘贴文本。授权后请核对更新的计划。同名材料会替换本计划中的旧授权。执行模型由当前模型设置选择。</p>
     <fieldset>
       <legend>允许读取的步骤</legend>
+      <p>{eligible.length ? '仅列出本地执行步骤。独立执行端不可读取任务材料。' : '暂无可授权的本地执行步骤，请先核对分工。'}</p>
       {eligible.map(step => <label key={step.node_id} style={{ display: 'block' }}>
         <input type="checkbox" checked={nodes.includes(step.node_id)} onChange={event => setNodes(current => event.target.checked
           ? [...current, step.node_id] : current.filter(id => id !== step.node_id))} />
