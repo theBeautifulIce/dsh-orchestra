@@ -3,7 +3,7 @@ import type { AssignmentTransfer, DeliveryCheck, TraceRef } from '../../core/run
 import { brainJournal } from './brain-journal.ts'
 import type { Receipt } from './verified-receipts.ts'
 
-type Node = {node_run_id:string;node_type:string;attempt:number;status:string;action_generation:number}
+type Node = {node_run_id:string;node_type:string;attempt:number;status:string;action_generation:number;cancel_requested_at:string|null}
 type Read = (id:string)=>Receipt[]
 
 /** Only a matching signed event can add a brain handoff to the diagram.
@@ -14,10 +14,11 @@ export function transferFor(n:Node, read:Read):AssignmentTransfer|undefined {
   try {
     const journal=brainJournal()
     journal.observe(read(n.node_run_id),{usage_id:'',number:0,actor:'',step:''})
-    const last=journal.lastTransfer(n.attempt)
-    if(!last)return
+    const transfer=journal.lastTransfer(n.attempt)
+    if(!transfer)return
+    const {entry:last,via}=transfer
     return {kind:last.kind==='tool'?'tool':last.kind==='repair'?'repair':'inspection',
-      summary:last.summary,basis:last.basis,resolution:last.resolution,at:last.at,policy:last.policy}
+      summary:last.summary,basis:last.basis,resolution:last.resolution,at:last.at,via}
   }catch{return {kind:'unverified'}}
 }
 
@@ -35,7 +36,8 @@ export function deliveryCheck(s:Snapshot, verify:(links:TraceRef[])=>void):Deliv
   const expected=new Set(s.outputs.map(r=>r.file!.artifact_id))
   const ids=new Set(targets.map(t=>t.id))
   const observed=s.impact.filter(t=>ids.has(t.id)&&t.evidence==='consumed'&&!t.revision&&t.file&&expected.has(t.file.artifact_id))
-  const eligible=!s.pending(s.source.node_run_id)&&!targets.some(t=>s.pending(t.id))&&!s.incomplete&&!s.outputs.some(r=>r.file!.expired) &&
+  const eligible=!s.source.cancel_requested_at&&!s.pending(s.source.node_run_id)&&
+    !targets.some(t=>s.nodes.get(t.id)?.cancel_requested_at||s.pending(t.id))&&!s.incomplete&&!s.outputs.some(r=>r.file!.expired) &&
     !targets.some(t=>['cancelled','skipped','superseded','failed'].includes(t.status))
   if(eligible)verify(observed)
   const consumers=targets.map(t=>{

@@ -28,6 +28,22 @@ export function readReworkFiles(raw: string | null | undefined): ReworkFile[] {
   catch { throw new OrchError('CONFIRMATION_MISMATCH', '返工成果清单无法核对') }
 }
 
+/** Dispatch and handoff inspection must agree about exactly which versions
+ * the downstream step can receive. Historical late uploads remain visible. */
+export function approvedOutputFiles<T>(tx:ReadTx,id:string,available:T[],describe:(file:T)=>ReworkFile):T[] {
+  const sealed=tx.get<{result_manifest_json:string|null}>('SELECT result_manifest_json FROM rework_attempts WHERE new_node_run_id=?',[id])
+  if(sealed?.result_manifest_json==null)return available
+  const files=readReworkFiles(sealed.result_manifest_json)
+  const expected=new Map(files.map(file=>[file.artifact_id,file]))
+  const exact=available.filter(item=>{
+    const file=describe(item),ref=expected.get(file.artifact_id)
+    return ref && ref.sha256===file.sha256 && ref.file_name===file.file_name
+  })
+  if(!files.length || expected.size!==files.length || exact.length!==files.length)
+    throw new OrchError('CONFIRMATION_MISMATCH','已封存的返工成果未能完整绑定给下游')
+  return exact
+}
+
 export function latestReworkFiles(tx: ReadTx, runId: string, nodeRunId: string): ReworkFile[] {
   return tx.all<ReworkFile>(`SELECT artifact_id,sha256,file_name FROM (
     SELECT a.artifact_id,a.sha256,c.file_name,

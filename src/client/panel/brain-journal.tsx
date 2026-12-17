@@ -4,8 +4,8 @@ import { Time } from './role-metrics.tsx'
 
 const actionLabels:Record<BrainAction['kind'],string>={plan:'主脑规划',advice:'主脑分工',tool:'主脑审核',progress:'主脑复查',inspection:'主脑检查',repair:'主脑返工方案'}
 function outcome(row:BrainAction) {
-  return row.resolution === 'approved' ? '用户已批准' : row.resolution === 'rejected' ? '用户已拒绝'
-    : row.escalation ? '已转用户审批' : row.summary
+  return row.resolution === 'approved' ? '用户已批准' : row.resolution === 'rejected' ? '未获批准'
+    : row.escalation ? '已请求用户审批' : row.summary
 }
 function quantity(n:number | null) { return n === null ? 'Token 未回传' : n.toLocaleString('zh-CN') + ' Token' }
 

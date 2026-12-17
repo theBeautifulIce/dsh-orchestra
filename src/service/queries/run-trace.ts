@@ -1,3 +1,4 @@
+import { approvedOutputFiles } from '../rework-manifest.ts'
 import { transferFor, deliveryCheck } from './trace-review.ts'
 import { verifiedReceipts, type Receipt } from './verified-receipts.ts'
 import { runQueue } from './run-queue.ts'
@@ -201,8 +202,15 @@ export function readRunTrace(db: Db, q: TraceQuery, waiting?: (id: string) => bo
       })
       if(identity.actor&&data.handoff.current&&topology){
         const pending=(id:string)=>id===selected.node_run_id?data.handoff!.pending>0:pendingHandoffs(tx,byId.get(id)!)>0
+        let outputs:TraceRef[]
+        try{ outputs=approvedOutputFiles(tx,selected.node_run_id,links.outputs,r=>r.file!) }
+        catch(error){
+          if(!(error instanceof OrchError && error.code==='CONFIRMATION_MISMATCH'))throw error
+          data.incomplete=true
+          outputs=[]
+        }
         data.delivery=deliveryCheck({secret:identity.secret,scope:data.digest.scope,step,source:selected,nodes:byId,
-          outputs:links.outputs,downstream:links.downstream,impact:links.impact,pending,incomplete,
+          outputs,downstream:links.downstream,impact:links.impact,pending,incomplete,
           active:binding?.status==='running'&&!binding.cancel_requested_at},check)
       }
     }

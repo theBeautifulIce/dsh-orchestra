@@ -9,7 +9,7 @@ import type { Tx } from '../infra/sqlite/driver.ts'
 import { appendNodeRunEvent } from '../infra/db/ledger.ts'
 import { applyTransition, createNodeRun } from './commands/nodes.ts'
 import { pinnedTopologyForRun } from './run-topology.ts'
-import { readReworkFiles } from './rework-manifest.ts'
+import { approvedOutputFiles } from './rework-manifest.ts'
 import {
   type RuntimeReworkRequest,
   type Node,
@@ -48,13 +48,7 @@ export function snapshotArtifactInputs(tx: Tx, consumerNodeRunId: string, upstre
     const up = nodeOf(tx, id)
     if (up.run_id !== consumer.run_id || up.status !== 'done' || (reworkBlocksNode(tx, id) && !isCandidateReviewer(tx, consumerNodeRunId, id))) throw new OrchError('STALE_GENERATION', 'upstream result is not accepted and current')
     const available=tx.all<ArtifactInput>('SELECT c.node_run_id AS upstream_node_run_id,a.artifact_id,a.sha256 AS artifact_hash,c.file_name FROM artifacts a JOIN artifact_contents c USING(artifact_id) WHERE c.node_run_id = ? ORDER BY a.artifact_id', [id])
-    const sealed=tx.get<{result_manifest_json:string|null}>('SELECT result_manifest_json FROM rework_attempts WHERE new_node_run_id=?',[id])
-    if (sealed?.result_manifest_json != null) {
-      const files=readReworkFiles(sealed.result_manifest_json)
-      const exact=available.filter(file=>files.some(ref=>ref.artifact_id===file.artifact_id && ref.sha256===file.artifact_hash && ref.file_name===file.file_name))
-      if (exact.length!==files.length || files.length===0) throw new OrchError('CONFIRMATION_MISMATCH','已封存的返工成果未能完整绑定给下游')
-      inputs.push(...exact)
-    } else inputs.push(...available)
+    inputs.push(...approvedOutputFiles(tx,id,available,file=>({...file,sha256:file.artifact_hash})))
   }
   if (new Set(inputs.map(i => i.upstream_node_run_id + ':' + i.file_name)).size !== inputs.length) throw new OrchError('STALE_GENERATION', 'ambiguous upstream artifact versions')
   tx.run('INSERT INTO input_snapshots VALUES (?,?,?)', [consumerNodeRunId, consumer.attempt, now])

@@ -97,7 +97,11 @@ it('freezes every original and attachment, enforces native publication, resumes 
     expect(row.status).toBe('closed')
     expect(JSON.parse(resumed.get(row.request_id,OWNER).item.attempts[0]!.accepted_files_json!)).toHaveLength(3)
     expect(reopened.raw.prepare('SELECT COUNT(*) AS n FROM rework_impacts WHERE released_at IS NULL').get()).toMatchObject({n:0})
+    const follow=()=>readRunTrace(reopened!,{run_id:'r',node_run_id:row.new_node_run_id!},undefined,{secret:TEST_SECRET,actor:OWNER}).data.delivery
+    const sealed=follow()
+    expect(sealed).toMatchObject({files:3,state:'waiting'})
     registerRunArtifact(reopened,{artifactId:'late-report',runId:'r',nodeRunId:row.new_node_run_id!,fileName:'report.md',bytes:Buffer.from('unreviewed later version')},LATER)
+    expect(follow()).toEqual(sealed)
     const consumed=withTx(reopened,tx=>snapshotArtifactInputs(tx,'consumer',[row.new_node_run_id!],LATER))
     expect(consumed.map(file=>file.artifact_id).sort()).toEqual(files.map(file=>file.artifact_id).sort())
     expect(()=>reopened!.raw.prepare("UPDATE rework_attempts SET file_manifest_json='{}'").run()).toThrow(/immutable rework file manifest/)

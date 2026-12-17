@@ -36,7 +36,7 @@ import { operatorStatus } from '../core/operator-language.ts'
 import { formatTaskDate } from './panel/task-run-steps.tsx'
 import type { FetchLike } from './api/client.ts'
 import type { ClientCommandReservations } from './dsh-command-reservations.ts'
-type Target={origin:TaskLedgerOrigin;taskId:string;runId?:string;decisionId?:string;nodeRunId?:string;result?:boolean;action?:TaskNextAction}
+type Target={origin:TaskLedgerOrigin;taskId:string;runId?:string;decisionId?:string;nodeRunId?:string;focusHandoff?:boolean;result?:boolean;action?:TaskNextAction}
 const EMPTY:GlobalTaskPage={items:[],decisions:[],next_cursor:null,decision_next_cursor:null,lane_counts:{running:0,attention:0,upcoming:0,finished:0},total:0,pending_decisions:0,workspaces:[],ledger_count:0,unavailable_ledgers:0,captured_at:''}
 const css = TASK_CENTER_CSS
 function focusLocation(t:Target):PanelReceiptLocation|undefined{
@@ -88,7 +88,7 @@ function ReadTarget({target,backLabel,onBack,onManage,stale=false}:{stale?:boole
  },[client,target.origin])
  const [task,setTask]=useState<TaskSummary>(),[error,setError]=useState(''),[retry,setRetry]=useState(0)
  useEffect(()=>{let live=true;const abort=new AbortController();setError('');setTask(undefined);void taskDetailRead('任务',signal=>api.getTask(target.taskId,signal),abort.signal).then(({data})=>{if(data.task_id!==target.taskId)throw Error('任务归属不匹配');if(live)setTask(data)}).catch(e=>{if(live)setError(e instanceof Error?e.message:'任务读取失败')});return()=>{live=false;abort.abort()}},[api,target.taskId,retry])
- return <section className="local-center"><button className="center-action" type="button" onClick={onBack}>{backLabel}</button>{error?<p role="alert" data-orchestra-motion="notice">{error} <button type="button" onClick={()=>setRetry(n=>n+1)}>重试</button></p>:!task?<p role="status">正在读取任务…</p>:<><h2>{task.title}</h2>{target.decisionId?<DecisionInbox api={api} decisionId={target.decisionId} scopeLabel="只读审批记录" onManageDecision={canManage&&!stale?d=>{if(d.decision_id===target.decisionId&&(!target.runId||d.run_id===target.runId))onManage(d.run_id)}:undefined}/>:<FlowInlineDetail api={api} task={task} initialRunId={target.runId} initialNodeRunId={target.nodeRunId} initialTab={target.result?'成果':undefined} reloadVersion={retry} readOnly={!canManage||stale} onManage={(_button,runId,action)=>onManage(runId,action)}/>}</>}</section>
+ return <section className="local-center"><button className="center-action" type="button" onClick={onBack}>{backLabel}</button>{error?<p role="alert" data-orchestra-motion="notice">{error} <button type="button" onClick={()=>setRetry(n=>n+1)}>重试</button></p>:!task?<p role="status">正在读取任务…</p>:<><h2>{task.title}</h2>{target.decisionId?<DecisionInbox api={api} decisionId={target.decisionId} scopeLabel="只读审批记录" onManageDecision={canManage&&!stale?d=>{if(d.decision_id===target.decisionId&&(!target.runId||d.run_id===target.runId))onManage(d.run_id)}:undefined}/>:<FlowInlineDetail api={api} task={task} initialRunId={target.runId} initialNodeRunId={target.nodeRunId} focusHandoff={target.focusHandoff} initialTab={target.result?'成果':undefined} reloadVersion={retry} readOnly={!canManage||stale} onManage={(_button,runId,action)=>onManage(runId,action)}/>}</>}</section>
 }
 function GlobalEffectCard({ row, label, manageable, onRead, onResolved }: {
   row: GlobalEffectRow; label: string; manageable: boolean; onRead: () => void; onResolved: () => void
@@ -269,7 +269,7 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
         open={(row,act,nodeRunId)=>roleLeave.current?.(()=>{
           const action=act?row.task.next_action:undefined
           const target={origin:row.origin,taskId:row.task_id,runId:action?.run_id??row.task.current_run_id??undefined,
-            action,nodeRunId:nodeRunId??action?.node_run_id??undefined,decisionId:action?.kind==='decision'?action.decision_id??undefined:undefined}
+            action,focusHandoff:!!nodeRunId,nodeRunId:nodeRunId??action?.node_run_id??undefined,decisionId:action?.kind==='decision'?action.decision_id??undefined:undefined}
           if(action)beginManage(target)
           else read(target)
         })}/>}

@@ -240,6 +240,13 @@ it('requires a matching signed transfer for the approval path and never substitu
   withTx(db,tx=>appendNodeRunEvent(tx,TEST_SECRET,'nr1','approval.role_human',{...review,actor:'human',decision:'allow'}))
   expect(trace(1).transfer).toMatchObject({kind:'tool',resolution:'approved'})
   expect(JSON.stringify(trace(1).transfer)).not.toContain('private-')
+  for(const actor of ['host','policy']){
+    const next={...review,call_id:actor,actor,model:undefined,reason_code:actor==='host'?'host_requires_human':'brain_unavailable'}
+    withTx(db,tx=>appendNodeRunEvent(tx,TEST_SECRET,'nr1','approval.native_review',next))
+    expect(trace(1).transfer).toMatchObject({kind:'tool',via:actor,resolution:undefined})
+    withTx(db,tx=>appendNodeRunEvent(tx,TEST_SECRET,'nr1','approval.role_human',{...next,actor:'human',decision:'deny'}))
+    expect(trace(1).transfer).toMatchObject({kind:'tool',via:actor,resolution:'rejected'})
+  }
   withTx(db,tx=>tx.run("UPDATE node_runs SET attempt=2 WHERE node_run_id='nr1'"))
   expect(trace(1).transfer).toBeUndefined()
 }))
@@ -255,6 +262,9 @@ it('follows only the original artifact and actual recipients, with a complete si
   const check=(who=identity)=>readRunTrace(db,{run_id:'r1',step:1},undefined,who).data.delivery
   const saved=check()!.stamp
   expect(check()).toMatchObject({state:'waiting',can_follow:true,files:1,consumers:[{step:2,confirmed:0}]})
+  withTx(db,tx=>tx.run("UPDATE node_runs SET cancel_requested_at=? WHERE node_run_id='nr2'",[now]))
+  expect(check()).toMatchObject({state:'uncertain',can_follow:false})
+  withTx(db,tx=>tx.run("UPDATE node_runs SET cancel_requested_at=NULL WHERE node_run_id='nr2'"))
   expect(check({...identity,actor:'different'})?.stamp).not.toBe(saved)
   expect(check({...identity,source:'elsewhere'})?.stamp).not.toBe(saved)
   get(0);get(16384)

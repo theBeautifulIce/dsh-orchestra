@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { DeliveryCheck, RunTrace } from '../../core/run-trace.ts'
 import type { ResourcesApi } from '../api/resources.ts'
 import type { NodeRunView } from '../api/types.ts'
@@ -46,12 +46,12 @@ export function DecisionPath({trace:d}:{trace:Trace}) {
   if(!transfer)return null
   if(transfer.kind==='unverified')return <p role="status">此步审核记录无法核验，暂不显示审批路径。</p>
   const fixed=transfer.kind==='workflow'
-  const result=transfer.resolution==='approved'?'用户已批准':transfer.resolution==='rejected'?'用户已拒绝':'已转交用户'
+  const result=transfer.resolution==='approved'?'用户已批准':transfer.resolution==='rejected'?'未获批准':'已请求用户审批'
   return <div className="rt-path" aria-label="审批路径">
     <div className="rt-line"><span>第 {d.step} 步 · 审批路径</span>{!fixed&&<span>{result}</span>}</div>
     <div className="rt-line rt-chain">
       <strong>{fixed?'流程审批':d.handoff?.actor||'执行角色'}</strong>
-      {!fixed&&<><i aria-hidden="true">→</i><b>{transfer.policy?'审核策略':'主脑'}</b></>}
+      {!fixed&&<><i aria-hidden="true">→</i><b>{transfer.via==='host'?'宿主':transfer.via==='policy'?'审核策略':'主脑'}</b></>}
       <i aria-hidden="true">→</i><strong>用户</strong>
     </div>
     {fixed?<small>此步骤由流程指定用户审批。</small>:
@@ -63,7 +63,7 @@ export function DecisionPath({trace:d}:{trace:Trace}) {
 }
 
 /** Local display preference only. Never save titles, filenames, source IDs, prompts or authority. */
-export function DeliveryFollow({trace:d,go,busy}:{trace:Trace;go(step:number):void;busy:boolean}){
+export function DeliveryFollow({trace:d,go,busy,handoffRequest}:{trace:Trace;go(step:number):void;busy:boolean;handoffRequest?:{current:string|undefined}}){
   const scope=d.digest?.scope
   const [index,setIndex]=useState<string>()
   useEffect(()=>{
@@ -73,32 +73,42 @@ export function DeliveryFollow({trace:d,go,busy}:{trace:Trace;go(step:number):vo
   },[scope,d.run_id,d.task_id])
   const [version,refresh]=useState(0)
   const [confirm,setConfirm]=useState<string>()
-  const [notice,setNotice]=useState('')
+  const [notice,setNotice]=useState<{stamp?:string;message:string}>()
+  const follow=useRef<HTMLDivElement>(null)
+  const key=(index??'')+(scope??'')
+  const saved=index&&scope&&opaque(scope)?read(key):undefined,check=d.delivery
+  const same=saved?.step===d.step&&d.selected===d.current
   useEffect(()=>{
-    const update=()=>{setConfirm(undefined);refresh(v=>v+1)}
+    if(!same || !handoffRequest || handoffRequest.current!==d.selected || !follow.current)return
+    handoffRequest.current=undefined
+    follow.current.focus({preventScroll:true})
+    follow.current.scrollIntoView?.({block:'center'})
+  },[same,handoffRequest,d.selected])
+  useEffect(()=>{
+    const update=(e:StorageEvent)=>{
+      if(e.key!==null&&e.key!==key)return
+      setConfirm(undefined);setNotice(undefined);refresh(v=>v+1)
+    }
     window.addEventListener('storage',update)
     return ()=>window.removeEventListener('storage',update)
-  },[])
+  },[key])
   if(!scope||!opaque(scope)||!index)return null
-  const key=index+scope
-  const saved=read(key),check=d.delivery
-  const same=saved?.step===d.step&&d.selected===d.current
   const matching=same&&saved.stamp===check?.stamp
   const previous=JSON.stringify(saved)
   const question=JSON.stringify([version,previous,check?.stamp,d.selected])
   function save(value?:Watch){
     try{
       if(!scope||JSON.stringify(read(key))!==previous){
-        setNotice('其他窗口已调整跟进，请重新核对。');return
+        setNotice({message:'其他窗口已调整跟进，请重新核对。'});return
       }
       if(value)window.localStorage.setItem(key,JSON.stringify(value))
       else window.localStorage.removeItem(key)
-      setNotice(value?'已开启本机跟进。':'已停止本机跟进。')
-    }catch{setNotice('本机无法保存跟进设置，原任务不受影响。')}
+      setNotice({stamp:check?.stamp,message:value?'已开启本机跟进。':'已停止本机跟进。'})
+    }catch{setNotice({message:'本机无法保存跟进设置，原任务不受影响。'})}
     finally{setConfirm(undefined);refresh(v=>v+1)}
   }
   if(!check&&!saved&&!notice)return null
-  return <div className="rt-follow">
+  return <div className="rt-follow" tabIndex={-1} ref={follow} role="group" aria-label={'第 '+d.step+' 步交接跟进'}>
     {saved&&<div className="rt-line">
       <b>跟进第 {saved.step} 步</b>
       {same?<span>{status(matching?check:undefined)}</span>:
@@ -114,8 +124,8 @@ export function DeliveryFollow({trace:d,go,busy}:{trace:Trace;go(step:number):vo
       <p>本机查看或刷新主脑和任务时，核对第 {d.step} 步的 {check.files} 份原件与 {check.consumers.length} 个接收步骤。换版或运行结束后停止跟进。不会调用模型、派发任务或代为审批。{saved&&'确认后替换本次运行的原跟进。'}</p>
       <button type="button" onClick={()=>setConfirm(undefined)}>取消</button>
       <button type="button" disabled={busy} onClick={()=>save({step:d.step,stamp:check.stamp})}>确认跟进</button>
-    </div>:<div className="rt-line"><button type="button" disabled={busy} onClick={()=>{setNotice('');setConfirm(question)}}>{saved?'改为跟进此版':'跟进此版交接'}</button></div>)}
-    {notice&&<small role="status">{notice}</small>}
+    </div>:<div className="rt-line"><button type="button" disabled={busy} onClick={()=>{setNotice(undefined);setConfirm(question)}}>{saved?'改为跟进此版':'跟进此版交接'}</button></div>)}
+    {notice&&(!notice.stamp||notice.stamp===check?.stamp)&&<small role="status">{notice.message}</small>}
   </div>
 }
 
@@ -124,12 +134,22 @@ export function DeliveryFollow({trace:d,go,busy}:{trace:Trace;go(step:number):vo
 export function DeskFollow({api,task,run,updated,open}:{api:ResourcesApi;task:string;run:string;updated:object;open(id:string):void}){
   type View={updated:object;id?:string;text:string}
   const [shown,setShown]=useState<View>()
+  const [revision,refresh]=useState(0)
   useEffect(()=>{
     const ctl=new AbortController(),signal=ctl.signal
+    let bucketKey:string|undefined
+    const changed=(e:StorageEvent)=>{
+      if(bucketKey&&e.key!==null&&!e.key.startsWith(bucketKey))return
+      ctl.abort()
+      setShown(undefined)
+      refresh(v=>v+1)
+    }
+    window.addEventListener('storage',changed)
     async function check(){
       let visible=false
       try{
         const index=await bucket(task,run)
+        bucketKey=index
         if(signal.aborted||!Object.keys(window.localStorage).some(k=>k.startsWith(index)))return
         let d=(await api.runTrace({run_id:run},signal)).data
         if(signal.aborted||d.task_id!==task||d.run_id!==run||!d.digest||!opaque(d.digest.scope))return
@@ -145,8 +165,8 @@ export function DeskFollow({api,task,run,updated,open}:{api:ResourcesApi;task:st
       }
     }
     void check()
-    return ()=>ctl.abort()
-  },[api,task,run,updated])
+    return ()=>{ctl.abort();window.removeEventListener('storage',changed)}
+  },[api,task,run,updated,revision])
   if(!shown||shown.updated!==updated)return null
   const id=shown.id
   return id?<button type="button" className="md-follow" onClick={()=>open(id)}>{shown.text}　→</button>:<small>{shown.text}</small>

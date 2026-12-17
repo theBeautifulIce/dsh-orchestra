@@ -59,9 +59,9 @@ export function usePinnedWorkflow(api: ResourcesApi, workflowId: string | null |
   return key === loaded?.key ? loaded : undefined
 }
 
-export function TaskRunSteps({ nodes: provided, api, reloadVersion, doc, run, initialNodeRunId, runDetails = false, onOpenRun, onOpenResult, onOpenDecision, renderEvidence }: {
+export function TaskRunSteps({ nodes: provided, api, reloadVersion, doc, run, initialNodeRunId, handoffRequest, runDetails = false, onOpenRun, onOpenResult, onOpenDecision, renderEvidence }: {
   api?: ResourcesApi; reloadVersion?: number; nodes: readonly NodeRunView[]; doc?: CanvasDoc | null
-  run?: RunSummary; runDetails?: boolean; initialNodeRunId?:string
+  run?: RunSummary; runDetails?: boolean; initialNodeRunId?:string; handoffRequest?:{current:string|undefined}
   onOpenRun?: (trigger: HTMLButtonElement) => void
   onOpenResult?: () => void
   onOpenDecision?: (id: string) => void
@@ -162,7 +162,7 @@ export function TaskRunSteps({ nodes: provided, api, reloadVersion, doc, run, in
       <aside className="task-step-inspector" aria-label="步骤执行详情">
         {!focused && attempts.length>1&&<label className="task-attempt-choice">查看尝试 <select className="ops-field" value={inspectedStep?.id} onChange={event=>setChosenAttempt(event.target.value)}>
           {attempts.map(n=><option key={n.node_run_id} value={n.node_run_id}>第 {n.attempt} 次 · {nodeExecutionLabel(n)}</option>)}</select></label>}
-        {inspectedStep && <StepInspection key={inspectedStep.id} relations={focused && api && <TraceRelations api={api} trace={trace}/>} step={inspectedStep} steps={steps} doc={doc} titles={titles} renderEvidence={renderEvidence}
+        {inspectedStep && <StepInspection key={inspectedStep.id} relations={focused && api && <TraceRelations api={api} trace={trace} handoffRequest={handoffRequest}/>} step={inspectedStep} steps={steps} doc={doc} titles={titles} renderEvidence={renderEvidence}
           onOpenRun={onOpenRun} onOpenResult={onOpenResult} onOpenDecision={onOpenDecision} />}
       </aside>
     </div>}

@@ -24,7 +24,7 @@ export type TraceRef = {
   delivery?: 'complete' | 'partial' | 'unknown' | 'unverified'
 }
 export type AssignmentTransfer={kind:'workflow'|'unverified'|'tool'|'inspection'|'repair'
-  summary?:string;basis?:string;at?:string;resolution?:'approved'|'rejected';policy?:boolean}
+  summary?:string;basis?:string;at?:string;resolution?:'approved'|'rejected';via?:'host'|'policy'|'brain'}
 export type DeliveryCheck={
   stamp:string;files:number;state:'uncertain'|'complete'|'waiting'|'ended';can_follow:boolean
   consumers:{id:string;step:number;actor:string;title:string;confirmed:number;invalid:boolean}[]

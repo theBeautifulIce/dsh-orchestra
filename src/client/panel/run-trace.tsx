@@ -149,7 +149,7 @@ const empty: Record<TraceSection, string> = {
   outputs: '本次执行尚无可核对的原件。', impact: '没有查到关联的下游记录。', attempts: '没有历史记录。',
 }
 
-export function TraceRelations({ api, trace }: { api: ResourcesApi; trace: Controller }) {
+export function TraceRelations({ api, trace, handoffRequest }: { api: ResourcesApi; trace: Controller; handoffRequest?:{current:string|undefined} }) {
   const d = trace.data
   if (!d) return null
   const pages = Math.ceil(d.counts[d.section] / traceGroupSize)
@@ -163,7 +163,7 @@ export function TraceRelations({ api, trace }: { api: ResourcesApi; trace: Contr
       {d.prior && <button type="button" onClick={() => trace.jump(d.prior!)}>上次执行</button>}
       {d.later && <button type="button" onClick={() => trace.jump(d.later!)}>下次执行</button>}
     </div>
-    <DeliveryFollow key={JSON.stringify([d.digest?.scope,d.selected])} trace={d} go={trace.goStep} busy={trace.busy}/>
+    <DeliveryFollow handoffRequest={handoffRequest} key={JSON.stringify([d.digest?.scope,d.selected])} trace={d} go={trace.goStep} busy={trace.busy}/>
     <div className="rt-line rt-tabs" role="group" aria-label="交接记录分类">
       {(Object.keys(traceSections) as TraceSection[]).map(k =>
         <button key={k} type="button" aria-pressed={k === d.section} onClick={() => trace.show(k)}>

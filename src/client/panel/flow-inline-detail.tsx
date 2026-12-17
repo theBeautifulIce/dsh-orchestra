@@ -20,7 +20,7 @@ const TABS:Tab[]=['步骤','成果','待办与返工','技术信息','协作','�
 type Data={key?:string;run?:RunSummary;nodes?:NodeRunView[];artifacts?:RunArtifact[];decisions?:DecisionView[];next?:string|null;error?:string}
 /** One task, one detail surface. The graph stays above this component. The detail
  * reads only its selected tab and never mounts the legacy task picker or another graph. */
-type Props={api:ResourcesApi;task:TaskSummary;reloadVersion:number;onManage?:(button:HTMLButtonElement,runId?:string,action?:TaskNextAction)=>void;initialRunId?:string;initialNodeRunId?:string;originLabel?:string;readOnly?:boolean;initialTab?:Tab}
+type Props={api:ResourcesApi;task:TaskSummary;reloadVersion:number;onManage?:(button:HTMLButtonElement,runId?:string,action?:TaskNextAction)=>void;initialRunId?:string;initialNodeRunId?:string;focusHandoff?:boolean;originLabel?:string;readOnly?:boolean;initialTab?:Tab}
 // A task's identity is stable across its runs. A different API/ledger, task or
 // explicit receipt target is a different surface, so reset before rendering.
 // Do not issue even one request with a previous ledger's selected run.
@@ -33,7 +33,7 @@ export function FlowInlineDetail(props:Props){
  }
  return <FlowInlineDetailContent key={source.generation} {...props}/>
 }
-function FlowInlineDetailContent({api,task,reloadVersion,onManage,initialRunId,initialNodeRunId,originLabel,readOnly,initialTab='步骤'}:Props){
+function FlowInlineDetailContent({api,task,reloadVersion,onManage,initialRunId,initialNodeRunId,focusHandoff,originLabel,readOnly,initialTab='步骤'}:Props){
  const [tab,setTab]=useState<Tab>(initialTab),[runs,setRuns]=useState<RunSummary[]>([]),[runsNext,setRunsNext]=useState<string|null>(null),[runsError,setRunsError]=useState(false),[selectedRun,setRunId]=useState(initialRunId??''),[loadedData,setData]=useState<Data>({}),[loading,setLoading]=useState(true),[retry,setRetry]=useState(0),[paging,setPaging]=useState<{scope:string;cursor:string}>(),[artifactSelection,setArtifactSelection]=useState<{scope:string;id:string}>()
  const [runsLoading,setRunsLoading]=useState(true)
  const [stepView,setStepView]=useState<'map'|'table'>('map')
@@ -49,6 +49,7 @@ function FlowInlineDetailContent({api,task,reloadVersion,onManage,initialRunId,i
  const data=loadedData.key===detailKey?loadedData:{}
  const selectedArtifact=artifactSelection?.scope===detailKey?artifactSelection.id:undefined
  const setSelectedArtifact=(id?:string)=>setArtifactSelection(id?{scope:detailKey,id}:undefined)
+ const focusRequest=useRef(focusHandoff?initialNodeRunId:undefined)
  const runListGeneration=useRef(0)
  useEffect(()=>{let active=true;const abort=new AbortController();const g=++runListGeneration.current;setRunsLoading(true);setLoadingRuns(false);setRunsError(false);void taskDetailRead('运行记录',signal=>api.listRuns({task_id:task.task_id,limit:50},signal),abort.signal).then(({data})=>{if(active&&g===runListGeneration.current){setRuns(data.items.filter(r=>r.task_id===task.task_id));setRunsNext(data.next_cursor??null)}}).catch(()=>{if(active){setRunsError(true);setRunsNext(null)}}).finally(()=>{if(active)setRunsLoading(false)});return()=>{active=false;abort.abort();runListGeneration.current++}},[api,task.task_id,retry,task.current_run_id,task.run_count])
  useEffect(()=>{let live=true;const abort=new AbortController();setLoading(true);if(!runId){setData({key:detailKey});setVerified(undefined);setLoading(false);return}
@@ -81,7 +82,7 @@ function FlowInlineDetailContent({api,task,reloadVersion,onManage,initialRunId,i
    {tab==='步骤'&&<><div role="group" aria-label="步骤展示" className="flow-inline-tabs">
      <button type="button" aria-pressed={stepView==='map'} onClick={()=>setStepView('map')}>步骤图与时间线</button>
      <button type="button" aria-pressed={stepView==='table'} onClick={()=>setStepView('table')}>步骤表</button>
-   </div>{stepView==='map'?<TaskRunSteps api={api} reloadVersion={refreshVersion} key={runId} initialNodeRunId={runId===initialRunId?initialNodeRunId:undefined} nodes={data.nodes??[]} run={run} renderEvidence={node=>
+   </div>{stepView==='map'?<TaskRunSteps api={api} handoffRequest={runId===initialRunId?focusRequest:undefined} reloadVersion={refreshVersion} key={runId} initialNodeRunId={runId===initialRunId?initialNodeRunId:undefined} nodes={data.nodes??[]} run={run} renderEvidence={node=>
      <>{onManage&&!readOnly&&task.current_run_id===runId&&node.node_type==='agent'&&node.status==='queued'&&
        <button type="button" className="ops-button" onClick={e=>onManage(e.currentTarget,runId,{kind:'progress',run_id:runId,node_run_id:node.node_run_id,focus:'model',label:'调整本步骤模型'})}>调整本步骤模型</button>}
        <ExecutionHistory key={node.node_run_id} api={api} nodeId={node.node_run_id} reloadVersion={refreshVersion}/></>}/>:<div className="flow-inline-table">
