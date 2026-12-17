@@ -1,3 +1,5 @@
+import { transferFor, deliveryCheck } from './trace-review.ts'
+import { verifiedReceipts, type Receipt } from './verified-receipts.ts'
 import { runQueue } from './run-queue.ts'
 import { repairAllowance } from '../rework-budget.ts'
 import { OrchError } from '../../core/errors.ts'
@@ -185,11 +187,24 @@ export function readRunTrace(db: Db, q: TraceQuery, waiting?: (id: string) => bo
     data.handoff={actor:actor(selected),pending:pendingHandoffs(tx,selected),current:data.selected===data.current,
       ...(section==='impact'&&selected.node_type==='agent'&&{repair:repairAllowance(tx,run,selected.node_run_id)})}
     if(identity){
-      handoffReceipts(tx,identity.secret,data.links,selected,byId)
+      const verify=verifiedReceipts(tx,identity.secret),cache=new Map<string,Receipt[]>()
+      const read=(id:string)=>{
+        if(!cache.has(id))cache.set(id,verify(id))
+        return cache.get(id)!
+      }
+      const check=(refs:TraceRef[])=>handoffReceipts(tx,identity.secret,refs,selected,byId,read)
+      check(data.links)
+      data.transfer=transferFor(selected,read)
       data.digest=returnDigest(tx,identity,task.task_id,run,q.since,id=>{
         const row=byId.get(id)
         return row?{id,step:rank.get(row.node_id)!,title:title(row),actor:actor(row)}:undefined
       })
+      if(identity.actor&&data.handoff.current&&topology){
+        const pending=(id:string)=>id===selected.node_run_id?data.handoff!.pending>0:pendingHandoffs(tx,byId.get(id)!)>0
+        data.delivery=deliveryCheck({secret:identity.secret,scope:data.digest.scope,step,source:selected,nodes:byId,
+          outputs:links.outputs,downstream:links.downstream,impact:links.impact,pending,incomplete,
+          active:binding?.status==='running'&&!binding.cancel_requested_at},check)
+      }
     }
     return { as_of_seq: ctx.as_of_seq, data }
   })

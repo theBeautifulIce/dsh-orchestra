@@ -206,3 +206,36 @@ it('reports the same active and dispatching counts in the current group',async()
     expect(v.text()).toContain('2 步派发中')
   }finally{v.unmount()}
 })
+
+it('keeps handoff follow-up local, scopes it to the signed version and removes it without writing a task',async()=>{
+  const local:Record<string,string>={}
+  vi.stubGlobal('localStorage',{getItem:(k:string)=>local[k]??null,setItem:(k:string,v:string)=>{local[k]=v},removeItem:(k:string)=>{delete local[k]}})
+  const {DeliveryFollow,DecisionPath}=await import('../../src/client/panel/trace-review.tsx')
+  const role='独立复核员'
+  type Trace=Parameters<typeof DeliveryFollow>[0]['trace']
+  const base={task_id:'t1',run_id:'r1',selected:'nr1',current:'nr1',step:1,
+    digest:{scope:'a'.repeat(64)},handoff:{actor:'主编'},
+    transfer:{kind:'tool',summary:'核对范围',basis:'需要用户审批'},
+    delivery:{stamp:'b'.repeat(64),files:1,state:'waiting',can_follow:true,
+      consumers:[{actor:role,step:2,title:'复核交付',id:'nr2',confirmed:0,invalid:false}]}} as Trace
+  const page=(trace:Trace)=><><DecisionPath trace={trace}/><DeliveryFollow key={trace.digest?.scope} trace={trace} busy={false} go={()=>{}}/></>
+  const view=await renderPanel(page(base))
+  try{
+    await view.flush()
+    expect(view.text()).toContain('主编→主脑→用户')
+    await view.click(button(view,'跟进此版交接'))
+    expect(view.text()).toContain('不会调用模型')
+    await view.click(button(view,'确认跟进'))
+    const keys=Object.keys(local).filter(k=>k.startsWith('dsh-orchestra:follow-handoff:'))
+    expect(keys).toHaveLength(1)
+    expect(JSON.parse(localStorage.getItem(keys[0]!)!)).toEqual({step:1,stamp:'b'.repeat(64)})
+    await view.rerender(page({...base,delivery:{...base.delivery!,stamp:'c'.repeat(64)}}))
+    expect(view.text()).toContain('版本或接收范围已变化')
+    await view.rerender(page({...base,digest:{...base.digest!,scope:'d'.repeat(64)},transfer:{kind:'workflow'}}));await view.flush()
+    expect(view.text()).toContain('流程审批→用户')
+    expect(view.text()).not.toContain('停止跟进')
+    await view.rerender(page(base));await view.flush()
+    await view.click(button(view,'停止跟进'))
+    expect(localStorage.getItem(keys[0]!)).toBeNull()
+  }finally{view.unmount();vi.unstubAllGlobals()}
+})

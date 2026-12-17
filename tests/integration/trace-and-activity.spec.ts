@@ -222,3 +222,49 @@ it('keeps 1,120 steps bounded and separates actual queue signals, role holds, pe
   withTx(db,tx=>tx.run("UPDATE runs SET cancel_requested_at=? WHERE run_id='r1'",[now]))
   expect(readRunTrace(db,q,waiting).data.work).toBeUndefined()
 }))
+
+it('requires a matching signed transfer for the approval path and never substitutes workflow approvals',()=>sample(db=>{
+  steps(db,2)
+  const trace=(step:number,secret=TEST_SECRET)=>readRunTrace(db,{run_id:'r1',step},undefined,{...identity,secret}).data
+  const review={attempt:1,action_generation:2,executor_session_id:'private-session',call_id:'ask1',arguments_hash:'private-args',
+    tool:'read',policy_hash:'private-policy',actor:'brain',decision:'ask',reason_code:'brain_review_uncertain',model:{completed:true}}
+  expect(trace(1).transfer).toBeUndefined()
+  withTx(db,tx=>{
+    tx.run("UPDATE node_runs SET node_type='approval' WHERE node_run_id='nr2'")
+    appendNodeRunEvent(tx,TEST_SECRET,'nr1','approval.native_review',review)
+    appendNodeRunEvent(tx,TEST_SECRET,'nr1','approval.role_human',{...review,actor:'human',decision:'deny',action_generation:1})
+  })
+  expect(trace(2).transfer).toEqual({kind:'workflow'})
+  expect(trace(1).transfer).toMatchObject({kind:'tool',resolution:undefined})
+  expect(trace(1,'wrong').transfer).toEqual({kind:'unverified'})
+  withTx(db,tx=>appendNodeRunEvent(tx,TEST_SECRET,'nr1','approval.role_human',{...review,actor:'human',decision:'allow'}))
+  expect(trace(1).transfer).toMatchObject({kind:'tool',resolution:'approved'})
+  expect(JSON.stringify(trace(1).transfer)).not.toContain('private-')
+  withTx(db,tx=>tx.run("UPDATE node_runs SET attempt=2 WHERE node_run_id='nr1'"))
+  expect(trace(1).transfer).toBeUndefined()
+}))
+
+it('follows only the original artifact and actual recipients, with a complete signed record per recipient',()=>sample(db=>{
+  const {get,text}=handoff(db)
+  withTx(db,tx=>{
+    const edges=[{from:'n1',to:'n2'}]
+    tx.run("UPDATE runs SET workflow_id='w',workflow_version='1' WHERE run_id='r1'")
+    tx.run('INSERT INTO workflow_versions(workflow_id,version,content_hash,definition_json,created_at) VALUES(?,?,?,?,?)',
+      ['w','1','legacy',JSON.stringify({edges}),now])
+  })
+  const check=(who=identity)=>readRunTrace(db,{run_id:'r1',step:1},undefined,who).data.delivery
+  const saved=check()!.stamp
+  expect(check()).toMatchObject({state:'waiting',can_follow:true,files:1,consumers:[{step:2,confirmed:0}]})
+  expect(check({...identity,actor:'different'})?.stamp).not.toBe(saved)
+  expect(check({...identity,source:'elsewhere'})?.stamp).not.toBe(saved)
+  get(0);get(16384)
+  expect(check()).toMatchObject({state:'waiting',stamp:saved})
+  get(8192)
+  expect(check()).toMatchObject({state:'complete',stamp:saved,can_follow:false,consumers:[{confirmed:1}]})
+  expect(check({...identity,secret:'wrong'})).toMatchObject({state:'uncertain',can_follow:false})
+  expect(JSON.stringify(check())).not.toContain(text.slice(0,12))
+  withTx(db,tx=>tx.run("UPDATE artifacts SET retain_until='2000-01-01T00:00:00Z' WHERE artifact_id='v'"))
+  expect(check()).toMatchObject({state:'uncertain',can_follow:false})
+  withTx(db,tx=>tx.run("UPDATE node_runs SET attempt=2 WHERE node_run_id='nr2'"))
+  expect(check()?.stamp).not.toBe(saved)
+}))

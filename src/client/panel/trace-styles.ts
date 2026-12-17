@@ -54,6 +54,14 @@ export const traceStyles = `
 }
 .rt-nav{padding:10px 14px;border-bottom:1px solid var(--orchestra-line,#d9dade)}
 .rt-nav input{flex:1 1 160px}.rt-window{margin-inline-start:auto}
+.task-run-steps .rt-path,.rt-panel .rt-follow{min-width:0;overflow-wrap:anywhere;border-inline-start:3px solid var(--orchestra-ink,#18181b);padding:10px 12px;background:var(--orchestra-sidebar,#f6f6f5);font-size:13px;line-height:1.55;margin-block:8px}
+.task-run-steps .rt-path .rt-chain{gap:5px 9px;margin-top:4px;font-size:14px}
+.task-run-steps .rt-path b{background:#1e1e21;color:#fff;padding:2px 7px}
+.task-run-steps .rt-path i{font:inherit;font-size:17px}
+.task-run-steps .rt-path summary,.rt-panel .rt-follow summary{cursor:pointer;padding:6px 0;font-weight:600}
+.task-run-steps .rt-path p,.rt-panel .rt-follow p{margin:3px 0}
+.task-run-steps .rt-follow small{display:block;margin-block:6px;font-size:12px}
+[data-orchestra-style=endfield] .task-run-steps .rt-path b{box-shadow:inset 0 -3px #fff200}
 .rt-panel{border-block:1px solid var(--orchestra-line,#d9dade);padding-block:10px;overflow-wrap:anywhere;min-width:0}
 .rt-panel .rt-tabs{margin:8px 0;gap:4px}.rt-panel .rt-tabs button{font-size:12px;padding:5px 7px}
 .rt-panel .rt-reference{padding-block:7px;border-top:1px solid var(--orchestra-line,#d9dade)}

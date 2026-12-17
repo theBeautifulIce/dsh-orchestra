@@ -67,7 +67,7 @@ export function brainJournal(plan?: BrainAction, advice:BrainAction[] = []) {
       if (!(p.actor === 'brain' || (p.actor === 'policy' && model?.completed === false)) || tools.has(link)) continue
       const action: BrainAction = { ...common, ...measurement(model?.meter), kind:'tool', model:text(model?.model),
         tool:text(p.tool), summary:field('审核结论') ?? '工具审核', basis:field('审核依据') ?? '未记录审核依据',
-        escalation:p.decision === 'ask' }
+        policy:p.actor==='policy'||undefined,escalation:p.decision === 'ask' }
       rows.push(action)
       tools.set(link,action)
     }
@@ -79,5 +79,6 @@ export function brainJournal(plan?: BrainAction, advice:BrainAction[] = []) {
     return { ...combineMeasurements(rows), count, page, planned:!!plan,
       items:rows.slice((page-1)*brainPageSize,page*brainPageSize) }
   }
-  return { observe, finish }
+  function lastTransfer(attempt:number){return rows.findLast(r=>r.escalation && r.attempt===attempt)}
+  return { observe, finish, lastTransfer }
 }

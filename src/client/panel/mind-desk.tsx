@@ -1,3 +1,4 @@
+import { DeskFollow } from './trace-review.tsx'
 import { useEffect, useRef, useState } from 'react'
 import { flowFocusTargets } from '../../core/task-flow-summary.ts'
 import { globalTaskKey, hasReadableTaskIndex, type GlobalTaskPage, type GlobalTaskRow, type TaskLedgerOrigin } from '../../core/local-task-center.ts'
@@ -16,7 +17,7 @@ export type MindView = { tab:Tab; query:string; pages:string[]; focus?:string; f
 export const firstMindView:MindView = {tab:'active',query:'',pages:[]}
 type Props = {
   client:ApiClient; apiFor(id:string):ResourcesApi; view:MindView; setView(next:MindView):void
-  open(row:GlobalTaskRow,act:boolean):void; record(row:LocatedRecord):void
+  open(row:GlobalTaskRow,act:boolean,nodeRunId?:string):void; record(row:LocatedRecord):void
   manageable(page:GlobalTaskPage,origin:TaskLedgerOrigin):boolean
   drafts?:()=>void
   settings?:()=>void
@@ -88,9 +89,9 @@ export function MindDesk({client,view,setView,open,record,apiFor,manageable,sett
     page?.workspaces.find(w=>w.id===origin.workspace_id)?.label??origin.workspace_id,
     origin.source_state==='archived'?'来源已归档':origin.source_state==='unavailable'?'来源不可用':origin.read_only?'只读':'',
   ].filter(Boolean).join(' · ')
-  function visit(row:GlobalTaskRow,act:boolean) {
+  function visit(row:GlobalTaskRow,act:boolean,nodeRunId?:string) {
     setView({...view,focus:globalTaskKey(row)})
-    open(row,act)
+    open(row,act,nodeRunId)
   }
   return <section ref={list} className="mdesk" aria-label="任务监管">
     <style>{mindStyles}</style>
@@ -130,6 +131,8 @@ export function MindDesk({client,view,setView,open,record,apiFor,manageable,sett
               <small>{label(row.origin)}　·　{taskCardStatus(t).label}{t.step_total?'　'+(t.step_done??'—')+' / '+t.step_total+' 步':''}</small>
               <h3>{t.title}</h3>
               {summary&&<p>{summary}</p>}
+              {t.current_run_id&&<DeskFollow key={t.current_run_id} api={apiFor(row.origin.ledger_id)} run={t.current_run_id}
+                task={row.task_id} updated={page} open={id=>visit(row,false,id)}/>}
               {t.attention_reason && t.attention_reason!==summary&&<p>{t.attention_reason}</p>}
             </div>
             <div className="tm-actions">

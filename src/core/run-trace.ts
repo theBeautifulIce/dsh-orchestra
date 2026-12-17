@@ -23,7 +23,15 @@ export type TraceRef = {
   revision?: 'revise'|'keep'
   delivery?: 'complete' | 'partial' | 'unknown' | 'unverified'
 }
+export type AssignmentTransfer={kind:'workflow'|'unverified'|'tool'|'inspection'|'repair'
+  summary?:string;basis?:string;at?:string;resolution?:'approved'|'rejected';policy?:boolean}
+export type DeliveryCheck={
+  stamp:string;files:number;state:'uncertain'|'complete'|'waiting'|'ended';can_follow:boolean
+  consumers:{id:string;step:number;actor:string;title:string;confirmed:number;invalid:boolean}[]
+}
 export type RunTrace<NodeRunView> = {
+  transfer?:AssignmentTransfer
+  delivery?:DeliveryCheck
   task_id: string; run_id: string; total: number; completed: number; start: number
   selected: string; step: number; items: NodeRunView[]
   topology: boolean; input_recorded: boolean; incomplete: boolean

@@ -1,3 +1,4 @@
+import { DeliveryFollow } from './trace-review.tsx'
 import { WorkQueue } from './run-queue.tsx'
 import { useEffect, useRef, useState } from 'react'
 import { traceSections, traceSize, traceGroupSize, type RunTrace, type TraceQuery, type TraceRef, type TraceSection } from '../../core/run-trace.ts'
@@ -92,7 +93,8 @@ export function useRunTrace(api?: ResourcesApi, run?: RunSummary, reload = 0, in
   const showWork = (lane?:TraceQuery['lane'],work_page=1) => {
     if(bookmark)setPosition({...position,hit,recovery,here:{...bookmark.here,lane,work_page:lane?work_page:undefined}})
   }
-  return { data, pickWork, showWork, error: view?.error, busy, nav, hit, position, jump, move, show, navigate, retry: () => setRetry(n => n + 1) }
+  const goStep=(step:number)=>navigate({here:{step},origin:position.origin??bookmark,recovery})
+  return { data, pickWork, showWork, goStep, error: view?.error, busy, nav, hit, position, jump, move, show, navigate, retry: () => setRetry(n => n + 1) }
 }
 type Controller = ReturnType<typeof useRunTrace>
 
@@ -161,6 +163,7 @@ export function TraceRelations({ api, trace }: { api: ResourcesApi; trace: Contr
       {d.prior && <button type="button" onClick={() => trace.jump(d.prior!)}>上次执行</button>}
       {d.later && <button type="button" onClick={() => trace.jump(d.later!)}>下次执行</button>}
     </div>
+    <DeliveryFollow key={JSON.stringify([d.digest?.scope,d.selected])} trace={d} go={trace.goStep} busy={trace.busy}/>
     <div className="rt-line rt-tabs" role="group" aria-label="交接记录分类">
       {(Object.keys(traceSections) as TraceSection[]).map(k =>
         <button key={k} type="button" aria-pressed={k === d.section} onClick={() => trace.show(k)}>

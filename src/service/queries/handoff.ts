@@ -16,8 +16,8 @@ export function pendingHandoffs(tx:ReadTx, n:Consumer) {
 
 // Verify only the consumers visible on this page. Never join pieces across attempts,
 // generations, artifacts or upstream versions, even when file names coincide.
-export function handoffReceipts(tx:ReadTx,secret:string,links:TraceRef[],selected:Consumer,byId:Map<string,Consumer>) {
-  const read=verifiedReceipts(tx,secret)
+export function handoffReceipts(tx:ReadTx,secret:string,links:TraceRef[],selected:Consumer,byId:Map<string,Consumer>,
+  read=verifiedReceipts(tx,secret)) {
   const cache=new Map<string,Receipt[]|null>()
   for(const link of links){
     if(!link.file || !['input','consumed'].includes(link.evidence))continue

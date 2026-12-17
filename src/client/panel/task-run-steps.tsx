@@ -1,3 +1,4 @@
+import { DecisionPath } from './trace-review.tsx'
 import { TraceNavigation, TraceRelations, useRunTrace } from './run-trace.tsx'
 import { currentAttempts } from './runtime-topology.ts'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
@@ -120,6 +121,7 @@ export function TaskRunSteps({ nodes: provided, api, reloadVersion, doc, run, in
       {progress && <span className="task-step-progress">{nodes.length>0&&<progress aria-label="步骤完成进度" max={total} value={done}/>} {progress}</span>}
     </header>
     {api && run && <TraceNavigation trace={trace}/>}
+    {focused&&<DecisionPath trace={focused}/>}
     {(attention.length > 0 || active.length > 1 || waiting.length > 0 || parallel > 1) && steps.length > 1 &&
       <ul className="task-step-totals" aria-label="步骤状态概况">
         {focused && total > steps.length && <li>当前组</li>}
