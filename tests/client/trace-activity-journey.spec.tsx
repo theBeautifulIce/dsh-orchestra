@@ -169,3 +169,28 @@ it('recovers from a failed jump to the current version without losing the origin
     expect(v.findAll('.task-step-inspector')).toHaveLength(1)
   }finally{v.unmount()}
 })
+
+it('shows a fixed owner, follows a waiting step and restores the exact queue page',async()=>{
+  const svc=createFakeService(({params})=>{
+    const id=params.get('node_run_id')??'nr987',page=Number(params.get('work_page')??1)
+    const lane=params.get('lane')??'running'
+    const step=lane==='running'?987:page===2?995:988
+    return {ok:true,data:{task_id:'t1',run_id:'r1',start:981,step:Number(id.slice(2)),total:1120,completed:986,selected:id,current:id,
+      items:[nodeRunView({node_run_id:id,title:'执行 '+id})],section:'upstream',links:[],page:1,counts:{upstream:0},topology:true,
+      work:{counts:{running:1,capacity:7},lane,live:true,page,pages:lane==='capacity'?2:1,
+        items:[{id:'nr'+step,title:'稿件 '+step,actor:'内容编辑',step,status:lane==='running'?'started':'queued'}]}}}
+  })
+  const v=await renderPanel(<TaskRunSteps api={apiFor(svc)} nodes={[nodeRunView({})]} run={runSummary()}/>)
+  try{
+    const go=async(name:string)=>{await v.click(button(v,name));await v.flush()}
+    await v.flush()
+    await go('等待名额')
+    await go('下一页')
+    expect(v.findAll('.rt-jobs strong')[0]?.textContent).toBe('内容编辑')
+    await go('稿件 995')
+    expect(v.findAll('.task-step-head')[0]?.textContent).toContain('执行 nr995')
+    await go('返回来源步骤')
+    expect(v.findAll('.rt-jobs b')[0]?.textContent).toBe('稿件 995')
+    expect(v.findAll('.task-step-head')[0]?.textContent).toContain('执行 nr987')
+  }finally{v.unmount()}
+})

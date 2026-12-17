@@ -23,6 +23,35 @@ export const traceStyles = `
 .rt-digest .rt-link{flex:1 1 200px}
 .rt-receipt{padding:4px 0}
 .rt-receipt b{font-weight:600}
+.rt-work{padding:10px 14px;border-bottom:1px solid var(--orchestra-line,#d9dade);font-size:13px;container-type:inline-size}
+.rt-work .rt-work-title>strong{font-size:14px}
+.task-run-steps .rt-work-title .rt-lane{display:inline-flex;align-items:center;gap:7px;border-color:transparent;background:transparent;padding:4px 6px}
+.rt-work-title .rt-lane b{font-variant-numeric:tabular-nums}
+.task-run-steps .rt-work-title .rt-lane[aria-pressed=true]{background:#1d1d1e;color:white}
+[data-orchestra-style=endfield] .rt-work-title .rt-lane[aria-pressed=true]{box-shadow:inset 0 -3px #ffed00}
+.task-run-steps .rt-work-title .rt-lane[aria-pressed=false]:hover{border-color:currentColor}
+.rt-work-pager input{width:5em}
+.rt-work p{margin:8px 0;line-height:1.6}
+.rt-work .rt-toggle{margin-inline-start:auto}
+.rt-work .rt-hint{flex:1 1 114px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;min-width:0}
+.task-run-steps .rt-jobs{display:grid;grid-template-columns:minmax(0,1fr);gap:0;margin:8px 0}
+.task-run-steps .rt-jobs button{width:100%;display:grid;grid-template-columns:6em minmax(0,1fr) minmax(6em,22%) 6em;align-items:center;gap:3px 10px;border-width:1px 0 0;border-radius:0;padding:9px 2px;overflow-wrap:anywhere}
+.task-run-steps .rt-jobs button.rt-job{font-weight:400}
+.rt-jobs button>span{font-size:12px;font-variant-numeric:tabular-nums}
+.rt-jobs button>span:last-child{justify-self:end}
+.rt-jobs button>strong{font-weight:600}
+.task-run-steps .rt-jobs .rt-job:hover{background:var(--orchestra-chip,#f3f3f4)}
+.rt-jobs button:hover b,.rt-jobs button:focus-visible b{text-decoration:underline;text-underline-offset:3px}
+.rt-work :focus-visible{outline:2px solid currentColor;outline-offset:-2px}
+@container(max-width:520px){
+ .task-run-steps .rt-work-title{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px}
+ .rt-work .rt-work-title .rt-toggle{grid-column:2;grid-row:1;justify-self:end}
+ .rt-work .rt-work-title .rt-lane{justify-content:space-between}
+ .task-run-steps .rt-jobs button{grid-template-columns:minmax(0,1fr) auto}
+ .rt-jobs button>b{grid-column:1/-1;grid-row:2}
+ .rt-jobs button>strong{grid-column:1/-1;grid-row:3}
+ .rt-work .rt-hint{order:1;grid-column:1/-1}
+}
 .rt-nav{padding:10px 14px;border-bottom:1px solid var(--orchestra-line,#d9dade)}
 .rt-nav input{flex:1 1 160px}.rt-window{margin-inline-start:auto}
 .rt-panel{border-block:1px solid var(--orchestra-line,#d9dade);padding-block:10px;overflow-wrap:anywhere;min-width:0}

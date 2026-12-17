@@ -64,7 +64,7 @@ export const reasonLabels = {
   CONFIRMATION_REQUIRED:'需要确认',STALE_GENERATION:'操作已失效',VERDICT_POLICY_UNMET:'未达到验收要求',
   save:'保存',accept:'采纳',undo:'撤销',dismiss:'忽略',delete:'删除','set-enabled':'启用或停用','auto-suggest':'自动建议设置',verifying:'核验中',failed_with_unverified:'执行失败，仍有操作待核验',succeeded_with_unverified:'执行完成，仍有操作待核验',
   orphaned:'执行会话失联',
-  fixed_role_wait:'等待角色空闲',capacity:'等待执行名额',skipped:'本轮跳过',checking:'检查版本',downloading:'下载安装包',staged:'已校验并安排安装',continue:'仍在进展',stalled:'疑似卡住',uncertain:'判断不确定',
+  fixed_role_wait:'等待角色空闲',attempt_reserved:'该执行已提交',capacity:'等待执行名额',skipped:'本轮跳过',checking:'检查版本',downloading:'下载安装包',staged:'已校验并安排安装',continue:'仍在进展',stalled:'疑似卡住',uncertain:'判断不确定',
   cutover:'核对升级条件', legacy:'历史任务结算', verifying_source:'来源核验',
   timer: '定时巡检', wake: '事件唤醒', read: '读取', write: '操作', denied: '权限不足', unavailable: '服务不可用',
   invalid: '请求无效', conflict: '状态冲突', timeout: '超时', exception: '调用异常', other: '未观测到原因',

@@ -1,3 +1,4 @@
+import { WorkQueue } from './run-queue.tsx'
 import { useEffect, useRef, useState } from 'react'
 import { traceSections, traceSize, traceGroupSize, type RunTrace, type TraceQuery, type TraceRef, type TraceSection } from '../../core/run-trace.ts'
 import { operatorStatus } from '../../core/operator-language.ts'
@@ -30,8 +31,9 @@ export function useRunTrace(api?: ResourcesApi, run?: RunSummary, reload = 0, in
   const data = view?.data
   const hit = position.here.query && data
     ? { query: position.here.query, match: data.match, matches: data.matches } : position.hit
+  const queue=position.here.lane && data?.work ? {lane:data.work.lane,work_page:data.work.page} : {}
   const bookmark: Bookmark | undefined = data && {
-    here: { node_run_id: data.selected, section: data.section, page: data.page }, hit,
+    here: { node_run_id: data.selected, section: data.section, page: data.page, ...queue }, hit,
   }
   useEffect(() => { if (!busy && revision !== reload) setRevision(reload) }, [busy, reload, revision])
   useEffect(() => {
@@ -53,6 +55,7 @@ export function useRunTrace(api?: ResourcesApi, run?: RunSummary, reload = 0, in
       if (ctl.signal.aborted) return
       if (d.run_id !== runId || d.task_id !== taskId || !d.items?.some(i => i.node_run_id === d.selected) ||
         d.items.some(n => n.run_id !== runId) || d.links.some(link => link.file && link.file.run_id !== runId) ||
+        (position.here.lane && d.work && d.work.lane!==position.here.lane) ||
         (position.here.node_run_id && d.selected !== position.here.node_run_id)) throw Error('步骤身份不符')
       setResult({ api, runId, taskId, data: d })
     }).catch(e => {
@@ -78,9 +81,12 @@ export function useRunTrace(api?: ResourcesApi, run?: RunSummary, reload = 0, in
     here: { node_run_id }, origin: position.origin ?? bookmark, recovery,
   })
   const show = (section: TraceSection, page = 1) => {
-    if (data) setPosition({ ...position, hit, recovery, here: { node_run_id: data.selected, section, page } })
+    if (data) setPosition({ ...position, hit, recovery, here: { node_run_id: data.selected, section, page, ...queue } })
   }
-  return { data, error: view?.error, busy, nav, hit, position, jump, move, show, navigate, retry: () => setRetry(n => n + 1) }
+  const showWork = (lane?:TraceQuery['lane'],work_page=1) => {
+    if(bookmark)setPosition({...position,hit,recovery,here:{...bookmark.here,lane,work_page:lane?work_page:undefined}})
+  }
+  return { data, showWork, error: view?.error, busy, nav, hit, position, jump, move, show, navigate, retry: () => setRetry(n => n + 1) }
 }
 type Controller = ReturnType<typeof useRunTrace>
 
@@ -100,6 +106,7 @@ export function TraceNavigation({ trace }: { trace: Controller }) {
   return <>
     <style>{traceStyles}</style>
     {data?.digest&&<ReturnSummary key={data.digest.scope} digest={data.digest} busy={busy} jump={trace.jump} refresh={trace.retry}/>}
+    {data?.work&&<WorkQueue work={data.work} open={!!position.here.lane} busy={busy} onShow={trace.showWork} jump={trace.jump}/>}
     <div className="rt-line rt-nav" tabIndex={-1} ref={trace.nav}>
     <input aria-label="定位步骤" type="search" value={term} maxLength={100} placeholder="步骤号、标题或角色"
       onChange={e => setTerm(e.target.value)} onKeyDown={e => {

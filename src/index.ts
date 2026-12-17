@@ -629,7 +629,7 @@ export function createOrchestra(opts: OrchestraOptions & { db?: Db }, proof?: sy
       const waitedMs = Math.floor(performance.now() - enqueuedAt)
       const workflowHelperLimit = workflowScope ? workflowConcurrencySettings?.helperLimit(workflowScope) : undefined
       return executeNode({ ...p, workflowHelperLimit, now: new Date(Date.parse(p.now) + waitedMs).toISOString() })
-    }, { label: p.nodeId, nodeRunId: p.nodeRunId, attempt: p.attempt, workflowScope })
+    }, { label: p.nodeId, nodeRunId: p.nodeRunId, attempt: p.attempt, queuedGeneration:p.queuedGeneration, workflowScope })
   }
   const releaseOptions = opts.release
   const release = releaseOptions && (() => {
@@ -1189,7 +1189,7 @@ export async function serveOrchestra(opts: OrchestraOptions & {
         listEvents: (fromSeq, limit, localSourceScope) => listEventPage(orchestra.db, { fromSeq, limit,localSourceScope }),
         listEventHistory: (params) => listEventHistory(orchestra.db, params),
         listSourceRecords: params=>listSourceRecords(orchestra.db,params),
-        ...executionReads(orchestra.db, opts.secret, isWaitingForExecution),
+        ...executionReads(orchestra.db, opts.secret, scheduler.isWaiting ? isWaitingForExecution : undefined),
         listTaskSummaries: (params) => listTaskSummaries(orchestra.db, params, isWaitingForExecution),
         getTaskSummary: (taskId, now, actor) => getTaskSummarySnapshot(orchestra.db, taskId, now, actor),
         getWorkspaceOverview: (scope) => getWorkspaceOverview(orchestra.db, Boolean(orchestra.release),scope),

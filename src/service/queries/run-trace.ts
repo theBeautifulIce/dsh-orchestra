@@ -1,6 +1,7 @@
+import { runQueue } from './run-queue.ts'
 import { repairAllowance } from '../rework-budget.ts'
 import { OrchError } from '../../core/errors.ts'
-import { traceSize, traceSections, traceGroupSize, type RunTrace, type TraceFile, type TraceRef, type TraceQuery, type TraceSection } from '../../core/run-trace.ts'
+import { workLanes, type WorkLane, traceSize, traceSections, traceGroupSize, type RunTrace, type TraceFile, type TraceRef, type TraceQuery, type TraceSection } from '../../core/run-trace.ts'
 import type { Db } from '../../infra/sqlite/driver.ts'
 import { intParam, stringParam } from '../http-query-params.ts'
 import { readRunBinding, pinnedRunTopology } from '../run-topology.ts'
@@ -23,11 +24,14 @@ export function traceParams(url: URL): TraceQuery {
   const run_id = stringParam(url, 'run_id'), node_run_id = stringParam(url, 'node_run_id')
   const query = stringParam(url, 'query', 100)?.trim() || undefined
   const section = stringParam(url, 'section', 20)
+  const lane = stringParam(url,'lane',16)
+  const work_page = url.searchParams.has('work_page') ? intParam(url,'work_page',0) : undefined
+  if (lane!==undefined && !Object.hasOwn(workLanes,lane) || work_page!==undefined && !lane) throw invalid()
   const step = url.searchParams.has('step') ? intParam(url, 'step', 0) : undefined
   const page = intParam(url, 'page', 1), match = intParam(url, 'match', 1)
-  if (!run_id || [step, page, match].some(n => n !== undefined && (!Number.isSafeInteger(n) || n < 1)) ||
+  if (!run_id || [step, page, match, work_page].some(n => n !== undefined && (!Number.isSafeInteger(n) || n < 1)) ||
     (section !== undefined && !Object.hasOwn(traceSections, section)) || [node_run_id, query, step].filter(Boolean).length > 1) throw invalid()
-  return { run_id, node_run_id, step, query, match, since:stringParam(url,'since',96), section: section as TraceSection | undefined, page }
+  return { run_id, node_run_id, step, query, match, lane:lane as WorkLane|undefined, work_page, since:stringParam(url,'since',96), section: section as TraceSection | undefined, page }
 }
 
 function bucket<T>(map: Map<string,T[]>, key: string, value: T) {
@@ -176,6 +180,8 @@ export function readRunTrace(db: Db, q: TraceQuery, waiting?: (id: string) => bo
       matches: matches.length, match, section, page, counts, links: links[section].slice((page - 1) * traceGroupSize, page * traceGroupSize),
       current: latest.get(selected.node_id)!.node_run_id, prior: history[index - 1]?.node_run_id, later: history[index + 1]?.node_run_id,
     }
+    if(binding?.status==='running' && !binding.cancel_requested_at)
+      data.work=runQueue(tx,q,order,actor,title,waiting)
     data.handoff={actor:actor(selected),pending:pendingHandoffs(tx,selected),current:data.selected===data.current,
       ...(section==='impact'&&selected.node_type==='agent'&&{repair:repairAllowance(tx,run,selected.node_run_id)})}
     if(identity){

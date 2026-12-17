@@ -20,7 +20,7 @@ import { definitionHashOf, type WorkflowCatalog } from './workflows.ts'
 import { closeRun } from './commands/run-close.ts'
 import { applyBranchRoute, applyTransition, enterBlockedPre, recordPolicyEvaluation } from './commands/nodes.ts'
 import { appendEvent, appendNodeRunEvent } from '../infra/db/ledger.ts'
-import { ExecutionQueueFullError } from './execution-scheduler.ts'
+import { ExecutionAlreadySubmittedError, ExecutionQueueFullError } from './execution-scheduler.ts'
 import { branchEdgesOf, type ApprovalNodeConfig, type PolicyNodeConfig, type WorkflowDefinition, type WorkflowNodeDef } from '../core/workflow-def.ts'
 import { sha256Hex, canonicalJson } from '../core/canonical.ts'
 import { uuidv7 } from '../core/ids.ts'
@@ -275,7 +275,7 @@ async function dispatchWithParallelProgress(deps: DispatchDeps, p: DispatchParam
     recordLocalSample(deps.db,{...link,ms:performance.now()-start,
       kind:state==='failed'?'dispatch_error':state==='waiting'?'dispatch_wait':'dispatch',
       outcome:state==='done'?'ok':state==='failed'?'failed':state==='waiting'?'wait':'info',
-      reason:state==='waiting'?'fixed_role_wait':state==='skipped'?result.reason==='operator_paused'?'paused':'skipped':'finished'})
+      reason:state==='waiting'?(result.reason==='attempt_reserved'?'attempt_reserved':'fixed_role_wait'):state==='skipped'?result.reason==='operator_paused'?'paused':'skipped':'finished'})
     return result
   } catch(error) {
     const queued=error instanceof ExecutionQueueFullError
@@ -377,6 +377,7 @@ async function dispatchOne(
       evidence_source: res.evidence?.source,
     }
   } catch (err) {
+    if(err instanceof ExecutionAlreadySubmittedError)return {node_run_id:row.node_run_id,node_id:row.node_id,status:'waiting',reason:'attempt_reserved'}
     if(err instanceof OrchError && err.details.reason==='fixed_role_wait')return {node_run_id:row.node_run_id,node_id:row.node_id,status:'waiting',reason:err.message}
     if (err instanceof OrchError && err.details.reason === 'operator_paused')
       return {node_run_id:row.node_run_id,node_id:row.node_id,status:'skipped',reason:'operator_paused'}

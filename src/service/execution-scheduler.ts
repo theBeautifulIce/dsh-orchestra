@@ -18,6 +18,10 @@ export class ExecutionQueueFullError extends OrchError {
   }
 }
 
+export class ExecutionAlreadySubmittedError extends OrchError {
+  constructor() { super('COMMAND_BUSY','此步骤已排队或正在执行，无需重复派发') }
+}
+
 export type ExecutionWorkflowScope = { runId: string; workflowId: string; nodeId: string; workspaceKey?:string }
 type ResolveWorkflowLimits = (scope: ExecutionWorkflowScope) => { runLimit: number | null; nodeLimit: number | null }
 
@@ -28,6 +32,8 @@ export type ExecutionTaskOptions = {
   label?: string
   nodeRunId?: string
   attempt?: number
+  /** Only host-bound attempts claim a slot. Labels on generic callbacks are advisory. */
+  queuedGeneration?: number
   workflowScope?: ExecutionWorkflowScope
 }
 
@@ -87,6 +93,7 @@ type QueuedTask = {
   label: string
   nodeRunId?: string
   attempt?: number
+  claim?: string
   workflow?: { scope: ExecutionWorkflowScope; runKey: string; nodeKey: string }
   // 真正开跑的那一步
   invoke: () => Promise<unknown> | unknown
@@ -114,7 +121,7 @@ class Scheduler {
   private readonly humanSlotLimit: number
   private maxWaiting: number
   private readonly log: Logger
-  // 等待中的任务：先进先出，谁先到谁先拿名额
+  private readonly activeClaims = new Set<string>()
   private readonly queue: QueuedTask[] = []
   private running = 0
   private humanRunning = 0
@@ -239,7 +246,16 @@ class Scheduler {
         return
       }
       const scope = opts?.workflowScope ? { ...opts.workflowScope } : undefined
+      // The owner is the ledger boundary. A changed generation must first
+      // release/cancel the old attempt, never run it alongside a replacement.
+      const claim = scope && opts?.queuedGeneration !== undefined && opts.nodeRunId && opts.attempt !== undefined
+        ? JSON.stringify([owner.id,opts.nodeRunId,opts.attempt]) : undefined
+      if (claim && (this.activeClaims.has(claim) || this.queue.some(t => t.claim === claim))) {
+        reject(new ExecutionAlreadySubmittedError())
+        return
+      }
       const task: QueuedTask = {
+        claim,
         owner,
         human: opts?.human === true,
         label: opts?.label ?? '',
@@ -305,12 +321,27 @@ class Scheduler {
   }
 
   private trackWorkflowTask(task: QueuedTask, delta: 1 | -1): void {
+    if (task.claim) {
+      if (delta === 1) this.activeClaims.add(task.claim)
+      else this.activeClaims.delete(task.claim)
+    }
     if (!task.workflow) return
     changeCount(this.runningByRun, task.workflow.runKey, delta)
     changeCount(this.runningByWorkflowNode, task.workflow.nodeKey, delta)
   }
 
-  // 按入队顺序取首个仍有所有所需名额的任务。
+  // Stable rotation: offer already waiting runs the next slot before the
+  // remaining items of this batch. A blocked item never reserves capacity.
+  private rotateBatch(runKey: string) {
+    const later: QueuedTask[] = []
+    let write = 0
+    for (const task of this.queue) {
+      if (task.claim && task.workflow?.runKey === runKey) later.push(task)
+      else this.queue[write++] = task
+    }
+    for (const task of later) this.queue[write++] = task
+  }
+
   private pump(): void {
     while (this.running < this.concurrencyLimit && this.queue.length > 0) {
       // A failed limit lookup is not permission to run without the limit. Reject
@@ -330,6 +361,7 @@ class Scheduler {
       if (idx < 0) return
       const [task] = this.queue.splice(idx, 1)
       if (!task) return
+      if (task.claim && task.workflow && this.queue.length > 1) this.rotateBatch(task.workflow.runKey)
       void this.launch(task)
     }
   }

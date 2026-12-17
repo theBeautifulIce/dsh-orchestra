@@ -1391,7 +1391,10 @@ it('notifies the source conversation with a fixed delivery review and leaves the
     const artifact = registerRunArtifact(db, {
       artifactId: uuidv7(), runId: first.run_id, fileName: 'report.md', bytes: Buffer.from('需要核算的测试成果'), nodeRunId,
     })
-    withTx(db, (tx) => tx.run("UPDATE node_runs SET status='done',side_effect_policy='pure' WHERE node_run_id=?", [nodeRunId]))
+    withTx(db, tx => {
+      appendNodeRunEvent(tx, test.secret, nodeRunId, 'started', {attempt:1})
+      tx.run("UPDATE node_runs SET status='done',side_effect_policy='pure' WHERE node_run_id=?", [nodeRunId])
+    })
     await vi.advanceTimersByTimeAsync(4000)
     expect(test.notices).toHaveLength(1)
     const notice = test.notices[0]!

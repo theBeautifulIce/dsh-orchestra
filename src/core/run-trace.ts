@@ -3,6 +3,7 @@ export const traceSize = 10
 export const traceGroupSize = 6
 export type TraceQuery = {
   run_id: string; node_run_id?: string; step?: number; query?: string; match?: number
+  lane?: WorkLane; work_page?: number
   section?: TraceSection; page?: number; since?: string
 }
 export const traceSections = { upstream: '直接前置', downstream: '交接去向', inputs: '输入原件', outputs: '产出版本', impact: '影响范围', attempts: '执行历史' } as const
@@ -29,6 +30,18 @@ export type RunTrace<NodeRunView> = {
   matches: number; match: number; returned: boolean
   section: TraceSection; page: number; counts: Record<TraceSection, number>; links: TraceRef[]
   digest?: ReturnDigest
+  work?: RunWork
   handoff?: { actor:string; pending:number; current:boolean; repair?:ReworkAllowance }
   current: string; prior?: string; later?: string
+}
+
+export const workLanes = { running:'执行中', starting:'派发中', capacity:'等待名额', role:'等待角色', pending:'未派发' } as const
+export type WorkLane = keyof typeof workLanes
+export type RunWork = {
+  counts: Record<WorkLane,number>
+  live: boolean
+  lane: WorkLane
+  page: number
+  pages: number
+  items: {id:string;title:string;actor:string;step:number;status:string}[]
 }

@@ -10,6 +10,7 @@ import { definitionHashOf, WorkflowCatalog } from '../../src/service/workflows.t
 import {
   createExecutionScheduler,
   createExecutionSchedulerFromConfig,
+  createExecutionSchedulerPool,
   DEFAULT_EXECUTION_CONCURRENCY,
   DEFAULT_HUMAN_SLOTS,
   DEFAULT_MAX_WAITING,
@@ -438,4 +439,46 @@ describe('dispatcher 与调度器接线', () => {
       db.raw.close()
     }
   })
+})
+
+// These are host-bound execution attempts. General callbacks can still share
+// their diagnostic labels without making an exclusive claim on an execution.
+const submitted = (runId:string,nodeRunId:string)=>({
+  nodeRunId,attempt:1,queuedGeneration:2,workflowScope:{runId,workflowId:'batch',nodeId:nodeRunId}
+})
+
+it('rotates ready workflow batches without reordering the steps of one run or changing a fixed assignment',async()=>{
+  const s=createExecutionScheduler({concurrency:1})
+  const gate=Promise.withResolvers<void>()
+  const first=s.run(()=>gate.promise)
+  const started:string[]=[]
+  const queued=['a1','a2','a3','b1','b2','c1','c2'].map(id=>
+    s.run(()=>started.push(id),submitted(id[0]!,id)))
+  expect(s.waiting).toBe(7)
+  gate.resolve()
+  await Promise.all([first,...queued])
+  expect(started).toEqual(['a1','b1','c1','a2','b2','c2','a3'])
+  await s.close()
+})
+
+it('reserves one attempt per source even across queue saturation, execution, cancellation and a failed body',async()=>{
+  const pool=createExecutionSchedulerPool({concurrency:1,maxWaiting:2})
+  const a=pool.openScope(),b=pool.openScope(),hold=Promise.withResolvers<void>()
+  const entry=submitted('same','n')
+  const first=a.run(()=>hold.promise,entry)
+  const queued=b.run(()=>42,entry)
+  const second=a.run(()=>0,submitted('same','other'))
+  const check=async()=>expect(a.run(()=>{throw Error('duplicate')},entry)).rejects.toMatchObject({code:'COMMAND_BUSY'})
+  await check()
+  await expect(b.run(()=>0,entry)).rejects.toMatchObject({code:'COMMAND_BUSY'})
+  expect(pool.stats()).toMatchObject({waiting:2,inFlight:1})
+  b.cancelWaiting?.('n',1)
+  await expect(queued).rejects.toMatchObject({code:'STALE_GENERATION'})
+  const again=b.run(()=>42,entry)
+  hold.resolve()
+  await Promise.all([first,second])
+  expect(await again).toBe(42)
+  await expect(a.run(()=>{throw Error('body failed')},entry)).rejects.toThrow('body failed')
+  expect(await a.run(()=>7,entry)).toBe(7)
+  await pool.close()
 })

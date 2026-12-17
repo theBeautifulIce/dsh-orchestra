@@ -197,3 +197,28 @@ it('refuses new, repeated and EOF reads if the signed consumer history is broken
   expect(trace().links[0]?.delivery).toBe('unverified')
   expect(db.raw.prepare("SELECT 1 FROM node_run_events WHERE type='artifact.input_served'").all()).toHaveLength(1)
 }))
+
+it('keeps 1,120 steps bounded and separates actual queue signals, role holds, pending dependencies and dispatch',()=>sample(db=>{
+  steps(db,1120)
+  withTx(db,tx=>{
+    tx.run("UPDATE node_runs SET status='queued' WHERE seq BETWEEN 2 AND 980")
+    tx.run("UPDATE node_runs SET status='leased' WHERE seq=9")
+    tx.run("UPDATE node_runs SET cancel_requested_at=? WHERE seq=10",[now])
+    tx.run("INSERT INTO fixed_role_waits VALUES('nr8',1,'worker busy',?)",[now])
+    tx.run("INSERT INTO fixed_role_waits VALUES('nr7',2,'stale attempt',?)",[now])
+  })
+  const q=traceParams(address('&lane=pending&work_page=9999'))
+  const waiting=(id:string)=>id==='nr3'
+  const live=readRunTrace(db,q,waiting).data.work!
+  expect(live).toMatchObject({lane:'pending',live:true,counts:{running:1,starting:1,capacity:1,role:1,pending:975},page:163,pages:163})
+  expect(live.items).toHaveLength(3)
+  const offline=readRunTrace(db,q).data.work!
+  expect(offline).toMatchObject({live:false,counts:{capacity:0,pending:976}})
+  const row=readRunTrace(db,{...q,lane:'capacity'},waiting).data.work!
+  expect(row.items).toMatchObject([{id:'nr3',step:3}])
+  expect(readRunTrace(db,{...q,lane:'role'},waiting).data.work?.items).toMatchObject([{id:'nr8',step:8}])
+  for(const bad of ['&lane=constructor','&lane=pending&work_page=-1','&work_page=2'])
+    expect(()=>traceParams(address(bad))).toThrow()
+  withTx(db,tx=>tx.run("UPDATE runs SET cancel_requested_at=? WHERE run_id='r1'",[now]))
+  expect(readRunTrace(db,q,waiting).data.work).toBeUndefined()
+}))
