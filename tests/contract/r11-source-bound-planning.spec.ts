@@ -794,3 +794,34 @@ it.each(['manual','removed','pinned'])('narrows only material recipients and pro
     expect(db.raw.prepare('SELECT node_id FROM plan_material_nodes WHERE run_id=?').all(launched.run_id)).toEqual([{node_id:'calc'}])
   },definition)
 })
+
+it('attributes observed model usage to the originating plan through manual assignment and material grants exactly once',async()=>{
+  const {beginPlanningEvidence}=await import('../../src/core/planning-evidence.ts')
+  const {readRunUsage}=await import('../../src/service/queries/run-usage.ts')
+  await fixture(async()=>{
+    const signal=new AbortController().signal
+    const direct=beginPlanningEvidence('direct_model','initial',signal)
+    direct?.finish('returned',{usage:{totalTokens:33}})
+    direct?.finish('returned',{usage:{totalTokens:99}})
+    const child=beginPlanningEvidence('planner_child','plan',signal)
+    child?.note('child_snapshot',{records:[
+      {seq:1,type:'assistant/attempt',usage:{totalTokens:17}},
+      {seq:2,type:'assistant/message',usage:{totalTokens:17}},
+    ]})
+    child?.finish('returned')
+    return ir
+  },async f=>{
+    const {host,db,secret}=f
+    const {apply}=await assignmentFixture(f)
+    const changed=host.assignment(apply,actor,now)
+    if(changed.kind!=='applied')throw Error('no assignment receipt')
+    const plan=host.grantMaterials({plan_id:changed.plan.plan_id,content_hash:changed.plan.content_hash,
+      nodes:['calc'],items:[{name:'说明.md',body:'only granted to the local step'}],operation_id:uuidv7()},actor,now)
+    const confirm={plan_id:plan.plan_id,content_hash:plan.content_hash,confirmed:true as const}
+    const {run_id}=host.confirm(confirm,actor,now)
+    expect(host.confirm(confirm,actor,now).replayed).toBe(true)
+    const {data}=readRunUsage(db,secret,{run_id,order:'sequence',page:1,group:'steps'})
+    expect(data.brain).toMatchObject({count:1,planned:true,partial:true,tokens:50,items:[{kind:'plan'}]})
+    expect(JSON.stringify(data.brain)).not.toContain('only granted')
+  })
+})

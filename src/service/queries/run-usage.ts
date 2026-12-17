@@ -3,6 +3,8 @@ import { metricCount } from '../../core/role-metrics.ts'
 import { usagePageSize, usageCallPage, usageSort, type RunUsage, type UsageRow, type UsageValues, type UsageQuery } from '../../core/run-usage.ts'
 import type { Db } from '../../infra/sqlite/driver.ts'
 import { intParam, stringParam } from '../http-query-params.ts'
+import { brainJournal } from './brain-journal.ts'
+import { planActivity } from '../plan-usage.ts'
 import { intervalUnion, verifiedAttempts, type Attempt } from './attempt-metrics.ts'
 import { readNodeAssignees, readRunNodeDisplay } from './nodes.ts'
 import { withReadTx } from './read-tx.ts'
@@ -23,13 +25,14 @@ export function usageParams(url: URL): UsageQuery {
   const role = stringParam(url, 'role')
   const detail = stringParam(url, 'detail')
   const attempt = intParam(url, 'attempt', 0)
+  const brain_page = intParam(url, 'brain_page', 1)
   const call_page = intParam(url, 'call_page', 1)
   if (!run_id || !Object.hasOwn(usageSort, order) || (group !== 'steps' && group !== 'roles')
-    || [page, call_page].some(v => v < 1 || !Number.isSafeInteger(v)) || !Number.isSafeInteger(attempt)
+    || [page, call_page, brain_page].some(v => v < 1 || !Number.isSafeInteger(v)) || !Number.isSafeInteger(attempt)
     || (group === 'roles' && (role || detail)) || (!detail && (attempt || call_page > 1))) {
     throw new OrchError('PAYLOAD_SCHEMA_INVALID', '用量查询范围或排序无效')
   }
-  return { run_id, order: order as UsageQuery['order'], group, page, role, detail, attempt, call_page }
+  return { run_id, order: order as UsageQuery['order'], group, page, role, detail, attempt, call_page, brain_page }
 }
 
 function sum(values: (number | null)[]) {
@@ -89,6 +92,7 @@ export function readRunUsage(db: Db, secret: string, query: UsageQuery) {
 
     const identities = new Map<string, string>()
     const assignee = readNodeAssignees(tx, run_id, (id, identity) => identities.set(id, identity))
+    const journal = brainJournal(planActivity(tx,run.task_id,run_id))
     const read = verifiedAttempts(tx, secret)
     const roles = new Map<string, Bucket>()
     const all: Attempt[] = []
@@ -107,12 +111,14 @@ export function readRunUsage(db: Db, secret: string, query: UsageQuery) {
         : node.node_type === 'approval' ? '用户' : node.node_type !== 'agent' ? '流程控制'
         : who?.kind === 'default' ? '默认执行者' : '角色未记录'
       const identity = identities.get(node.node_run_id) ?? actor
-      const receipts = node.node_type === 'agent' ? lineage.map(n => read(n, who?.kind === 'role' ? who.version : null)) : []
+      const title = nodes.get(node.node_id)?.title || node.node_id
+      const receipts = node.node_type === 'agent' ? lineage.map(n => read(n, who?.kind === 'role' ? who.version : null,
+        events => journal.observe(events,{usage_id:id,number:sequence,actor,step:title}))) : []
       const attempts = receipts.flatMap(r => r.attempts)
       if (query.detail === id) detail = executionDetail(id, attempts, query)
       const values = summarize(attempts)
       const item: UsageRow = {
-        ...values, id, node_id: node.node_id, sequence, actor, title: nodes.get(node.node_id)?.title || node.node_id, step_count: 1,
+        ...values, id, node_id: node.node_id, sequence, actor, title, step_count: 1,
         state: node.node_type !== 'agent' ? 'system' : values.tokens !== null ? 'measured'
           : !attempts.length ? receipts.at(-1)?.inactive ?? 'queued' : ['leased','dispatched','started','verifying'].includes(node.status) ? 'pending' : 'unreported',
       }
@@ -146,6 +152,7 @@ export function readRunUsage(db: Db, secret: string, query: UsageQuery) {
       })
     }
     const data: RunUsage = {
+      brain: journal.finish(query.brain_page ?? 1),
       task_id: run.task_id, run_id, group, order, page, items, count: list.length, total: summarize(all),
       highlights, peak_tokens: highlights.tokens?.value ?? 0, peak_elapsed: highlights.elapsed?.value ?? 0,
       peak_calls: highlights.calls?.value ?? 0,

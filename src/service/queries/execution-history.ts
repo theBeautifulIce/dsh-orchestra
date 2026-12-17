@@ -98,6 +98,12 @@ export function describeEvent(type: string, payload: string | null): Detail[] {
     add(details,'原步骤',body.previous_node_run_id)
     add(details,'复用成果数',Array.isArray(body.artifacts) ? body.artifacts.length : undefined)
   }
+  if (type === 'executor.progress_review' || type === NATIVE_REVIEW_EVENT) {
+    const meter = object(type === NATIVE_REVIEW_EVENT ? object(body.model).meter : body.meter)
+    add(details,'主脑用量（Token）',meter.tokens)
+    add(details,'主脑耗时（毫秒）',meter.elapsed)
+    if (meter.partial === true) add(details,'统计范围','已回传部分')
+  }
   if (type === 'executor.progress_review') {
     const reasons: Record<string,string> = { producing:'仍在生成内容', tool_progress:'有新工具结果', tool_pending:'工具仍在执行',
       no_progress:'没有新进展', repeated_failure:'重复调用或连续失败', insufficient:'进展证据不足' }

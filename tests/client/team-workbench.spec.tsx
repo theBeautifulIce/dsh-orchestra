@@ -133,3 +133,39 @@ it('supports creation from zero, protects drafts, toggles availability and confi
   expect(panel.text()).toContain('暂无团队')
   expect(requests.some(r => r.action === 'team-propose')).toBe(false)
 })
+
+it('opens attention in its originating ledger and returns to the same selection without issuing any management action',async()=>{
+  const requests:string[]=[]
+  const task={task_id:'t1',title:'北岸双语发布包',status:'running',lane:'attention',current_run_id:'r1',run_count:1,
+    step_total:36,step_done:17,open_decision_count:1,attention_reason:'核对三步返工',
+    next_action:{kind:'decision',label:'核对返工决定',decision_id:'d1',run_id:'r1'},
+    flow:{run_id:'r1',steps:[{node_run_id:'n1',node_type:'agent',title:'迁移说明',actor:'技术编辑',status:'started'}]}}
+  const origin={ledger_id:'report-only',workspace_id:'w',session_id:'s',source_state:'archived',read_only:true}
+  vi.stubGlobal('fetch', async(input:RequestInfo|URL,init?:RequestInit)=>{
+    const request=new URL(String(input),'http://localhost').searchParams
+    const u=new URL(request.get('path')!,'http://localhost')
+    requests.push([init?.method,request.get('scope'),request.get('ledgerId'),u.pathname].join('/'))
+    if(u.pathname==='/v1/local-task-center'){
+      const lane=u.searchParams.get('lane')
+      return ok({items:lane?[{task_id:task.task_id,task,origin}]:[],decisions:[],total:1,pending_decisions:1,next_cursor:null,
+        lane_counts:{attention:1,running:0,upcoming:0,finished:0},workspaces:[{id:'w',label:'北岸'}],
+        ledger_count:1,unavailable_ledgers:0,captured_at:'2026-12-16T01:00:00Z'})
+    }
+    if(u.pathname==='/v1/local-roles')return ok({teams:[],roles:[]})
+    if(u.pathname==='/v1/tasks/get')return ok(task)
+    return ok({items:[]})
+  })
+  const panel=await renderPanel(<DshTaskCenter/>)
+  clean.push(panel.unmount)
+  const click=async(label:string)=>{await panel.click(button(panel,label));await panel.flush()}
+  await click('主脑')
+  await click('待处理1')
+  expect(panel.text()).toContain('技术编辑 · 迁移说明')
+  expect(panel.text()).toContain('来源已归档')
+  expect(panel.findAll('button').some(b=>b.textContent==='核对返工决定')).toBe(false)
+  await click('查看任务　→')
+  expect(requests).toContain('GET/task-center/report-only//v1/tasks/get')
+  await click('返回主脑')
+  expect(button(panel,'待处理1').getAttribute('aria-pressed')).toBe('true')
+  expect(requests.some(r=>r.includes('task-manage'))).toBe(false)
+})

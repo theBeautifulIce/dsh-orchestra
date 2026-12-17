@@ -1,4 +1,5 @@
 import type { PlanAssignmentCommand } from '../core/plan-assignment.ts'
+import { newPlanObservation, carryPlanObservation } from './plan-usage.ts'
 import { editPlanAssignment, assertAssignmentCurrent } from './plan-assignment.ts'
 import { roleFitHints } from '../core/role-fit-hints.ts'
 import { assertRolesAcceptNewRun, pinRoles, roleCandidates } from './fixed-roles.ts'
@@ -435,9 +436,10 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
       finishDraftRevision(tx, revision, id, actor, now)
       bindChatPlan(tx, origin, id)
       if (origin) bindPlanningProgress(tx, origin.requestKey, origin.sourceScope, id, proposal.title, Date.parse(now), Boolean(origin.consumeAnswer&&!quality.ready))
+      const {idempotencyKey, planning} = newPlanObservation(id,compileScope)
       appendEvent(tx, {
-        type: 'task_plan.proposed',
-        payload: { plan_id: id, content_hash: hash, quality_ready: quality.ready, auto_workflow_id: workflowId },
+        type: 'task_plan.proposed', idempotencyKey,
+        payload: { plan_id: id, planning, content_hash: hash, quality_ready: quality.ready, auto_workflow_id: workflowId },
       })
       return { definition: result.definition, definition_hash: result.definition_hash }
     })
@@ -632,7 +634,8 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
           finishDraftRevision(tx, revision, id, actor, now)
           bindChatPlan(tx, origin, id)
           if (origin) bindPlanningProgress(tx, origin.requestKey, origin.sourceScope, id, proposal.title, Date.parse(now), Boolean(origin.consumeAnswer&&!quality.ready))
-          appendEvent(tx, { type: 'task_plan.proposed', payload: { plan_id: id, content_hash: hash, quality_ready: quality.ready } })
+          const {idempotencyKey, planning} = newPlanObservation(id,compileScope)
+          appendEvent(tx, { type: 'task_plan.proposed', idempotencyKey, payload: { plan_id: id, planning, content_hash: hash, quality_ready: quality.ready } })
         })
         return get(id, actor, origin?.sourceScope)
       }
@@ -825,7 +828,8 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
           [input.plan_id,id,requestHashOf('plan.materials',{...input,actor}),now])
         tx.run('UPDATE chat_task_receipts SET plan_id=? WHERE plan_id=?',[id,input.plan_id])
         tx.run('UPDATE chat_planning_progress SET plan_id=?,title=?,updated_ms=? WHERE plan_id=?',[id,view.proposal.title,Date.parse(now),input.plan_id])
-        appendEvent(tx,{ type:'task_plan.proposed',payload:{ plan_id:id,content_hash:contentHash,materials_count:materials.length } })
+        const {idempotencyKey,planning}=carryPlanObservation(tx,id,input)
+        appendEvent(tx,{ type:'task_plan.proposed',idempotencyKey,payload:{ plan_id:id,planning,content_hash:contentHash,materials_count:materials.length } })
         const updated = tx.get<PlanRow>(PLAN_SELECT + ' WHERE p.plan_id=?', [id])!
         return viewOf(updated, tx, Date.parse(now))
       }).result })

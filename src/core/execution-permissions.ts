@@ -27,7 +27,7 @@ export type NativeReviewReceipt = {
   call_id: string; tool: string; arguments_hash: string; policy_hash: string;
   declared_effect: NativeToolEffect; decision: 'allow' | 'deny' | 'ask';
   actor: 'brain' | 'host' | 'policy'; reason_code: NativeReviewDecision['reason_code'] | 'host_requires_human' | 'host_denied' | 'opaque_code_human' | 'user_mode_human' | 'brain_unavailable' | 'brain_review_timeout';
-  model?: { provider: string; model: string; reasoning_effort: string | null; completed: boolean };
+  model?: { provider: string; model: string; reasoning_effort: string | null; completed: boolean; meter?: import('./brain-usage.ts').BrainMeasurement };
   model_reason_hash?: string;
 }
 export type RoleHumanReceipt = Pick<NativeReviewReceipt,'node_run_id'|'attempt'|'action_generation'|'executor_session_id'|'call_id'|'tool'|'arguments_hash'|'policy_hash'> & {

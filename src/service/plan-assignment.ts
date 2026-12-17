@@ -14,6 +14,7 @@ import { assertRolesAcceptNewRun, pinRoles, roleCandidates } from './fixed-roles
 import { isProfileLedger } from './local-profile-authority.ts'
 import { assertLocalBoundSource, bindLocalPlanSource, localAuthorityScope, scopedOperationFields } from './local-task-authority.ts'
 import { localWorkflowWorkspace } from './local-workflow-directory.ts'
+import { carryPlanObservation } from './plan-usage.ts'
 import { readDraftMaterial } from './plan-materials.ts'
 import { withReadTx, type ReadTx } from './queries/read-tx.ts'
 import { teamDirectory } from './role-teams.ts'
@@ -208,7 +209,8 @@ export function editPlanAssignment(systems: Services, request: PlanAssignmentCom
           next.hash,uuidv7(),now,ctx.row.owner_task_id,ctx.row.auto_workflow_id])
       bindLocalPlanSource(tx,id,scope)
       finishDraftRevision(tx, {reference:base,requestHash}, id, actor, now)
-      appendEvent(tx,{type:'task_plan.assignment_updated',payload:{plan_id:id,previous_plan_id:base.plan_id,
+      const {idempotencyKey,planning}=carryPlanObservation(tx,id,base)
+      appendEvent(tx,{type:'task_plan.assignment_updated',idempotencyKey,payload:{plan_id:id,planning,previous_plan_id:base.plan_id,
         content_hash:next.hash,team_id:next.team?.id,team_revision:next.team?.revision,changes:next.changes.length}})
       return { id }
     })

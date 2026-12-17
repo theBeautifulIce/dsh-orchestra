@@ -21,6 +21,8 @@ export const usageStyles = `
 .run-usage .ru-heading button.ru-toggle{font-weight:700;border:0;font-size:15px;padding-inline:0 4px}
 .run-usage .ru-heading button.ru-toggle span{display:inline-block;width:18px}
 .run-usage .ru-options button[aria-pressed=true]{background:var(--ru-ink);color:#fff;border-color:var(--ru-ink)}
+[data-orchestra-style=endfield] .run-usage .ru-line.ru-options button[aria-pressed=true]{
+ background:#17181b!important;color:#fff!important;box-shadow:inset 0 -3px #fffa00!important}
 .run-usage .ru-options button{border-radius:0;min-width:54px}
 .run-usage button.ru-row{
   font:inherit;font-variant-numeric:tabular-nums;display:grid;grid-template-columns:minmax(0,1.3fr) repeat(2,minmax(0,1fr)) 14px;gap:18px;

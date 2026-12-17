@@ -18,12 +18,13 @@ type Props = {
   mode: 'mind' | 'teams'
   leaveGuard: RoleLeaveGuard
   onPlan?: (entry: TeamEntry) => void
+  supervision?: import('react').ReactNode
   navigate: (mode: Props['mode'] | 'roles') => void
 }
 const targetOf = (entry?: TeamEntry) => entry ? { team_id: entry.id, base: entry.revision } : null
 const example = '创建一个开发交付团队，包含产品经理、开发工程师和独立复核员，明确每个角色的交付物。'
 
-export function TeamWorkbench({ mode, leaveGuard, navigate, onPlan }: Props) {
+export function TeamWorkbench({ mode, leaveGuard, navigate, onPlan, supervision }: Props) {
   const mind = mode === 'mind'
   const client = useMemo(() => centerClient(), [])
   const writer = useMemo(() => createApiClient(localPanelBase, createCenterFetcher('role-manager')), [])
@@ -189,6 +190,8 @@ export function TeamWorkbench({ mode, leaveGuard, navigate, onPlan }: Props) {
         <button disabled={!!busy} onClick={() => jump(mind ? 'teams' : 'roles')}>{mind ? '团队管理' : '返回角色管理'}</button>
         {!mind && <button disabled={!!busy} onClick={() => jump('mind')}>主脑组队</button>}
         <button disabled={!view || !!busy || dirty} onClick={() => records()}>变更记录</button>
+        {mind && <button disabled={!view || !!busy} className="tm-primary"
+          onClick={()=>{prompt.current?.focus();prompt.current?.scrollIntoView?.({block:'center'})}}>团队指令 ↓</button>}
         <button className={mind ? '' : 'tm-primary'} disabled={!view || !!busy || dirty} onClick={() => begin()}>＋ 新建团队</button>
       </div>}
       {history && <button disabled={!!busy} onClick={reset}>返回{mind ? '主脑' : '团队管理'}</button>}
@@ -211,6 +214,7 @@ export function TeamWorkbench({ mode, leaveGuard, navigate, onPlan }: Props) {
       }}>转为手动草稿</button>}
       <button disabled={!!busy} onClick={() => leaveGuard.current?.(refresh)}>{dirty ? '重新加载目录' : '刷新'}</button>
     </div>}
+    {mind && !draft && !history && !exit && supervision}
     {view && <fieldset disabled={!!busy || !!exit} className="tm-body">
       {history ? <section className="tm-block">
         <div className="tm-row"><p>展开一条记录，核对变更前后的分工。</p>

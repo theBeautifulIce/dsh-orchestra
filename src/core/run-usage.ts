@@ -13,6 +13,7 @@ export type UsageQuery = {
   detail?: string
   attempt?: number
   call_page?: number
+  brain_page?: number
 }
 export const usagePageSize = 5
 export const usageCallPage = 4
@@ -36,6 +37,7 @@ export type UsageRow = UsageValues & {
   state: 'measured' | 'queued' | 'pending' | 'unreported' | 'system' | 'skipped' | 'cancelled'
 }
 export type RunUsage = {
+  brain?: import('./brain-usage.ts').BrainJournal
   task_id: string
   run_id: string
   group: UsageQuery['group']

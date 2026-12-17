@@ -1,5 +1,6 @@
 // Observations never authorize work. The separate in-memory route pin below
 // belongs to this live request only; no persisted receipt is read as authority.
+import { planningMeter } from './brain-usage.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
 import { sha256Hex } from './canonical.ts'
@@ -10,10 +11,11 @@ export type EvidencePhase = 'handoff'|'handoff_context'|'materials'|'requirement
 type Scope = {source_scope:string;request_key:string|null;entry:'orc'|'panel'}
 type RecordValue = Record<string,unknown>
 type PlanningRoute = {provider:string;model:string;reasoningEffort?:string|null}
-type Trace = {route?:PlanningRoute;routePrepared?:boolean;identity:Scope;id:string;seq:number;failures:number;closed:boolean;sink:(record:RecordValue)=>void}
+type Trace = {meter:ReturnType<typeof planningMeter>;route?:PlanningRoute;routePrepared?:boolean;identity:Scope;id:string;seq:number;failures:number;closed:boolean;sink:(record:RecordValue)=>void}
 const local = new AsyncLocalStorage<{trace:Trace;phase:EvidencePhase}>()
 function emit(trace:Trace,event:string,fields:RecordValue={}) {
   if(trace.closed)return
+  try { trace.meter.observe(event,fields) } catch { trace.failures++ }
   try { trace.sink({ ...fields, ...trace.identity, version:1, trace_id:trace.id, ordinal:++trace.seq, event, at_ms:Date.now() }) }
   catch { trace.failures++ }
 }
@@ -42,13 +44,19 @@ export async function withPlanningEvidence<T>(identity:Scope,sink:Trace['sink'],
   const current=local.getStore()
   if(current&&!current.trace.closed&&current.trace.identity.source_scope===identity.source_scope
     &&current.trace.identity.request_key===identity.request_key&&current.trace.identity.entry===identity.entry)return work()
-  const trace:Trace={identity,id:randomUUID(),seq:0,failures:0,closed:false,sink}
+  const trace:Trace={meter:planningMeter(),identity,id:randomUUID(),seq:0,failures:0,closed:false,sink}
   return local.run({trace,phase:identity.entry==='orc'?'handoff':'unclassified'},async()=>{
     emit(trace,'trace_started')
     let outcome='returned'
     try { return await work() } catch(error){outcome='threw';throw error}
     finally { emit(trace,'trace_closed',{outcome,recording_failures:trace.failures});trace.closed=true }
   })
+}
+export function planningMeasurement(scope: string) {
+  const trace = local.getStore()?.trace
+  if (!trace || trace.closed || trace.identity.source_scope !== scope) return
+  const totals = trace.meter.snapshot()
+  return totals && { ...totals, partial:totals.partial || trace.failures > 0 }
 }
 export function inPlanningPhase<T>(phase:EvidencePhase,work:()=>T):T {
   const scope=local.getStore();return scope?local.run({...scope,phase},work):work()

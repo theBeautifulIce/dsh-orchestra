@@ -22,7 +22,7 @@ import { collectLedgerPage, type LedgerPage, compareKeys, taskKey, decisionKey, 
   decisionRow, taskIndexSelect, DECISION_COLUMNS, DECISION_FROM, type IndexedTask, type IndexedTaskRow, type IndexedDecision,
   type PageKey, type PageKind } from './local-management-queries.ts'
 
-export type LocalIndexParams = { records?:RecordKind; query?: string; workspace?: string; archived?: boolean | 2; cursor?: string; decisionCursor?: string; limit?: number; view?: GlobalTaskView; viewOnly?: boolean }
+export type LocalIndexParams = { lane?:import('../core/task-workspace.ts').TaskLaneFilter; records?:RecordKind; query?: string; workspace?: string; archived?: boolean | 2; cursor?: string; decisionCursor?: string; limit?: number; view?: GlobalTaskView; viewOnly?: boolean }
 export type { IndexedTask, IndexedTaskRow } from './local-management-queries.ts'
 
 const SCAN_BUDGET_MS = 15000
@@ -73,13 +73,13 @@ export async function scanLocalTaskProjection(directory:string,registry:LocalReg
   }
   check()
   const baseFilter={query:filter.query,workspace:filter.workspace,limit:filter.limit}
-  const filters={task:digest({...baseFilter,archived:filter.archived}),decision:digest(params.view==='decisions'&&filter.query?{...baseFilter,subjects:true}:baseFilter),effect:digest(filter),record:digest({...filter,kind:params.records??null})}
+  const filters={task:digest({...baseFilter,archived:filter.archived,...(params.lane && { lane:params.lane })}),decision:digest(params.view==='decisions'&&filter.query?{...baseFilter,subjects:true}:baseFilter),effect:digest(filter),record:digest({...filter,kind:params.records??null})}
   const effectView=params.view==='effects',overview=params.view==='overview'
   const recordCursor=params.records?readCursor(params.cursor,'record',filters.record,now):undefined
   const taskCursor=effectView||params.records?undefined:readCursor(params.cursor,'task',filters.task,now)
   const decisionCursor=readCursor(params.decisionCursor,'decision',filters.decision,now)
   const effectCursor=effectView?readCursor(params.cursor,'effect',filters.effect,now):undefined
-  const plan={...filter,records:params.records,recordAfter:recordCursor?.after,limit:filter.limit+1,overview,effects:effectView,
+  const plan={...filter,lane:params.lane,records:params.records,recordAfter:recordCursor?.after,limit:filter.limit+1,overview,effects:effectView,
     tasks:!effectView&&!overview&&(params.view!=='decisions'||Boolean(taskCursor)),
     decisions:!effectView&&!overview&&(!params.viewOnly||params.view==='decisions'||Boolean(decisionCursor)),
     taskAfter:taskCursor?.after,decisionAfter:decisionCursor?.after,effectAfter:effectCursor?.after}

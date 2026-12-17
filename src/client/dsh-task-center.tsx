@@ -5,6 +5,7 @@ import { PluginUpdates } from './panel/plugin-updates.tsx'
 import { DisplayPreferenceSettings } from './panel/display-preference-settings.tsx'
 import { centerClient, createCenterFetcher, localPanelBase, resolveCenterOrigin } from './dsh-task-center-api.ts'
 import { TeamPlanContext, type TeamPlanHint } from './panel/team-plan-context.ts'
+import { MindDesk, firstMindView, type MindView } from './panel/mind-desk.tsx'
 import { TeamWorkbench } from './panel/team-workbench.tsx'
 import { RoleManager } from './panel/role-manager.tsx'
 import { taskDetailRead } from './api/task-detail-read.ts'
@@ -118,6 +119,7 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
  },[])
  const [filterOpen,setFilterOpen]=useState(false)
  const [directory,setDirectory]=useState<'roles'|'teams'|'mind'>()
+ const [mindView,setMindView]=useState<MindView>(firstMindView)
  const [teamPlan,setTeamPlan]=useState<TeamPlanHint>()
  const showRoles=!!directory
  const [approvalTab,setApprovalTab]=useState<ApprovalTab>('pending')
@@ -198,7 +200,7 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
  function decisionTarget(row:GlobalDecisionRow):Target {
   return {origin:row.origin,taskId:row.task_id,runId:row.run_id,decisionId:row.decision_id}
  }
- const backLabel = resourceRoute==='workflows'?'返回流程目录':showRoles?'返回角色管理':route === 'results' ? '返回结果管理' : route === 'overview' ? '返回总览' : route === 'decisions' ? '返回审批中心' : route === 'effects' ? '返回操作核验' : '返回全部任务'
+ const backLabel = resourceRoute==='workflows'?'返回流程目录':directory==='mind'?'返回主脑':showRoles?'返回角色管理':route === 'results' ? '返回结果管理' : route === 'overview' ? '返回总览' : route === 'decisions' ? '返回审批中心' : route === 'effects' ? '返回操作核验' : '返回全部任务'
  function openSource(next: PanelRoute) {
    dismissReceipt()
    if (sourceFetcher) setSourceRoute({route:next, fetcher:sourceFetcher})
@@ -253,6 +255,17 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
      const go=()=>read({origin,taskId,runId})
      if(roleLeave.current)roleLeave.current(go);else go()
    }}/>:<TeamWorkbench key={directory} mode={directory} leaveGuard={roleLeave} navigate={setDirectory}
+      supervision={directory==='mind'&&<MindDesk client={client} view={mindView} setView={setMindView} apiFor={apiFor}
+        settings={sourceFetcher?()=>navigate('settings'):undefined}
+        manageable={(snapshot,origin)=>executionReady(snapshot)&&sourceCanManage(origin)}
+        record={row=>roleLeave.current?.(()=>read({origin:row.origin,taskId:row.task_id,runId:row.run_id,nodeRunId:row.node_run_id??undefined}))}
+        open={(row,act)=>roleLeave.current?.(()=>{
+          const action=act?row.task.next_action:undefined
+          const target={origin:row.origin,taskId:row.task_id,runId:action?.run_id??row.task.current_run_id??undefined,
+            action,nodeRunId:action?.node_run_id??undefined,decisionId:action?.kind==='decision'?action.decision_id??undefined:undefined}
+          if(action)beginManage(target)
+          else read(target)
+        })}/>}
       onPlan={entry=>{setChosenSource('');setTeamPlan({id:entry.id,revision:entry.revision,name:entry.definition.name})}}/>}
  </PanelShell>
  if(resourceRoute==='workflows'&&!readTarget&&!manage)return <GlobalWorkflows onNavigate={navigate}
@@ -271,7 +284,7 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
    </section></PanelShell>
  if(manage)return <ManageTarget target={manage} backLabel={backLabel} onBack={back} onRead={()=>read(manage)} clientCommands={clientCommands}/>
  if(sourceRoute && sourceRoute.fetcher===sourceFetcher)return <div className="local-center-focus" data-orchestra-style={preferences.panelStyle}><style>{css}</style><style>{PANEL_THEME_CSS}</style><div className="local-center-back"><button type="button" onClick={back}>{backLabel}</button><span>来源工具 · 当前选定会话（仅此区域）</span>{sourceRoute.route==='settings'&&archiveLink}</div><PanelHost baseUrl={localPanelBase} fetcher={sourceRoute.fetcher} key={sourceRoute.route} initialRoute={sourceRoute.route} onGlobalNavigate={navigate} scopeLabel="当前来源会话" workflowLaunchRequiresPlan clientCommands={clientCommands}/></div>
- return <PanelShell rolesEnabled activeRoute={route} onNavigate={navigate} serviceConnected={confirmedIndex} snapshotStale={!!error || unreadableIndex} streamStatus="polling">
+ return <PanelShell rolesEnabled activeRoute={directory==='mind'?'mind':route} onNavigate={navigate} serviceConnected={confirmedIndex} snapshotStale={!!error || unreadableIndex} streamStatus="polling">
  <style>{TASK_WORKSPACE_CSS}</style><style>{css}</style>
  {showArchive?<LegacyArchive backLabel={backLabel} onClose={()=>{dismissReceipt();setShowArchive(false)}}/>:readTarget?<ReadTarget backLabel={backLabel} key={JSON.stringify([readTarget.origin.ledger_id,readTarget.taskId,readTarget.runId,readTarget.decisionId,readTarget.nodeRunId])} target={readTarget} onBack={()=>{dismissReceipt();setReadTarget(undefined)}} onManage={runId=>beginManage({...readTarget,runId:runId??readTarget.runId})}/>:route==='overview'?<GlobalOverview page={page} error={error} pending={pending} hasSource={!!sourceFetcher} onRetry={()=>setRefreshNonce(n=>n+1)} onNavigate={navigateFromOverview} onOpen={open} originLabel={originLabel}>
    {receiptError && <p role="alert">{receiptError}</p>}

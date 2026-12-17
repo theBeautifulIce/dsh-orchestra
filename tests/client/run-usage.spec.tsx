@@ -110,3 +110,28 @@ it('makes the previous page inert while changing dimensions, without reinterpret
     expect(v.findAll('.ru-row')[0]?.textContent).toContain('技术编辑')
   } finally { v.unmount() }
 })
+
+it('keeps the supervisor visible with a collapsed chart and links an escalation back to its original execution',async()=>{
+  const service=createFakeService(({params})=>{
+    const result=reply(params)
+    if(!result.ok)throw Error('unavailable')
+    return {ok:true,data:{...(result.data as object),brain:{count:1,page:1,tokens:41,elapsed:700,partial:false,
+      items:[{kind:'tool',actor:'技术编辑',model:'核对模型',usage_id:'id1',number:1,step:'核对数据',attempt:2,at:'2026-12-17T02:00:00Z',
+        tool:'read',summary:'转人工审核',basis:'核对范围',escalation:true,tokens:41,elapsed:700}]}}}
+  })
+  const api=createResourcesApi(createApiClient('http://panel.test',service.fetcher))
+  const view=await renderPanel(<RunUsageChart api={api} taskId="t1" runId="r1" reload={0}/>)
+  const click=async(s:string)=>view.click(view.findAll('button').find(b=>b.textContent?.includes(s))!)
+  try {
+    await view.flush()
+    await click('执行统计')
+    await click('主脑记录')
+    expect(view.text()).toContain('主脑用量')
+    expect(view.findAll('.bj-path')[0]?.textContent).toContain('技术编辑→主脑审核→用户')
+    await click('查看本次执行')
+    await view.flush()
+    expect(service.lastCall()?.params.get('attempt')).toBe('2')
+    expect(view.text()).toContain('第 2 次执行')
+    expect(service.calls.every(call=>call.path==='/v1/run-usage')).toBe(true)
+  } finally {view.unmount()}
+})

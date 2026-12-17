@@ -115,6 +115,7 @@ function fixture(mode: ExecutionPermissionMode, review: unknown = { decision: 'a
   const context = { agents: { get: (id: string) => live.get(id) }, llm: {
     listModels: async () => [{ id: 'm' }],
     prepareCall: async (config: unknown) => { reviewRoutes.push(config); return { config, async *stream() {
+      yield { type: 'usage', usage:{ inputTokens:40, outputTokens:11, totalTokens:51 } }
       yield { type: 'block-end', block: { type: 'text', text: JSON.stringify(review) } }
       yield { type: 'finish', reason: { kind: 'stop' } }
     } } },
@@ -327,7 +328,7 @@ it('主脑使用配置路由并在实际工具派发前登记，重复调用与�
     const c=f.call('read','review-once')
     expect(await f.pre(c)).toEqual({kind:'allow'})
     expect(f.reviewRoutes).toEqual([expect.objectContaining(selected)])
-    expect(f.nativeReviews).toHaveBeenCalledWith(expect.objectContaining({tool:'read',call_id:'review-once',actor:'brain',decision:'allow',model:{provider:selected.provider,model:selected.model,reasoning_effort:'high',completed:true}}))
+    expect(f.nativeReviews).toHaveBeenCalledWith(expect.objectContaining({tool:'read',call_id:'review-once',actor:'brain',decision:'allow',model:{provider:selected.provider,model:selected.model,reasoning_effort:'high',completed:true,meter:{tokens:51,partial:false,elapsed:expect.any(Number)}}}))
     const body=vi.fn(async (): Promise<ToolExecutionResult> => ({content:[],isError:false,value:{}}))
     await expect(f.run(c,body)).resolves.toMatchObject({isError:false})
     await expect(f.run(c,body)).rejects.toMatchObject({code:'FORBIDDEN'})

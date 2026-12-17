@@ -11,7 +11,7 @@ export const progressVerdict = z.strictObject({
   decision: z.enum(['continue', 'stalled', 'uncertain']),
   reason: z.enum(['producing', 'tool_progress', 'tool_pending', 'repeated_failure', 'no_progress', 'insufficient']),
 })
-export type ProgressVerdict = z.infer<typeof progressVerdict> & { model?: string; provider?: string }
+export type ProgressVerdict = z.infer<typeof progressVerdict> & { model?: string; provider?: string; meter?: import('../core/brain-usage.ts').BrainMeasurement }
 export type ReviewProgress = (binding: ResidentAttemptBinding, facts: ProgressFacts, signal: AbortSignal) => Promise<ProgressVerdict>
 export const REVIEW_INSTRUCTIONS = [
   '你只判断这一步是否仍在正常推进。只使用宿主本轮统计，不调用工具，不作权限或成果审批。',
@@ -97,7 +97,7 @@ export function progressWindow(timeout: number, binding: ResidentAttemptBinding,
     const extend = normal || grace
     const next = extend ? Math.max(timeout, 30_000) : 0
     record({ ...facts, decision: result?.decision ?? 'unavailable', reason: result?.reason ?? 'insufficient',
-      model: result?.model, provider: result?.provider, next_ms: next,
+      model: result?.model, provider: result?.provider, meter:result?.meter, next_ms: next,
       outcome: normal ? 'extended' : grace ? 'grace' : 'observe', advanced, looping })
     previous = sample
     usedGrace = !normal

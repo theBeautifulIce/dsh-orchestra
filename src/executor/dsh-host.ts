@@ -34,7 +34,7 @@ import { createRoleCallReviewer } from './fixed-role-review.ts'
 import { roleMemoryReader, registerMemoryDelegation, readOriginMemory } from './fixed-role-memory.ts'
 import { readRoleDelivery, roleReportGuide } from '../core/fixed-role-report.ts'
 import { readExecutionCompletion, validateDshCompletionReport } from '../core/execution-completion.ts'
-import { createDshJsonCompletion } from './dsh-json.ts'
+import { createDshReview } from './dsh-json.ts'
 import {
   applyDshPermission,
   captureDshPermission,
@@ -154,7 +154,7 @@ export function createDshExecutor(options: ExecutionCatalogOptions & {
   onRoleHumanDecision?: (receipt: import('../core/execution-permissions.ts').RoleHumanReceipt) => void
   onNativeApprovalPending?: (input: { nodeRunId: string; executorSessionId: string; callId: string; tool: string; mode: 'brain' | 'user'; requiresHuman: true }) => (() => void) | void
 }) {
-  const reviewNative = createDshJsonCompletion(options.context.llm)
+  const reviewNative = createDshReview(options.context.llm)
   async function reviewBusinessCall(parent:DshAgent,task:string|undefined,tool:string,args:unknown,policy:NativeExecutionPolicy,effect:NativeReviewReceipt['declared_effect'],signal:AbortSignal,live:()=>void) {
     const reviewSignal=AbortSignal.any([signal,AbortSignal.timeout(NATIVE_REVIEW_TIMEOUT_MS)])
     let observed:NativeReviewReceipt['model']
@@ -165,7 +165,8 @@ export function createDshExecutor(options: ExecutionCatalogOptions & {
       live();reviewSignal.throwIfAborted()
       if(!reviewNative||!selected)return fallback('brain_unavailable')
       const result=nativeReviewSchema.parse(await reviewNative(selected,NATIVE_REVIEW_INSTRUCTIONS,{task,tool,arguments:args,declared_effect:effect,constraints:policy},
-        reviewSignal,live,undefined,prepared=>{observed={provider:prepared.provider,model:prepared.model,reasoning_effort:prepared.reasoningEffort??null,completed:false}}))
+        reviewSignal,live,{prepared:prepared=>{observed={provider:prepared.provider,model:prepared.model,reasoning_effort:prepared.reasoningEffort??null,completed:false}},
+        measured:meter=>{if(observed)observed={...observed,meter}}}))
       reviewSignal.throwIfAborted();live()
       if(!observed)return fallback('brain_unavailable')
       return {...decideNativeReview(effect,result),actor:'brain' as const,model:{...observed,completed:true},model_reason_hash:sha256Hex(result.reason)}
@@ -650,8 +651,6 @@ export function createDshExecutor(options: ExecutionCatalogOptions & {
             if (hostDecision.kind === 'ask') return settle('ask','host','host_requires_human')
             if (hostDecision.kind !== 'allow') return hostDecision
             if (execution.name === 'run_code') return settle('ask','policy','opaque_code_human')
-            // One bounded call, including route resolution. The existing JSON
-            // transport verifies the prepared provider/model/effort and has no tools.
             try {
               const result=await reviewBusinessCall(parent,child?.sent?.instruction,execution.name,execution.arguments,nativePolicy!,effect,signal,()=>checkCurrent(false))
               checkCurrent()
@@ -1223,9 +1222,10 @@ export function createDshExecutor(options: ExecutionCatalogOptions & {
       const route = await waitForCatalog(Promise.resolve(options.resolveNativeReviewModel!(parent,signal)),signal)
       verify()
       if (!route || !reviewNative) throw new OrchError('SERVICE_UNAVAILABLE','主脑模型暂不可用')
-      const verdict = progressVerdict.parse(await reviewNative(route,REVIEW_INSTRUCTIONS,facts,signal,verify))
+      let meter: import('../core/brain-usage.ts').BrainMeasurement | undefined
+      const verdict = progressVerdict.parse(await reviewNative(route,REVIEW_INSTRUCTIONS,facts,signal,verify,{measured:value=>{meter=value}}))
       verify()
-      return { ...verdict, provider:route.provider, model:route.model }
+      return { ...verdict, provider:route.provider, model:route.model, meter }
     } : undefined,
     observeAttempt(binding) {
       const child = residentAttempt(binding)

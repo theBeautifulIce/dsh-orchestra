@@ -340,6 +340,17 @@ it('overview reads a bounded preview but counts the complete authorized index', 
     const firstPage = await (await test.request('/v1/local-task-center?view=tasks')).json()
     expect(firstPage.data.items).toHaveLength(20)
     expect(firstPage.data.items.every((row:{task:{lane:string}})=>row.task.lane==='running')).toBe(true)
+    const desk = '/v1/local-task-center?view=tasks&projection=view&limit=5&lane='
+    const attention = await (await test.request(desk+'attention')).json()
+    expect(attention.data.items).toMatchObject([{task_id:attentionId,origin:{ledger_id:finished.identity},task:{lane:'attention'}}])
+    expect(attention.data.next_cursor).toBeNull()
+    const active = await (await test.request(desk+'active')).json()
+    expect(active.data.items).toHaveLength(5)
+    expect(active.data.lane_counts).toEqual({running:25,attention:1,finished:1,upcoming:0})
+    const changed = await test.request(desk+'finished&cursor='+encodeURIComponent(active.data.next_cursor))
+    expect(changed.ok).toBe(false)
+    expect((await test.request(desk+'unknown')).status).toBe(422)
+    expect((await test.request('/v1/local-task-center?view=overview&lane=running')).status).toBe(422)
     const response = await test.request('/v1/local-task-center?view=overview&limit=20')
     expect(response.status).toBe(200)
     const data = (await response.json()).data

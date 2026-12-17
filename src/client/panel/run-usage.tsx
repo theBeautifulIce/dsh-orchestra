@@ -1,3 +1,4 @@
+import { BrainLog } from './brain-journal.tsx'
 import { Fragment, useEffect, useId, useRef, useState } from 'react'
 import { usageSort, usagePageSize, usageCallPage, type RunUsage, type UsageRow, type UsageQuery } from '../../core/run-usage.ts'
 import { operatorStatus } from '../../core/operator-language.ts'
@@ -77,7 +78,7 @@ export function RunUsageChart({ api, taskId, runId, reload }: Props) {
   const view = result?.api === api ? result : undefined
   const data = view?.data
   const changing = Boolean(data && (data.group !== query.group || data.order !== query.order || view?.query.role !== query.role || view?.query.page !== query.page))
-  useEffect(() => { if (!loading && open && version !== reload) setVersion(reload) }, [reload, version, loading, open])
+  useEffect(() => { if (!loading && (open || data?.brain) && version !== reload) setVersion(reload) }, [reload, version, loading, open, data?.brain])
   useEffect(() => {
     const abort = new AbortController()
     setLoading(true)
@@ -99,7 +100,7 @@ export function RunUsageChart({ api, taskId, runId, reload }: Props) {
       focus.current = null
     }
   }, [loading, data, changing])
-  const base = { run_id: runId, order: query.order, group: query.group, role: query.role }
+  const base = { run_id: runId, brain_page:query.brain_page, order: query.order, group: query.group, role: query.role }
   const update = (next: UsageQuery, target?: string) => {
     focus.current = target ?? null
     setQuery(next)
@@ -115,6 +116,15 @@ export function RunUsageChart({ api, taskId, runId, reload }: Props) {
   const total = data?.total
   return <section className="run-usage" aria-label="执行统计" ref={root}>
     <style>{usageStyles}</style>
+    {data?.brain && <BrainLog journal={data.brain} loading={loading || changing}
+      change={page=>update({...query,brain_page:page},'.bj-overview')}
+      locate={row=>{
+        if (!row.number || !row.usage_id || !row.attempt) return
+        const index=row.number-1
+        setOpen(true)
+        update({...base,group:'steps',order:'sequence',role:undefined,page:Math.floor(index/usagePageSize)+1,
+          detail:row.usage_id,attempt:row.attempt},rowSelector(index%usagePageSize))
+      }}/>}
     <div className="ru-line ru-heading">
       <button type="button" className="ru-toggle" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
         <span aria-hidden="true">{open ? '−' : '+'}</span> 执行统计</button>

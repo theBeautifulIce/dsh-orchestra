@@ -11,7 +11,7 @@ import type { ReadTx } from './read-tx.ts'
 const MAX_CHAIN_EVENTS = 10000
 const MAX_READ_BYTES = 64 * 1024 * 1024
 type NodeRow = Pick<RoleAttemptMetrics, 'node_run_id' | 'run_id' | 'node_id' | 'attempt' | 'status' | 'started_at'> & { origin_node_run_id: string | null }
-type Receipt = ChainRow & { created_at: string }
+export type Receipt = ChainRow & { created_at: string }
 export type Attempt = RoleAttemptMetrics & { complete: Record<keyof UsageTokens, boolean>; incomplete: boolean; detail: boolean }
 export const flags = (value: boolean) => Object.fromEntries(TOKEN_KEYS.map(k => [k, value])) as Record<keyof UsageTokens, boolean>
 export const validTime = (s: string | null | undefined) => typeof s === 'string' && Number.isFinite(Date.parse(s)) ? s : null
@@ -107,12 +107,13 @@ function attemptsFor(node: NodeRow, version: number | null, events: Receipt[], v
 /** Each projection owns its own budget. Verify complete chains before decoding any usage. */
 export function verifiedAttempts(tx: ReadTx, secret: string) {
   let readBytes = 0
-  return (node: NodeRow, version: number | null) => {
+  return (node: NodeRow, version: number | null, observe?: (events: readonly Receipt[]) => void) => {
     readBytes += tx.get<{ bytes: number }>('SELECT COALESCE(SUM(LENGTH(CAST(payload AS BLOB))),0) AS bytes FROM node_run_events WHERE node_run_id=?', [node.node_run_id])?.bytes ?? 0
     if (readBytes > MAX_READ_BYTES) throw new OrchError('RANGE_TOO_LARGE', '统计记录超过单次读取上限，请缩小项目范围或查看单项任务')
     const events = tx.all<Receipt>('SELECT node_run_id,seq,type,prev_hash,hash,payload,created_at FROM node_run_events WHERE node_run_id=? ORDER BY seq LIMIT ?', [node.node_run_id, MAX_CHAIN_EVENTS + 1])
     if (events.length > MAX_CHAIN_EVENTS) throw new OrchError('SERVICE_UNAVAILABLE', '单个节点的历史记录超过统计读取上限')
     if (!chainIsIntact(secret, events, readChainHead(tx, node.node_run_id))) throw new OrchError('CONFIRMATION_MISMATCH', '统计的执行记录签名无法核验')
+    observe?.(events)
     const skipped = events.some(event => event.type === 'branch.skipped') && verifiedBranchSkip(tx, secret, node.run_id, node.node_run_id)
     return attemptsFor(node, version, events, skipped)
   }

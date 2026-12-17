@@ -3,7 +3,7 @@ import type { LocatedRecord, RecordKind } from '../core/operator-records.ts'
 import { readOperatorRecords } from './queries/operator-records.ts'
 import type { QueryMemo } from './local-legacy-query-cache.ts'
 import type { GlobalDecisionRow, GlobalEffectRow, TaskLedgerOrigin } from '../core/local-task-center.ts'
-import type { TaskLane } from '../core/task-workspace.ts'
+import { matchesTaskLane, type TaskLane, type TaskLaneFilter } from '../core/task-workspace.ts'
 import { DECISION_PRIORITY_RANK, priorityRank } from '../core/decision-priority.ts'
 import { canonicalJson, sha256Hex } from '../core/canonical.ts'
 import { OrchError } from '../core/errors.ts'
@@ -88,6 +88,7 @@ function historicalRevision(ctx:ReadCtx,select:string,where:Clause,id:string,fie
 }
 
 export type ReadPlan = {
+  lane?: TaskLaneFilter
   query:string; archived:boolean | 2; limit:number; overview:boolean; tasks:boolean; decisions:boolean; effects:boolean;
   historyFolders?:readonly import('./local-history-task-folders.ts').HistoryTaskFolder[]
   records?:RecordKind; recordAfter?:PageKey; taskAfter?:PageKey; decisionAfter?:PageKey; effectAfter?:PageKey
@@ -134,7 +135,7 @@ function readTaskPage(ctx: ReadCtx, origin: TaskLedgerOrigin, plan: ReadPlan, co
   if (!plan.tasks && !plan.overview) return []
   const tasks: IndexedTaskRow[] = []
   for (const [rank, lane] of lanes.entries()) {
-    if (!counts[lane]) continue
+    if (!counts[lane] || !matchesTaskLane(lane,plan.lane)) continue
     const limit = plan.overview ? 4 : plan.limit - tasks.length
     if (limit === 0) break
     const parts = [...filters, clause('o.lane=?', lane)]

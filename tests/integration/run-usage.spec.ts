@@ -124,3 +124,30 @@ it('separates verified branch skips and pre-dispatch cancellations from missing 
   expect(data.total).toMatchObject({ attempts: 1, calls: 1, tokens: 80, elapsed: 1000, token_partial: false, elapsed_partial: false })
   expect(localTaskRead(db, query(), 'test', TEST_SECRET)).toMatchObject({ data })
 }))
+
+it('projects only reviewed actions from the signed chain, pairs user decisions and pages apart from step usage',()=>sample(db=>{
+  extend(db,8)
+  withTx(db,tx=>{
+    const append=(type:string,payload:object)=>appendNodeRunEvent(tx,TEST_SECRET,'nr1',type,{attempt:2,action_generation:2,...payload})
+    const call={executor_session_id:'source-hidden',call_id:'first',arguments_hash:'private-hash',tool:'read',
+      policy_hash:'scope',actor:'brain',decision:'ask',reason_code:'brain_review_uncertain',
+      model:{provider:'p',model:'核对模型',completed:true,meter:{tokens:41,elapsed:900,partial:false}}}
+    append('approval.native_review',call)
+    append('approval.native_review',call)
+    append('approval.role_human',{...call,decision:'deny',action_generation:1})
+    append('approval.role_human',{...call,decision:'allow',actor:'human'})
+    append('approval.native_review',{...call,actor:'host',call_id:'not-brain'})
+    append('executor.progress_review',{waiting_approval:true,decision:'unavailable'})
+    for(let i=0;i<4;i++)append('executor.progress_review',{decision:'continue',model:'核对模型',outcome:'extended',round:i+1,
+      meter:{tokens:10,elapsed:200,partial:false}})
+  })
+  const api=executionReads(db,TEST_SECRET)
+  const data=api.runUsage(query()).data
+  expect(data.brain).toMatchObject({count:5,tokens:81,elapsed:1700,partial:false,planned:false})
+  expect(data.brain?.items).toHaveLength(4)
+  expect(data.total.tokens).toBe(33)
+  const next=api.runUsage(query('&brain_page=2')).data.brain
+  expect(next?.items).toMatchObject([{kind:'tool',usage_id:'nr1',attempt:2,resolution:'approved',escalation:true}])
+  expect(JSON.stringify(next)).not.toMatch(/source-hidden|private-hash|not-brain/)
+  expect(()=>api.runUsage(query('&brain_page=-2'))).toThrow()
+}))

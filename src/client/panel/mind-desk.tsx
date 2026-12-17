@@ -1,0 +1,147 @@
+import { useEffect, useRef, useState } from 'react'
+import { flowFocusTargets } from '../../core/task-flow-summary.ts'
+import { globalTaskKey, hasReadableTaskIndex, type GlobalTaskPage, type GlobalTaskRow, type TaskLedgerOrigin } from '../../core/local-task-center.ts'
+import { matchesTaskLane, type TaskLaneFilter } from '../../core/task-workspace.ts'
+import type { LocatedRecord } from '../../core/operator-records.ts'
+import type { ApiClient } from '../api/client.ts'
+import type { ResourcesApi } from '../api/resources.ts'
+import { taskCardStatus } from './task-status.ts'
+import { RecordList } from './operator-records.tsx'
+import { mindStyles } from './mind-styles.ts'
+
+const lanes = {active:'在途任务',attention:'待处理',running:'执行中',upcoming:'待执行',finished:'已结束',brain:'工具审核记录'} as const
+type Tab = keyof typeof lanes
+export type MindView = { tab:Tab; query:string; pages:string[]; focus?:string }
+export const firstMindView:MindView = {tab:'active',query:'',pages:[]}
+type Props = {
+  client:ApiClient; apiFor(id:string):ResourcesApi; view:MindView; setView(next:MindView):void
+  open(row:GlobalTaskRow,act:boolean):void; record(row:LocatedRecord):void
+  manageable(page:GlobalTaskPage,origin:TaskLedgerOrigin):boolean
+  settings?:()=>void
+}
+function count(page:GlobalTaskPage,lane:TaskLaneFilter) {
+  const n=page.lane_counts
+  return lane==='active'?n.running+n.upcoming+n.attention:n[lane]
+}
+
+function current(row:GlobalTaskRow) {
+  const t=row.task, steps=t.flow?.run_id===t.current_run_id?t.flow?.steps:[]
+  const focus=flowFocusTargets(steps??[])
+  const first=focus.find(step=>step.node_run_id===t.next_action?.node_run_id)??focus[0]
+  if(!first)return t.attention_reason || (t.next_action?.kind!=='progress'?t.next_action?.label:undefined) || null
+  const actor=first.node_type==='approval'?'用户':first.actor
+  return [actor,first.title,focus.length>1?'另有 '+(focus.length-1)+' 步进行中或需关注':''].filter(Boolean).join(' · ')
+}
+
+/** One authoritative page. A change of query or lane discards the cursor.
+ * Returning from a task restores the search and re-reads the selected page. */
+export function MindDesk({client,view,setView,open,record,apiFor,manageable,settings}:Props) {
+  const {tab,pages,query}=view, cursor=pages.at(-1)
+  const [input,setInput]=useState(query)
+  const [refresh,setRefresh]=useState(0)
+  const [load,setLoad]=useState<{key:string;page?:GlobalTaskPage;error?:string}>()
+  const records=tab==='brain'
+  const key=JSON.stringify([tab,cursor,query,refresh])
+  const currentLoad=load?.key===key?load:undefined
+  const page=currentLoad?.page
+  const list=useRef<HTMLElement>(null)
+  const restore=useRef(view.focus)
+  const reset=()=>setView({tab,query,pages:[]})
+  useEffect(()=>{
+    const abort=new AbortController()
+    let timer:ReturnType<typeof setTimeout>|undefined
+    async function read() {
+      try {
+        const result=await client.get<GlobalTaskPage>('/v1/local-task-center',{
+          projection:'view',view:records?'decisions':'tasks',records:records?'brain':undefined,
+          lane:records?undefined:tab,query:query||undefined,limit:5,cursor,
+        },abort.signal)
+        if(abort.signal.aborted)return
+        const data=result.data
+        if(!hasReadableTaskIndex(data) || (records?!Array.isArray(data.records):!data.items.every(row=>
+          row.task.task_id===row.task_id && !!row.task.lane && matchesTaskLane(row.task.lane,tab))))
+          throw Error('unknown snapshot')
+        setLoad({key,page:data})
+        if(!cursor)timer=setTimeout(poll,20000)
+      } catch {
+        if(!abort.signal.aborted)setLoad({key,error:cursor?'任务列表已变化，请返回首页重新读取。':'暂时无法读取当前记录，请刷新。'})
+      }
+    }
+    function poll() {
+      if (document.hidden) timer=setTimeout(poll,20000)
+      else void read()
+    }
+    void read()
+    return ()=>{abort.abort();clearTimeout(timer)}
+  },[client,key,cursor,query,records,tab])
+  useEffect(()=>{
+    if(!page||!restore.current)return
+    const buttons=Array.from(list.current?.querySelectorAll<HTMLButtonElement>('[data-desk-id]')??[])
+    const target=buttons.find(b=>b.dataset.deskId===restore.current)??list.current?.querySelector<HTMLButtonElement>('[aria-pressed=true]')
+    target?.focus()
+    restore.current=undefined
+  },[page])
+  const label=(origin:TaskLedgerOrigin)=>[
+    page?.workspaces.find(w=>w.id===origin.workspace_id)?.label??origin.workspace_id,
+    origin.source_state==='archived'?'来源已归档':origin.source_state==='unavailable'?'来源不可用':origin.read_only?'只读':'',
+  ].filter(Boolean).join(' · ')
+  function visit(row:GlobalTaskRow,act:boolean) {
+    setView({...view,focus:globalTaskKey(row)})
+    open(row,act)
+  }
+  return <section ref={list} className="mdesk" aria-label="任务监管">
+    <style>{mindStyles}</style>
+    <div className="mdesk-bar">
+      <div><h2>任务监管</h2>
+        <p>{!page?'查看执行、交接与审批':records?'仅列出有主脑审核回执的工具调用。':
+          count(page,'attention')>0?'有 '+count(page,'attention')+' 项任务需要处理，选择「待处理」查看原因。':
+          count(page,'active')?'当前范围内没有待处理的任务。':'当前范围内暂无在途任务。'}</p>
+      </div>
+      <div className="tm-actions">
+        {settings&&<button onClick={settings}>审批设置</button>}
+        <button onClick={()=>setRefresh(n=>n+1)}>刷新监管记录</button>
+      </div>
+    </div>
+    <nav className="mdesk-nav" aria-label="任务与处理记录">
+      {(Object.keys(lanes) as Tab[]).map(v=><button key={v} aria-pressed={tab===v}
+        onClick={()=>{setInput('');setView({tab:v,query:'',pages:[]})}}>
+        {lanes[v]}{page&&!records&&v!=='brain'&&<b>{count(page,v)}</b>}
+      </button>)}
+    </nav>
+    <form className="mdesk-search" onSubmit={e=>{e.preventDefault();setView({tab,query:input.trim(),pages:[]})}}>
+      <input type="search" value={input} maxLength={500} aria-label="搜索监管记录" placeholder={records?'任务、工具或模型':'按任务名称查找'} onChange={e=>setInput(e.target.value)}/>
+      <button>查找</button>{(query||input)&&<button type="button" onClick={()=>{setInput('');setView({tab,query:'',pages:[]})}}>清除</button>}
+    </form>
+    {!currentLoad?<p role="status">正在读取任务…</p>:!page?<p role="alert">{currentLoad.error}
+      <button onClick={()=>{reset();setRefresh(n=>n+1)}}>{cursor?'返回首页':'重试'}</button></p>:<>
+      {page.unavailable_ledgers>0&&<p role="alert">有 {page.unavailable_ledgers} 个账本暂不可读。当前统计仅含可读取的任务。</p>}
+      {records?<RecordList key={key} kind="brain" items={page.records??[]} apiFor={r=>apiFor(r.origin.ledger_id)}
+        identify={r=>JSON.stringify([r.origin.ledger_id,r.id])} origin={r=>label(r.origin)} onOpen={record}/>:<>
+        {page.items.map(row=>{
+          const t=row.task,a=t.next_action,summary=current(row)
+          return <article key={globalTaskKey(row)} className="mdesk-row">
+            <div>
+              <small>{label(row.origin)}　·　{taskCardStatus(t).label}{t.step_total?'　'+(t.step_done??'—')+' / '+t.step_total+' 步':''}</small>
+              <h3>{t.title}</h3>
+              {summary&&<p>{summary}</p>}
+              {t.attention_reason && t.attention_reason!==summary&&<p>{t.attention_reason}</p>}
+            </div>
+            <div className="tm-actions">
+              {a&&a.kind!=='progress'&&manageable(page,row.origin)&&<button className="tm-primary" onClick={()=>visit(row,true)}>{a.label}</button>}
+              <button data-desk-id={globalTaskKey(row)} onClick={()=>visit(row,false)}>查看任务　→</button>
+            </div>
+          </article>
+        })}
+        {!page.items.length&&<p className="mdesk-empty">{query?'没有匹配结果，请调整关键词。':'此分类暂无任务。'}</p>}
+      </>}
+      <footer className="tm-row">
+        <small>更新于 {new Date(page.captured_at).toLocaleTimeString('zh-CN',{hour12:false})}　查看记录不会调用模型</small>
+        {(cursor||page.next_cursor)&&<div className="tm-actions">
+          <button disabled={!cursor} onClick={()=>setView({query,tab,pages:pages.slice(0,-1)})}>上一页</button>
+          <span>第 {pages.length+1} 页</span>
+          <button disabled={!page.next_cursor} onClick={()=>setView({query,tab,pages:[...pages,page.next_cursor!]})}>下一页</button>
+        </div>}
+      </footer>
+    </>}
+  </section>
+}

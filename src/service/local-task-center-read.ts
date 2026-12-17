@@ -1,3 +1,4 @@
+import { isTaskLaneFilter } from '../core/task-workspace.ts'
 import { readWorkflowCatalog, readWorkflowResource } from './local-workflow-catalog.ts'
 import { readRoleHistory } from './fixed-role-details.ts'
 import { roleDirectory } from './fixed-roles.ts'
@@ -179,7 +180,10 @@ export function createLocalTaskCenterRead(options: Options) {
           if (view !== undefined && !isGlobalTaskView(view)) throw new OrchError('PAYLOAD_SCHEMA_INVALID', '任务索引视图无效')
           const records = target.searchParams.get('records') ?? (view==='results'?'results':undefined)
           if(records!==undefined && (!isRecordKind(records) || (view==='results' ? !['results','deliveries'].includes(records) : view!=='decisions'||['results','deliveries'].includes(records)))) throw new OrchError('PAYLOAD_SCHEMA_INVALID','记录类别与视图不匹配')
+          const lane = target.searchParams.get('lane') ?? undefined
+          if (lane !== undefined && (view !== 'tasks' || !isTaskLaneFilter(lane))) throw new OrchError('PAYLOAD_SCHEMA_INVALID','任务状态筛选无效')
           const page = await index.page(master ?? '', {
+            lane,
             query: target.searchParams.get('query') ?? undefined,
             workspace: target.searchParams.get('workspace') ?? undefined,
             archived: target.searchParams.get('archived') === '2' ? 2 : target.searchParams.get('archived') === '1',

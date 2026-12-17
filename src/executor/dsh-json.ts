@@ -1,3 +1,4 @@
+import { measurement, type BrainMeasurement } from '../core/brain-usage.ts'
 import { beginPlanningEvidence, evidenceFinish, evidenceHash, evidenceRoute, evidenceUsage } from '../core/planning-evidence.ts'
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
@@ -70,6 +71,15 @@ export function createDshJsonCompletion(llm: Llm | undefined, purpose: Completio
   return complete
 }
 
+/** Review calls share the bounded permission transport, with no correction or planner overrides. */
+export function createDshReview(llm: Llm | undefined) {
+  const complete = createDshJsonCompletion(llm)
+  if (!complete) return
+  return (route:JsonModelRoute, system:string, input:unknown, signal:AbortSignal, live:()=>void,
+    observers:{ prepared?:(route:JsonModelRoute)=>void; measured:(value:BrainMeasurement)=>void }) =>
+    complete(route,system,input,signal,live,undefined,observers.prepared,undefined,observers.measured)
+}
+
 function buildDshJsonCompletion(runtime: Llm, purpose: CompletionPurpose) {
   const automatic = purpose === 'auto-role-suggestion'
   const admission = purpose !== 'permission'
@@ -89,7 +99,8 @@ function buildDshJsonCompletion(runtime: Llm, purpose: CompletionPurpose) {
   }
   return async (route: JsonModelRoute | undefined, instructions: string, input: unknown,
     signal: AbortSignal, assertCurrent: () => void, needsCorrection?: (raw: unknown) => boolean | string | JsonCorrection | undefined,
-    onPrepared?: (route: JsonModelRoute) => void | Promise<void>, limits?: {maximumMs:number;idleMs:number;stage?:PlanningStage}): Promise<unknown> => {
+    onPrepared?: (route: JsonModelRoute) => void | Promise<void>, limits?: {maximumMs:number;idleMs:number;stage?:PlanningStage},
+    measured?: (meter: BrainMeasurement) => void): Promise<unknown> => {
     const callerFailure=()=>signal.reason instanceof OrchError?signal.reason:unavailable()
     if (signal.aborted) throw callerFailure()
     if (!route) throw failure('semantic_model_missing')
@@ -141,6 +152,7 @@ function buildDshJsonCompletion(runtime: Llm, purpose: CompletionPurpose) {
     }
     const { provider, model, reasoningEffort } = route
     const attempt = async (requestedTokens: number, correction: boolean | string | JsonCorrection) => {
+      const started = performance.now()
       let output='', finish:string|undefined, usage:ReturnType<typeof evidenceUsage>=null
       const sample=()=>({finish:evidenceFinish(finish),usage,output:evidenceHash(output)})
       const evidence=purpose==='admission'?beginPlanningEvidence('direct_model',correction?'correction':'initial',lifetime,{
@@ -223,7 +235,12 @@ function buildDshJsonCompletion(runtime: Llm, purpose: CompletionPurpose) {
       returned=true
       return result
       } catch(error){observedError=error;throw error}
-      finally { evidence?.finish(returned?'returned':'threw',{...sample(),
+      finally {
+        if (measured && purpose === 'permission') {
+          try { measured(measurement({ tokens:usage?.totalTokens, elapsed:Math.round(performance.now()-started), partial:!returned })) }
+          catch { /* A measurement is never a permission decision. */ }
+        }
+        evidence?.finish(returned?'returned':'threw',{...sample(),
         ...(observedError instanceof JsonFailure?{reason_code:observedError.reason}:{})},observedError) }
     }
     const work = (async () => {
