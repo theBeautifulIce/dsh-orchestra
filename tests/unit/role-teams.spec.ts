@@ -151,7 +151,23 @@ it('does not select an existing team by substring or send its assignments to the
   expect(f.ctx.complete.mock.calls[0]![0]).toMatchObject({ mode: 'create', current: null })
   await f.execute({ ...f.save, request_id: uuidv7(), target: proposal.target, definition: proposal.definition,
     proposal_id: proposal.proposal_id })
-  expect((await f.list()).teams.map(t => [t.definition.name, t.revision])).toEqual([['研发二队', 1], ['研发', 1]])
+  const teams = (await f.list()).teams
+  expect(teams.map(t => [t.definition.name, t.revision])).toEqual([['研发二队', 1], ['研发', 1]])
+  for (const instruction of ['调整研发二队的成员', '调整研发 二队的成员', '调整研发　二队的成员']) {
+    await expect(f.execute({ ...ask, instruction })).rejects.toThrow(/多个团队/)
+  }
+  expect(f.ctx.complete).toHaveBeenCalledTimes(1)
+  f.ctx.complete.mockResolvedValueOnce({ kind: 'clarify', message: '请指定职责' })
+  const target = { team_id: teams[0]!.id, base: 1 }
+  await f.execute({ ...ask, target, instruction: '调整研发 二队的成员' })
+  expect(f.ctx.complete.mock.calls.at(-1)?.[0]).toMatchObject({ mode: 'edit', current: { name: '研发二队' } })
+  await f.execute({ ...f.save, request_id: uuidv7(), definition: { ...definition, name: 'QA',
+    members: [existingMember((await f.list()).roles[0]!)] } })
+  for (const name of ['qa', 'ＱＡ', 'Q A']) {
+    f.ctx.complete.mockResolvedValueOnce({ kind: 'clarify', message: '请指定职责' })
+    await f.execute({ ...ask, instruction: '调整' + name + '的职责' })
+    expect(f.ctx.complete.mock.calls.at(-1)?.[0]).toMatchObject({ mode: 'edit', current: { name: 'QA' } })
+  }
 })
 
 it('rolls back roles, memberships, events and receipt together if the last insert fails', async () => {
