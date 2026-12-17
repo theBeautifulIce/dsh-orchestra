@@ -275,6 +275,16 @@ export function PanelApp(props: PanelAppProps) {
     screen = props.additionalScreens?.memory
       ?? <MemoryPanel api={api} recovery={memoryRecovery} memoryEnabled={props.memoryEnabled} proposalOnly={props.memoryProposalOnly}
         reloadVersion={reloadVersion} onSnapshot={onSnapshot} onOpenDecisions={() => navigate('decisions')} onOpenTasks={() => navigate('tasks')} />
+  } else if (route === 'settings' && props.focusOnly && props.initialRoute === 'settings') {
+    screen = <section className="ops-page ops-settings-page">
+      <header className="ops-page-header"><div><h1>审批设置</h1>
+        <p className="ops-meta">本机各会话共用。这里只设置工具调用的审批方式，流程审批和交付验收保持不变。</p>
+      </div></header>
+      <div className="ops-settings-section">{props.nativeExecutionPermissionsEnabled
+        ? <ExecutionPermissionSettings client={client} reloadVersion={settingsReloadVersion} writable={writesEnabled.current} />
+        : <p role="status">{props.serviceConnected ? '当前来源未开放执行权限设置。' : '暂时无法确认执行权限，请检查来源会话连接。'}</p>}
+      </div>
+    </section>
   } else if (route === 'settings') {
     screen = <section className="ops-page ops-settings-page"><header className="ops-page-header"><div>
       <h1 data-orchestra-motion="title">设置</h1><p className="ops-meta">管理会话、模型与执行方式，查看当前服务和记忆能力。</p>

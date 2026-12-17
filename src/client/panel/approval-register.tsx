@@ -3,7 +3,10 @@ import { formatTaskDate } from './task-run-steps.tsx'
 import { THEMED_COLOR as c } from './tokens.ts'
 
 type Summary = { title: string; context?: string; status: string; at: string; note?: string; keywords?: string }
+export type RegisterFilter = {day:string; focus:string; keyword:string}
+export type RegisterFilterControl = { value?:RegisterFilter; change(next:RegisterFilter):void }
 type RegisterProps<T> = {
+  filter?: RegisterFilterControl
   label: string
   rows: readonly T[]
   identify: (row: T) => string
@@ -44,10 +47,10 @@ function ApprovalDrawer({ id, title, onDismiss, children }: { id: string; title:
   </dialog>
 }
 
-export function ApprovalRegister<T>({ label, rows:page, identify, summarize, detail, empty, prefix, action, onDismiss }: RegisterProps<T>) {
-  const [day,setDay]=useState('')
-  const [focus,setFocus]=useState('')
-  const [keyword,setKeyword]=useState('')
+export function ApprovalRegister<T>({ label, rows:page, identify, summarize, detail, empty, prefix, action, onDismiss, filter }: RegisterProps<T>) {
+  const [local,setLocal]=useState<RegisterFilter>({day:'',focus:'',keyword:''})
+  const {day,focus,keyword}=filter?.value??local
+  const change=filter?.change??setLocal
   const localDay=(date:string)=>{
     const time=new Date(date)
     return [time.getFullYear(),String(time.getMonth()+1).padStart(2,'0'),String(time.getDate()).padStart(2,'0')].join('-')
@@ -82,13 +85,13 @@ export function ApprovalRegister<T>({ label, rows:page, identify, summarize, det
     {(page.length>1||day||focus||keyword)&&<details className="approval-filter">
       <summary>筛选本页 · {rows.length} / {page.length}</summary>
       <div className="approval-steps">
-        <input className="ops-field" aria-label="本页日期" type="date" value={day} onChange={e=>setDay(e.target.value)}/>
-        <select className="ops-field" aria-label="本页处理状态" value={focus} onChange={e=>setFocus(e.target.value)}>
+        <input className="ops-field" aria-label="本页日期" type="date" value={day} onChange={e=>change({day:e.target.value,focus,keyword})}/>
+        <select className="ops-field" aria-label="本页处理状态" value={focus} onChange={e=>change({day,focus:e.target.value,keyword})}>
           <option value="">全部状态与影响</option>
           {[...new Set([...page.flatMap(row=>{const s=summarize(row);return [s.status,...(s.note?.split(' · ')??[])]}),focus])].filter(Boolean).map(s=><option key={s}>{s}</option>)}
         </select>
-        <input className="ops-field" aria-label="本页关键词" placeholder="事项或所属任务" value={keyword} onChange={e=>setKeyword(e.target.value)}/>
-        <button type="button" className="ops-button" onClick={()=>{setFocus('');setDay('');setKeyword('')}}>清除筛选</button>
+        <input className="ops-field" aria-label="本页关键词" placeholder="事项或所属任务" value={keyword} onChange={e=>change({day,focus,keyword:e.target.value})}/>
+        <button type="button" className="ops-button" onClick={()=>change({day:'',focus:'',keyword:''})}>清除筛选</button>
       </div>
     </details>}
     {!rows.length ? (page.length?<p>本页没有匹配项，可清除筛选或翻页。</p>:empty) : <div className="approval-rows">
@@ -98,7 +101,7 @@ export function ApprovalRegister<T>({ label, rows:page, identify, summarize, det
         const summary = summarize(row)
         return <article className="approval-row" key={key}>
           {prefix?.(row)}
-          <button className="approval-row-open" ref={element=>{if(element)openers.current.set(key,element);else openers.current.delete(key)}} type="button" aria-haspopup="dialog" aria-expanded={selection?.key === key}
+          <button className="approval-row-open" data-register-key={filter?key:undefined} ref={element=>{if(element)openers.current.set(key,element);else openers.current.delete(key)}} type="button" aria-haspopup="dialog" aria-expanded={selection?.key === key}
             aria-controls={selected && selection?.key === key ? drawerId : undefined}
             onClick={e => setSelection({ key, opener: e.currentTarget })}>
             <span className="approval-subject"><strong title={summary.title}>{summary.title}</strong>

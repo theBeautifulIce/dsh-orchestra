@@ -169,3 +169,51 @@ it('opens attention in its originating ledger and returns to the same selection 
   expect(button(panel,'待处理1').getAttribute('aria-pressed')).toBe('true')
   expect(requests.some(r=>r.includes('task-manage'))).toBe(false)
 })
+
+it('主脑直达本机审批设置，按来源及记录恢复审核列表的筛选与键盘位置',async()=>{
+  const origin={ledger_id:'test',workspace_id:'w',session_id:'s',source_state:'archived',read_only:true}
+  const requests:string[]=[]
+  vi.stubGlobal('fetch', async(input:RequestInfo|URL,init?:RequestInit)=>{
+    const request=new URL(String(input),'http://localhost').searchParams
+    const u=new URL(request.get('path')!,'http://localhost')
+    requests.push([init?.method,request.get('ledgerId'),u.pathname].join('/'))
+    if(u.pathname==='/v1/local-task-center'){
+      const records=u.searchParams.get('records')==='brain'?[1,2].map(i=>({
+        origin:{...origin,ledger_id:'ledger'+i},id:'a',at:'2026-12-16T01:00:00Z',task_id:'t',run_id:'r',
+        title:'工具'+i,status:'转人工审核',task_title:'任务',details:[]})):undefined
+      return ok({items:[],records,decisions:[],total:0,pending_decisions:0,next_cursor:null,
+        lane_counts:{attention:0,running:0,upcoming:0,finished:0},workspaces:[],
+        ledger_count:2,unavailable_ledgers:0,captured_at:'2026-12-16T01:00:00Z'})
+    }
+    if(u.pathname==='/v1/local-roles')return ok({teams:[],roles:[]})
+    if(u.pathname==='/v1/tasks/get')return ok({task_id:'t',title:'任务',status:'running',current_run_id:'r',run_count:1})
+    return ok({items:[]})
+  })
+  const panel=await renderPanel(<DshTaskCenter sourceFetcher={async input=>{
+    const path=new URL(String(input)).pathname
+    if(path==='/health')return ok({native_execution_permissions_enabled:true})
+    if(path==='/v1/settings/execution-permissions')return ok({mode:'brain',revision:1})
+    return new Response('',{headers:{'content-type':'text/event-stream'}})
+  }}/>)
+  clean.push(panel.unmount)
+  const click=async(label:string)=>{await panel.click(button(panel,label));await panel.flush()}
+  await click('主脑')
+  await click('待处理0')
+  await click('审批设置')
+  expect(panel.container.querySelector<HTMLSelectElement>('#execution-permission-mode')?.value).toBe('brain')
+  expect(panel.text()).toContain('本机各会话共用')
+  expect(panel.container.querySelector('#memory-capability-title')).toBeNull()
+  await click('返回主脑')
+  expect(button(panel,'待处理0').getAttribute('aria-pressed')).toBe('true')
+  expect(document.activeElement).toBe(button(panel,'审批设置'))
+  await click('工具审核记录')
+  const filter=()=>panel.container.querySelector<HTMLInputElement>('[aria-label="本页关键词"]')!
+  await type(filter(),'工具2')
+  await panel.click(panel.findAll('.approval-row-open')[0] as HTMLButtonElement)
+  await click('查看所属运行')
+  expect(requests).toContain('GET/ledger2//v1/tasks/get')
+  await click('返回主脑')
+  expect(filter().value).toBe('工具2')
+  expect(panel.findAll('.approval-row-open')).toHaveLength(1)
+  expect(document.activeElement).toBe(panel.findAll('.approval-row-open')[0])
+})

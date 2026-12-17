@@ -382,9 +382,9 @@ it('账本登记失败不能将主脑批准转成执行，来源撤权阻止已�
   const live=fixture('brain');try{await live.start();const c=live.call('read');expect((await live.pre(c)).kind).toBe('allow');live.revokeSource();const body=vi.fn();await expect(live.run(c,body)).rejects.toMatchObject({code:'FORBIDDEN'});expect(body).not.toHaveBeenCalled()}finally{await live.host.close()}
 })
 
-it('进度复查仅统计本次执行的新增片段，复用主脑路由并拒绝已撤权的来源',async()=>{
+it.each(['continue','invalid'])('进度复查只统计本次执行，复用主脑路由并拒绝已撤权的来源 · %s',async decision=>{
   const selected={provider:'planner',model:'observer'}
-  const f=fixture('full',{decision:'continue',reason:'producing'},undefined,undefined,undefined,{resolveNativeReviewModel:()=>selected})
+  const f=fixture('full',{decision,reason:'producing'},undefined,undefined,undefined,{resolveNativeReviewModel:()=>selected})
   try {
     const bridge=f.host.bridge
     const spawned=await bridge.spawn({nodeRunId:'node',attempt:1,actionGeneration:1,input:{},outputSchema:{},
@@ -399,7 +399,8 @@ it('进度复查仅统计本次执行的新增片段，复用主脑路由并拒�
     const observation=bridge.liveAttempt({...binding,rearmGeneration:0})
     expect(observation?.progress).toEqual({chunks:1,completed:0,failed:0,repeated:0,in_flight:0})
     const facts={...observation!.progress!,round:1,window_ms:120000,waiting_approval:false}
-    await expect(bridge.progressReviewer!(binding,facts,signal)).resolves.toMatchObject({...selected,decision:'continue'})
+    await expect(bridge.progressReviewer!(binding,facts,signal)).resolves.toMatchObject({...selected,
+      decision:decision==='invalid'?'unavailable':'continue',meter:{tokens:51,partial:decision==='invalid'}})
     expect(f.reviewRoutes).toEqual([expect.objectContaining(selected)])
     f.revokeSource()
     await expect(bridge.progressReviewer!(binding,facts,signal)).rejects.toMatchObject({code:'STALE_GENERATION'})

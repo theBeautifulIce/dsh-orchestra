@@ -138,16 +138,17 @@ it('projects only reviewed actions from the signed chain, pairs user decisions a
     append('approval.role_human',{...call,decision:'allow',actor:'human'})
     append('approval.native_review',{...call,actor:'host',call_id:'not-brain'})
     append('executor.progress_review',{waiting_approval:true,decision:'unavailable'})
+    append('executor.progress_review',{decision:'unavailable',model:'核对模型',meter:{tokens:51,elapsed:100,partial:true}})
     for(let i=0;i<4;i++)append('executor.progress_review',{decision:'continue',model:'核对模型',outcome:'extended',round:i+1,
       meter:{tokens:10,elapsed:200,partial:false}})
   })
   const api=executionReads(db,TEST_SECRET)
   const data=api.runUsage(query()).data
-  expect(data.brain).toMatchObject({count:5,tokens:81,elapsed:1700,partial:false,planned:false})
+  expect(data.brain).toMatchObject({count:6,tokens:132,elapsed:1800,partial:true,planned:false})
   expect(data.brain?.items).toHaveLength(4)
   expect(data.total.tokens).toBe(33)
   const next=api.runUsage(query('&brain_page=2')).data.brain
-  expect(next?.items).toMatchObject([{kind:'tool',usage_id:'nr1',attempt:2,resolution:'approved',escalation:true}])
+  expect(next?.items).toMatchObject([{kind:'progress',summary:'未取得有效结论',tokens:51},{kind:'tool',usage_id:'nr1',attempt:2,resolution:'approved',escalation:true}])
   expect(JSON.stringify(next)).not.toMatch(/source-hidden|private-hash|not-brain/)
   expect(()=>api.runUsage(query('&brain_page=-2'))).toThrow()
 }))

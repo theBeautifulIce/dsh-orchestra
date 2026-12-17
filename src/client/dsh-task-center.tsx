@@ -250,13 +250,16 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
      </TeamPlanContext.Provider>:<p role="status">{resourceSources.length?'请选择本次使用的工作区与会话。':'请先在 DSH 打开工作区会话，原团队不会改变。'}</p>}
    </div>
  }
- if(directory&&!readTarget&&!manage)return <PanelShell rolesEnabled activeRoute={directory==='mind'?'mind':'roles'} onNavigate={navigate} serviceConnected={confirmedIndex}>
+ if(directory&&!readTarget&&!manage&&!(sourceRoute&&sourceRoute.fetcher===sourceFetcher))return <PanelShell rolesEnabled activeRoute={directory==='mind'?'mind':'roles'} onNavigate={navigate} serviceConnected={confirmedIndex}>
    {directory==='roles'?<RoleManager leaveGuard={roleLeave} onTeams={()=>setDirectory('teams')} openTask={(origin,taskId,runId)=>{
      const go=()=>read({origin,taskId,runId})
      if(roleLeave.current)roleLeave.current(go);else go()
    }}/>:<TeamWorkbench key={directory} mode={directory} leaveGuard={roleLeave} navigate={setDirectory}
       supervision={directory==='mind'&&<MindDesk client={client} view={mindView} setView={setMindView} apiFor={apiFor}
-        settings={sourceFetcher?()=>navigate('settings'):undefined}
+        settings={sourceFetcher?()=>roleLeave.current?.(()=>{
+          setMindView({...mindView,focus:'settings'})
+          openSource('settings')
+        }):undefined}
         manageable={(snapshot,origin)=>executionReady(snapshot)&&sourceCanManage(origin)}
         record={row=>roleLeave.current?.(()=>read({origin:row.origin,taskId:row.task_id,runId:row.run_id,nodeRunId:row.node_run_id??undefined}))}
         open={(row,act)=>roleLeave.current?.(()=>{
@@ -283,7 +286,7 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
        focusOnly onExitFocus={()=>setResourceRoute(undefined)} scopeLabel={resourceSource.label} workflowLaunchRequiresPlan clientCommands={clientCommands}/>}
    </section></PanelShell>
  if(manage)return <ManageTarget target={manage} backLabel={backLabel} onBack={back} onRead={()=>read(manage)} clientCommands={clientCommands}/>
- if(sourceRoute && sourceRoute.fetcher===sourceFetcher)return <div className="local-center-focus" data-orchestra-style={preferences.panelStyle}><style>{css}</style><style>{PANEL_THEME_CSS}</style><div className="local-center-back"><button type="button" onClick={back}>{backLabel}</button><span>来源工具 · 当前选定会话（仅此区域）</span>{sourceRoute.route==='settings'&&archiveLink}</div><PanelHost baseUrl={localPanelBase} fetcher={sourceRoute.fetcher} key={sourceRoute.route} initialRoute={sourceRoute.route} onGlobalNavigate={navigate} scopeLabel="当前来源会话" workflowLaunchRequiresPlan clientCommands={clientCommands}/></div>
+ if(sourceRoute && sourceRoute.fetcher===sourceFetcher)return <div className="local-center-focus" data-orchestra-style={preferences.panelStyle}><style>{css}</style><style>{PANEL_THEME_CSS}</style><div className="local-center-back"><button type="button" onClick={back}>{backLabel}</button><span>{directory==='mind'?'本机共享设置':'来源工具 · 当前选定会话（仅此区域）'}</span>{sourceRoute.route==='settings'&&directory!=='mind'&&archiveLink}</div><PanelHost baseUrl={localPanelBase} fetcher={sourceRoute.fetcher} key={sourceRoute.route} initialRoute={sourceRoute.route} focusOnly={directory==='mind'} onGlobalNavigate={navigate} scopeLabel="当前来源会话" workflowLaunchRequiresPlan clientCommands={clientCommands}/></div>
  return <PanelShell rolesEnabled activeRoute={directory==='mind'?'mind':route} onNavigate={navigate} serviceConnected={confirmedIndex} snapshotStale={!!error || unreadableIndex} streamStatus="polling">
  <style>{TASK_WORKSPACE_CSS}</style><style>{css}</style>
  {showArchive?<LegacyArchive backLabel={backLabel} onClose={()=>{dismissReceipt();setShowArchive(false)}}/>:readTarget?<ReadTarget backLabel={backLabel} key={JSON.stringify([readTarget.origin.ledger_id,readTarget.taskId,readTarget.runId,readTarget.decisionId,readTarget.nodeRunId])} target={readTarget} onBack={()=>{dismissReceipt();setReadTarget(undefined)}} onManage={runId=>beginManage({...readTarget,runId:runId??readTarget.runId})}/>:route==='overview'?<GlobalOverview page={page} error={error} pending={pending} hasSource={!!sourceFetcher} onRetry={()=>setRefreshNonce(n=>n+1)} onNavigate={navigateFromOverview} onOpen={open} originLabel={originLabel}>

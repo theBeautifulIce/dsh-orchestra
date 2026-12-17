@@ -11,7 +11,7 @@ import { z } from 'zod'
 import { ORCHESTRA_MESSAGE_SOURCE } from '../core/dsh-message-source.ts'
 import { OrchError } from '../core/errors.ts'
 import { uuidv7 } from '../core/ids.ts'
-import { progressVerdict, REVIEW_INSTRUCTIONS } from './progress-review.ts'
+import { measureProgressReview, REVIEW_INSTRUCTIONS } from './progress-review.ts'
 import { BridgeClient, type BridgeEvent, type BridgeTransport, type ResidentAttemptBinding, type SendParams, type SpawnParams } from './bridge.ts'
 import { validModelEffort } from './model-routing.ts'
 import { RELEASE_CHECK_WORKFLOW_ID } from '../core/wf-release-v1.ts'
@@ -1222,10 +1222,8 @@ export function createDshExecutor(options: ExecutionCatalogOptions & {
       const route = await waitForCatalog(Promise.resolve(options.resolveNativeReviewModel!(parent,signal)),signal)
       verify()
       if (!route || !reviewNative) throw new OrchError('SERVICE_UNAVAILABLE','主脑模型暂不可用')
-      let meter: import('../core/brain-usage.ts').BrainMeasurement | undefined
-      const verdict = progressVerdict.parse(await reviewNative(route,REVIEW_INSTRUCTIONS,facts,signal,verify,{measured:value=>{meter=value}}))
-      verify()
-      return { ...verdict, provider:route.provider, model:route.model, meter }
+      return measureProgressReview(route,verify,measured =>
+        reviewNative(route,REVIEW_INSTRUCTIONS,facts,signal,verify,{measured}))
     } : undefined,
     observeAttempt(binding) {
       const child = residentAttempt(binding)

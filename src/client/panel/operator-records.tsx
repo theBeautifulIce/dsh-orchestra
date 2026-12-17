@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ApprovalRegister } from './approval-register.tsx'
+import { ApprovalRegister, type RegisterFilterControl } from './approval-register.tsx'
 import type { ApiClient } from '../api/client.ts'
 import type { ResourcesApi } from '../api/resources.ts'
 import type { OperatorRecord, RecordKind, RecordPage } from '../../core/operator-records.ts'
@@ -23,14 +23,15 @@ export function RecordTabs<K extends keyof typeof labels>({values,current,onChan
 export const approvalTabs:readonly ApprovalTab[]=['pending','human','brain','host','tools']
 export const resultTabs=['results','deliveries'] as const
 
-export function RecordList<T extends OperatorRecord>({kind,items,identify,origin,apiFor,onOpen}:{
+export function RecordList<T extends OperatorRecord>({kind,items,identify,origin,apiFor,onOpen,filter}:{
+  filter?: RegisterFilterControl
   kind:RecordKind;items:readonly T[];identify:(row:T)=>string;origin?:(row:T)=>string;apiFor:(row:T)=>ResourcesApi;
   onOpen:(row:T,button:HTMLButtonElement)=>void
 }){
   const [chosen,setChosen]=useState('')
   const [acceptedOnly,setAcceptedOnly]=useState(false)
   if (kind !== 'results' && kind !== 'deliveries') {
-    return <ApprovalRegister label={labels[kind]} rows={items} identify={identify}
+    return <ApprovalRegister filter={filter} label={labels[kind]} rows={items} identify={identify}
       empty={<p className="ops-meta">{empty[kind]}</p>}
       summarize={row => {
         const entry = (label: string) => row.details.find(item => item.label === label)?.value

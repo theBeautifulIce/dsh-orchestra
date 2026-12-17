@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import type { BrainMeasurement } from '../core/brain-usage.ts'
 import type { LiveAttemptObservation, ResidentAttemptBinding } from './bridge.ts'
 
 // Only counters from the resident host cross the review boundary. No model
@@ -11,7 +12,26 @@ export const progressVerdict = z.strictObject({
   decision: z.enum(['continue', 'stalled', 'uncertain']),
   reason: z.enum(['producing', 'tool_progress', 'tool_pending', 'repeated_failure', 'no_progress', 'insufficient']),
 })
-export type ProgressVerdict = z.infer<typeof progressVerdict> & { model?: string; provider?: string; meter?: import('../core/brain-usage.ts').BrainMeasurement }
+type ObservedReview = { model?: string; provider?: string; meter?: BrainMeasurement }
+export type ProgressVerdict = ObservedReview & (z.infer<typeof progressVerdict> |
+  { decision:'unavailable'; reason:'insufficient'; meter:BrainMeasurement })
+
+/** Unusable output may already have been billed. Recheck the live binding
+ * before retaining the observation and never infer a verdict from a meter. */
+export async function measureProgressReview(route:{model:string;provider:string}, verify:()=>void,
+  request:(measured:(value:BrainMeasurement)=>void)=>Promise<unknown>):Promise<ProgressVerdict> {
+  let meter:BrainMeasurement | undefined
+  const identity = { model:route.model, provider:route.provider }
+  try {
+    const result = progressVerdict.parse(await request(value=>{meter=value}))
+    verify()
+    return { ...identity, ...result, meter }
+  } catch (error) {
+    verify()
+    if (!meter) throw error
+    return { ...identity, decision:'unavailable', reason:'insufficient', meter:{...meter,partial:true} }
+  }
+}
 export type ReviewProgress = (binding: ResidentAttemptBinding, facts: ProgressFacts, signal: AbortSignal) => Promise<ProgressVerdict>
 export const REVIEW_INSTRUCTIONS = [
   '你只判断这一步是否仍在正常推进。只使用宿主本轮统计，不调用工具，不作权限或成果审批。',

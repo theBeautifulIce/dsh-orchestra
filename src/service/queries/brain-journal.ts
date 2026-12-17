@@ -34,9 +34,11 @@ export function brainJournal(plan?: BrainAction) {
       const common = { ...identity, attempt, node_run_id:event.node_run_id, at:event.created_at }
       if (event.type === 'executor.progress_review') {
         // A host timeout or waiting for permission is not a model judgement.
-        if (!text(p.model) || !['continue','stalled','uncertain'].includes(String(p.decision))) continue
+        const unavailable = p.decision === 'unavailable' && !!p.meter
+        if (p.waiting_approval || !text(p.model) || (!unavailable && !['continue','stalled','uncertain'].includes(String(p.decision)))) continue
         rows.push({ ...common, ...measurement(p.meter), kind:'progress', model:text(p.model),
-          summary: field('处理') ?? '复查执行进度', basis:field('依据') ?? '未记录复查依据' })
+          summary: unavailable ? '未取得有效结论' : field('处理') ?? '复查执行进度',
+          basis:unavailable ? '已记录模型消耗。'+(field('处理')??'') : field('依据') ?? '未记录复查依据' })
         continue
       }
       const model = p.model as Fields | undefined

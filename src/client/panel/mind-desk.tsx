@@ -6,12 +6,13 @@ import type { LocatedRecord } from '../../core/operator-records.ts'
 import type { ApiClient } from '../api/client.ts'
 import type { ResourcesApi } from '../api/resources.ts'
 import { taskCardStatus } from './task-status.ts'
+import type { RegisterFilter } from './approval-register.tsx'
 import { RecordList } from './operator-records.tsx'
 import { mindStyles } from './mind-styles.ts'
 
 const lanes = {active:'在途任务',attention:'待处理',running:'执行中',upcoming:'待执行',finished:'已结束',brain:'工具审核记录'} as const
 type Tab = keyof typeof lanes
-export type MindView = { tab:Tab; query:string; pages:string[]; focus?:string }
+export type MindView = { tab:Tab; query:string; pages:string[]; focus?:string; filter?:RegisterFilter }
 export const firstMindView:MindView = {tab:'active',query:'',pages:[]}
 type Props = {
   client:ApiClient; apiFor(id:string):ResourcesApi; view:MindView; setView(next:MindView):void
@@ -19,6 +20,7 @@ type Props = {
   manageable(page:GlobalTaskPage,origin:TaskLedgerOrigin):boolean
   settings?:()=>void
 }
+function recordKey(row:LocatedRecord) { return JSON.stringify([row.origin.ledger_id,row.id]) }
 function count(page:GlobalTaskPage,lane:TaskLaneFilter) {
   const n=page.lane_counts
   return lane==='active'?n.running+n.upcoming+n.attention:n[lane]
@@ -76,8 +78,8 @@ export function MindDesk({client,view,setView,open,record,apiFor,manageable,sett
   },[client,key,cursor,query,records,tab])
   useEffect(()=>{
     if(!page||!restore.current)return
-    const buttons=Array.from(list.current?.querySelectorAll<HTMLButtonElement>('[data-desk-id]')??[])
-    const target=buttons.find(b=>b.dataset.deskId===restore.current)??list.current?.querySelector<HTMLButtonElement>('[aria-pressed=true]')
+    const buttons=Array.from(list.current?.querySelectorAll<HTMLButtonElement>('[data-desk-id],[data-register-key]')??[])
+    const target=buttons.find(b=>(b.dataset.deskId??b.dataset.registerKey)===restore.current)??list.current?.querySelector<HTMLButtonElement>('[aria-pressed=true]')
     target?.focus()
     restore.current=undefined
   },[page])
@@ -98,7 +100,7 @@ export function MindDesk({client,view,setView,open,record,apiFor,manageable,sett
           count(page,'active')?'当前范围内没有待处理的任务。':'当前范围内暂无在途任务。'}</p>
       </div>
       <div className="tm-actions">
-        {settings&&<button onClick={settings}>审批设置</button>}
+        {settings&&<button data-desk-id="settings" onClick={settings}>审批设置</button>}
         <button onClick={()=>setRefresh(n=>n+1)}>刷新监管记录</button>
       </div>
     </div>
@@ -116,7 +118,9 @@ export function MindDesk({client,view,setView,open,record,apiFor,manageable,sett
       <button onClick={()=>{reset();setRefresh(n=>n+1)}}>{cursor?'返回首页':'重试'}</button></p>:<>
       {page.unavailable_ledgers>0&&<p role="alert">有 {page.unavailable_ledgers} 个账本暂不可读。当前统计仅含可读取的任务。</p>}
       {records?<RecordList key={key} kind="brain" items={page.records??[]} apiFor={r=>apiFor(r.origin.ledger_id)}
-        identify={r=>JSON.stringify([r.origin.ledger_id,r.id])} origin={r=>label(r.origin)} onOpen={record}/>:<>
+        identify={recordKey} origin={r=>label(r.origin)}
+        filter={{value:view.filter,change:filter=>setView({...view,filter})}}
+        onOpen={r=>{setView({...view,focus:recordKey(r)});record(r)}}/>:<>
         {page.items.map(row=>{
           const t=row.task,a=t.next_action,summary=current(row)
           return <article key={globalTaskKey(row)} className="mdesk-row">
