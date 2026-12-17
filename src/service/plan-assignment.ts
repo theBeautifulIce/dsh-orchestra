@@ -1,3 +1,4 @@
+import { draftModels, pinAlternatives, type RouteSource } from './plan-model-options.ts'
 import { DEV_PREFIX } from '../core/development-contract.ts'
 import { assertEngineV2Contract, compileEngineV2Contract } from '../core/engine-v2-contract.ts'
 import { OrchError } from '../core/errors.ts'
@@ -28,7 +29,7 @@ import type { WorkflowCatalog } from './workflows.ts'
 
 type Services = {
   db: Db; catalog: WorkflowCatalog; registry?: ToolRegistry; scopeOf(): string | undefined
-  embedded?: EmbeddedRoleSkills; viewOf(row: PlanRow, tx: ReadTx, timestamp: number): TaskPlanView
+  executionModels?:RouteSource; embedded?: EmbeddedRoleSkills; viewOf(row: PlanRow, tx: ReadTx, timestamp: number): TaskPlanView
 }
 function conflict(message: string): never { throw new OrchError('CONFIRMATION_MISMATCH', message) }
 function invalid(message: string): never { throw new OrchError('PAYLOAD_SCHEMA_INVALID', message) }
@@ -92,6 +93,7 @@ function context(tx: ReadTx, systems: Services, actor: string, base: DraftRefere
   const roster = contractAgentRoster(contract.sources)
   const closed = roster?.closed || contract.constraints.some(c => c.kind === 'no_extra_agents')
   const mentioned = roles.filter(r => contract.sources.some(s => s.text.includes(r.name)))
+  const modelChoices=draftModels(tx,scope,brief,systems.executionModels)
   const steps = proposal.steps.flatMap((step, i) => {
     const node = workflow.nodes.find(n => n.id === step.node_id)
     if (node?.type !== 'agent') return []
@@ -103,7 +105,11 @@ function context(tx: ReadTx, systems: Services, actor: string, base: DraftRefere
       roleFitsStep(workflow, node, r, step.tools, access, proposal.deliverables) &&
       (r.endpoint === 'local' || !brief.materials?.some(m => m.nodes.includes(node.id)))
     ).map(r => r.role_id)
-    return [{ id: node.id, fromTeam: brief.assignment_stamp?.team?.nodes?.includes(node.id), title: titles.get(node.id) || step.description.slice(0,100), ordinal: i + 1, eligible, locked,
+    const alternatives=modelChoices(step)
+    const prior=brief.assignment_stamp?.models?.find(m=>m.node_id===node.id)
+    const base=alternatives[0]?.base.ref??prior?.base.ref
+    const models=base?{base,prior:prior?.alternative.ref,alternatives:alternatives.map(m=>m.alternative.ref)}:undefined
+    return [{ id: node.id, models, fromTeam: brief.assignment_stamp?.team?.nodes?.includes(node.id), title: titles.get(node.id) || step.description.slice(0,100), ordinal: i + 1, eligible, locked,
       current: existing?.name ?? '默认执行者', dependencies: node.dependsOn.map(id => titles.get(id) || id) }]
   })
   const options: AssignmentOptions = { kind:'options', plan_id:row.plan_id, content_hash:row.content_hash,
@@ -159,6 +165,8 @@ function compile(tx: ReadTx, systems: Services, ctx: ReturnType<typeof context>,
       materials: materials?.filter(m => m.nodes.includes(step.node_id)).map(m => m.name) })
     return pinned
   })
+  const models=pinAlternatives(tx,scope,ctx.brief,systems.executionModels,steps,options.steps,intent,changes)
+  if(models)brief.assignment_stamp!.models=models
   if (selected.size || !changes.length || (team && (!prior || replacing) && !intent.assignments.length)) invalid('请指定本次要调整的执行步骤')
   const agents = steps.filter(s => options.steps.some(a => a.id === s.node_id))
   for (const role of team?.definition.members ?? []) {

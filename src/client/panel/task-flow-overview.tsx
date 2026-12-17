@@ -114,7 +114,7 @@ function FlowMeta({flow}:{flow:TaskFlowSummary}){
   return name?<span className="flow-monitor-meta" title={name+(flow.workflow_version!=null?' · v'+flow.workflow_version:'')} aria-label={'固定流程 '+name+(flow.workflow_version!=null?' v'+flow.workflow_version:'')}>{flow.workflow_version!=null?'v'+flow.workflow_version:'流程'}</span>:null
 }
 export function TaskFlowOverview({api,tasks,reloadVersion,onOpenTask,refreshing,failed,hasMore,laneCounts,scopeLabel='当前来源会话',keyForTask,apiForTask,onOpenTaskRow,onManageTaskRow,originLabelForTask,readOnlyForTask,actions}:{
-  api:ResourcesApi;tasks:TaskSummary[];reloadVersion:number;reworkEnabled?:boolean;onOpenTask?:(taskId:string,button:HTMLButtonElement,runId?:string,action?:TaskNextAction)=>void;refreshing:boolean;failed:boolean;hasMore:boolean;laneCounts?:Partial<Record<string,number>>;scopeLabel?:string;keyForTask?:(task:TaskSummary)=>string;apiForTask?:(task:TaskSummary)=>ResourcesApi;onOpenTaskRow?:(task:TaskSummary,button:HTMLButtonElement,runId?:string,action?:TaskNextAction)=>void;onManageTaskRow?:(task:TaskSummary,button:HTMLButtonElement,runId?:string)=>void;originLabelForTask?:(task:TaskSummary)=>string;readOnlyForTask?:(task:TaskSummary)=>boolean;actions?:(task:TaskSummary)=>import('react').ReactNode
+  api:ResourcesApi;tasks:TaskSummary[];reloadVersion:number;reworkEnabled?:boolean;onOpenTask?:(taskId:string,button:HTMLButtonElement,runId?:string,action?:TaskNextAction)=>void;refreshing:boolean;failed:boolean;hasMore:boolean;laneCounts?:Partial<Record<string,number>>;scopeLabel?:string;keyForTask?:(task:TaskSummary)=>string;apiForTask?:(task:TaskSummary)=>ResourcesApi;onOpenTaskRow?:(task:TaskSummary,button:HTMLButtonElement,runId?:string,action?:TaskNextAction)=>void;onManageTaskRow?:(task:TaskSummary,button:HTMLButtonElement,runId?:string,action?:TaskNextAction)=>void;originLabelForTask?:(task:TaskSummary)=>string;readOnlyForTask?:(task:TaskSummary)=>boolean;actions?:(task:TaskSummary)=>import('react').ReactNode
 }){
   // Stable task identity (global caller supplies ledger_id + task_id). A new run
   // must not close or remount the detail; the child follows or pins the run.
@@ -153,7 +153,7 @@ export function TaskFlowOverview({api,tasks,reloadVersion,onOpenTask,refreshing,
             {onManageTaskRow&&!readOnlyForTask?.(task)&&<button type="button" className="task-quiet-button" onClick={e=>onManageTaskRow(task,e.currentTarget,task.current_run_id??undefined)}>办理任务</button>}
           </div>
         </div>
-        {detail===key&&<div className="flow-monitor-detail" data-orchestra-motion="detail"><FlowInlineDetail key={key} api={apiForTask?.(task)??api} task={task} reloadVersion={reloadVersion} onManage={(button,runId)=>onManageTaskRow?onManageTaskRow(task,button,runId):open(button,runId)} originLabel={originLabelForTask?.(task)} readOnly={readOnlyForTask?.(task)}/></div>}
+        {detail===key&&<div className="flow-monitor-detail" data-orchestra-motion="detail"><FlowInlineDetail key={key} api={apiForTask?.(task)??api} task={task} reloadVersion={reloadVersion} onManage={(button,runId,action)=>onManageTaskRow?onManageTaskRow(task,button,runId,action):open(button,runId,action)} originLabel={originLabelForTask?.(task)} readOnly={readOnlyForTask?.(task)}/></div>}
       </article>
     })}
   </section>

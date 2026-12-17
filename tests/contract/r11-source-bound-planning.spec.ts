@@ -1,3 +1,5 @@
+import { createModelEscalationHost } from '../../src/service/model-escalation.ts'
+import { resolveModelAssignment } from '../../src/executor/run-node.ts'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -23,7 +25,7 @@ import { uuidv7 } from '../../src/core/ids.ts'
 import { executionFeedbackContext } from '../../src/service/rework-execution.ts'
 import { transitionNode } from '../../src/service/commands/node-state.ts'
 import { acquireNodeRunInTx } from '../../src/service/commands/runtime.ts'
-import { releaseLease, loadNodeRun } from '../../src/service/commands/lease.ts'
+import { acquireLease, releaseLease, loadNodeRun } from '../../src/service/commands/lease.ts'
 import { appendNodeRunEvent } from '../../src/infra/db/ledger.ts'
 import { closeRun } from '../../src/service/commands/run-close.ts'
 import { applyReport } from '../../src/service/commands/apply-report.ts'
@@ -823,5 +825,70 @@ it('attributes observed model usage to the originating plan through manual assig
     const {data}=readRunUsage(db,secret,{run_id,order:'sequence',page:1,group:'steps'})
     expect(data.brain).toMatchObject({count:1,planned:true,partial:true,tokens:50,items:[{kind:'plan'}]})
     expect(JSON.stringify(data.brain)).not.toContain('only granted')
+  })
+})
+
+it('freezes only an approved peer model into the user draft, then selects once before the lease and rejects catalog drift',async()=>{
+  await fixture(async()=>ir,async({db,secret,registry,catalog,sourceScope})=>{
+    const profiles=['primary','backup','foreign','other-tier'].map(ref=>({
+      ref,provider:ref==='foreign'?'elsewhere':'same',model:ref,capacity:ref==='other-tier'?'standard' as const:'routine' as const,
+    }))
+    let unavailable:string[]=[]
+    const routing={profiles,recommend:()=>({complexity:'routine' as const,reason:'base'}),catalog:()=>({profiles,unavailable_providers:unavailable})}
+    const host=createTaskPlanningHost(db,catalog,registry,{propose:async()=>ir,localSourceScope:()=>sourceScope,executionModels:routing})
+    const {view}=await host.propose(input,actor,now)
+    const base={plan_id:view.plan_id,content_hash:view.content_hash}
+    expect(host.assignment({...base,action:'options'},actor,now)).toMatchObject({steps:[{models:{base:'primary',alternatives:['backup']}}]})
+    const edit={...base,assignments:[],restrict:[],models:[{node_id:'calc',ref:'backup'}]}
+    for(const ref of ['foreign','other-tier','absent'])expect(()=>host.assignment({...edit,action:'preview',models:[{node_id:'calc',ref}]},actor,now)).toThrow()
+    const preview=host.assignment({...edit,action:'preview'},actor,now)
+    if(preview.kind!=='preview')throw Error('no preview')
+    const applied=host.assignment({...edit,action:'apply',operation_id:uuidv7(),confirmed:true,preview_hash:preview.preview_hash},actor,now)
+    if(applied.kind!=='applied')throw Error('no plan')
+    const plan=applied.plan
+    expect(plan.brief.assignment_stamp?.models?.[0]?.alternative.ref).toBe('backup')
+    expect(plan.proposal.engine_contract?.requirements_hash).not.toBe(view.proposal.engine_contract?.requirements_hash)
+    const confirm={plan_id:plan.plan_id,content_hash:plan.content_hash,confirmed:true as const}
+    profiles[1]!.model='changed'
+    expect(()=>host.confirm(confirm,actor,now)).toThrow()
+    profiles[1]!.model='backup'
+    const run=host.confirm(confirm,actor,now)
+    const id=String(db.raw.prepare("SELECT node_run_id FROM node_runs WHERE run_id=? AND node_id='calc'").get(run.run_id)?.node_run_id)
+    const service=createModelEscalationHost(db,secret,profiles,undefined,undefined,undefined,true)
+    const inspect=()=>{
+      const value=service.get(run.run_id,id,actor).choice
+      if(value?.state!=='available')throw Error(JSON.stringify(value)??'no choice')
+      return value
+    }
+    const a=inspect()
+    const change={action:'choose' as const,operation_id:uuidv7(),confirmed:true as const,...a.preview}
+    expect(()=>service.choose(change,'human:other',now)).toThrow()
+    expect(()=>service.choose({...change,ref:'foreign'},actor,now)).toThrow()
+    const first=service.choose(change,actor,now)
+    expect(first).toMatchObject({selected:'backup',revision:1})
+    expect(service.choose(change,actor,now)).toEqual(first)
+    expect(()=>service.choose({...change,operation_id:uuidv7()},actor,now)).toThrow()
+    const b=inspect()
+    expect(b).toMatchObject({current:'backup',next:'primary'})
+    const revert=service.choose({...change,...b.preview,operation_id:uuidv7()},actor,now)
+    expect(revert).toMatchObject({selected:'primary',revision:2})
+    expect(()=>service.choose({...change,operation_id:uuidv7()},actor,now)).toThrow()
+    expect(service.choose({...change,...inspect().preview,operation_id:uuidv7()},actor,now)).toMatchObject({revision:3})
+    expect(db.raw.prepare("SELECT count(*) n FROM node_run_events WHERE type='executor.model_intent'").get()).toMatchObject({n:3})
+    withTx(db,tx=>acquireLease(tx,secret,{nodeRunId:id,ownerEpoch:db.epoch,now,leaseTtlMs:60_000}))
+    expect(()=>service.choose({...change,...b.preview,operation_id:uuidv7()},actor,now)).toThrow()
+    const select=()=>withTx(db,tx=>{
+      const row=loadNodeRun(tx,id)
+      return resolveModelAssignment(tx,db,row,routing,(all,base)=>service.select(tx,row,all,base,now))
+    })
+    expect(select()).toMatchObject({model_ref:'backup'})
+    unavailable=['same']
+    expect(select).toThrow()
+    unavailable=[]
+    profiles[1]!.provider='changed'
+    expect(select).toThrow()
+    profiles[1]!.provider='same'
+    db.raw.exec("DROP TRIGGER trg_node_run_chain_heads_no_delete;DELETE FROM node_run_chain_heads")
+    expect(select).toThrow(/签名/)
   })
 })

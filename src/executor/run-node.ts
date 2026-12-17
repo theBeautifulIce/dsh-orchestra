@@ -25,6 +25,7 @@ import type { Tx } from '../infra/sqlite/driver.ts'
 import { getTaskPlanRecommendation } from '../service/task-planning.ts'
 import { approvedModelProfiles, effectiveModelCatalog, readModelRoutingSettings } from '../service/model-routing-settings.ts'
 import { executionFeedbackContext } from '../service/rework-execution.ts'
+import { hasModelChoice } from '../service/model-choice.ts'
 import { noteAgentStopped, type createModelEscalationHost } from '../service/model-escalation.ts'
 import { RELEASE_CHECK_WORKFLOW_ID } from '../core/wf-release-v1.ts'
 import type { createRunSharedContext } from '../service/run-shared-context.ts'
@@ -258,6 +259,10 @@ async function runNodeActions(
     // finally 再按 agentId 做有界释放，不能把节点留在 dispatched。
     let spawnTask: Promise<Awaited<ReturnType<typeof createExecutorAgent>>> | null = null
     try {
+      if (deps.runtime.phase === 'S6' && (!deps.modelRouting || !deps.modelEscalation?.select)
+        && hasModelChoice(makeTx(deps.db.raw), p.nodeRunId)) {
+        throw new OrchError('FORBIDDEN', '模型路由不可用，无法核对已确认的步骤模型')
+      }
       if (deps.modelRouting) {
         try {
           await deps.modelRouting.refresh?.(deps.cancelSignal)
@@ -699,7 +704,8 @@ export function resolveModelAssignment(tx: Tx, db: Db, row: NodeRunRow, routing:
     assignment = selectExecutionModel(profiles, { ...proposed, preferredModel: preferred ?? recommended })
   }
   if (preferred) assignment.settings_revision = settings.revision
-  const selected = escalate?.(profiles, assignment) ?? assignment
+  const available = catalog?.unavailable_providers
+  const selected = escalate?.(available?.length ? profiles.filter(p=>!available.includes(p.provider??'')) : profiles, assignment) ?? assignment
   const tierEffort = selected.model_ref === preferred ? settings.reasoning_efforts[proposed.complexity] : undefined
   const modelEffort = settings.model_reasoning_defaults.find(({ ref }) => ref === selected.model_ref)?.effort
   const effort = tierEffort ?? modelEffort

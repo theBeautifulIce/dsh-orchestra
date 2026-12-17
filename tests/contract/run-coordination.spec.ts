@@ -96,6 +96,16 @@ it('projects an unavailability closure until sweep commits it, and records real 
       target_node_run_id: targetBinding.node_run_id, ttl_seconds: 30, body }) as CoordinationItem
     const listItem = (id: string) => coordination.listHuman(run.run_id, owner).items.find(item => item.id === id)!
 
+    const cancelled=send('fixture: cancelled before replying')
+    const original=listItem(cancelled.id)
+    expect(original).toMatchObject({from:{id:sourceBinding.node_run_id,attempt:1},to:{id:targetBinding.node_run_id,attempt:1}})
+    expect(JSON.stringify(original)).not.toContain('fixture:target')
+    withTx(db,tx=>tx.run('UPDATE node_runs SET cancel_requested_at=? WHERE node_run_id=?',[now,targetBinding.node_run_id]))
+    expect(listItem(cancelled.id).state).toBe('unavailable')
+    expect(()=>coordination.updates(targetBinding)).toThrow()
+    expect(coordination.sweep()).toBe(1)
+    withTx(db,tx=>tx.run('UPDATE node_runs SET cancel_requested_at=NULL WHERE node_run_id=?',[targetBinding.node_run_id]))
+    expect(listItem(cancelled.id).state).toBe('unavailable')
     const unavailable = send('fixture: participant unavailable')
     clock = nowMs + 12_865
     withTx(db, tx => tx.run("UPDATE node_runs SET status='done' WHERE node_run_id=?", [targetBinding.node_run_id]))
@@ -131,5 +141,10 @@ it('projects an unavailability closure until sweep commits it, and records real 
     const settledRollback = listItem(rollback.id)
     expect(settledRollback).toMatchObject({ state: 'expired', reason: '时钟已回拨，无法继续按原期限等待', settled_ms: rollback.created_ms - 1 })
     expect(settledRollback.settled_ms!).toBeLessThan(rollback.created_ms)
+    clock=nowMs+100000
+    const invalidated=send('fixture: signature lost during exchange')
+    db.raw.exec("DROP TRIGGER trg_node_run_chain_heads_no_delete;DELETE FROM node_run_chain_heads WHERE node_run_id=(SELECT node_run_id FROM node_runs WHERE node_id='target')")
+    expect(listItem(invalidated.id).state).toBe('unavailable')
+    expect(()=>coordination.updates(targetBinding)).toThrow()
   } finally { await service?.close(); rmSync(dir, { recursive: true, force: true }) }
 }, 30_000)

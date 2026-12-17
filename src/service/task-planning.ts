@@ -1,3 +1,4 @@
+import { verifyDraftModels, type RouteSource } from './plan-model-options.ts'
 import type { PlanAssignmentCommand } from '../core/plan-assignment.ts'
 import { newPlanObservation, carryPlanObservation } from './plan-usage.ts'
 import { editPlanAssignment, assertAssignmentCurrent } from './plan-assignment.ts'
@@ -160,6 +161,7 @@ export type TaskPlanningOptions = {
     launch: boolean, workflow?: WorkflowCandidate) => TaskPlanProposal
   /** A tool-free adapter may interpret unstructured panel input before any plan or workflow is persisted. */
   interpret?: (input: TaskPlanInput, signal: AbortSignal, previous?: Pick<PlanInput, 'goal' | 'requirements' | 'requirements_contract' | 'workflow_id' | 'workflow_version'>, budget?:PlanningTimeoutSnapshot) => Promise<unknown>
+  executionModels?:RouteSource
   availablePlanningTiers?: () => readonly ModelComplexity[]
   propose(input: PlanInput & { workflows: WorkflowCandidate[]; fixed_roles?: ReturnType<typeof roleCandidates>; development_roles?: ReturnType<NonNullable<TaskPlanningOptions['developmentPlanningGuide']>>; model_profiles?: readonly ModelPlanningProfile[];
     planning_materials?: readonly PlanningMaterialInput[]; engine_v2_contract?: true; source_fragments?: readonly SourceFragment[]; source_spans?: readonly SourceFragment[]; planner_correction?: PlannerCorrection; available_model_tiers?: readonly ModelComplexity[]; model_calibration?: ReadonlyArray<Pick<TaskPlanProposal['steps'][number], 'node_id' | 'description' | 'complexity' | 'model_reason'>> }, signal: AbortSignal, onProgress?: () => void): Promise<unknown>
@@ -740,6 +742,7 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
           if(scope)assertLocalBoundSource(tx,'task',ownerTaskId,scope)
           assertDraftActive(tx, { plan_id: planId, content_hash: contentHash }, actor)
           assertAssignmentCurrent(tx, scope, brief, proposal)
+          verifyDraftModels(tx,scope,brief,proposal,options?.executionModels)
           assertRolesAcceptNewRun(tx,proposal.steps)
           const result = startTrustedTaskLocalRun(tx, catalog, {
             taskId: ownerTaskId, workflowId: proposal.workflow_id, workflowVersion: proposal.workflow_version,
@@ -766,6 +769,7 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
         assertLocalBoundSource(tx,'plan',planId,scope)
         assertDraftActive(tx, { plan_id: planId, content_hash: contentHash }, actor)
         assertAssignmentCurrent(tx, scope, brief, proposal)
+        verifyDraftModels(tx,scope,brief,proposal,options?.executionModels)
         assertRolesAcceptNewRun(tx,proposal.steps)
         const result = createRunInTx(tx, catalog, params)
         for (const material of brief.materials ?? []) bindMaterials(tx, materialGrant(actor, material.draft),
@@ -783,7 +787,7 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
       return withReadTx(db, ({ tx, as_of_seq }) => ({ items: readPlanningProgress(tx, actor, since,localAuthorityScope(tx,scopeOf())), as_of_seq }))
     },
     assignment(request: PlanAssignmentCommand, actor: string, now: string) {
-      return editPlanAssignment({ db, catalog, registry, scopeOf, embedded: options?.embeddedRoleSkills, viewOf }, request, actor, now)
+      return editPlanAssignment({ db, catalog, registry, scopeOf, executionModels:options?.executionModels, embedded: options?.embeddedRoleSkills, viewOf }, request, actor, now)
     },
     grantMaterials(input: z.infer<typeof materialGrantSchema>, actor: string, now: string) {
       return withTx(db, tx => {

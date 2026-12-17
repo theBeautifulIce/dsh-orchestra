@@ -1,3 +1,4 @@
+import { routeEdit, type RoutePin, type RouteOptions } from './model-choice.ts'
 import { z } from 'zod'
 import type { TaskPlanView } from '../service/task-plan-schema.ts'
 import type { TeamEntry } from './role-team.ts'
@@ -8,6 +9,7 @@ const node = z.string().min(1).max(256)
 const role = z.strictObject({ role_id: z.uuid(), version })
 const base = { plan_id: z.uuidv7(), content_hash: hash }
 const change = {
+  models: z.array(routeEdit).min(1).max(100).optional(),
   team: z.strictObject({ id: z.uuid(), revision: version }).optional(),
   assignments: z.array(role.extend({ node_id: node })).max(100),
   restrict: z.array(z.strictObject({ id: z.string().min(1).max(128), nodes: z.array(node).min(1).max(100) })).max(8),
@@ -23,10 +25,10 @@ export const planAssignmentCommand = z.discriminatedUnion('action', [
 ])
 export type PlanAssignmentCommand = z.infer<typeof planAssignmentCommand>
 export type AssignmentIntent = Omit<Extract<PlanAssignmentCommand, { action: 'preview' }>, 'action'>
-export type AssignmentStamp = { version: 1; team?: { id: string; revision: number; name: string; nodes: string[] } }
+export type AssignmentStamp = { version: 1; models?:RoutePin[]; team?: { id: string; revision: number; name: string; nodes: string[] } }
 export type AssignmentStep = {
   id: string; title: string; ordinal: number; current: string
-  fromTeam?: boolean; eligible: string[]; dependencies: string[]; locked?: string
+  models?:RouteOptions; fromTeam?: boolean; eligible: string[]; dependencies: string[]; locked?: string
 }
 export type AssignmentOptions = {
   kind: 'options'; plan_id: string; content_hash: string; steps: AssignmentStep[]

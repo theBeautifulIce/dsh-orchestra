@@ -1,3 +1,5 @@
+import { modelChoiceInput, type ModelChoiceInput } from '../core/model-choice.ts'
+import { chooseForStep, previewChoice, requestedModel } from './model-choice.ts'
 import { z } from 'zod'
 import { canonicalJson, sha256Hex } from '../core/canonical.ts'
 import { OrchError } from '../core/errors.ts'
@@ -22,6 +24,7 @@ export const modelEscalationInput = z.strictObject({
   operation_id: z.uuidv7(), run_id: z.string().min(1).max(128), node_run_id: z.string().min(1).max(128),
   expected_attempt: z.number().int().positive(), expected_action_generation: z.number().int().nonnegative(),
 })
+export const modelCommand=z.union([modelEscalationInput,modelChoiceInput])
 type Input = z.infer<typeof modelEscalationInput>
 type Profile = ModelProfile & { provider?: string; model?: string }
 type ProfileSource = readonly Profile[] | ((tx: ReadTx) => readonly Profile[])
@@ -234,10 +237,11 @@ export function createModelEscalationHost(db: Db, secret: string, profiles: Prof
   }
   return {
     enabled: Boolean(planner), assess,
+    choose(input:ModelChoiceInput,actor:string,now:string){return chooseForStep(db,secret,profiles,input,actor,now)},
     select(tx: Tx, node: NodeRunRow, currentProfiles: readonly Profile[], base: ModelAssignment, executionNow: string) {
       // Assessment timestamps use the host clock, while leases use the dispatch clock.
       // A planner can commit within the dispatch clock's current whole-second bucket.
-      return getEscalatedModel(tx, secret, node, currentProfiles, base, executionNow, nowAt())
+      return requestedModel(tx,secret,node,currentProfiles,base) ?? getEscalatedModel(tx, secret, node, currentProfiles, base, executionNow, nowAt())
     },
     async prepare(nodeRunId: string, generation: number, now: string) {
       if (!planner) return
@@ -284,7 +288,7 @@ export function createModelEscalationHost(db: Db, secret: string, profiles: Prof
             if (!(error instanceof OrchError && error.code === 'STALE_GENERATION')) throw error
           }
         }
-        return { item, dispatch: dispatch ?? null, successor_node_run_id: node.replacement_node_run_id,
+        return { item, ...(node.status==='queued'&&{choice:previewChoice(tx,secret,node,profiles)}), dispatch: dispatch ?? null, successor_node_run_id: node.replacement_node_run_id,
           precondition: eligible ? precondition : null, as_of_seq }
       })
     },

@@ -117,7 +117,8 @@ import { createModelEscalationHost } from './service/model-escalation.ts'
 import { createReleaseWorkflowHost, type ReleaseWorkspace } from './service/release-workflow.ts'
 import { isReleaseWorkflow, RELEASE_CHECK_WORKFLOW_ID, RELEASE_GROUPS, type ReleaseGroup } from './core/wf-release-v1.ts'
 import { commandHashOf, resolveInside } from './executor/tools.ts'
-import { approvedModelProfiles, createModelRoutingSettingsHost, effectiveModelCatalog, readModelRoutingSettings } from './service/model-routing-settings.ts'
+import { availableProfiles } from './service/plan-model-options.ts'
+import { createModelRoutingSettingsHost, readModelRoutingSettings } from './service/model-routing-settings.ts'
 export type { ModelRouting, ModelRoutingContext, ModelComplexity, ModelRecommendation, ModelProfile } from './executor/model-routing.ts'
 export { startRolePeer,connectRolePeer,type PeerAddress,type RolePeerOptions } from './executor/fixed-role-peer.ts'
 export { createDshExecutor, createDshPlanningCallback, type DshExecutionModel } from './executor/dsh-host.ts'
@@ -531,8 +532,7 @@ export function createOrchestra(opts: OrchestraOptions & { db?: Db }, proof?: sy
     : undefined
   const routing = executor?.modelRouting
   const modelEscalation = opts.phase === 'S6' && routing
-    ? createModelEscalationHost(db, opts.secret, (tx) => approvedModelProfiles(effectiveModelCatalog(
-      routing.catalog?.().profiles ?? routing.profiles, readModelRoutingSettings(tx))), opts.reworkPlanner,
+    ? createModelEscalationHost(db, opts.secret, (tx) => availableProfiles(tx,routing), opts.reworkPlanner,
       (error) => opts.log?.error('模型诊断失败', { code: error instanceof OrchError ? error.code : 'INTERNAL_ERROR' }), undefined, true)
     : undefined
   const spillDir = executor?.spillDir ?? opts.spillDir ?? bridgeSpillDirFromConfig(opts.configPath)
@@ -1129,7 +1129,7 @@ export async function serveOrchestra(opts: OrchestraOptions & {
     if (opts.planning) requireCapability(opts.phase, 'panel')
     if (collaboration) requireCapability(opts.phase, 'panel')
     const taskOptions = opts.planning ? {
-      ...opts.planning,
+      ...opts.planning, executionModels:modelRouting,
       ...(modelSettings && { availablePlanningTiers: modelSettings.availablePlanningTiers }),
       workflowGenerator: opts.planning.workflowGenerator ?? opts.workflowGenerator,
       workflowStreamProgress: opts.planning.workflowGenerator ? opts.planning.workflowStreamProgress : opts.workflowGeneratorStreamProgress,
@@ -1155,7 +1155,7 @@ export async function serveOrchestra(opts: OrchestraOptions & {
         if(opts.localLedgerOrigin?.identity===scope)return planning
         const previous=hosts.get(bound.resources)
         if(previous)return previous
-        const childOptions={...bound.createOptions(),ensureCommands:bound.resources.ensureCommands,...(modelSettings&&{availablePlanningTiers:()=>modelSettings.availablePlanningTiers({sessionModelRef:bound.resources.native?.modelRef()})}),runtimeNodeTypes:RUNTIME_NODE_TYPES}
+        const childOptions={...bound.createOptions(),executionModels:modelRouting,ensureCommands:bound.resources.ensureCommands,...(modelSettings&&{availablePlanningTiers:()=>modelSettings.availablePlanningTiers({sessionModelRef:bound.resources.native?.modelRef()})}),runtimeNodeTypes:RUNTIME_NODE_TYPES}
         const child=createTaskPlanningHost(orchestra.db,orchestra.catalog,bound.resources.registry,childOptions,planningProfiles,planningSettings?.snapshot,false)
         hosts.set(bound.resources,child)
         return child

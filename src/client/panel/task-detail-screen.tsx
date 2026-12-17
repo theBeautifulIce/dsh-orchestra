@@ -5,6 +5,7 @@ import { currentAttempts, runtimeCanvasDoc, useRunTopology } from './runtime-top
 import { ReworkPanel } from './rework-panel.tsx'
 import type { ReworkApi } from '../api/rework.ts'
 import type { ModelEscalationApi } from '../api/model-escalation.ts'
+import { StepModelChoice } from './model-choice.tsx'
 import { ModelEscalation } from './model-escalation.tsx'
 import { useEffect, useRef, useState } from 'react'
 import { stopDecisionText } from '../../core/stop-decision-summary.ts'
@@ -189,7 +190,7 @@ export function TaskDetailScreen({
       {task && run && runTab !== '任务资料' && runTab !== '运行历史' && <>
         {!detailFailed && <RunUsageChart key={run.run_id} api={api} taskId={task.task_id} runId={run.run_id} reload={reloadVersion}/>}
         {runTab === '协作' && notesClient
-          ? <RunCoordination key={`coordination:${run.run_id}`} client={notesClient} runId={run.run_id} reloadVersion={reloadVersion} />
+          ? <RunCoordination api={api} key={`coordination:${run.run_id}`} client={notesClient} runId={run.run_id} reloadVersion={reloadVersion} />
           : runTab === '便条' && notesClient
           ? <RunNotes key={`notes:${run.run_id}`} client={notesClient} runId={run.run_id} reloadVersion={reloadVersion} />
           : <RunDetails initialNodeRunId={initialAction?.kind === 'progress' && actionRunId === run.run_id ? initialAction.node_run_id ?? undefined : undefined} key={`details:${run.run_id}`} run={run} task={task} api={api} tab={runTab === '便条' || runTab === '协作' ? '步骤' : runTab} reworkEnabled={Boolean(rework)} modelEscalation={modelEscalation}
@@ -574,7 +575,10 @@ function RunDetails({ api, initialNodeRunId, run, task, tab, reloadVersion, onSn
         doc={!nodes.length || topology.failed || topology.loading ? null : runtimeCanvasDoc(workflow?.definition, topology.data)}
         renderEvidence={(node) => <>
           {(node.declared_effect || node.verified_effect || node.evidence_state_reason || node.status === 'done') && <NodeEffectFacts node={node} onOpenDecision={onOpenDecision} />}
-          {modelEscalation && node.node_type === 'agent' && node.model_assignment && <ModelEscalation api={modelEscalation} node={node} reloadVersion={reloadVersion} />}
+          {node.node_type==='agent' && node.status==='queued' && run.run_id===task.current_run_id &&
+            (modelEscalation ? <StepModelChoice key={node.node_run_id+':'+node.attempt} api={modelEscalation} node={node} reloadVersion={reloadVersion}/> :
+              <p>本次运行未启用模型选择。</p>)}
+          {modelEscalation && node.node_type === 'agent' && node.model_assignment && <ModelEscalation key={node.node_run_id} api={modelEscalation} node={node} reloadVersion={reloadVersion} />}
           <ExecutionHistory api={api} nodeId={node.node_run_id} reloadVersion={reloadVersion} />
         </>} />}
       {tab === '证据' && <DeliveryChecks checks={run.delivery_checks} />}

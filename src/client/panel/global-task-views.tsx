@@ -18,7 +18,7 @@ type Props = {
   label:(origin:TaskLedgerOrigin)=>string; canManage:(origin:TaskLedgerOrigin)=>boolean
   commandsFor:(id:string)=>TaskCommands; onChanged:(message:string)=>void
   onOpen:(row:GlobalTaskRow,runId?:string,action?:TaskNextAction)=>void
-  onManage:(row:GlobalTaskRow,runId?:string)=>void
+  onManage:(row:GlobalTaskRow,runId?:string,action?:TaskNextAction)=>void
 }
 
 export function GlobalTaskViews({page,api,apiFor,archived,refreshing,version,label,canManage,onOpen,onManage,commandsFor,onChanged}:Props) {
@@ -32,7 +32,7 @@ export function GlobalTaskViews({page,api,apiFor,archived,refreshing,version,lab
   const readOnly=(task:TaskSummary)=>!canManage(rowFor(task).origin)
   const open=(task:TaskSummary,_button:HTMLButtonElement,runId?:string,action?:TaskNextAction)=>
     onOpen(rowFor(task),runId??task.current_run_id??undefined,action)
-  const manage=(task:TaskSummary,runId?:string)=>onManage(rowFor(task),runId??task.current_run_id??undefined)
+  const manage=(task:TaskSummary,runId?:string,action?:TaskNextAction)=>onManage(rowFor(task),runId??task.current_run_id??undefined,action)
   const quick=(task:TaskSummary)=>{
     const {filing,origin}=rowFor(task)
     if(filing && page.engine_state==='active' && page.management_available!==false) return <TaskQuickActions key={keyForTask(task)} task={task} onChanged={onChanged}
@@ -49,7 +49,7 @@ export function GlobalTaskViews({page,api,apiFor,archived,refreshing,version,lab
     </div></div>
     {!tasks.length ? <p className="local-center-empty">{archived===2?'回收站没有符合条件的任务。':archived?'没有符合条件的已归档任务。':'没有符合条件的任务。'}</p>
       : view==='flow' ? <TaskFlowOverview api={api} tasks={tasks} reloadVersion={version} onOpenTaskRow={open}
-        onManageTaskRow={(task,_button,runId)=>manage(task,runId)} apiForTask={apiForTask} keyForTask={keyForTask}
+        onManageTaskRow={(task,_button,runId,action)=>manage(task,runId,action)} apiForTask={apiForTask} keyForTask={keyForTask}
         actions={quick} originLabelForTask={originLabel} readOnlyForTask={readOnly} refreshing={refreshing} failed={false}
         hasMore={!!page.next_cursor} laneCounts={page.lane_counts} scopeLabel="全部获授权任务"/>
       : view==='list' ? <TaskTable tasks={tasks} archived={Boolean(archived)} trash={archived===2} filedAt={task=>rowFor(task).filing?.changed_at} keyForTask={keyForTask} originLabel={originLabel}

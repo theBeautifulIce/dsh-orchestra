@@ -204,7 +204,7 @@ it('keeps team launch gated through editing, preview and a retried apply, then r
       const cmd=actions.at(-1)
       if(cmd?.action==='options')return {ok:true,data:{...reply,kind:'options',
         teams:[{...team,definition:{name:team.name,members:[{kind:'existing',role_id:'r',name:'主编',duty:'复核发布包'}]}}],
-        roles:[{id:'r',name:'主编',version:1}],steps:steps.map((s,i)=>({id:s.node_id,ordinal:i+1,title:s.description,current:'默认执行者',eligible:['r'],dependencies:[]}))}}
+        roles:[{id:'r',name:'主编',version:1}],steps:steps.map((s,i)=>({id:s.node_id,ordinal:i+1,title:s.description,current:'默认执行者',eligible:['r'],dependencies:[],models:{base:'primary',alternatives:['backup']}}))}}
       if(cmd?.action==='preview')return {ok:true,data:{...reply,kind:'preview',preview_hash:'new',team,changes:[{title:'复核',before:'默认执行者',after:'主编'}]}}
       if(!failed){failed=true;throw Error('lost response')}
       applied=true
@@ -232,9 +232,11 @@ it('keeps team launch gated through editing, preview and a retried apply, then r
     await view.click(btn('下一页'))
     const pick=view.findAll('select[aria-label="第 7 步执行角色"]')[0] as HTMLSelectElement
     await act(async()=>{pick.value='r';pick.dispatchEvent(new Event('change',{bubbles:true}))})
+    const model=view.findAll('select[aria-label="第 7 步备选模型"]')[0] as HTMLSelectElement
+    await act(async()=>{model.value='backup';model.dispatchEvent(new Event('change',{bubbles:true}))})
     await view.click(btn('预览变更'))
     await view.flush()
-    expect(actions[1]).toMatchObject({action:'preview',assignments:[{node_id:'n6',role_id:'r',version:1}]})
+    expect(actions[1]).toMatchObject({action:'preview',models:[{node_id:'n6',ref:'backup'}],assignments:[{node_id:'n6',role_id:'r',version:1}]})
     expect(launch().disabled).toBe(true)
     await view.click(btn('继续编辑'))
     expect((view.findAll('select[aria-label="第 7 步执行角色"]')[0] as HTMLSelectElement).value).toBe('r')

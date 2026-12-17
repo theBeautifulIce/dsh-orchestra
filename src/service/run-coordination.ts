@@ -6,7 +6,7 @@ import { appendEvent, chainIsIntact, readChain, readChainHead } from '../infra/d
 import { withTx, type Db, type Tx } from '../infra/sqlite/driver.ts'
 import { withReadTx, type ReadTx } from './queries/read-tx.ts'
 import { requireReviewOperator } from './delivery-review.ts'
-import { readRunNodeDisplay } from './queries/nodes.ts'
+import { readRunNodeDisplay, readNodeAssignees } from './queries/nodes.ts'
 import { isRunTerminal } from './commands/run-close.ts'
 
 export type CoordinationBinding = { node_run_id: string; attempt: number; action_generation: number; executor_session_id: string }
@@ -16,6 +16,9 @@ export type CoordinationItem = {
   reply: string | null; reason: string | null; revision: number; created_ms: number; expires_ms: number;
   evidence_strength: 'none';
 }
+
+export type Participant={id:string;title:string;actor:string;attempt:number}
+export type HumanCoordination = CoordinationItem & { from?:Participant; to?:Participant; projected?:boolean; settled_ms?:number }
 
 /** These dispositions describe a specific peer exchange, independently of the participants' reports. */
 export function isSettledPeerExchange(item: Pick<CoordinationItem, 'kind' | 'state'>) {
@@ -36,7 +39,8 @@ const live = `SELECT n.node_run_id,n.node_id,n.run_id,n.attempt,n.action_generat
   WHERE n.node_type='agent' AND n.status='started' AND n.side_effect_policy='pure'
     AND n.replacement_node_run_id IS NULL AND n.executor_session_id IS NOT NULL
     AND n.owner_epoch=? AND n.fence_state IS NULL AND julianday(n.lease_expires_at)>julianday(?)
-    AND r.status='running' AND r.cancel_requested_at IS NULL
+    AND r.status='running' AND r.cancel_requested_at IS NULL AND n.cancel_requested_at IS NULL
+    AND EXISTS(SELECT 1 FROM tasks t WHERE t.current_run_id=r.run_id AND t.task_id=r.task_id AND t.operator_paused_at IS NULL)
     AND n.node_run_id=(SELECT latest.node_run_id FROM node_runs latest WHERE latest.run_id=n.run_id AND latest.node_id=n.node_id
       ORDER BY latest.attempt DESC, latest.seq DESC LIMIT 1)`
 function invalid(reason: string): never { throw new OrchError('PAYLOAD_SCHEMA_INVALID', reason) }
@@ -102,9 +106,9 @@ export function createRunCoordination(db: Db, secret: string, authorize: (tx: Re
   function rows(tx: ReadTx, run: string): Row[] {
     return tx.all<Row>('SELECT * FROM run_coordination WHERE run_id=? ORDER BY created_ms,id LIMIT 64', [run]).filter(row=>authentic(tx,row))
   }
-  function item(tx: ReadTx, row: Row): CoordinationItem {
-    return { id: row.id, kind: row.kind, source: nameNode(tx, row.run_id, row.source_node),
-      target: row.target_node === null ? null : nameNode(tx, row.run_id, row.target_node), body: row.body, state: row.state,
+  function item(tx: ReadTx, row: Row, from?:string, to?:string): CoordinationItem {
+    return { id: row.id, kind: row.kind, source: from??nameNode(tx, row.run_id, row.source_node),
+      target: row.target_node === null ? null : to??nameNode(tx, row.run_id, row.target_node), body: row.body, state: row.state,
       reply: row.reply, reason: row.reason, revision: row.revision, created_ms: row.created_ms, expires_ms: row.expires_ms, evidence_strength: 'none' }
   }
   function record(tx: Tx, row: Row) {
@@ -130,11 +134,12 @@ export function createRunCoordination(db: Db, secret: string, authorize: (tx: Re
   // sender completed normally. This never makes the sender a live peer again.
   function sourceCanReceive(tx: ReadTx, row: Row, now: number): boolean {
     const binding = sourceBinding(row)
-    if (current(tx, binding, now)) return true
+    if (current(tx, binding, now)?.run_id===row.run_id) return true
     const finished = tx.get<Node>(`SELECT n.* FROM node_runs n JOIN runs r USING(run_id)
       WHERE n.node_run_id=? AND n.run_id=? AND n.status='done' AND n.node_type='agent' AND n.side_effect_policy='pure'
         AND n.owner_epoch=? AND n.replacement_node_run_id IS NULL AND n.fence_state IS NULL
-        AND r.status='running' AND r.cancel_requested_at IS NULL
+        AND r.status='running' AND r.cancel_requested_at IS NULL AND n.cancel_requested_at IS NULL
+        AND EXISTS(SELECT 1 FROM tasks t WHERE t.current_run_id=r.run_id AND t.task_id=r.task_id AND t.operator_paused_at IS NULL)
         AND n.node_run_id=(SELECT latest.node_run_id FROM node_runs latest WHERE latest.run_id=n.run_id AND latest.node_id=n.node_id
           ORDER BY latest.attempt DESC,latest.seq DESC LIMIT 1)`, [binding.node_run_id, row.run_id, db.epoch])
     if (!finished || !matches(finished, binding) || !signed(tx, finished)) return false
@@ -151,8 +156,8 @@ export function createRunCoordination(db: Db, secret: string, authorize: (tx: Re
     if (now < row.created_ms) return { state: 'expired', reason: '时钟已回拨，无法继续按原期限等待' }
     if (now >= row.expires_ms) return { state: 'expired', reason: '等待期限已到' }
     const target = targetBinding(row)
-    const to=target && lookup(tx,target.node_run_id,now)
-    if (!peerAllowed(tx, row.run_id) || !target || !to || !matches(to,target) || !sourceCanReceive(tx,row,now))
+    const to=target && current(tx,target,now)
+    if (!peerAllowed(tx, row.run_id) || to?.run_id!==row.run_id || !sourceCanReceive(tx,row,now))
       return { state: 'unavailable', reason: '发起方或接收方已结束、失联或不再有协作权限' }
   }
   function reachable(edges: Row[], start: string, target: string) {
@@ -287,17 +292,35 @@ export function createRunCoordination(db: Db, secret: string, authorize: (tx: Re
       return withReadTx(db,({tx,as_of_seq})=>{
         authorize(tx,actor,run)
         const now=clock()
-        return { as_of_seq, items: rows(tx,run).map(row => {
+        const history=rows(tx,run)
+        const identify=readNodeAssignees(tx,run)
+        const titles=readRunNodeDisplay(tx,run).nodes
+        const participants=new Map<string,Participant|undefined>()
+        const participant=(binding?:CoordinationBinding)=>{
+          if(!binding)return
+          const key=canonicalJson(binding)
+          if(!participants.has(key)){
+            const n=tx.get<Node&{status:string;node_type:string}>(
+              'SELECT * FROM node_runs WHERE node_run_id=? AND run_id=?',[binding.node_run_id,run])
+            if(!n||!matches(n,binding)||n.node_type!=='agent')return
+            const assignee=identify(n)
+            const actor=assignee?.kind==='role'?assignee.name:assignee?.kind==='default'?'默认执行角色':'执行角色未核实'
+            participants.set(key,{id:n.node_run_id,title:titles.get(n.node_id)?.title??n.node_id,actor,attempt:n.attempt})
+          }
+          return participants.get(key)
+        }
+        return { as_of_seq, run_id:run, peer_allowed:peerAllowed(tx,run), items: history.map(row => {
           const projected = pendingState(tx, row, now)
-          const result = item(tx, projected ? { ...row, ...projected } : row)
+          const from=participant(sourceBinding(row)),to=participant(targetBinding(row))
+          const result = item(tx, projected ? { ...row, ...projected } : row,from?.title,to?.title)
           // A read can detect closure before the sweep. Only a committed transition has a recorded time.
           const settled = row.state === 'answered' || row.state === 'expired' || row.state === 'unavailable' || row.state === 'withdrawn'
-          return { ...result, ...(projected && { projected: true as const }), ...(settled && { settled_ms: row.updated_ms }) }
+          return { ...result, ...(from&&{from}), ...(to&&{to}), ...(projected && { projected: true as const }), ...(settled && { settled_ms: row.updated_ms }) }
         }) }
       })
     },
     attention(run: string, actor: string) {
-      return this.listHuman(run,actor).items.filter(row=>attentionStates.has(row.state)).slice(-8)
+      return this.listHuman(run,actor).items.filter(row=>attentionStates.has(row.state)).slice(-8).map(({from,to,...row})=>row)
     },
     acknowledge(run: string, actor: string, raw: unknown) {
       const input=object(raw); keys(input,['id','revision'])

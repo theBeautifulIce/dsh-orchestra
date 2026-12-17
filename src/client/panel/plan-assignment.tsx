@@ -22,6 +22,7 @@ export function PlanAssignment({ plan, commands, disabled, onEditing, onPlan }: 
   const [error,setError] = useState('')
   const [teamId,setTeamId] = useState('')
   const [selection,setSelection] = useState(new Map<string,string>())
+  const [alternates,setAlternates]=useState(new Map<string,string|null>())
   const [removed,setRemoved] = useState(new Map<string,Set<string>>())
   const [review,setReview] = useState<Review>()
   const [query,setQuery] = useState('')
@@ -43,7 +44,7 @@ export function PlanAssignment({ plan, commands, disabled, onEditing, onPlan }: 
   const rows = options?.steps.filter(s => !query.trim() || String(s.ordinal)===query.trim() ||
     [s.title,s.current].some(v => v.toLowerCase().includes(query.trim().toLowerCase()))) ?? []
   const pages = Math.ceil(rows.length/pageSize)
-  const dirty = selection.size + removed.size
+  const dirty = selection.size + removed.size + alternates.size
 
   useEffect(() => () => { generation.current++ }, [])
   useEffect(() => {
@@ -54,6 +55,7 @@ export function PlanAssignment({ plan, commands, disabled, onEditing, onPlan }: 
 
   function chooseTeam(id:string) {
     setTeamId(id)
+    setAlternates(new Map())
     setSelection(new Map())
     setQuery('')
     setPage(0)
@@ -80,6 +82,7 @@ export function PlanAssignment({ plan, commands, disabled, onEditing, onPlan }: 
 
   function intent(): AssignmentIntent {
     return { ...base, ...(active && {team:{id:active.id,revision:active.revision}}),
+      ...(alternates.size?{models:[...alternates].map(([node_id,ref])=>({node_id,ref}))}:{}),
       assignments:[...selection].map(([node_id, role_id])=>({
         node_id,role_id,version:roles.find(r=>r.id===role_id)!.version,
       })),
@@ -131,7 +134,10 @@ export function PlanAssignment({ plan, commands, disabled, onEditing, onPlan }: 
     {!options ? <div className="pa-line">
       <div className="pa-summary">
         <strong>{stamp?.team ? stamp.team.name + ' · v' + stamp.team.revision : stamp ? '本次分工已更新' : '本次执行分工'}</strong>
-        <p>{stamp ? '已保存为新草稿，请核对后再启动。' : '可以选用团队，或逐步指定执行角色。'}</p>
+        <p>{stamp ? '已保存为新草稿，请核对后再启动。' : '选择团队、执行角色或派发前可用的备选模型。'}</p>
+        {!!stamp?.models?.length&&<details><summary>已指定备选模型 · {stamp.models.length} 步</summary>
+          {stamp.models.map(m=><p key={m.node_id}>{plan.proposal.steps.find(s=>s.node_id===m.node_id)?.description} · {m.base.ref} → {m.alternative.ref}</p>)}
+        </details>}
       </div>
       <button ref={start} type="button" disabled={disabled || pending}
         onClick={()=>void send({action:'options',...base})}>{pending?'正在核对…':'选择团队与分工'}</button>
@@ -171,7 +177,7 @@ export function PlanAssignment({ plan, commands, disabled, onEditing, onPlan }: 
         {!rows.length && <p role="status">{query?'没有匹配的步骤，请调整搜索条件。':'这份计划没有可分配的执行步骤。'}</p>}
         <ol className="pa-steps">{rows.slice(page*pageSize,(page+1)*pageSize).map(s=>{
           const available=roles.filter(r=>s.eligible.includes(r.id))
-          return <li key={s.id} data-changed={selection.has(s.id)||undefined}>
+          return <li key={s.id} data-changed={selection.has(s.id)||alternates.has(s.id)||undefined}>
             <div className="pa-title"><b>第 {s.ordinal} 步　{s.title}{s.fromTeam && ' · 原团队'}</b>
               <small>当前 · {s.current}{s.dependencies.length>0 && '　前置 · '+s.dependencies.join('、')}</small></div>
             {s.locked || !available.length ? <small>{s.locked || '没有符合该步骤权限和交付条件的角色'}</small> :
@@ -184,6 +190,21 @@ export function PlanAssignment({ plan, commands, disabled, onEditing, onPlan }: 
                 <option value="">保留原分工</option>
                 {available.map(r=><option value={r.id} key={r.id}>{r.name} · v{r.version}{r.endpoint==='independent'?' · 独立端':''}</option>)}
               </select>}
+            {s.models&&<label className="pa-material" style={{flexWrap:'wrap'}}>
+              备选模型 · 默认 {s.models.base}
+              <select aria-label={'第 '+s.ordinal+' 步备选模型'} value={alternates.has(s.id)?alternates.get(s.id)??'':s.models.prior??''}
+                onChange={e=>{
+                  const next=new Map(alternates)
+                  if(e.target.value===(s.models?.prior??''))next.delete(s.id)
+                  else next.set(s.id,e.target.value||null)
+                  setAlternates(next)
+                }}>
+                <option value="">不启用备选</option>
+                {s.models.prior&&!s.models.alternatives.includes(s.models.prior)&&<option disabled value={s.models.prior}>原备选不可用，请重新选择</option>}
+                {s.models.alternatives.map(ref=><option key={ref} value={ref}>{ref}</option>)}
+              </select>
+              <small>同一供应商、同档位。只允许在该步骤派发前手动选择，费用按实际调用结算。</small>
+            </label>}
             {material.filter(m=>m.nodes.includes(s.id)).map(m=>{
               const skip=removed.get(m.id)
               const last=m.nodes.length-(skip?.size??0)<=1
@@ -200,8 +221,8 @@ export function PlanAssignment({ plan, commands, disabled, onEditing, onPlan }: 
           <button type="button" disabled={page+1>=pages} onClick={()=>setPage(page+1)}>下一页</button>
         </div>}
         <footer className="pa-line">
-          <span>已选 {selection.size} 步 · 调整 {removed.size} 份材料{needsRole&&' · 请指定团队成员'}</span>
-          {!!dirty && <button type="button" onClick={()=>{setSelection(new Map());setRemoved(new Map());setError('')}}>清空本次选择</button>}
+          <span>已选 {selection.size} 步 · 调整 {removed.size} 份材料{!!alternates.size&&' · 备选模型 '+alternates.size+' 步'}{needsRole&&' · 请指定团队成员'}</span>
+          {!!dirty && <button type="button" onClick={()=>{setSelection(new Map());setRemoved(new Map());setAlternates(new Map());setError('')}}>清空本次选择</button>}
           <button className="pa-primary" type="button" disabled={!dirty||needsRole||changedTeam&&unassigned.length>0}
             onClick={()=>void send({...intent(),action:'preview'})}>{pending?'正在核对…':'预览变更'}</button>
         </footer>

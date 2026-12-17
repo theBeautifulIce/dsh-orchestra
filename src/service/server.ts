@@ -68,7 +68,7 @@ import { deliveryHoldSchema, type createDeliveryReviewHost } from './delivery-re
 import { localPlanInput, localPlanApproval, type createReworkPlanningHost } from './rework-planning.ts'
 import { reworkInspectionInput, type createReworkInspectionHost } from './rework-inspection.ts'
 import { modelRoutingSettingsSchema, type ModelRoutingSettingsHost } from './model-routing-settings.ts'
-import { modelEscalationInput, type createModelEscalationHost } from './model-escalation.ts'
+import { modelCommand, type createModelEscalationHost } from './model-escalation.ts'
 import type { DispatchOutcome, DispatchProgress, NodeSpec } from './dispatcher.ts'
 import type { RunNodeResult } from '../executor/run-node.ts'
 import { openWindowsControlPipe } from './windows-control-pipe.ts'
@@ -464,8 +464,9 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
         return
       }
       if (req.method === 'POST') {
-        const body = parseBody(modelEscalationInput, await requestBody(), '主脑诊断节点模型')
-        const result = await deps.modelEscalation.assess(body, human().id, requestNow)
+        const body = parseBody(modelCommand, await requestBody(), '节点模型操作')
+        const actor=human().id
+        const result = 'action' in body ? await runWrite(()=>deps.modelEscalation!.choose(body,actor,requestNow)) : await deps.modelEscalation.assess(body, actor, requestNow)
         sendJson(res, 200, okEnvelope(deps.asOfSeq(), result))
         return
       }
