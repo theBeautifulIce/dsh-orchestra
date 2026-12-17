@@ -1,0 +1,147 @@
+import { OrchError } from '../../core/errors.ts'
+import { metricCount } from '../../core/role-metrics.ts'
+import { usagePageSize, usageCallPage, usageSort, type RunUsage, type UsageRow, type UsageValues, type UsageQuery } from '../../core/run-usage.ts'
+import type { Db } from '../../infra/sqlite/driver.ts'
+import { intParam, stringParam } from '../http-query-params.ts'
+import { intervalUnion, verifiedAttempts, type Attempt } from './attempt-metrics.ts'
+import { readNodeAssignees, readRunNodeDisplay } from './nodes.ts'
+import { withReadTx } from './read-tx.ts'
+
+const MAX_STEPS = 4096
+const MAX_ATTEMPTS = 20000
+type Step = {
+  origin_node_run_id: string | null; node_run_id: string; node_id: string; run_id: string; node_type: string
+  status: string; attempt: number; started_at: string | null; executor_session_id: string | null
+}
+type Bucket = { id: string; actor: string; items: UsageRow[]; attempts: Attempt[] }
+
+export function usageParams(url: URL): UsageQuery {
+  const run_id = stringParam(url, 'run_id')
+  const order = stringParam(url, 'order', 32) ?? 'sequence'
+  const group = stringParam(url, 'group', 16) ?? 'steps'
+  const page = intParam(url, 'page', 1)
+  const role = stringParam(url, 'role')
+  const detail = stringParam(url, 'detail')
+  const attempt = intParam(url, 'attempt', 0)
+  const call_page = intParam(url, 'call_page', 1)
+  if (!run_id || !Object.hasOwn(usageSort, order) || (group !== 'steps' && group !== 'roles')
+    || [page, call_page].some(v => v < 1 || !Number.isSafeInteger(v)) || !Number.isSafeInteger(attempt)
+    || (group === 'roles' && (role || detail)) || (!detail && (attempt || call_page > 1))) {
+    throw new OrchError('PAYLOAD_SCHEMA_INVALID', '用量查询范围或排序无效')
+  }
+  return { run_id, order: order as UsageQuery['order'], group, page, role, detail, attempt, call_page }
+}
+
+function sum(values: (number | null)[]) {
+  const known = values.filter((val): val is number => val !== null)
+  return known.length ? metricCount(known.reduce((a, b) => a + b, 0)) : null
+}
+
+function summarize(attempts: Attempt[]): UsageValues {
+  const intervals: [number, number][] = []
+  for (const a of attempts) {
+    const start = Date.parse(a.started_at ?? ''), end = Date.parse(a.ended_at ?? '')
+    if (Number.isFinite(start) && end >= start) intervals.push([start, end])
+  }
+  const elapsed = attempts.length === 1 ? attempts[0]!.elapsed_ms : intervalUnion(intervals)
+  return {
+    attempts: attempts.length, calls: sum(attempts.map(a => a.call_count)),
+    tokens: sum(attempts.map(a => a.tokens.total_tokens)), token_partial: attempts.some(a => !a.complete.total_tokens),
+    elapsed, elapsed_partial: elapsed === null || (attempts.length > 1 && intervals.length !== attempts.length),
+  }
+}
+
+function orderBy(order: UsageQuery['order']) {
+  const key = order.startsWith('tokens') ? 'tokens' : order.startsWith('elapsed') ? 'elapsed' : 'calls'
+  const direction = order.endsWith('_asc') ? 1 : -1
+  return (a: UsageRow, b: UsageRow) => {
+    const x = a[key], y = b[key]
+    if (order === 'sequence' || x === y) return a.sequence - b.sequence
+    return x === null ? 1 : y === null ? -1 : direction * (x - y)
+  }
+}
+
+function executionDetail(id: string, attempts: Attempt[], query: UsageQuery): RunUsage['detail'] {
+  if (!attempts.length) return
+  const index = query.attempt ? attempts.findIndex(a => a.attempt === query.attempt) : attempts.length - 1
+  const selected = attempts[index]
+  if (!selected) return
+  const { complete: _complete, incomplete: _incomplete, detail: _detail, calls, ...attempt } = selected
+  const call_page = Math.min(query.call_page ?? 1, Math.max(1, Math.ceil(calls.length / usageCallPage)))
+  const offset = (call_page - 1) * usageCallPage
+  return { id, attempt: { ...attempt, calls: calls.slice(offset, offset + usageCallPage) },
+    available_calls: calls.length, previous: attempts[index - 1]?.attempt, next: attempts[index + 1]?.attempt, call_page }
+}
+
+/** One authorized run, one SQLite snapshot. No browser-side fan-out or cross-run totals. */
+export function readRunUsage(db: Db, secret: string, query: UsageQuery) {
+  return withReadTx(db, ({ tx, as_of_seq }) => {
+    const { run_id, group, order } = query
+    const run = tx.get<{ task_id: string }>('SELECT task_id FROM runs WHERE run_id=?', [run_id])
+    if (!run) throw new OrchError('NOT_FOUND', '找不到本次运行')
+    const { nodes } = readRunNodeDisplay(tx, run_id)
+    const rows = tx.all<Step>(`SELECT origin_node_run_id,node_run_id,node_id,run_id,node_type,status,attempt,started_at,executor_session_id
+      FROM node_runs WHERE run_id=? ORDER BY seq, attempt, node_run_id LIMIT ?`, [run_id, MAX_STEPS + 1])
+    if (rows.length > MAX_STEPS || rows.reduce((s, n) => s + (n.origin_node_run_id ? 1 : Math.max(1, n.attempt)), 0) > MAX_ATTEMPTS) {
+      throw new OrchError('RANGE_TOO_LARGE', '本次运行超过统计读取上限')
+    }
+
+    const identities = new Map<string, string>()
+    const assignee = readNodeAssignees(tx, run_id, (id, identity) => identities.set(id, identity))
+    const read = verifiedAttempts(tx, secret)
+    const roles = new Map<string, Bucket>()
+    const all: Attempt[] = []
+    let detail: RunUsage['detail']
+    const lineages = new Map<string, Step[]>()
+    for (const node of rows) {
+      const prior = lineages.get(node.node_id)
+      if (prior) prior.push(node)
+      else lineages.set(node.node_id, [node])
+    }
+    const steps: UsageRow[] = [...lineages.values()].map((lineage, i) => {
+      const node = lineage.at(-1)!
+      const id = lineage[0]!.node_run_id, sequence = i + 1
+      const who = assignee(node)
+      const actor = who?.kind === 'role' ? who.name + ' · v' + who.version
+        : node.node_type === 'approval' ? '用户' : node.node_type !== 'agent' ? '流程控制'
+        : who?.kind === 'default' ? '默认执行者' : '角色未记录'
+      const identity = identities.get(node.node_run_id) ?? actor
+      const attempts = node.node_type === 'agent' ? lineage.flatMap(n => read(n, who?.kind === 'role' ? who.version : null)) : []
+      if (query.detail === id) detail = executionDetail(id, attempts, query)
+      const values = summarize(attempts)
+      const item: UsageRow = {
+        ...values, id, node_id: node.node_id, sequence, actor, title: nodes.get(node.node_id)?.title || node.node_id, step_count: 1,
+        state: node.node_type !== 'agent' ? 'system' : values.tokens !== null ? 'measured'
+          : !attempts.length ? 'queued' : ['leased','dispatched','started','verifying'].includes(node.status) ? 'pending' : 'unreported',
+      }
+      let bucket = roles.get(identity)
+      if (!bucket) {
+        bucket = { id, actor, items: [], attempts: [] }
+        roles.set(identity, bucket)
+      }
+      bucket.items.push(item)
+      bucket.attempts.push(...attempts)
+      all.push(...attempts)
+      return item
+    })
+    const buckets = [...roles.values()]
+    const selectedRole = query.role ? buckets.find(r => r.id === query.role) : undefined
+    if (query.role && !selectedRole) throw new OrchError('NOT_FOUND', '角色分组已变化，请返回步骤查看')
+    const list = group === 'steps' ? selectedRole?.items ?? steps : buckets.map(({ actor, id, items, attempts }) => {
+      const first = items[0]!
+      return { ...first, ...summarize(attempts), title: actor, id, step_count: items.length,
+        state: items.find(r => r.state === 'measured')?.state ?? items.find(r => r.state !== 'queued')?.state ?? first.state }
+    })
+    list.sort(orderBy(order))
+    const page = Math.min(query.page, Math.max(1, Math.ceil(list.length / usagePageSize)))
+    const items = list.slice((page - 1) * usagePageSize, page * usagePageSize)
+    const data: RunUsage = {
+      task_id: run.task_id, run_id, group, order, page, items, count: list.length, total: summarize(all),
+      peak_tokens: Math.max(0, ...list.map(r => r.tokens ?? 0)),
+      peak_elapsed: Math.max(0, ...list.map(r => r.elapsed ?? 0)),
+      ...(selectedRole && { role_name: selectedRole.actor }),
+      ...(detail && items.some(r => r.id === detail!.id) && { detail }),
+    }
+    return { as_of_seq, data }
+  })
+}

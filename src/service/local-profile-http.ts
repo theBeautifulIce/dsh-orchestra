@@ -39,6 +39,7 @@ const rules:Readonly<Record<string,Rule>>={
  'POST /v1/tasks/control':R(['task_id','task']),
  'GET /v1/runs':S(['task_id','task',true],['workflow_id','workflow',true]),'GET /v1/runs/get':Q(['run_id','run']),
  'POST /v1/runs/stop':R(['task_id','task'],['run_id','run']),
+ 'GET /v1/run-usage':Q(['run_id','run'],['role','node',true],['detail','node',true]),
  'GET /v1/node-runs':Q(['run_id','run']),'GET /v1/node-runs/get':Q(['node_run_id','node']),
  'GET /v1/artifacts':Q(['run_id','run']),'GET /v1/artifacts/get':Q(['artifact_id','artifact']),
  'GET /v1/artifacts/content':Q(['run_id','run'],['artifact_id','artifact']),

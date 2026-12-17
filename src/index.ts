@@ -67,7 +67,7 @@ import { propagateRunCancellation } from './service/commands/subworkflow.ts'
 import { resolveRecoveryUncertain } from './service/commands/recovery.ts'
 import { listRecoveryUncertain } from './service/queries/recovery.ts'
 import { listTaskSummaries, getTaskSummarySnapshot, getWorkspaceOverview } from './service/queries/tasks.ts'
-import { listRuns, getRun } from './service/queries/runs.ts'
+import { executionReads } from './service/execution-reads.ts'
 import { listNodes, getNodeSnapshot } from './service/queries/nodes.ts'
 import { getArtifactContent, getArtifactSnapshot, listRunArtifacts } from './service/queries/artifacts.ts'
 import { getAttestationSnapshot } from './service/queries/attestations.ts'
@@ -79,7 +79,6 @@ import { listUnverifiedEffects } from './service/queries/effects.ts'
 import { getMemoryItem, listMemoryBatches } from './service/queries/memory-batches.ts'
 import { listEvents as listEventPage, listEventHistory } from './service/queries/list_events.ts'
 import { listSourceRecords } from './service/queries/operator-records.ts'
-import { listExecutionHistory } from './service/queries/execution-history.ts'
 import { getOperationSnapshot } from './service/queries/get_operation.ts'
 import { inTx } from './infra/db/tx.ts'
 import type { NodeCommands, ServerDeps } from './service/server.ts'
@@ -1190,12 +1189,10 @@ export async function serveOrchestra(opts: OrchestraOptions & {
         listEvents: (fromSeq, limit, localSourceScope) => listEventPage(orchestra.db, { fromSeq, limit,localSourceScope }),
         listEventHistory: (params) => listEventHistory(orchestra.db, params),
         listSourceRecords: params=>listSourceRecords(orchestra.db,params),
-        listExecutionHistory: (params) => listExecutionHistory(orchestra.db, params),
+        ...executionReads(orchestra.db, opts.secret),
         listTaskSummaries: (params) => listTaskSummaries(orchestra.db, params, isWaitingForExecution),
         getTaskSummary: (taskId, now, actor) => getTaskSummarySnapshot(orchestra.db, taskId, now, actor),
         getWorkspaceOverview: (scope) => getWorkspaceOverview(orchestra.db, Boolean(orchestra.release),scope),
-        listRuns: (query) => listRuns(orchestra.db, query),
-        getRun: (runId) => getRun(orchestra.db, runId),
         listNodes: (runId, limit, cursor, only) => listNodes(orchestra.db, runId, limit, isWaitingForExecution, cursor, only),
         getNode: (nodeRunId) => getNodeSnapshot(orchestra.db, nodeRunId, isWaitingForExecution),
         getArtifact: (artifactId, now) => getArtifactSnapshot(orchestra.db, artifactId, now),

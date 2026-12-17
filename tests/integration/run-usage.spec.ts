@@ -1,0 +1,102 @@
+import { rmSync } from 'node:fs'
+import { expect, it } from 'vitest'
+import { appendNodeRunEvent } from '../../src/infra/db/ledger.ts'
+import { withTx, type Db } from '../../src/infra/sqlite/driver.ts'
+import { readDshCallMetering } from '../../src/executor/dsh-call-metering.ts'
+import { localTaskRead } from '../../src/service/local-task-reads.ts'
+import { executionReads } from '../../src/service/execution-reads.ts'
+import { readRunUsage, usageParams } from '../../src/service/queries/run-usage.ts'
+import { freshLedger, seed, TEST_SECRET } from '../fixtures/ledger.ts'
+
+function sample(fn: (db: Db) => void) {
+  const { db, dir } = freshLedger()
+  try { seed(db); fn(db) } finally { db.raw.close(); rmSync(dir, { recursive: true, force: true }) }
+}
+const query = (search = '') => new URL('http://localhost/v1/run-usage?run_id=r1' + search)
+
+function receipt(attempt: number, start: number, end: number, tokens: number) {
+  const usage = { inputTokens: tokens, outputTokens: 0, totalTokens: tokens, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0 }
+  const event = (seq: number, type: string, data: unknown, time: number) => ({ seq, type, data, time })
+  const details = readDshCallMetering([
+    event(0, 'turn/start', { turn: 1 }, start), event(1, 'step/start', { turn: 1, step: 1 }, start),
+    event(2, 'request/header', { header: { config: { provider: 'test', model: 'test' } } }, start),
+    event(3, 'assistant/message', { turn: 1, step: 1, usage }, end), event(4, 'turn/end', { turn: 1 }, end),
+  ])
+  return { attempt, action_generation: 1, usage: { provider: 'test', model: 'test', observed_request_headers: 1,
+    metering: { tokens: {}, context_compactions: null, details } } }
+}
+
+function extend(db: Db, count: number) {
+  withTx(db, tx => {
+    tx.run("UPDATE node_runs SET attempt=2,status='done' WHERE node_run_id='nr1'")
+    for (let i = 2; i <= count; i++) {
+      tx.run(`INSERT INTO node_runs (node_run_id, run_id, node_id, seq, node_type, attempt, status, revision, created_at, updated_at)
+        VALUES (?, 'r1', ?, ?, 'agent', 1, ?, 1, '2026-11-13T00:00:00.000Z', '2026-11-13T00:00:00.000Z')`, ['nr'+i, 'n'+i, i, i <= 4 ? 'done' : 'queued'])
+    }
+    appendNodeRunEvent(tx, TEST_SECRET, 'nr1', 'executor.model_used', receipt(1, 1000, 2000, 11))
+    appendNodeRunEvent(tx, TEST_SECRET, 'nr1', 'executor.model_used', receipt(1, 1000, 2000, 11))
+    appendNodeRunEvent(tx, TEST_SECRET, 'nr1', 'executor.model_used', receipt(2, 2500, 3000, 12))
+    appendNodeRunEvent(tx, TEST_SECRET, 'nr2', 'executor.model_used', receipt(1, 1500, 4000, 10))
+    appendNodeRunEvent(tx, TEST_SECRET, 'nr4', 'executor.model_used', receipt(1, 2000, 2000, 0))
+  })
+}
+
+it('reconciles distinct attempts, true zeros, missing receipts and parallel time in both authenticated reads', () => sample(db => {
+  extend(db, 8)
+  const api = executionReads(db, TEST_SECRET)
+  const { data } = api.runUsage(query())
+  expect(data.items.map(r => r.sequence)).toEqual([1,2,3,4,5])
+  expect(data.total).toMatchObject({ tokens: 33, calls: 4, attempts: 5, token_partial: true, elapsed: 3000, elapsed_partial: true })
+  expect(data.items[0]).toMatchObject({ tokens: 23, elapsed: 1500, attempts: 2 })
+  expect(data.items[2]).toMatchObject({ tokens: null, elapsed: null, state: 'unreported' })
+  expect(data.items[3]).toMatchObject({ tokens: 0, elapsed: 0, state: 'measured' })
+  expect(data.items[4]).toMatchObject({ tokens: null, state: 'queued' })
+  expect(data.detail).toBeUndefined()
+  expect(localTaskRead(db, query(), 'test', TEST_SECRET)).toMatchObject({ data })
+  const detail = api.runUsage(query('&detail=nr1&attempt=1')).data.detail
+  expect(detail?.attempt.calls).toHaveLength(1)
+  expect(detail?.attempt.tokens.total_tokens).toBe(11)
+  expect(api.runUsage(query('&detail=nr6')).data.detail).toBeUndefined()
+  expect(api.runUsage(query('&order=elapsed')).data.items.map(r => r.sequence)).toEqual([2,1,4,3,5])
+  expect(api.runUsage(query('&order=tokens_asc')).data.items.map(r => r.sequence)).toEqual([4,2,1,3,5])
+  const roles = api.runUsage(query('&group=roles')).data
+  expect(roles.items[0]).toMatchObject({ step_count: 8, elapsed: 3000, tokens: 33 })
+  expect(api.runUsage(query('&role=nr1')).data.items.map(r => r.sequence)).toEqual([1,2,3,4,5])
+}))
+
+it('bounds the last page and omits raw calls even across 1,120 steps', () => sample(db => {
+  extend(db,1120)
+  const data = readRunUsage(db, TEST_SECRET, usageParams(query('&page=224'))).data
+  expect(data.count).toBe(1120)
+  expect(data.items.map(r => r.sequence)).toEqual([1116,1117,1118,1119,1120])
+  expect(JSON.stringify(data).length).toBeLessThan(4096)
+}))
+
+it('rejects a mismatched secret, unauthorized source, broken signed chain and unknown sort or scope', () => sample(db => {
+  extend(db,5)
+  expect(() => localTaskRead(db, query(), 'test', TEST_SECRET, 'foreign')).toThrow()
+  expect(() => readRunUsage(db, 'invalid', usageParams(query()))).toThrow(/签名/)
+  for (const search of ['&group=x', '&order=constructor', '&page=-1', '&group=roles&detail=nr1', '&attempt=1']) {
+    expect(() => usageParams(query(search))).toThrow()
+  }
+  db.raw.exec('DROP TRIGGER trg_node_run_events_no_update')
+  withTx(db, tx => { tx.run("UPDATE node_run_events SET payload='{}' WHERE node_run_id='nr2'") })
+  expect(() => readRunUsage(db, TEST_SECRET, usageParams(query()))).toThrow(/签名/)
+}))
+
+it('keeps a rework successor and its predecessor on one step without inventing an extra attempt', () => sample(db => {
+  withTx(db, tx => {
+    tx.run("UPDATE node_runs SET status='done',attempt=1 WHERE node_run_id='nr1'")
+    tx.run(`INSERT INTO node_runs (node_run_id, run_id, node_id, seq, node_type, attempt, status, origin_node_run_id, revision, created_at, updated_at)
+      VALUES ('nr2','r1','n1',1,'agent',2,'done','nr1',1,'2026-11-13T00:00:00.000Z','2026-11-13T00:00:00.000Z')`)
+    tx.run("UPDATE node_runs SET replacement_node_run_id='nr2' WHERE node_run_id='nr1'")
+    appendNodeRunEvent(tx, TEST_SECRET, 'nr1', 'executor.model_used', receipt(1, 1000, 2000, 7))
+    appendNodeRunEvent(tx, TEST_SECRET, 'nr2', 'executor.model_used', receipt(2, 2100, 3500, 5))
+  })
+  const api = executionReads(db, TEST_SECRET)
+  const data = api.runUsage(query('&detail=nr1')).data
+  expect(data.items).toHaveLength(1)
+  expect(data.total).toMatchObject({ attempts: 2, calls: 2, tokens: 12, token_partial: false, elapsed: 2400 })
+  expect(data.detail).toMatchObject({ id: 'nr1', previous: 1, attempt: { node_run_id: 'nr2', attempt: 2 } })
+  expect(api.runUsage(query('&detail=nr1&attempt=1')).data.detail).toMatchObject({ next: 2, attempt: { node_run_id: 'nr1' } })
+}))

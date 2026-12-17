@@ -1,3 +1,4 @@
+import type { RunUsage, UsageQuery } from '../../core/run-usage.ts'
 import type { ApiClient, ApiResult } from './client.ts'
 import type { TaskLane, TaskOrigin } from '../../core/task-workspace.ts'
 import type { TaskPlanView } from '../../service/task-planning.ts'
@@ -55,6 +56,8 @@ export function createResourcesApi(client: ApiClient) {
       client.get('/v1/runs', compact(params), signal),
     getRun: (run_id: string, signal?: AbortSignal): Promise<ApiResult<RunSummary>> =>
       client.get('/v1/runs/get', { run_id }, signal),
+    runUsage: (query: UsageQuery, signal?: AbortSignal): Promise<ApiResult<RunUsage>> =>
+      client.get('/v1/run-usage', compact(query), signal),
     listNodes: (run_id: string, limit?: number, cursor?: string, only?: 'attention', signal?: AbortSignal):
     Promise<ApiResult<{ items: NodeRunView[]; has_more?: boolean; next_cursor?: string | null }>> =>
       client.get('/v1/node-runs', { run_id, limit, cursor, only }, signal),

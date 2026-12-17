@@ -1,0 +1,57 @@
+import type { RoleAttemptMetrics } from './role-metrics.ts'
+
+export const usageSort = {
+  sequence: '任务顺序', tokens: 'Token 从高到低', elapsed: '耗时从长到短',
+  tokens_asc: 'Token 从低到高', elapsed_asc: '耗时从短到长', calls: '调用次数从多到少',
+} as const
+export type UsageQuery = {
+  run_id: string
+  group: 'steps' | 'roles'
+  order: keyof typeof usageSort
+  page: number
+  role?: string
+  detail?: string
+  attempt?: number
+  call_page?: number
+}
+export const usagePageSize = 5
+export const usageCallPage = 4
+
+export type UsageValues = {
+  tokens: number | null
+  token_partial: boolean
+  elapsed: number | null
+  elapsed_partial: boolean
+  calls: number | null
+  attempts: number
+}
+export type UsageRow = UsageValues & {
+  id: string
+  node_id: string
+  sequence: number
+  title: string
+  actor: string
+  step_count: number
+  state: 'measured' | 'queued' | 'pending' | 'unreported' | 'system'
+}
+export type RunUsage = {
+  task_id: string
+  run_id: string
+  group: UsageQuery['group']
+  order: UsageQuery['order']
+  page: number
+  count: number
+  role_name?: string
+  total: UsageValues
+  peak_tokens: number
+  peak_elapsed: number
+  items: UsageRow[]
+  detail?: {
+    id: string
+    attempt: RoleAttemptMetrics
+    available_calls: number
+    previous?: number
+    next?: number
+    call_page: number
+  }
+}

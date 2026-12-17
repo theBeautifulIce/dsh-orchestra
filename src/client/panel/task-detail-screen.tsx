@@ -1,3 +1,4 @@
+import { RunUsageChart } from './run-usage.tsx'
 import { isRunTerminal } from '../../core/task-controls.ts'
 import { TaskRecoveryActions } from './task-quick-actions.tsx'
 import { currentAttempts, runtimeCanvasDoc, useRunTopology } from './runtime-topology.ts'
@@ -186,6 +187,7 @@ export function TaskDetailScreen({
       {failed && <ReadError onRetry={() => setReload((n) => n + 1)} />}
       {!failed && detailFailed && <ReadError onRetry={() => setReload((n) => n + 1)} />}
       {task && run && runTab !== '任务资料' && runTab !== '运行历史' && <>
+        {!detailFailed && <RunUsageChart key={run.run_id} api={api} taskId={task.task_id} runId={run.run_id} reload={reloadVersion}/>}
         {runTab === '协作' && notesClient
           ? <RunCoordination key={`coordination:${run.run_id}`} client={notesClient} runId={run.run_id} reloadVersion={reloadVersion} />
           : runTab === '便条' && notesClient

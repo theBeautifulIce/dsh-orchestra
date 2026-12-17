@@ -196,7 +196,7 @@ function modelAssignment(model: {payload:string} | undefined): NodeRunView['mode
 }
 
 /** Project assignment from the immutable approved plan, never the current role card or model prose. */
-function readNodeAssignees(tx:ReadTx,runId:string) {
+export function readNodeAssignees(tx:ReadTx,runId:string, onRole?: (node: string, identity: string) => void) {
   const profile=isProfileLedger(tx)
   let plan:ReturnType<typeof readApprovedTaskPlanForRun>=null
   try{
@@ -225,6 +225,7 @@ function readNodeAssignees(tx:ReadTx,runId:string) {
         facts={name,version,endpoint}
         roles.set(identity,facts)
       }
+      onRole?.(row.node_run_id, identity)
       return {kind:'role',stage,...facts,...(step?.fixed_role_reason&&{reason:step.fixed_role_reason})}
     }catch{return {kind:'unknown'}}
   }

@@ -28,8 +28,7 @@ import { ATTENTION_ORDER, type Attention } from './queries/attention.ts'
 import type { ListTaskParams, TaskSummary, WorkspaceOverview } from './queries/tasks.ts'
 import type { listEventHistory } from './queries/list_events.ts'
 import type { listSourceRecords } from './queries/operator-records.ts'
-import type { listExecutionHistory } from './queries/execution-history.ts'
-import type { RunSummary } from './queries/runs.ts'
+import { executionHistoryParams, type ExecutionReads } from './execution-reads.ts'
 import type { NodeRunView } from './queries/nodes.ts'
 import type { ArtifactView, RunArtifact, getArtifactContent } from './queries/artifacts.ts'
 import type { AttestationView } from './queries/attestations.ts'
@@ -124,15 +123,14 @@ export type ServerQueries = {
   listEvents: (fromSeq: number, limit: number, localSourceScope?: string) => { rows: unknown[]; as_of_seq: number }
   listEventHistory: (params: Parameters<typeof listEventHistory>[1]) => ReturnType<typeof listEventHistory>
   listSourceRecords?: (params: Parameters<typeof listSourceRecords>[1]) => ReturnType<typeof listSourceRecords>
-  listExecutionHistory: (params: Parameters<typeof listExecutionHistory>[1]) => ReturnType<typeof listExecutionHistory>
+  listExecutionHistory: ExecutionReads['listExecutionHistory']
+  runUsage?: ExecutionReads['runUsage']
   listTaskSummaries: (params: ListTaskParams) =>
     { items: TaskSummary[]; next_cursor: string | null; lane_counts?: Partial<Record<string, number>>; as_of_seq: number }
   getTaskSummary: (taskId: string, now: number, actor?: string) => { item: TaskSummary; as_of_seq: number }
   getWorkspaceOverview: (localSourceScope?: string) => { item: WorkspaceOverview; as_of_seq: number }
-  listRuns: (opts: { localSourceScope?: string; task_id?: string; workflow_id?: string; limit?: number; cursor?: string }) => {
-    items: RunSummary[]; next_cursor?: string | null; as_of_seq: number
-  }
-  getRun: (runId: string) => RunSummary
+  listRuns: ExecutionReads['listRuns']
+  getRun: ExecutionReads['getRun']
   listNodes: (runId: string, limit?: number, cursor?: string, only?: 'attention') =>
     { items: NodeRunView[]; as_of_seq: number; has_more?: boolean; next_cursor?: string | null }
   getNode: (nodeRunId: string) => { item: NodeRunView; as_of_seq: number }
@@ -944,11 +942,12 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
       return
     }
     if (req.method === 'GET' && url.pathname === '/v1/execution-history' && deps.queries) {
-      const { as_of_seq, ...data } = deps.queries.listExecutionHistory({
-        taskId: stringParam(url, 'task_id', 256), runId: stringParam(url, 'run_id', 256), nodeId: stringParam(url, 'node_run_id', 256),
-        before: intParam(url, 'before', Number.MAX_SAFE_INTEGER), limit: intParam(url, 'limit', 35),
-        filter: stringParam(url, 'filter', 24),
-      })
+      const { as_of_seq, ...data } = deps.queries.listExecutionHistory(executionHistoryParams(url))
+      sendJson(res, 200, okEnvelope(as_of_seq, data))
+      return
+    }
+    if (req.method === 'GET' && url.pathname === '/v1/run-usage' && deps.queries?.runUsage) {
+      const { as_of_seq, data } = deps.queries.runUsage(url)
       sendJson(res, 200, okEnvelope(as_of_seq, data))
       return
     }
