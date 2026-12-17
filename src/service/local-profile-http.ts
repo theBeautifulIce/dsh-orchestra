@@ -68,6 +68,7 @@ const rules:Readonly<Record<string,Rule>>={
  'GET /v1/task-plans/progress':S(),'GET /v1/task-plans/capability':S(), 'GET /v1/task-plans/get':Q(['plan_id','plan']),
  'GET /v1/task-plans/drafts':S(['task_id','task',true]),'GET /v1/task-plans/by-task':Q(['task_id','task'],['run_id','run',true]),
  'POST /v1/task-plans':R(['workflow_id','workflow',true]), 'POST /v1/task-plans/confirm':R(['plan_id','plan']),
+ 'POST /v1/task-plans/assignment':R(['plan_id','plan']),
  'POST /v1/task-plans/discard':R(['plan_id','plan']), 'POST /v1/task-plans/materials':R(['plan_id','plan']),
  'POST /v1/task-plans/materials/revoke':R(['plan_id','plan'],['material_id','material']),
  'GET /v1/workflows/generate/capability':R(), 'POST /v1/workflows/generate':R(),

@@ -108,7 +108,7 @@ export type TaskPlanProposal = z.infer<typeof proposalSchema>
 export type PlanConfirm = z.infer<typeof planConfirmSchema>
 type Goal = { id: string; text: string }
 export type PlanningMaterialInput = { id:string; name:string; digest:string; bytes:number; source_message_id?:string; body:string }
-export type PlanInput = { goal: string; requirements: Goal[]; workflow_id?: string; workflow_version?: string; materials?: PlanMaterial[]; requirements_contract?: RequirementsContract }
+export type PlanInput = { assignment_stamp?: import('../core/plan-assignment.ts').AssignmentStamp; goal: string; requirements: Goal[]; workflow_id?: string; workflow_version?: string; materials?: PlanMaterial[]; requirements_contract?: RequirementsContract }
 export type WorkflowCandidate = {
   workflowId: string; version: string; title: string
   nodes: Array<{ id: string; type: string; title?: string; description?: string; approvalPrompt?: string; sideEffectPolicy?: string; allowsIndependentRole?: boolean; dependsOn: string[]; conditionalFanout?: boolean; runtime_risk_guard?: PlanRuntimeGuard; toolAllow: string[]; declaredTools: string[]; subflowTools?: string[] }>

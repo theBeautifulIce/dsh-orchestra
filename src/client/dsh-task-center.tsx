@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { PluginUpdates } from './panel/plugin-updates.tsx'
 import { DisplayPreferenceSettings } from './panel/display-preference-settings.tsx'
 import { centerClient, createCenterFetcher, localPanelBase, resolveCenterOrigin } from './dsh-task-center-api.ts'
+import { TeamPlanContext, type TeamPlanHint } from './panel/team-plan-context.ts'
 import { TeamWorkbench } from './panel/team-workbench.tsx'
 import { RoleManager } from './panel/role-manager.tsx'
 import { taskDetailRead } from './api/task-detail-read.ts'
@@ -117,6 +118,7 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
  },[])
  const [filterOpen,setFilterOpen]=useState(false)
  const [directory,setDirectory]=useState<'roles'|'teams'|'mind'>()
+ const [teamPlan,setTeamPlan]=useState<TeamPlanHint>()
  const showRoles=!!directory
  const [approvalTab,setApprovalTab]=useState<ApprovalTab>('pending')
  const [resultTab,setResultTab]=useState<'results'|'deliveries'>('results')
@@ -132,7 +134,7 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
  const receiptRequest=useRef<AbortController | null>(null)
  const [refreshNonce,setRefreshNonce]=useState(0),[showArchive,setShowArchive]=useState(false)
  const { preferences }=useDisplayPreferences()
- useEffect(()=>{setSourceRoute(undefined);setResourceRoute(old=>old==='workflows'?old:undefined);setChosenSource('')},[sourceFetcher])
+ useEffect(()=>{setTeamPlan(undefined);setSourceRoute(undefined);setResourceRoute(old=>old==='workflows'?old:undefined);setChosenSource('')},[sourceFetcher])
  useEffect(()=>{setPage(old=>({...EMPTY,workspaces:old.workspaces}));setError('')},[search,workspace,archived,cursor,decisionCursor,route])
  const apis=useRef(new Map<string,ReturnType<typeof createResourcesApi>>())
  const apiFor=(id:string)=>{let a=apis.current.get(id);if(!a){a=createResourcesApi(centerClient(id));apis.current.set(id,a)}return a}
@@ -162,6 +164,7 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
    const abort=new AbortController()
    const follow=()=>{
    if(abort.signal.aborted)return
+   setTeamPlan(undefined)
    setDirectory(undefined)
    receiptRequest.current=abort
    setShowArchive(false);setManage(undefined);setReadTarget(undefined);setSourceRoute(undefined);setResourceRoute(undefined);setReceiptError('')
@@ -209,6 +212,7 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
  function navigateNow(next: PanelRoute) {
    setFilterOpen(false)
    setReadTarget(undefined); setShowArchive(false);setResourceRoute(undefined);setManage(undefined)
+   setTeamPlan(undefined)
    setDirectory(next==='roles'||next==='mind'?next:undefined)
    if(next==='workflows'){dismissReceipt();setSourceRoute(undefined);setResourceRoute(next);return}
    if(next==='roles'||next==='mind'){dismissReceipt();setSourceRoute(undefined);return}
@@ -228,11 +232,27 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
    navigate(next)
  }
  const back=()=>{dismissReceipt();setManage(undefined);setSourceRoute(undefined);setReadTarget(undefined)}
+ if(teamPlan&&directory&&!readTarget&&!manage){
+   const fetcher=sourceFetcher??resourceSource?.fetcher
+   return <div className="local-center-focus" data-orchestra-style={preferences.panelStyle}>
+     <style>{css}{PANEL_THEME_CSS}</style>
+     <div className="local-center-back">
+       <button type="button" onClick={()=>setTeamPlan(undefined)}>{directory==='mind'?'返回主脑':'返回团队目录'}</button>
+       <span>用「{teamPlan.name}」新建任务</span>
+       {!sourceFetcher&&<ResourcePicker sources={resourceSources} selected={resourceSource} onChange={setChosenSource}/>}
+     </div>
+     {fetcher?<TeamPlanContext.Provider value={teamPlan}>
+       <PanelHost key={sourceFetcher?'active':chosenSource} baseUrl={localPanelBase} fetcher={fetcher} initialRoute="tasks"
+         onGlobalNavigate={navigate} workflowLaunchRequiresPlan scopeLabel={resourceSource?.label??'当前来源会话'} clientCommands={clientCommands}/>
+     </TeamPlanContext.Provider>:<p role="status">{resourceSources.length?'请选择本次使用的工作区与会话。':'请先在 DSH 打开工作区会话，原团队不会改变。'}</p>}
+   </div>
+ }
  if(directory&&!readTarget&&!manage)return <PanelShell rolesEnabled activeRoute={directory==='mind'?'mind':'roles'} onNavigate={navigate} serviceConnected={confirmedIndex}>
    {directory==='roles'?<RoleManager leaveGuard={roleLeave} onTeams={()=>setDirectory('teams')} openTask={(origin,taskId,runId)=>{
      const go=()=>read({origin,taskId,runId})
      if(roleLeave.current)roleLeave.current(go);else go()
-   }}/>:<TeamWorkbench key={directory} mode={directory} leaveGuard={roleLeave} navigate={setDirectory}/>}
+   }}/>:<TeamWorkbench key={directory} mode={directory} leaveGuard={roleLeave} navigate={setDirectory}
+      onPlan={entry=>{setChosenSource('');setTeamPlan({id:entry.id,revision:entry.revision,name:entry.definition.name})}}/>}
  </PanelShell>
  if(resourceRoute==='workflows'&&!readTarget&&!manage)return <GlobalWorkflows onNavigate={navigate}
    sources={resourceSources} clientCommands={clientCommands} onOpenRun={(origin,taskId,runId)=>read({origin,taskId,runId})}/>

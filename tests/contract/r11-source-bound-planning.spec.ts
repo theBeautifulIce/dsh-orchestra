@@ -34,7 +34,7 @@ import { readApprovedTaskPlanForRun } from '../../src/service/task-planning.ts'
 import { controlTask, type TaskControlInput } from '../../src/service/commands/task-control.ts'
 import { withLocalProfileOperation } from '../../src/service/local-profile-operations.ts'
 import { ScriptedClock } from '../../src/core/clock.ts'
-import { mutateRole } from '../../src/service/fixed-roles.ts'
+import { mutateRole, roleEditScope } from '../../src/service/fixed-roles.ts'
 
 const now='2026-11-28T00:00:00.000Z', actor='local-dsh:operator'
 const text='计算 10000−7600，只在聊天中交付结果。'
@@ -632,5 +632,123 @@ it.each(['valid','expired','restart'])('完整重验已完成的并行步骤并�
       expect(withTx(db,tx=>readBoundText(tx,result.run_id,'collect_a',plan.plan_id,plan.content_hash,0,new Date(Date.parse(now)+60001).toISOString()))).toBeNull()
     }
     expect(withTx(db,tx=>readBoundText(tx,launched.run_id,'collect_a',view.plan_id,view.content_hash,0,now))?.artifact_id).toBe(targetId)
+  },definition)
+})
+
+async function assignmentFixture(f:FixtureContext) {
+  const { host,db,sourceScope }=f
+  const {teamDirectory, saveTeam}=await import('../../src/service/role-teams.ts')
+  const {localWorkflowWorkspace}=await import('../../src/service/local-workflow-directory.ts')
+  const role_id=uuidv7(), name='交付校验员'
+  const members=[{kind:'existing' as const,role_id,version:1,name,duty:'核验计算结果',independent:false}]
+  const team=withTx(db,tx=>{
+    const ws=localWorkflowWorkspace(tx,sourceScope)!
+    const projects=[{id:ws.workspace_id,path:ws.workspace_path}]
+    mutateRole(tx,{action:'save',role_id,base:0,definition:{...defaultRole,name,brief:'核验计算结果'}},new Set(),new Set([sourceScope]))
+    const scope=teamDirectory(tx,projects).scope
+    return saveTeam(tx,projects,{action:'team-save',scope,confirmed:true,request_id:uuidv7(),target:null,
+      definition:{name:'开发交付团队',enabled:true,goal:'验证计算结果',members}},()=> 'manual')
+  })
+  const {view}=await host.propose(input, actor, now)
+  const base={plan_id:view.plan_id,content_hash:view.content_hash}
+  const intent={...base,team:{id:team.team_id,revision:1},assignments:[{node_id:'calc',role_id,version:1}],restrict:[]}
+  const preview=host.assignment({...intent,action:'preview'},actor,now)
+  if(preview.kind!=='preview')throw Error('missing preview')
+  const apply={...intent,action:'apply' as const,operation_id:uuidv7(),confirmed:true as const,preview_hash:preview.preview_hash}
+  return {base,view,preview,intent,apply,role_id,team}
+}
+
+it('edits project assignments without a planner roundtrip and launches only the confirmed successor',async()=>{
+  let calls=0
+  await fixture(async()=>{calls++;return ir},async f=>{
+    const {host,db,catalog,registry}=f
+    const {base,view,preview,apply,role_id}=await assignmentFixture(f)
+    expect(host.assignment({...base,action:'options'},actor,now)).toMatchObject({kind:'options',steps:[{id:'calc',eligible:[role_id]}]})
+    expect(preview.changes).toMatchObject([{title:'计算',before:'默认执行者',after:'交付校验员 v1'}])
+    expect(db.raw.prepare('SELECT COUNT(*) n FROM task_plans').get()).toMatchObject({n:1})
+    expect(()=>host.assignment({...apply,preview_hash:'f'.repeat(64)},actor,now)).toThrow()
+    expect(()=>host.assignment(apply,'another',now)).toThrow()
+    expect(()=>host.assignment({...apply,role_binding:{}} as typeof apply,actor,now)).toThrow()
+    const reply=host.assignment(apply,actor,now)
+    if(reply.kind!=='applied')throw Error('missing successor')
+    const next=reply.plan
+    expect(next.launch).toBeNull()
+    expect(next.brief.requirements_contract).toEqual(view.brief.requirements_contract)
+    expect(next.brief.assignment_stamp?.team?.name).toBe('开发交付团队')
+    expect(next.proposal.steps[0]?.role_binding?.role_id).toBe(role_id)
+    expect(next.proposal.steps[0]?.description).toBe(text)
+    expect(next.proposal.engine_contract?.execution_hash).not.toBe(view.proposal.engine_contract?.execution_hash)
+    expect(host.assignment(apply,actor,now)).toEqual(reply)
+    expect(db.raw.prepare('SELECT COUNT(*) n FROM runs').get()).toMatchObject({n:0})
+    expect(()=>host.confirm({...base,confirmed:true},actor,now)).toThrow()
+    expect(()=>host.assignment({...apply,operation_id:uuidv7()},actor,now)).toThrow()
+    const confirmed={plan_id:next.plan_id,content_hash:next.content_hash,confirmed:true as const}
+    const run=host.confirm(confirmed,actor,now)
+    expect(resolveApprovedPlanNodeSpecs(db,catalog,registry,{...run,workflow_id:'review',workflow_version:'1'})?.calc?.input).toMatchObject({step:text})
+    expect(host.confirm(confirmed,actor,now).replayed).toBe(true)
+    expect(calls).toBe(1)
+    expect(()=>host.assignment({plan_id:confirmed.plan_id,content_hash:confirmed.content_hash,action:'options'},actor,now)).toThrow()
+  })
+})
+
+it('rejects stale teams, control IDs, unmanaged materials and concurrent role edits without spending the draft',async()=>{
+  await fixture(async()=>ir,async f=>{
+    const {host,db,sourceScope}=f
+    const {base,intent,apply,role_id,team}=await assignmentFixture(f)
+    const preview={...intent,action:'preview' as const}
+    expect(()=>host.assignment({...preview,team:{id:team.team_id,revision:2}},actor,now)).toThrow()
+    expect(()=>host.assignment({...preview,assignments:[{node_id:'start',role_id,version:1}]},actor,now)).toThrow()
+    expect(()=>host.assignment({...preview,restrict:[{id:'foreign',nodes:['calc']}]},actor,now)).toThrow()
+    expect(()=>host.assignment({...preview,assignments:[...intent.assignments,...intent.assignments]},actor,now)).toThrow()
+    withTx(db,tx=>mutateRole(tx,{action:'save',role_id,base:1,edit_scope:roleEditScope([]),definition:{...defaultRole,name:'新校验员',brief:'更新'}},new Set(),new Set([sourceScope])))
+    expect(()=>host.assignment(apply,actor,now)).toThrow()
+    expect(host.get(base.plan_id,actor).view.content_hash).toBe(base.content_hash)
+    expect(db.raw.prepare('SELECT COUNT(*) n FROM task_plan_draft_end').get()).toMatchObject({n:0})
+  })
+})
+
+it('checks live role versions once more before the first launch of an edited plan',async()=>{
+  await fixture(async()=>ir,async f=>{
+    const {host,db,sourceScope}=f
+    const {apply,role_id}=await assignmentFixture(f)
+    const reply=host.assignment(apply,actor,now)
+    if(reply.kind!=='applied')throw Error('missing successor')
+    withTx(db,tx=>mutateRole(tx,{action:'save',role_id,base:1,edit_scope:roleEditScope([]),definition:{...defaultRole,name:'新校验员',brief:'更新'}},new Set(),new Set([sourceScope])))
+    expect(()=>host.confirm({plan_id:reply.plan.plan_id,content_hash:reply.plan.content_hash,confirmed:true},actor,now)).toThrow(/角色版本/)
+    expect(db.raw.prepare('SELECT COUNT(*) n FROM runs').get()).toMatchObject({n:0})
+  })
+})
+
+it('narrows an authorized material to the original recipient subset, enforces profile routing and keeps the fixed graph',async()=>{
+  const {authorizeLocalProfileHttp}=await import('../../src/service/local-profile-http.ts')
+  const ids=['calc','finish']
+  const requirements_contract=requirementsContractSchema.parse({version:1,start_policy:'plan_only',
+    sources:[{message_id:'m',text:'核算剩余的金额。根据结果写总结。'}],constraints:[]})
+  const definition:WorkflowDoc={name:'核验',nodes:[{node_id:'start',type:'trigger',title:'开始',position:{x:0,y:0}},
+    ...ids.map((node_id,i)=>({node_id,type:'agent' as const,title:node_id,position:{x:100+i*100,y:0},config:{side_effect_policy:'pure' as const}}))],
+    edges:[{from:'start',to:'calc'},{from:'calc',to:'finish'}]}
+  const steps=ids.map((node_id,i)=>({...ir.steps[0],node_id,source_fragment_ids:['s1.'+(i+1)]}))
+  await fixture(async()=>({...ir,steps,deliverables:ids.map(node_id=>({...ir.deliverables[0],node_id}))}),async({host,db,sourceScope})=>{
+    const {view}=await host.propose({...input,requirements_contract},actor,now)
+    const granted=host.grantMaterials({operation_id:uuidv7(),plan_id:view.plan_id,content_hash:view.content_hash,
+      nodes:ids,items:[{name:'金额说明.txt',body:'材料正文仅供校验'}]},actor,now)
+    const material=granted.brief.materials![0]!
+    const command={plan_id:granted.plan_id,content_hash:granted.content_hash,assignments:[],restrict:[{id:material.id,nodes:['calc']}]}
+    const path=new URL('http://localhost/v1/task-plans/assignment')
+    const gateway={db,assertCurrent:()=>{}}
+    const preview={...command,action:'preview' as const}
+    expect(authorizeLocalProfileHttp(gateway,sourceScope,'POST',path,preview)).toBe(sourceScope)
+    expect(()=>authorizeLocalProfileHttp(gateway,'f'.repeat(64),'POST',path,preview)).toThrow()
+    expect(()=>host.assignment({...preview,restrict:[{id:material.id,nodes:['start']}]},actor,now)).toThrow()
+    const result=host.assignment(preview,actor,now)
+    expect(JSON.stringify(result)).not.toContain('材料正文仅供校验')
+    if(result.kind!=='preview')throw Error('missing preview')
+    const applied=host.assignment({...command,action:'apply',operation_id:uuidv7(),preview_hash:result.preview_hash,confirmed:true},actor,now)
+    if(applied.kind!=='applied')throw Error('missing successor')
+    const saved=applied.plan
+    expect(saved.proposal.steps).toEqual(granted.proposal.steps)
+    expect(saved.brief.materials).toEqual([{...material,nodes:['calc']}])
+    const launched=host.confirm({plan_id:saved.plan_id,content_hash:saved.content_hash,confirmed:true},actor,now)
+    expect(db.raw.prepare('SELECT node_id FROM plan_material_nodes WHERE run_id=?').all(launched.run_id)).toEqual([{node_id:'calc'}])
   },definition)
 })

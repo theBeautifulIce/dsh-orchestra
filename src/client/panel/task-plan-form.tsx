@@ -1,10 +1,12 @@
-import { isSourceBoundPlanning } from '../../core/source-bound-planning.ts'
+import { TeamPlanContext } from './team-plan-context.ts'
+import { PlanAssignment } from './plan-assignment.tsx'
+import { CURRENT_SOURCE_BOUND_PLANNING, isSourceBoundPlanning } from '../../core/source-bound-planning.ts'
 import { safeOrcFields, safeOrcIssueCodes, safePlanningTimeout, planningTimeoutText } from '../../core/diagnostic-fields.ts'
 import { buildPlanApprovalReview, reviewText } from '../../core/plan-approval-review.ts'
 import { operatorPlanQualityIssue } from '../../core/plan-quality-language.ts'
 import { PlanMaterialPanel, PlanMaterialList } from './plan-material-panel.tsx'
 import { PlanningProgressPanel } from './planning-progress.tsx'
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { ApiError } from '../api/client.ts'
 import type { ResourcesApi } from '../api/resources.ts'
 import type { TaskCommands } from '../api/task-commands.ts'
@@ -109,7 +111,7 @@ export function TaskPlanBrief({ api, taskId }: { api: ResourcesApi; taskId: stri
 }
 
 export type WorkflowPlanRequest = { id: string; version: string; goal: string }
-type PlanFormBusy = 'propose' | 'start' | 'discard' | 'materials' | null
+type PlanFormBusy = 'propose' | 'start' | 'discard' | 'materials' | 'assignment' | null
 
 type TaskPlanFormProps = {
   api: ResourcesApi; commands: TaskCommands; onStarted?: (taskId: string) => void
@@ -128,11 +130,14 @@ export function TaskPlanForm(props:TaskPlanFormProps) {
 function TaskPlanFormBody({api,commands,onStarted,onOpenRun,workflowRequest,onClearWorkflow}:TaskPlanFormProps) {
   const active=useRef(true)
   useEffect(()=>{active.current=true;return()=>{active.current=false}},[])
-  const [open, setOpen] = useState(Boolean(workflowRequest))
+  const team = useContext(TeamPlanContext)
+  const [open, setOpen] = useState(Boolean(workflowRequest || team))
   const [capability, setCapability] = useState<'loading' | 'enabled' | 'unavailable' | 'error'>('loading')
   const [goal, setGoal] = useState(workflowRequest?.goal ?? '')
   const [criteria, setCriteria] = useState('')
   const [plan, setPlan] = useState<TaskPlanView | null>(null)
+  const applied = plan?.brief.assignment_stamp?.team
+  const pendingTeam = team && (team.id !== applied?.id || team.revision !== applied.revision)
   const [draftReadFailed, setDraftReadFailed] = useState(false)
   const [draftRetry, setDraftRetry] = useState(0)
   const [drafts, setDrafts] = useState<TaskPlanView[]>([])
@@ -243,7 +248,7 @@ function TaskPlanFormBody({api,commands,onStarted,onOpenRun,workflowRequest,onCl
   }
 
   async function start() {
-    if (busyRef.current || !confirmed || !plan?.quality.ready || plan.launch) return
+    if (pendingTeam || busyRef.current || !confirmed || !plan?.quality.ready || plan.launch) return
     const version = scopeVersion.current
     setBusy('start')
     setFailure('')
@@ -292,7 +297,8 @@ function TaskPlanFormBody({api,commands,onStarted,onOpenRun,workflowRequest,onCl
   }}>
     <summary>用自然语言规划任务</summary>
     <div style={contentStyle}>
-      {workflowRequest && <button type="button" disabled={busy === 'start'} style={editStyle} onClick={onClearWorkflow}>
+      {pendingTeam && <p role="status" style={descriptionStyle}>已选「{team.name}」v{team.revision}。生成计划后，请在「选择团队与分工」指定执行角色。应用到草稿后才能启动。</p>}
+      {workflowRequest && <button type="button" disabled={busy !== null} style={editStyle} onClick={onClearWorkflow}>
         不指定流程，从目标开始
       </button>}
       {draftReadFailed && <p aria-live="polite">未能读取未启动的计划。 <button className="ops-button" type="button"
@@ -318,7 +324,7 @@ function TaskPlanFormBody({api,commands,onStarted,onOpenRun,workflowRequest,onCl
         <p style={descriptionStyle}>需要本地材料时，请先在这里生成计划，再在「为本次任务补充材料」中选择文件和可读取步骤，最后确认启动。</p>
         <form onSubmit={(event) => { void propose(event) }} style={contentStyle} aria-busy={busy === 'propose'}>
           <label style={contentStyle}>要完成什么
-            <textarea className="ops-field" required rows={3} maxLength={2000} value={goal} disabled={busy !== null} autoFocus={Boolean(workflowRequest)}
+            <textarea className="ops-field" required rows={3} maxLength={2000} value={goal} disabled={busy !== null} autoFocus={Boolean(workflowRequest || team)}
               placeholder="例如，复核本周项目交付清单并整理差异" onChange={(event) => setGoal(event.target.value)} />
           </label>
           <label style={contentStyle}>必须满足的要求（可选，每行一项）
@@ -339,9 +345,13 @@ function TaskPlanFormBody({api,commands,onStarted,onOpenRun,workflowRequest,onCl
       </p>}
       {plan && <section style={contentStyle} aria-label="计划复核">
         <h2 style={headingStyle}>{plan.proposal.title}</h2>
+        {!plan.launch && plan.quality.ready && plan.proposal.planning_protocol === CURRENT_SOURCE_BOUND_PLANNING &&
+          <PlanAssignment key={'assign:'+plan.plan_id} plan={plan} commands={commands} disabled={busy!==null&&busy!=='assignment'}
+            onEditing={value=>{if(value)setConfirmed(false);setBusy(value?'assignment':null)}}
+            onPlan={next=>{setPlan(next);setConfirmed(false);setDraftPage(undefined);setDraftRetry(n=>n+1);setBusy(null)}}/>}
         <Brief plan={plan} />
         <div>
-          <strong>{plan.quality.ready ? '质量检查通过，待你确认' : '质量检查发现阻断项'}</strong>
+          <strong>{plan.quality.ready ? '质量检查通过，待确认' : '质量检查发现阻断项'}</strong>
           {plan.proposal.engine_contract && plan.quality.checks.some(check => check.check === 'risks' && !check.passed) && <p style={descriptionStyle}>主脑报告的待核对条件不等于已证实的材料缺失。请仅核对实际缺口；固定审批、等待和检查结果在运行中处理。安全检查未通过时仍不能启动。</p>}
           {plan.quality.checks.filter(check => !check.passed).map(check => <div key={check.check}>
             {checkLabels[check.check]}需要调整
@@ -359,15 +369,15 @@ function TaskPlanFormBody({api,commands,onStarted,onOpenRun,workflowRequest,onCl
           </li>)}</ul>
 
         </details>
-        {!plan.launch && <PlanMaterialPanel key={plan.plan_id} plan={plan} api={api} commands={commands}
+        {!plan.launch && <div hidden={busy==='assignment'}><PlanMaterialPanel key={plan.plan_id} plan={plan} api={api} commands={commands}
           onPlan={next=>{setPlan(next);setConfirmed(false);setDraftPage(undefined);setDraftRetry(n=>n+1);setBusy(null)}}
-          onBusy={value=>setBusy(value?'materials':null)}/>}
+          onBusy={value=>setBusy(value?'materials':null)}/></div>}
         {plan.launch && <PlanMaterialList plan={plan} api={api}/>}
         {!plan.launch && <div style={contentStyle}>
           {plan.quality.ready && <>
-            <label><input type="checkbox" checked={confirmed} disabled={busy !== null}
+            <label><input type="checkbox" checked={confirmed} disabled={!!pendingTeam || busy !== null}
               onChange={(event) => setConfirmed(event.target.checked)} /> 我已核对目标、执行约束、交付物、风险和固定流程版本。</label>
-            <PanelCommandButton disabled={!confirmed || busy !== null} onClick={() => { void start() }}>
+            <PanelCommandButton disabled={!!pendingTeam || !confirmed || busy !== null} onClick={() => { void start() }}>
               {busy === 'start' ? '正在取得启动回执…' : '确认后启动任务'}
             </PanelCommandButton>
           </>}

@@ -35,7 +35,7 @@ const catalog = {
     '/v1/collaboration/reassign', '/v1/collaboration/review', '/v1/collaboration/scopes', '/v1/decisions/acknowledge',
     '/v1/decisions/resolve', '/v1/effects/resolve', '/v1/model-escalation', '/v1/rework/hold', '/v1/rework/inspect',
     '/v1/rework/plan', '/v1/rework/plan/approve', '/v1/rework/request', '/v1/rework/review', '/v1/runs/start',
-    '/v1/settings/model-routing', '/v1/settings/planning-timeouts', '/v1/settings/result-review', '/v1/task-plans', '/v1/task-plans/answer', '/v1/task-plans/confirm', '/v1/task-plans/discard', '/v1/task-plans/materials', '/v1/task-plans/materials/revoke', '/v1/tasks/archive', '/v1/tasks/control', '/v1/local-task-library', '/v1/workflows',
+    '/v1/settings/model-routing', '/v1/settings/planning-timeouts', '/v1/settings/result-review', '/v1/task-plans', '/v1/task-plans/answer', '/v1/task-plans/confirm', '/v1/task-plans/discard', '/v1/task-plans/assignment', '/v1/task-plans/materials', '/v1/task-plans/materials/revoke', '/v1/tasks/archive', '/v1/tasks/control', '/v1/local-task-library', '/v1/workflows',
     '/v1/workflows/generate', '/v1/workflows/open-draft', '/v1/workflows/publish', '/v1/workflows/status', '/v1/workflows/test',
     '/v1/workflows/update',
   ]),

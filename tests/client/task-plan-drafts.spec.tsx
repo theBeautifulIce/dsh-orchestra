@@ -145,3 +145,72 @@ it('shows persisted execution constraints and original wording before a saved dr
     expect(view.text()).toContain('我已核对目标、执行约束、交付物、风险和固定流程版本。')
   } finally { view.unmount() }
 })
+
+it('keeps team launch gated through editing, preview and a retried apply, then requires an independent launch', async () => {
+  const { TeamPlanContext } = await import('../../src/client/panel/team-plan-context.ts')
+  const team={id:'team',name:'开发交付团队',revision:2}
+  const proposed=draft('base','交付计划')
+  const steps=Array.from({length:7},(_,n)=>({node_id:'n'+n,description:'步骤 '+n,depends_on:[],tools:[],complexity:'routine',model_reason:'复核'}))
+  const current={...proposed,proposal:{...proposed.proposal,planning_protocol:'source-bound-v2',steps}}
+  const next={...current,brief:{...current.brief,assignment_stamp:{version:1,team}},plan_id:'next',content_hash:'new'}
+  const actions: Record<string,unknown>[]=[]
+  const reply={plan_id:current.plan_id,content_hash:current.content_hash}
+  let applied=false, failed=false
+  const service=createFakeService(({path})=>{
+    if(path==='/v1/task-plans/capability')return {ok:true,data:{enabled:true}}
+    if(path==='/v1/task-plans/drafts')return {ok:true,data:page(applied?[next]:[current])}
+    if(path==='/v1/task-plans/assignment'){
+      const cmd=actions.at(-1)
+      if(cmd?.action==='options')return {ok:true,data:{...reply,kind:'options',
+        teams:[{...team,definition:{name:team.name,members:[{kind:'existing',role_id:'r',name:'主编',duty:'复核发布包'}]}}],
+        roles:[{id:'r',name:'主编',version:1}],steps:steps.map((s,i)=>({id:s.node_id,ordinal:i+1,title:s.description,current:'默认执行者',eligible:['r'],dependencies:[]}))}}
+      if(cmd?.action==='preview')return {ok:true,data:{...reply,kind:'preview',preview_hash:'new',team,changes:[{title:'复核',before:'默认执行者',after:'主编'}]}}
+      if(!failed){failed=true;throw Error('lost response')}
+      applied=true
+      return {ok:true,data:{kind:'applied',plan:next}}
+    }
+    if(path==='/v1/task-plans/confirm')return {ok:true,data:{task_id:'task1',run_id:'run1'}}
+    return {ok:true,data:page([])}
+  })
+  const client=createApiClient('https://panel.test',async(url,init)=>{
+    if(init?.method==='POST')actions.push(JSON.parse(String(init.body)))
+    return service.fetcher(url,init)
+  })
+  const view=await renderPanel(<PanelShell activeRoute="tasks" serviceConnected onNavigate={()=>{}}><TeamPlanContext.Provider value={team}>
+    <TaskPlanForm api={createResourcesApi(client)} commands={createTaskCommands(client)}/>
+  </TeamPlanContext.Provider></PanelShell>)
+  const btn=(name:string)=>view.findAll('button').find(b=>b.textContent===name) as HTMLButtonElement
+  const launch=()=>btn('确认后启动任务')
+  try {
+    await view.flush()
+    await view.click(btn('交付计划'))
+    expect(launch().disabled).toBe(true)
+    await view.click(btn('选择团队与分工'))
+    await view.flush()
+    expect((view.findAll('.pa-tools select')[0] as HTMLSelectElement).value).toBe('team')
+    await view.click(btn('下一页'))
+    const pick=view.findAll('select[aria-label="第 7 步执行角色"]')[0] as HTMLSelectElement
+    await act(async()=>{pick.value='r';pick.dispatchEvent(new Event('change',{bubbles:true}))})
+    await view.click(btn('预览变更'))
+    await view.flush()
+    expect(actions[1]).toMatchObject({action:'preview',assignments:[{node_id:'n6',role_id:'r',version:1}]})
+    expect(launch().disabled).toBe(true)
+    await view.click(btn('继续编辑'))
+    expect((view.findAll('select[aria-label="第 7 步执行角色"]')[0] as HTMLSelectElement).value).toBe('r')
+    await view.click(btn('预览变更'))
+    await view.click(btn('应用到草稿'))
+    await view.flush()
+    expect(launch().disabled).toBe(true)
+    await view.click(btn('应用到草稿'))
+    await view.flush()
+    expect(actions[3]).toEqual(actions[4])
+    expect(view.text()).toContain('已保存为新草稿')
+    expect(launch().disabled).toBe(true)
+    await view.click(view.findAll('label').find(l=>l.textContent?.includes('我已核对目标'))!.querySelector('input')!)
+    expect(launch().disabled).toBe(false)
+    await view.click(launch())
+    await view.flush()
+    expect(actions.at(-1)).toMatchObject({plan_id:'next',content_hash:'new',confirmed:true})
+    expect(view.text()).toContain('已建立受监督的任务运行')
+  } finally {view.unmount()}
+})

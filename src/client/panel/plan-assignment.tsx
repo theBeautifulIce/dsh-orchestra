@@ -1,0 +1,204 @@
+import { PanelCommandButton } from './shell.tsx'
+import { TeamPlanContext } from './team-plan-context.ts'
+import { useContext, useEffect, useRef, useState } from 'react'
+import type { AssignmentIntent, AssignmentOptions, AssignmentPreview, PlanAssignmentCommand } from '../../core/plan-assignment.ts'
+import type { TaskCommands } from '../api/task-commands.ts'
+import type { TaskPlanView } from '../../service/task-plan-schema.ts'
+import { newOperationId } from '../api/workflow-commands.ts'
+import { assignmentStyles } from './plan-assignment-styles.ts'
+
+type Props = {
+  plan: TaskPlanView; commands: TaskCommands; disabled: boolean
+  onEditing(value: boolean): void; onPlan(next: TaskPlanView): void
+}
+type Review = { preview: AssignmentPreview; request: Extract<PlanAssignmentCommand,{action:'apply'}> }
+const pageSize = 5
+
+export function PlanAssignment({ plan, commands, disabled, onEditing, onPlan }: Props) {
+  const requested = useContext(TeamPlanContext)
+  const [options,setOptions] = useState<AssignmentOptions>()
+  const closing = useRef(false)
+  const [pending,setPending] = useState(false)
+  const [error,setError] = useState('')
+  const [teamId,setTeamId] = useState('')
+  const [selection,setSelection] = useState(new Map<string,string>())
+  const [removed,setRemoved] = useState(new Map<string,Set<string>>())
+  const [review,setReview] = useState<Review>()
+  const [query,setQuery] = useState('')
+  const [page,setPage] = useState(0)
+  const generation = useRef(0)
+  const lock = useRef(false)
+  const start = useRef<HTMLButtonElement>(null)
+  const focus = useRef<HTMLHeadingElement>(null)
+  const base = { plan_id:plan.plan_id, content_hash:plan.content_hash }
+  const active = options?.teams.find(t => t.id === teamId)
+  const roles = options?.roles.filter(r => !active || active.definition.members.some(m => m.kind === 'existing' && m.role_id === r.id)) ?? []
+  const material = plan.brief.materials ?? []
+  const stamp = plan.brief.assignment_stamp
+  const rows = options?.steps.filter(s => !query.trim() || String(s.ordinal)===query.trim() ||
+    [s.title,s.current].some(v => v.toLowerCase().includes(query.trim().toLowerCase()))) ?? []
+  const pages = Math.ceil(rows.length/pageSize)
+  const dirty = selection.size + removed.size
+
+  useEffect(() => () => { generation.current++ }, [])
+  useEffect(() => {
+    if (pending) return
+    if (options) focus.current?.focus()
+    else if (closing.current) { closing.current=false;start.current?.focus() }
+  }, [options,review,pending])
+
+  function chooseTeam(id:string) {
+    setTeamId(id)
+    setSelection(new Map())
+    setQuery('')
+    setPage(0)
+    setError('')
+  }
+  function close() {
+    if (lock.current) return
+    setOptions(undefined)
+    setReview(undefined)
+    chooseTeam('')
+    setRemoved(new Map())
+    onEditing(false)
+    closing.current=true
+  }
+  function toggleMaterial(id:string, step:string) {
+    const next = new Map(removed)
+    const omitted = new Set(next.get(id))
+    if (omitted.has(step)) omitted.delete(step)
+    else omitted.add(step)
+    if (omitted.size) next.set(id,omitted)
+    else next.delete(id)
+    setRemoved(next)
+  }
+
+  function intent(): AssignmentIntent {
+    return { ...base, ...(active && {team:{id:active.id,revision:active.revision}}),
+      assignments:[...selection].map(([node_id, role_id])=>({
+        node_id,role_id,version:roles.find(r=>r.id===role_id)!.version,
+      })),
+      restrict:material.filter(m=>removed.has(m.id)).map(m=>({
+        id:m.id,nodes:m.nodes.filter(n=>!removed.get(m.id)!.has(n)),
+      })) }
+  }
+
+  async function send(input:PlanAssignmentCommand) {
+    if (lock.current || disabled) return
+    const gen = ++generation.current
+    lock.current = true
+    onEditing(true)
+    setPending(true)
+    setError('')
+    try {
+      const result = await commands.planAssignment(input)
+      if (gen !== generation.current) return
+      if (result.kind === 'applied' && input.action === 'apply' && result.plan.content_hash === input.preview_hash &&
+          result.plan.plan_id !== plan.plan_id && !result.plan.launch) { onPlan(result.plan); return }
+      if (result.kind !== 'applied' && result.plan_id === plan.plan_id && result.content_hash === plan.content_hash) {
+        if (result.kind === 'options' && input.action === 'options') {
+          if (requested && !result.teams.some(t => t.id===requested.id && t.revision===requested.revision))
+            throw Error('所选团队版本已变化或不适用于当前工作区。请返回团队目录重新选择。')
+          chooseTeam(requested?.id ?? result.teams.find(t => t.id === stamp?.team?.id)?.id ?? '')
+          setRemoved(new Map())
+          setOptions(result)
+          return
+        }
+        if (result.kind === 'preview' && input.action === 'preview') {
+          setReview({ preview:result, request:{...input,action:'apply',preview_hash:result.preview_hash,operation_id:newOperationId(),confirmed:true} })
+          return
+        }
+      }
+      throw Error('分工回执与当前计划不一致，请重新读取草稿')
+    } catch (reason) {
+      if (gen === generation.current) {
+        if (!options) onEditing(false)
+        setError(reason instanceof Error ? reason.message : '暂时无法核对分工，请重试')
+      }
+    } finally {
+      if (gen === generation.current) { lock.current=false;setPending(false) }
+    }
+  }
+
+  return <section className="plan-assign" aria-label="本次执行分工">
+    <style>{assignmentStyles}</style>
+    {error && <p role="alert">{error}</p>}
+    {!options ? <div className="pa-line">
+      <div className="pa-summary">
+        <strong>{stamp?.team ? stamp.team.name + ' · v' + stamp.team.revision : stamp ? '本次分工已更新' : '本次执行分工'}</strong>
+        <p>{stamp ? '已保存为新草稿，请核对后再启动。' : '可以选用团队，或逐步指定执行角色。'}</p>
+      </div>
+      <button ref={start} type="button" disabled={disabled || pending}
+        onClick={()=>void send({action:'options',...base})}>{pending?'正在核对…':'选择团队与分工'}</button>
+    </div> : <fieldset disabled={pending || disabled}>
+      <header className="pa-line">
+        <h3 tabIndex={-1} ref={focus}>{review ? '分工变更预览' : '设置本次分工'}</h3>
+        <button type="button" onClick={close}>取消调整</button>
+      </header>
+      {review ? <>
+        <p>{review.preview.team && review.preview.team.name + ' · v' + review.preview.team.revision + '　'}
+          保存将替换这份草稿，团队模板保持不变。任务仍需单独确认启动。</p>
+        <ol className="pa-diff">{review.preview.changes.map((change,i)=><li key={i}>
+          <strong>{change.title}</strong>
+          <div className="pa-line"><span>{change.before}</span><span aria-hidden="true">→</span><b>{change.after}</b></div>
+          {change.duty && <small>团队职责 · {change.duty}</small>}
+          {change.model && <small>模型 · {change.model}</small>}
+          {!!change.materials?.length && <small>可读材料 · {change.materials.join('、')}</small>}
+        </li>)}</ol>
+        <div className="pa-line">
+          <button type="button" onClick={()=>{setReview(undefined);setError('')}}>继续编辑</button>
+          <PanelCommandButton className="pa-primary" type="button" onClick={()=>void send(review.request)}>{pending?'正在保存…':'应用到草稿'}</PanelCommandButton>
+        </div>
+      </> : <>
+        <p>仅修改选中的步骤。固定审批与依赖沿用原流程，调整顺序需重新规划。</p>
+        <div className="pa-line pa-tools">
+          <label>候选范围<select value={teamId} disabled={!!requested||selection.size>0} onChange={e=>chooseTeam(e.target.value)}>
+            <option value="">项目角色库</option>
+            {options.teams.map(t=><option key={t.id} value={t.id}>{t.definition.name} · v{t.revision}</option>)}
+          </select></label>
+          <label>查找步骤<input type="search" value={query} placeholder="步骤号、名称或当前角色" onChange={e=>{setQuery(e.target.value);setPage(0)}}/></label>
+        </div>
+        {active && <div className="pa-members">{active.definition.members.map(m=><span key={m.name}>
+          <b>{m.name}</b> · {m.duty}{m.independent && ' · 独立复核'}{!roles.some(r=>r.name===m.name)&&' · 当前不可用'}</span>)}</div>}
+        {!options.teams.length && <p>此项目暂无启用的团队。可先从角色库指定，或在「角色管理 → 团队」中创建。</p>}
+        {!rows.length && <p role="status">{query?'没有匹配的步骤，请调整搜索条件。':'这份计划没有可分配的执行步骤。'}</p>}
+        <ol className="pa-steps">{rows.slice(page*pageSize,(page+1)*pageSize).map(s=>{
+          const available=roles.filter(r=>s.eligible.includes(r.id))
+          return <li key={s.id} data-changed={selection.has(s.id)||undefined}>
+            <div className="pa-title"><b>第 {s.ordinal} 步　{s.title}</b>
+              <small>当前 · {s.current}{s.dependencies.length>0 && '　前置 · '+s.dependencies.join('、')}</small></div>
+            {s.locked || !available.length ? <small>{s.locked || '没有符合该步骤权限和交付条件的角色'}</small> :
+              <select aria-label={'第 '+s.ordinal+' 步执行角色'} value={selection.get(s.id)??''} onChange={e=>{
+                const next=new Map(selection)
+                if(e.target.value)next.set(s.id,e.target.value)
+                else next.delete(s.id)
+                setSelection(next)
+              }}>
+                <option value="">保留原分工</option>
+                {available.map(r=><option value={r.id} key={r.id}>{r.name} · v{r.version}{r.endpoint==='independent'?' · 独立端':''}</option>)}
+              </select>}
+            {material.filter(m=>m.nodes.includes(s.id)).map(m=>{
+              const skip=removed.get(m.id)
+              const last=m.nodes.length-(skip?.size??0)<=1
+              return <label className="pa-material" key={m.id}>
+                <input type="checkbox" checked={!skip?.has(s.id)} disabled={!!m.source||last&&!skip?.has(s.id)}
+                  onChange={()=>toggleMaterial(m.id,s.id)}/>可读 · {m.name}{m.source?'（原件固定）':last?'（至少保留一步）':''}
+              </label>
+            })}
+          </li>
+        })}</ol>
+        {pages>1 && <div className="pa-line">
+          <button type="button" disabled={!page} onClick={()=>setPage(page-1)}>上一页</button>
+          <span>{page+1} / {pages}</span>
+          <button type="button" disabled={page+1>=pages} onClick={()=>setPage(page+1)}>下一页</button>
+        </div>}
+        <footer className="pa-line">
+          <span>已选 {selection.size} 步 · 调整 {removed.size} 份材料{active&&!selection.size&&' · 请指定团队成员'}</span>
+          {!!dirty && <button type="button" onClick={()=>{setSelection(new Map());setRemoved(new Map());setError('')}}>清空本次选择</button>}
+          <button className="pa-primary" type="button" disabled={!dirty||!!active&&!selection.size}
+            onClick={()=>void send({...intent(),action:'preview'})}>{pending?'正在核对…':'预览变更'}</button>
+        </footer>
+      </>}
+    </fieldset>}
+  </section>
+}

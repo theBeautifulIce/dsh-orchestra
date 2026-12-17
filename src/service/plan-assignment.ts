@@ -1,0 +1,206 @@
+import { DEV_PREFIX } from '../core/development-contract.ts'
+import { assertEngineV2Contract, compileEngineV2Contract } from '../core/engine-v2-contract.ts'
+import { OrchError } from '../core/errors.ts'
+import { uuidv7 } from '../core/ids.ts'
+import { planAssignmentCommand, type AssignmentDiff, type AssignmentIntent, type AssignmentOptions,
+  type AssignmentReply, type PlanAssignmentCommand } from '../core/plan-assignment.ts'
+import { CURRENT_SOURCE_BOUND_PLANNING } from '../core/source-bound-planning.ts'
+import { contractAgentRoster } from '../core/task-requirements.ts'
+import type { ToolRegistry } from '../executor/tools.ts'
+import { appendEvent } from '../infra/db/ledger.ts'
+import { withTx, type Db } from '../infra/sqlite/driver.ts'
+import { requestHashOf, runIdempotentCommand } from './commands/idempotency.ts'
+import { assertRolesAcceptNewRun, pinRoles, roleCandidates } from './fixed-roles.ts'
+import { isProfileLedger } from './local-profile-authority.ts'
+import { assertLocalBoundSource, bindLocalPlanSource, localAuthorityScope, scopedOperationFields } from './local-task-authority.ts'
+import { localWorkflowWorkspace } from './local-workflow-directory.ts'
+import { readDraftMaterial } from './plan-materials.ts'
+import { withReadTx, type ReadTx } from './queries/read-tx.ts'
+import { teamDirectory } from './role-teams.ts'
+import { PINNED_VERSION_SELECT, readChoice, type PublishedRow } from './task-plan-candidates.ts'
+import { assertDraftActive, finishDraftRevision, type DraftReference } from './task-plan-drafts.ts'
+import { evaluateTaskPlanQuality } from './task-plan-quality.ts'
+import { assertRoleAssignments, roleAccess, roleFitsStep } from './task-plan-roles.ts'
+import type { EmbeddedRoleSkills, PlanInput, TaskPlanProposal, TaskPlanView } from './task-plan-schema.ts'
+import { planHash, PLAN_SELECT, readFrozenFormSources, toPlanView, type PlanRow } from './task-plan-snapshot.ts'
+import type { WorkflowCatalog } from './workflows.ts'
+
+type Services = {
+  db: Db; catalog: WorkflowCatalog; registry?: ToolRegistry; scopeOf(): string | undefined
+  embedded?: EmbeddedRoleSkills; viewOf(row: PlanRow, tx: ReadTx, timestamp: number): TaskPlanView
+}
+function conflict(message: string): never { throw new OrchError('CONFIRMATION_MISMATCH', message) }
+function invalid(message: string): never { throw new OrchError('PAYLOAD_SCHEMA_INVALID', message) }
+
+function directory(tx: ReadTx, scope: string) {
+  const ws = localWorkflowWorkspace(tx, scope)
+  if (!ws) throw new OrchError('FORBIDDEN', '请从原任务的工作区调整分工')
+  return teamDirectory(tx, [{ id: ws.workspace_id, path: ws.workspace_path }]).teams.filter(t => t.definition.enabled)
+}
+
+/** Explicit edits are frozen in the brief and steps. An old approval is never applied to a changed directory. */
+export function assertAssignmentCurrent(tx: ReadTx, scope: string | undefined, brief: PlanInput, proposal: TaskPlanProposal) {
+  const stamp = brief.assignment_stamp
+  if (!stamp) return
+  if (stamp.version !== 1 || !scope || !isProfileLedger(tx)) conflict('计划分工缺少可信来源，请重新准备')
+  const roles = new Map(roleCandidates(tx, scope).map(role => [role.role_id, role.version]))
+  for (const { role_binding: binding } of proposal.steps) {
+    if (binding && roles.get(binding.role_id) !== binding.version) conflict('角色版本或可用范围已变化，请重新核对分工')
+  }
+  const pin = stamp.team
+  if (pin && !directory(tx, scope).some(t => t.id === pin.id && t.revision === pin.revision)) {
+    conflict('团队版本或可用范围已变化，请重新核对分工')
+  }
+}
+
+function context(tx: ReadTx, systems: Services, actor: string, base: DraftReference, scope: string, time: number) {
+  assertDraftActive(tx, base, actor)
+  const row = tx.get<PlanRow>(PLAN_SELECT + ' WHERE p.plan_id=? AND p.created_by=?', [base.plan_id, actor])
+  if (!row) throw new OrchError('NOT_FOUND', '未找到这份计划')
+  const { brief, proposal, quality } = toPlanView(row)
+  const contract = brief.requirements_contract
+  if (!contract || row.contract_version !== 2 || proposal.planning_protocol !== CURRENT_SOURCE_BOUND_PLANNING
+    || !quality.ready || !row.workflow_hash || row.content_hash !== planHash({ brief, proposal, quality }, row.workflow_hash, 2))
+    conflict('请先按原始要求准备一份通过检查的新版计划')
+  assertEngineV2Contract(brief, proposal, row.workflow_hash, scope)
+  if (proposal.workflow_id.startsWith(DEV_PREFIX)) conflict('受控研发任务的编辑和验证分工由研发契约固定')
+  if (row.owner_task_id) assertLocalBoundSource(tx, 'task', row.owner_task_id, scope)
+  const published = tx.get<PublishedRow>(PINNED_VERSION_SELECT
+    + " WHERE w.status='active' AND v.published_by IS NOT NULL AND w.workflow_id=? AND v.version=?",
+    [proposal.workflow_id, proposal.workflow_version])
+  const choice = published && readChoice(systems.catalog, systems.registry, published, tx, row.owner_task_id, scope)
+  if (!choice || choice.hash !== row.workflow_hash) conflict('原流程或工具授权已变化，请重新准备')
+  const workflow = choice.workflow
+  const titles = new Map(tx.all<{ id: string; title: string }>(
+    `SELECT json_extract(node.value,'$.node_id') id, json_extract(node.value,'$.title') title
+       FROM workflow_versions w, json_each(CASE WHEN json_valid(w.doc_json) THEN w.doc_json END,'$.nodes') node
+      WHERE w.workflow_id=? AND w.version=? AND w.content_hash=? AND node.type='object'
+        AND json_type(node.value,'$.title')='text'`,
+    [proposal.workflow_id, proposal.workflow_version, row.workflow_hash]).map(n => [n.id, n.title]))
+  const frozen = readFrozenFormSources(tx, row.plan_id, actor, scope, brief)
+  if (!evaluateTaskPlanQuality(brief, proposal, workflow, false, frozen).ready) conflict('原计划需要重新核对')
+  for (const material of brief.materials ?? []) readDraftMaterial(tx, actor, material, time)
+  const roles = roleCandidates(tx, scope)
+  const teams = directory(tx, scope)
+  const access = roleAccess(tx, scope, brief, systems.embedded)
+  const roster = contractAgentRoster(contract.sources)
+  const closed = roster?.closed || contract.constraints.some(c => c.kind === 'no_extra_agents')
+  const mentioned = roles.filter(r => contract.sources.some(s => s.text.includes(r.name)))
+  const steps = proposal.steps.flatMap((step, i) => {
+    const node = workflow.nodes.find(n => n.id === step.node_id)
+    if (node?.type !== 'agent') return []
+    const existing = step.role_binding
+    const locked = closed || existing?.name && contract.sources.some(s => s.text.includes(existing.name!))
+      ? '原要求已限定人员，请从原请求重新规划' : undefined
+    const eligible = locked ? [] : roles.filter(r =>
+      (!mentioned.length || mentioned.includes(r)) &&
+      roleFitsStep(workflow, node, r, step.tools, access, proposal.deliverables) &&
+      (r.endpoint === 'local' || !brief.materials?.some(m => m.nodes.includes(node.id)))
+    ).map(r => r.role_id)
+    return [{ id: node.id, title: titles.get(node.id) || step.description.slice(0,100), ordinal: i + 1, eligible, locked,
+      current: existing?.name ?? '默认执行者', dependencies: node.dependsOn.map(id => titles.get(id) || id) }]
+  })
+  const options: AssignmentOptions = { kind:'options', plan_id:row.plan_id, content_hash:row.content_hash,
+    steps, teams, roles:roles.map(r => ({ id:r.role_id, version:r.version, name:r.name, endpoint:r.endpoint })) }
+  return { options, brief, proposal, workflow, frozen, row, workflowHash: row.workflow_hash }
+}
+
+function compile(tx: ReadTx, systems: Services, ctx: ReturnType<typeof context>, intent: AssignmentIntent, scope: string) {
+  const { options, workflow, workflowHash, frozen } = ctx
+  const team = intent.team && options.teams.find(t => t.id === intent.team!.id && t.revision === intent.team!.revision)
+  if (intent.team && !team) conflict('团队已变化，请重新选择')
+  const selected = new Map(intent.assignments.map(a => [a.node_id, a]))
+  const restricted = new Map(intent.restrict.map(r => [r.id, r.nodes]))
+  if (selected.size !== intent.assignments.length || restricted.size !== intent.restrict.length) invalid('不能重复指定同一项')
+  const changes: AssignmentDiff[] = []
+  const materials = ctx.brief.materials?.map(material => {
+    const nodes = restricted.get(material.id)
+    if (!nodes) return material
+    restricted.delete(material.id)
+    if (material.source || new Set(nodes).size !== nodes.length || nodes.length >= material.nodes.length ||
+      nodes.some(node => !material.nodes.includes(node))) invalid('只能缩小面板授权材料的可读范围，交办原件需保留原绑定')
+    const labels = (ids: string[]) => ids.map(id => options.steps.find(s => s.id === id)?.title ?? id).join('、')
+    changes.push({ title: '材料 · ' + material.name, before: labels(material.nodes), after: labels(nodes) })
+    return { ...material, nodes }
+  })
+  if (restricted.size) invalid('材料不属于这份计划')
+  const pin = team && { id: team.id, revision: team.revision, name: team.definition.name }
+  const brief: PlanInput = { ...ctx.brief, ...(materials && { materials }),
+    assignment_stamp: { version: 1, ...(pin && { team: pin }) } }
+  const steps = ctx.proposal.steps.map(step => {
+    const change = selected.get(step.node_id)
+    if (!change) return step
+    selected.delete(step.node_id)
+    const spec = options.steps.find(s => s.id === step.node_id)
+    const role = options.roles.find(r => r.id === change.role_id && r.version === change.version)
+    const member = team?.definition.members.find(m => m.kind === 'existing' && m.role_id === change.role_id && m.version === change.version)
+    if (!role || !spec?.eligible.includes(role.id) || (team && !member)) conflict(spec?.locked ?? '步骤、角色版本或团队资格已变化，请重新选择')
+    const { role_binding: old, preferred_model_ref: oldModel, ...rest } = step
+    const [pinned] = pinRoles<TaskPlanProposal['steps'][number]>(tx, scope, [{ ...rest, fixed_role_id:role.id, fixed_role_version:role.version,
+      fixed_role_reason: team ? '用户指定 · ' + team.definition.name : '用户指定本次分工' }], workflow.nodes)
+    if (!pinned?.role_binding) conflict('角色无法固定到当前项目')
+    changes.push({ title: spec.title, before: spec.current + (old ? ' v'+old.version : ''), after: role.name+' v'+role.version,
+      model: pinned.preferred_model_ref ?? (oldModel ? '按任务模型策略重新选择' : undefined), duty: member?.duty,
+      materials: materials?.filter(m => m.nodes.includes(step.node_id)).map(m => m.name) })
+    return pinned
+  })
+  if (selected.size || !changes.length || (team && !intent.assignments.length)) invalid('请指定本次要调整的执行步骤')
+  const agents = steps.filter(s => options.steps.some(a => a.id === s.node_id))
+  for (const role of team?.definition.members ?? []) {
+    if (role.kind !== 'existing' || !role.independent) continue
+    const linked = agents.filter(s => s.role_binding?.role_id === role.role_id)
+    if (linked.length > 1) conflict('独立复核岗位不能同时负责其他步骤')
+  }
+  const proposal: TaskPlanProposal = { ...ctx.proposal, steps }
+  proposal.engine_contract = compileEngineV2Contract(brief, proposal, workflowHash, scope)
+  assertAssignmentCurrent(tx, scope, brief, proposal)
+  assertRolesAcceptNewRun(tx, steps)
+  assertRoleAssignments(tx, workflow, brief, proposal, scope, { embedded: systems.embedded })
+  const quality = evaluateTaskPlanQuality(brief, proposal, workflow, false, frozen)
+  if (!quality.ready) conflict('分工不符合原任务约束，已保留原计划')
+  const hash = planHash({ brief, proposal, quality }, workflowHash, 2)
+  return { brief, proposal, quality, hash, changes, team: pin }
+}
+
+export function editPlanAssignment(systems: Services, request: PlanAssignmentCommand, actor: string, now: string): AssignmentReply {
+  const input = planAssignmentCommand.parse(request)
+  const base = { plan_id: input.plan_id, content_hash: input.content_hash }
+  const timestamp = Date.parse(now)
+  const scopeFor = (tx: ReadTx) => {
+    const scope = localAuthorityScope(tx, systems.scopeOf())
+    if (!scope || !isProfileLedger(tx)) throw new OrchError('FORBIDDEN','仅支持已绑定项目的新计划')
+    assertLocalBoundSource(tx, 'plan', base.plan_id, scope)
+    return scope
+  }
+  if (input.action !== 'apply') return withReadTx(systems.db, ({tx}) => {
+    const scope = scopeFor(tx)
+    const ctx = context(tx, systems, actor, base, scope, timestamp)
+    if (input.action === 'options') return ctx.options
+    const preview = compile(tx, systems, ctx, input, scope)
+    return { kind:'preview', ...base, preview_hash:preview.hash, changes:preview.changes, team:preview.team } as const
+  })
+  return withTx(systems.db, tx => {
+    const scope = scopeFor(tx)
+    const requestHash = requestHashOf('plan.assignment', { ...input, actor, ...scopedOperationFields(tx,scope) })
+    const { result } = runIdempotentCommand(tx, { kind:'plan.assignment', operationId:input.operation_id,
+      requestHash, now, localSourceScope:scope }, () => {
+      const ctx = context(tx, systems, actor, base, scope, timestamp)
+      const next = compile(tx, systems, ctx, input, scope)
+      if (next.hash !== input.preview_hash) conflict('预览已过期，原计划未修改')
+      const id = uuidv7()
+      tx.run(`INSERT INTO task_plans (plan_id,created_by,input_json,proposal_json,quality_json,workflow_hash,
+        content_hash,launch_operation_id,created_at,owner_task_id,auto_workflow_id,contract_version) VALUES (?,?,?,?,?,?,?,?,?,?,?,2)`,
+        [id,actor,JSON.stringify(next.brief),JSON.stringify(next.proposal),JSON.stringify(next.quality),ctx.workflowHash,
+          next.hash,uuidv7(),now,ctx.row.owner_task_id,ctx.row.auto_workflow_id])
+      bindLocalPlanSource(tx,id,scope)
+      finishDraftRevision(tx, {reference:base,requestHash}, id, actor, now)
+      appendEvent(tx,{type:'task_plan.assignment_updated',payload:{plan_id:id,previous_plan_id:base.plan_id,
+        content_hash:next.hash,team_id:next.team?.id,team_revision:next.team?.revision,changes:next.changes.length}})
+      return { id }
+    })
+    assertLocalBoundSource(tx,'plan',result.id,scope)
+    const row = tx.get<PlanRow>(PLAN_SELECT+' WHERE p.plan_id=? AND p.created_by=?',[result.id,actor])
+    if (!row) conflict('请重新读取最新草稿')
+    return { kind:'applied', plan:systems.viewOf(row,tx,timestamp) }
+  })
+}

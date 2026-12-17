@@ -75,7 +75,7 @@ function Assignment({ entry }: { entry: TeamEntry }) {
         catch { setCopy('manual') }
       }}>复制分工</button>
       <p role="status">{copy === 'copied' ? '分工已复制，粘贴到新任务后核对实际人选。' :
-        copy === 'manual' ? '自动复制不可用，请选中下方分工复制。' : '可粘贴到新任务。实际分工以任务计划为准。'}</p>
+        copy === 'manual' ? '自动复制不可用，请选中下方分工复制。' : '复制内容只作参考，实际人选以确认的分工为准。'}</p>
     </div>
     {copy === 'manual' && <textarea aria-label="本次分工" rows={5} readOnly value={text} onFocus={e => e.target.select()}/>}
   </div>
@@ -84,10 +84,11 @@ function Assignment({ entry }: { entry: TeamEntry }) {
 type ListProps = {
   view: TeamDirectory
   mind: boolean
+  onPlan?: (entry: TeamEntry) => void
   modify: (entry: TeamEntry, action: 'edit' | 'toggle' | 'remove' | 'ask') => void
 }
 
-export function TeamList({ view, mind, modify }: ListProps) {
+export function TeamList({ view, mind, modify, onPlan }: ListProps) {
   const [filter, setFilter] = useState('')
   const [limit, setLimit] = useState(10)
   const teams = view.teams.filter(({ definition: d }) =>
@@ -115,6 +116,7 @@ export function TeamList({ view, mind, modify }: ListProps) {
           </details>
         </div>
         <div className="tm-actions">
+          {onPlan && enabled && !unavailable.length && <button className="tm-primary" onClick={()=>onPlan(entry)}>用此团队新建任务</button>}
           {mind && <button onClick={() => modify(entry, 'ask')}>主脑调整</button>}
           <button onClick={() => modify(entry, 'edit')}>编辑</button>
           {!mind && <>

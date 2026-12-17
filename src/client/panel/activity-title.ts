@@ -1,6 +1,7 @@
 import { operatorReason } from '../../core/operator-language.ts'
 
 const LABELS: Readonly<Record<string, string>> = {
+  'task_plan.assignment_updated': '更新任务分工',
   'rework.proposed': '提出返工', 'rework.approve': '批准返工', 'rework.authorized': '授权返工', 'rework.reject': '驳回返工',
   'rework.needs_human_approval': '返工提交用户审批', 'rework.authorization_deferred': '暂缓返工授权',
   'rework.plan_proposed': '提出返工方案', 'rework.plan_approved': '批准返工方案', 'rework.inspected': '核查返工范围',

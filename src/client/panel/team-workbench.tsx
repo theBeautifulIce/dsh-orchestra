@@ -17,12 +17,13 @@ type Commit = Extract<TeamCommand, { action: 'team-save' | 'team-remove' }>
 type Props = {
   mode: 'mind' | 'teams'
   leaveGuard: RoleLeaveGuard
+  onPlan?: (entry: TeamEntry) => void
   navigate: (mode: Props['mode'] | 'roles') => void
 }
 const targetOf = (entry?: TeamEntry) => entry ? { team_id: entry.id, base: entry.revision } : null
 const example = '创建一个开发交付团队，包含产品经理、开发工程师和独立复核员，明确每个角色的交付物。'
 
-export function TeamWorkbench({ mode, leaveGuard, navigate }: Props) {
+export function TeamWorkbench({ mode, leaveGuard, navigate, onPlan }: Props) {
   const mind = mode === 'mind'
   const client = useMemo(() => centerClient(), [])
   const writer = useMemo(() => createApiClient(localPanelBase, createCenterFetcher('role-manager')), [])
@@ -264,7 +265,7 @@ export function TeamWorkbench({ mode, leaveGuard, navigate }: Props) {
             <button className="tm-primary" disabled={!!issue || !!text.trim()} onClick={() => preview(draft.team, draft.original)}>核对团队　→</button>
           </div>
         </section> : <section className="tm-block">
-          <TeamList view={view} mind={mind} modify={(entry, action) => {
+          <TeamList view={view} mind={mind} onPlan={onPlan && (entry=>leaveGuard.current?.(()=>onPlan(entry)))} modify={(entry, action) => {
             if (text.trim() && action !== 'ask') leaveGuard.current?.(() => { setText(''); begin(entry, action) })
             else begin(entry, action)
           }}/>

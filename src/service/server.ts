@@ -15,6 +15,7 @@ import { WriteQueue } from './write-queue.ts'
 import { authorizeLocalProfileHttp, type LocalProfileHttpGateway } from './local-profile-http.ts'
 import { withLocalProfileOperation } from './local-profile-operations.ts'
 import { profileCursorFilter } from './local-query-scope.ts'
+import { planAssignmentCommand } from '../core/plan-assignment.ts'
 import { callPlanningStage } from './task-planning.ts'
 import { resultReviewSchema } from './result-review-settings.ts'
 import { planningSettingsSchema, planningTimeoutDefaults, withPlanningBudget, type PlanningSettingsHost } from './planning-settings.ts'
@@ -646,6 +647,12 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
     if (req.method === 'GET' && url.pathname === '/v1/task-plans/progress' && deps.planning) {
       const { items, as_of_seq } = deps.planning.progress(actor, Date.parse(requestNow)-24*60*60_000)
       sendJson(res,200,okEnvelope(as_of_seq,{items}))
+      return
+    }
+    if (req.method === 'POST' && url.pathname === '/v1/task-plans/assignment' && deps.planning) {
+      const input = parseBody(planAssignmentCommand, await requestBody(), '核对计划分工')
+      const result = await runWrite(() => deps.planning!.assignment(input, actor, requestNow))
+      sendJson(res, 200, okEnvelope(deps.asOfSeq(), result))
       return
     }
     if (req.method === 'POST' && url.pathname === '/v1/task-plans/materials' && deps.planning) {
