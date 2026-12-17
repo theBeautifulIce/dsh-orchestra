@@ -4,7 +4,7 @@ export type TraceQuery = {
   run_id: string; node_run_id?: string; step?: number; query?: string; match?: number
   section?: TraceSection; page?: number
 }
-export const traceSections = { upstream: '直接前置', downstream: '交接去向', inputs: '收到的原件', outputs: '产出版本', impact: '影响范围', attempts: '执行历史' } as const
+export const traceSections = { upstream: '直接前置', downstream: '交接去向', inputs: '输入原件', outputs: '产出版本', impact: '影响范围', attempts: '执行历史' } as const
 export type TraceSection = keyof typeof traceSections
 export type TraceFile = {
   artifact_id: string; run_id: string; sha256: string; file_name: string; expired: boolean; retain_until: string | null

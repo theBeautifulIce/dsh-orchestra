@@ -104,7 +104,7 @@ export function TraceNavigation({ trace }: { trace: Controller }) {
 }
 
 const evidenceLabels: Record<TraceRef['evidence'], string> = {
-  consumed: '已接收此版本', indirect: '间接影响', dependency: '流程依赖', unknown: '缺少交接记录',
+  consumed: '已绑定此版本', indirect: '间接影响', dependency: '流程依赖', unknown: '缺少交接记录',
   input: '输入版本', output: '产出版本', history: '执行记录',
 }
 const empty: Record<TraceSection, string> = {
@@ -132,8 +132,8 @@ export function TraceRelations({ api, trace }: { api: ResourcesApi; trace: Contr
         </button>)}
     </div>
     {(!d.topology || d.incomplete) && <p>部分依赖或原件版本无法核验，影响范围可能不完整。</p>}
-    {d.section === 'impact' && <p>按输入快照追溯已交接的版本。仅有流程依赖的步骤还需要核对，查看不会发起返工。</p>}
-    {d.section === 'inputs' && !d.input_recorded ? <p>缺少本次执行的输入快照，无法确认收到哪些原件。</p> :
+    {d.section === 'impact' && <p>输入快照记录了绑定的版本，无法证明执行者已经读过。查看影响范围不会发起返工。</p>}
+    {d.section === 'inputs' && !d.input_recorded ? <p>缺少本次执行的输入快照，无法确认绑定了哪些原件。</p> :
       !d.links.length && <p>{empty[d.section]}</p>}
     {d.links.map((link, index) => {
       const file = link.file
