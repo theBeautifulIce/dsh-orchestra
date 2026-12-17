@@ -46,6 +46,7 @@ function summarize(attempts: Attempt[]): UsageValues {
   const elapsed = attempts.length === 1 ? attempts[0]!.elapsed_ms : intervalUnion(intervals)
   return {
     attempts: attempts.length, calls: sum(attempts.map(a => a.call_count)),
+    calls_partial: attempts.some(a => a.call_count === null || a.incomplete),
     tokens: sum(attempts.map(a => a.tokens.total_tokens)), token_partial: attempts.some(a => !a.complete.total_tokens),
     elapsed, elapsed_partial: elapsed === null || (attempts.length > 1 && intervals.length !== attempts.length),
   }
@@ -106,13 +107,14 @@ export function readRunUsage(db: Db, secret: string, query: UsageQuery) {
         : node.node_type === 'approval' ? '用户' : node.node_type !== 'agent' ? '流程控制'
         : who?.kind === 'default' ? '默认执行者' : '角色未记录'
       const identity = identities.get(node.node_run_id) ?? actor
-      const attempts = node.node_type === 'agent' ? lineage.flatMap(n => read(n, who?.kind === 'role' ? who.version : null)) : []
+      const receipts = node.node_type === 'agent' ? lineage.map(n => read(n, who?.kind === 'role' ? who.version : null)) : []
+      const attempts = receipts.flatMap(r => r.attempts)
       if (query.detail === id) detail = executionDetail(id, attempts, query)
       const values = summarize(attempts)
       const item: UsageRow = {
         ...values, id, node_id: node.node_id, sequence, actor, title: nodes.get(node.node_id)?.title || node.node_id, step_count: 1,
         state: node.node_type !== 'agent' ? 'system' : values.tokens !== null ? 'measured'
-          : !attempts.length ? 'queued' : ['leased','dispatched','started','verifying'].includes(node.status) ? 'pending' : 'unreported',
+          : !attempts.length ? receipts.at(-1)?.inactive ?? 'queued' : ['leased','dispatched','started','verifying'].includes(node.status) ? 'pending' : 'unreported',
       }
       let bucket = roles.get(identity)
       if (!bucket) {
@@ -135,10 +137,18 @@ export function readRunUsage(db: Db, secret: string, query: UsageQuery) {
     list.sort(orderBy(order))
     const page = Math.min(query.page, Math.max(1, Math.ceil(list.length / usagePageSize)))
     const items = list.slice((page - 1) * usagePageSize, page * usagePageSize)
+    const highlights: RunUsage['highlights'] = {}
+    for (const key of ['tokens', 'elapsed', 'calls'] as const) {
+      list.forEach((row, index) => {
+        const value = row[key]
+        if (value === null || value <= (highlights[key]?.value ?? 0)) return
+        highlights[key] = { title: row.title, value, page: Math.floor(index / usagePageSize) + 1, index: index % usagePageSize }
+      })
+    }
     const data: RunUsage = {
       task_id: run.task_id, run_id, group, order, page, items, count: list.length, total: summarize(all),
-      peak_tokens: Math.max(0, ...list.map(r => r.tokens ?? 0)),
-      peak_elapsed: Math.max(0, ...list.map(r => r.elapsed ?? 0)),
+      highlights, peak_tokens: highlights.tokens?.value ?? 0, peak_elapsed: highlights.elapsed?.value ?? 0,
+      peak_calls: highlights.calls?.value ?? 0,
       ...(selectedRole && { role_name: selectedRole.actor }),
       ...(detail && items.some(r => r.id === detail!.id) && { detail }),
     }

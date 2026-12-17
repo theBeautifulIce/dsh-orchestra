@@ -23,6 +23,7 @@ export type UsageValues = {
   elapsed: number | null
   elapsed_partial: boolean
   calls: number | null
+  calls_partial: boolean
   attempts: number
 }
 export type UsageRow = UsageValues & {
@@ -32,7 +33,7 @@ export type UsageRow = UsageValues & {
   title: string
   actor: string
   step_count: number
-  state: 'measured' | 'queued' | 'pending' | 'unreported' | 'system'
+  state: 'measured' | 'queued' | 'pending' | 'unreported' | 'system' | 'skipped' | 'cancelled'
 }
 export type RunUsage = {
   task_id: string
@@ -45,6 +46,8 @@ export type RunUsage = {
   total: UsageValues
   peak_tokens: number
   peak_elapsed: number
+  peak_calls: number
+  highlights: Partial<Record<'tokens' | 'elapsed' | 'calls', { title: string; page: number; index: number; value: number }>>
   items: UsageRow[]
   detail?: {
     id: string

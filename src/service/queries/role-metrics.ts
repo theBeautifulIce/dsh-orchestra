@@ -62,7 +62,7 @@ export function roleMetrics(ctx: ReadCtx, secret: string, sources: Map<string, T
     if (!binding || binding.role_id !== options.role_id) throw new OrchError('CONFIRMATION_MISMATCH', '角色统计的历史任务绑定无法核验')
     const role = resolveRole(tx, binding, node.source_scope)
     if (options.project && role.project !== options.project) continue
-    const attempts = readAttempts(node, binding.version)
+    const { attempts } = readAttempts(node, binding.version)
     omittedCalls += attempts.reduce((a, v) => a + v.omitted_calls, 0)
     let entry = tasks.get(node.task_id)
     if (!entry) {

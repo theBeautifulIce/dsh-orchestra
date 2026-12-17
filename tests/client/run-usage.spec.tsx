@@ -20,7 +20,11 @@ function reply(p: URLSearchParams, run = 'r1'): FakeReply {
 }
 
 it('keeps Token and elapsed on the same button, jumps 224 pages, drills in place and returns to roles', async () => {
-  const service = createFakeService(({ params }) => reply(params))
+  let offline = false
+  const service = createFakeService(({ params }) => {
+    if (offline) throw Error('offline')
+    return reply(params)
+  })
   const api = createResourcesApi(createApiClient('http://panel.test',service.fetcher))
   const v = await renderPanel(<RunUsageChart api={api} taskId="t1" runId="r1" reload={0}/>)
   try {
@@ -44,10 +48,28 @@ it('keeps Token and elapsed on the same button, jumps 224 pages, drills in place
     await v.click(button('跳转'))
     expect(service.lastCall()?.params.get('page')).toBe('224')
     await v.click(button('角色'))
+    await v.click(v.findAll('[aria-label="用量下一页"]')[0]!)
     await v.click(button('技术编辑'))
     expect(service.lastCall()?.params.get('role')).toBe('id1')
+    offline = true
+    await v.click(button('最长步骤'))
+    expect(v.text()).toContain('无法核对')
+    offline = false
+    await v.click(button('重试'))
+    expect(service.lastCall()?.params.get('role')).toBe('id1')
+    expect(service.lastCall()?.params.get('detail')).toBe('id1')
+    expect(v.text()).toContain('第 2 次执行')
     await v.click(button('返回角色'))
     expect(service.lastCall()?.params.get('group')).toBe('roles')
+    expect(service.lastCall()?.params.get('page')).toBe('2')
+    expect(document.activeElement).toBe(button('技术编辑'))
+    await act(async () => {
+      const next = v.findAll('select')[0] as HTMLSelectElement
+      next.value = 'calls'
+      next.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(v.findAll('.ru-row .ru-track')).toHaveLength(3)
+    expect(v.findAll('.ru-row')[0]?.textContent).toContain('调用2 次')
     await v.click(button('执行统计'))
     expect(button('执行统计').getAttribute('aria-expanded')).toBe('false')
   } finally { v.unmount() }
@@ -68,5 +90,23 @@ it('ignores a late previous run and allows retry after a mismatched response', a
     retry = true
     await v.click(v.findAll('button').find(el => el.textContent === '重试')!)
     expect(v.text()).toContain('核对数据')
+  } finally { v.unmount() }
+})
+
+it('makes the previous page inert while changing dimensions, without reinterpreting a step as a role', async () => {
+  const pending = deferred<FakeReply>()
+  const service = createFakeService(({ params }) => params.get('group') === 'roles' ? pending.promise : reply(params))
+  const api = createResourcesApi(createApiClient('http://panel.test',service.fetcher))
+  const v = await renderPanel(<RunUsageChart api={api} taskId="t1" runId="r1" reload={0}/>)
+  try {
+    await v.click(v.findAll('button').find(el => el.textContent === '角色')!)
+    const old = v.findAll('.ru-row')[0] as HTMLButtonElement
+    expect(old.disabled).toBe(true)
+    expect(old.textContent).toContain('核对数据')
+    await v.click(old)
+    expect(service.calls).toHaveLength(2)
+    pending.resolve(reply(service.lastCall()!.params))
+    await v.flush()
+    expect(v.findAll('.ru-row')[0]?.textContent).toContain('技术编辑')
   } finally { v.unmount() }
 })

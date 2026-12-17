@@ -6,6 +6,9 @@ import { readDshCallMetering } from '../../src/executor/dsh-call-metering.ts'
 import { localTaskRead } from '../../src/service/local-task-reads.ts'
 import { executionReads } from '../../src/service/execution-reads.ts'
 import { readRunUsage, usageParams } from '../../src/service/queries/run-usage.ts'
+import { applyCancel } from '../../src/service/commands/cancel.ts'
+import { persistBranchSelection } from '../../src/service/branch-routing.ts'
+import { TEST_CLOCK } from '../fixtures/clock.ts'
 import { freshLedger, seed, TEST_SECRET } from '../fixtures/ledger.ts'
 
 function sample(fn: (db: Db) => void) {
@@ -51,6 +54,7 @@ it('reconciles distinct attempts, true zeros, missing receipts and parallel time
   expect(data.items[2]).toMatchObject({ tokens: null, elapsed: null, state: 'unreported' })
   expect(data.items[3]).toMatchObject({ tokens: 0, elapsed: 0, state: 'measured' })
   expect(data.items[4]).toMatchObject({ tokens: null, state: 'queued' })
+  expect(data.highlights).toMatchObject({ elapsed: { title: 'n2', value: 2500, page: 1, index: 1 }, calls: { title: 'n1', value: 2 } })
   expect(data.detail).toBeUndefined()
   expect(localTaskRead(db, query(), 'test', TEST_SECRET)).toMatchObject({ data })
   const detail = api.runUsage(query('&detail=nr1&attempt=1')).data.detail
@@ -99,4 +103,24 @@ it('keeps a rework successor and its predecessor on one step without inventing a
   expect(data.total).toMatchObject({ attempts: 2, calls: 2, tokens: 12, token_partial: false, elapsed: 2400 })
   expect(data.detail).toMatchObject({ id: 'nr1', previous: 1, attempt: { node_run_id: 'nr2', attempt: 2 } })
   expect(api.runUsage(query('&detail=nr1&attempt=1')).data.detail).toMatchObject({ next: 2, attempt: { node_run_id: 'nr1' } })
+}))
+
+it('separates verified branch skips and pre-dispatch cancellations from missing measurements', () => sample(db => {
+  const now = '2026-11-13T00:01:00.000Z'
+  withTx(db, tx => {
+    tx.run("UPDATE node_runs SET node_type='branch',status='done' WHERE node_run_id='nr1'")
+    for (let i = 2; i <= 4; i++) tx.run(`INSERT INTO node_runs (node_run_id, run_id, node_id, seq, node_type, attempt, status, revision, created_at, updated_at)
+      VALUES (?, 'r1', ?, ?, 'agent', 1, 'queued', 1, ?, ?)`, ['nr'+i,'n'+i,i,now,now])
+    persistBranchSelection(tx, TEST_SECRET, {
+      workflow_version: '1', nodes: [{ node_id: 'n1', type: 'branch' }, { node_id: 'n2', type: 'agent' }, { node_id: 'n3', type: 'agent' }],
+      edges: [{ from: 'n1', to: 'n2' }, { from: 'n1', to: 'n3' }],
+    }, { runId: 'r1', nodeRunId: 'nr1', branchId: 'n1', targetId: 'n2', now })
+    applyCancel(tx, TEST_SECRET, { clock: TEST_CLOCK, nodeRunId: 'nr4', attempt: 1, revision: 1, cancelResult: 'unknown', graceMs: 30000, now })
+    tx.run("UPDATE node_runs SET status='done' WHERE node_run_id='nr2'")
+    appendNodeRunEvent(tx, TEST_SECRET, 'nr2', 'executor.model_used', receipt(1, 1000, 2000, 80))
+  })
+  const data = executionReads(db, TEST_SECRET).runUsage(query()).data
+  expect(data.items.map(r => r.state)).toEqual(['system','measured','skipped','cancelled'])
+  expect(data.total).toMatchObject({ attempts: 1, calls: 1, tokens: 80, elapsed: 1000, token_partial: false, elapsed_partial: false })
+  expect(localTaskRead(db, query(), 'test', TEST_SECRET)).toMatchObject({ data })
 }))

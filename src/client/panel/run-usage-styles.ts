@@ -6,6 +6,7 @@ export const usageStyles = `
   color:var(--ru-ink);font-size:13px;line-height:1.45;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;
 }
 [data-orchestra-style=endfield] .run-usage{--ru-time:#ffd200}
+.run-usage [inert]{opacity:.72;pointer-events:none}
 .run-usage .ru-line{display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px}
 .run-usage .ru-heading,.run-usage .ru-footer,.run-usage .ru-filter{padding:9px 14px}
 .run-usage .ru-heading strong{font-size:17px;margin-inline-start:4px;letter-spacing:-.015em}
@@ -29,6 +30,9 @@ export const usageStyles = `
 .run-usage button.ru-row:is(:disabled,[disabled]){cursor:default;color:var(--ru-sub);opacity:1}
 .run-usage button.ru-row:is(:enabled:hover,[aria-expanded=true]){background:var(--ru-soft);box-shadow:inset 3px 0 var(--ru-ink)}
 .run-usage :is(button,input,select,summary):focus-visible{outline:2px solid var(--ru-ink);outline-offset:-2px}
+.run-usage button.ru-calls{grid-template-columns:minmax(0,1.3fr) repeat(3,minmax(0,1fr)) 14px}
+.run-usage .ru-footer .ru-peaks{gap:4px 10px}
+.run-usage .ru-footer .ru-peaks button{display:block;max-width:min(100%,18em);text-overflow:ellipsis;overflow:hidden;white-space:nowrap;padding:4px;border:0;color:var(--ru-ink);font-weight:600;text-decoration:underline;text-underline-offset:3px}
 .ru-track,.ru-item{display:flex;gap:10px;align-items:center;min-width:0}
 .ru-item strong,.ru-item small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ru-item strong{font-size:14px;flex:1 1 auto}
@@ -52,8 +56,14 @@ export const usageStyles = `
 .run-usage .ru-pages{gap:6px;color:var(--ru-ink)}
 .run-usage .ru-pages button{min-width:32px;padding:3px 8px}
 .run-usage .ru-pages button:disabled{opacity:.52;cursor:default}
+@container run-usage (max-width:1090px){
+  .run-usage button.ru-calls{grid-template-columns:minmax(0,1fr) 12px;gap:5px 8px}
+  .run-usage button.ru-calls .ru-item{grid-column:1}
+  .run-usage button.ru-row.ru-calls>span:last-child{grid-column:2;grid-row:1/5}
+}
 @container run-usage (max-width:880px){
   .run-usage button.ru-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr) 14px;gap:5px 12px;padding-block:9px}
+  .run-usage button.ru-row.ru-calls{grid-template-columns:minmax(0,1fr) 12px}
   .ru-item{grid-column:1/3}.ru-item strong{flex:0 1 auto}
   .run-usage button.ru-row>span:last-child{grid-column:3;grid-row:1/3}
   .run-usage .ru-heading .ru-options{margin:0}

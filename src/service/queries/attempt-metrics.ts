@@ -1,3 +1,4 @@
+import { verifiedBranchSkip } from '../branch-evidence.ts'
 import { isTerminal } from '../../core/state-machine.ts'
 import type { RoleAttemptMetrics, UsageTokens } from '../../core/role-metrics.ts'
 import { OrchError } from '../../core/errors.ts'
@@ -27,7 +28,7 @@ export function intervalUnion(intervals: readonly [number, number][]): number | 
   return count(result + end - start)
 }
 
-function attemptsFor(node: NodeRow, version: number | null, events: Receipt[]): Attempt[] {
+function attemptsFor(node: NodeRow, version: number | null, events: Receipt[], verifiedSkip: boolean) {
   const attempts = new Map<number, Attempt>()
   const get = (number: number) => {
     let item = attempts.get(number)
@@ -84,13 +85,23 @@ function attemptsFor(node: NodeRow, version: number | null, events: Receipt[]): 
   }
   // Only legacy in-place retries need gaps filled. Successors have a separate signed predecessor.
   if (!node.origin_node_run_id && node.attempt > 1) for (let i = 1; i < Math.min(node.attempt, MAX_CHAIN_EVENTS); i++) get(i)
-  if (node.status !== 'queued' || node.started_at) get(node.attempt)
+  // A terminal cancellation or branch skip may have a signed status transition without any dispatch.
+  const current = attempts.get(node.attempt)
+  const neverRan = !node.started_at && !current?.started_at &&
+    !events.some(e => e.type === 'executor.model_used')
+  const inactive = !neverRan ? undefined
+    : node.status === 'queued' || node.status === 'leased' ? 'queued' as const
+    : node.status !== 'superseded' ? undefined
+    : events.some(e => e.type === 'cancel_before_dispatch') ? 'cancelled' as const
+    : verifiedSkip ? 'skipped' as const : undefined
+  if (inactive) attempts.delete(node.attempt)
+  else get(node.attempt)
   for (const item of attempts.values()) {
     if (!item.started_at && item.attempt === node.attempt) item.started_at = validTime(node.started_at)
     if (item.elapsed_ms === null) item.elapsed_ms = elapsed(item.started_at, item.ended_at)
     if (item.usage_state === 'reported' && TOKEN_KEYS.some(k => !item.complete[k])) item.usage_state = 'partial'
   }
-  return [...attempts.values()].sort((a, b) => a.attempt - b.attempt)
+  return { attempts: [...attempts.values()].sort((a, b) => a.attempt - b.attempt), inactive }
 }
 
 /** Each projection owns its own budget. Verify complete chains before decoding any usage. */
@@ -102,6 +113,7 @@ export function verifiedAttempts(tx: ReadTx, secret: string) {
     const events = tx.all<Receipt>('SELECT node_run_id,seq,type,prev_hash,hash,payload,created_at FROM node_run_events WHERE node_run_id=? ORDER BY seq LIMIT ?', [node.node_run_id, MAX_CHAIN_EVENTS + 1])
     if (events.length > MAX_CHAIN_EVENTS) throw new OrchError('SERVICE_UNAVAILABLE', '单个节点的历史记录超过统计读取上限')
     if (!chainIsIntact(secret, events, readChainHead(tx, node.node_run_id))) throw new OrchError('CONFIRMATION_MISMATCH', '统计的执行记录签名无法核验')
-    return attemptsFor(node, version, events)
+    const skipped = events.some(event => event.type === 'branch.skipped') && verifiedBranchSkip(tx, secret, node.run_id, node.node_run_id)
+    return attemptsFor(node, version, events, skipped)
   }
 }
