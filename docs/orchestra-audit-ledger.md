@@ -514,3 +514,11 @@ G1–G5 签署依赖的专项从 `01b3571` 开始。候选范围、默认联检�
 ### 2026-12-16 · Orchestra v0.2.12 发布 REL212 第 1 轮
 
 候选 `698a62d6`。独立审计 P0 至 P3 均为 0。与两步派工候选相比，统一版本号后 118 份文件逐字节相同。发布专项 24 项、实包合成验收 5 项、更新器 43 项通过，3 项仅适用 POSIX。隔离 Desktop 原地升级保留 299 行历史，重开后五类交办完成。[发布审计](audits/S6-orchestra-0.2.12-release-independent-audit-round1.md)。
+
+### 2026-12-17 · 主脑与团队管理 TEAM
+
+| 轮次 | 候选 | 结论 | P0 | P1 | P2 | 复核要点 |
+| --- | --- | --- | --- | --- | --- | --- |
+| [第 1 轮](audits/S6-team-management-independent-audit-round1.md) | `7695b2b9` | 未通过 | 0 | 1 | 1 | TEAM-01 角色转移后旧职责可见。TEAM-02 新建相近队名误入编辑 |
+| [第 2 轮](audits/S6-team-management-independent-audit-round2.md) | `5ab533d8` | 有条件通过 | 0 | 0 | 1 | 原版和当前角色权限共同生效。近似名称先澄清。余 TEAM-03 空格导致的名称匹配歧义 |
+| [第 3 轮](audits/S6-team-management-independent-audit-round3.md) | `3a044a57` | 通过 | 0 | 0 | 0 | 去重与识别共用名称规则。三项均独立复核。隔离升级、真实构建入口和模拟模型验证，未发版 |
