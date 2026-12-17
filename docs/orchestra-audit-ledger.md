@@ -546,3 +546,10 @@ G1–G5 签署依赖的专项从 `01b3571` 开始。候选范围、默认联检�
 | [第 2 轮](audits/S6-assignment-independent-audit-round2.md) | `53e27d1b` | 有条件通过 | 0 | 0 | 1 | 原问题复验通过。同页切换草稿需确认 |
 | [第 3 轮](audits/S6-assignment-independent-audit-round3.md) | `d3c2c3d0` | 有条件通过 | 0 | 0 | 1 | 点击前已有输入受保护。在途新增输入可被覆盖 |
 | [第 4 轮](audits/S6-assignment-independent-audit-round4.md) | `4dd6b3a1` | 通过 | 0 | 0 | 0 | 按取回时的最新状态判断。原反例复验通过 |
+
+### 2026-12-17 · 主脑记录与监管 MIND
+
+| 轮次 | 候选 | 结论 | P0 | P1 | P2 | 复核要点 |
+| --- | --- | --- | --- | --- | --- | --- |
+| [第 1 轮](audits/S6-brain-desk-independent-audit-round1.md) | `a7ea57e5` | 有条件通过 | 0 | 0 | 3 | 复查无效时漏计，审批返回丢失来源，审核返回丢失筛选 |
+| [第 2 轮](audits/S6-brain-desk-independent-audit-round2.md) | `c254feb6` | 通过 | 0 | 0 | 0 | 三项关闭，150 项回归与独立复验 |
