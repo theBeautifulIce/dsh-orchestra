@@ -5,6 +5,24 @@ export const traceStyles = `
 .task-run-steps .rt-line button:disabled{opacity:.55;cursor:default}
 .task-run-steps .rt-line button[aria-pressed=true]{background:var(--orchestra-ink,#191919);color:#fff}
 .task-run-steps .rt-line button.rt-link{padding-inline:0;border:0;background:none;min-height:30px;font-weight:650;text-decoration:underline;text-underline-offset:3px}
+.rt-digest{padding:10px 14px;border-bottom:1px solid var(--orchestra-line,#d9dade);font-size:13px;min-width:0;overflow-wrap:anywhere}
+.rt-digest>div.rt-line{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 10px}
+.rt-digest>div>button{grid-column:2;grid-row:1/3}
+.rt-digest{container-type:inline-size}
+@container(max-width:360px){
+.rt-digest>div>strong{grid-column:1/-1}
+.rt-digest>div>button{grid-row:2}
+.rt-digest>div.rt-line>button{padding-inline:6px}
+.rt-digest>div>span{font-size:12px;text-wrap:balance}
+}
+.rt-digest>div>span{grid-column:1}
+[data-orchestra-style=endfield] .task-run-steps .rt-panel .rt-tabs button[aria-pressed=true]{background:#1b1b1d!important;color:#fff!important;box-shadow:inset 0 -3px #ffe900!important}
+.rt-digest time,.rt-digest span,.rt-digest summary{color:var(--orchestra-inkMuted,#565966)}
+.rt-digest summary{cursor:pointer;padding-top:5px}
+.rt-digest details>.rt-line{padding:5px 0;gap:4px 10px}
+.rt-digest .rt-link{flex:1 1 200px}
+.rt-receipt{padding:4px 0}
+.rt-receipt b{font-weight:600}
 .rt-nav{padding:10px 14px;border-bottom:1px solid var(--orchestra-line,#d9dade)}
 .rt-nav input{flex:1 1 160px}.rt-window{margin-inline-start:auto}
 .rt-panel{border-block:1px solid var(--orchestra-line,#d9dade);padding-block:10px;overflow-wrap:anywhere;min-width:0}

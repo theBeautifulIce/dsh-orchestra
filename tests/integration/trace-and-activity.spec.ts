@@ -1,3 +1,5 @@
+import { callDshRework } from '../../src/service/dsh-rework.ts'
+import { createReworkHost } from '../../src/service/rework-coordinator.ts'
 import { rmSync } from 'node:fs'
 import { expect, it } from 'vitest'
 import { sha256Hex } from '../../src/core/canonical.ts'
@@ -104,4 +106,84 @@ it('locates a sparse event, keeps a stable 1,013-event snapshot and filters coun
   expect(() => listEventHistory(db,{page:1})).toThrow()
   expect(() => localTaskRead(db,address('&node_run_id=nr1'),'test',TEST_SECRET,b)).toThrow()
   expect(localTaskRead(db,address('&node_run_id=nr1'),'test',TEST_SECRET,a)).toMatchObject({data:{selected:'nr1'}})
+}))
+
+const identity={secret:TEST_SECRET,actor:'user',source:'session1'}
+function handoff(db:Db){
+  steps(db,2)
+  const text='机密原件'.repeat(4200)
+  const hash=sha256Hex(text)
+  withTx(db,tx=>{
+    tx.run("INSERT INTO artifacts(artifact_id,run_id,uri,sha256,created_at) VALUES('v','r1','v',?,?)",[hash,now])
+    tx.run("INSERT INTO artifact_contents VALUES('v','交接.txt','nr1',?)",[Buffer.from(text)])
+    tx.run("UPDATE node_runs SET status='started',lease_id='lease',lease_expires_at='2026-12-17T08:05:00.000Z',action_generation=2 WHERE node_run_id='nr2'")
+    snapshotArtifactInputs(tx,'nr2',['nr1'],now)
+  })
+  const host=createReworkHost(db,TEST_SECRET)
+  const binding={node_run_id:'nr2',attempt:1,action_generation:2}
+  const get=(offset:number,time=now,attempt=1)=>callDshRework(db,host,{...binding,attempt},{action:'read',artifact_id:'v',artifact_hash:hash,offset},time,TEST_SECRET)
+  const trace=(secret=TEST_SECRET)=>readRunTrace(db,{run_id:'r1',step:2,section:'inputs'},undefined,{...identity,secret}).data
+  return {get,trace,text}
+}
+
+it('retains bounded signed handoff evidence without text and never fills a gap or mixes generations',()=>sample(db=>{
+  const {get,trace,text}=handoff(db)
+  expect(trace().links[0]?.delivery).toBe('unknown')
+  expect(get(text.length)).toMatchObject({text:''})
+  expect(trace().links[0]?.delivery).toBe('unknown')
+  get(16384);get(0);get(0)
+  expect(trace().links[0]?.delivery).toBe('partial')
+  expect(trace('wrong').links[0]?.delivery).toBe('unverified')
+  get(8192)
+  expect(trace().links[0]?.delivery).toBe('complete')
+  expect(readRunTrace(db,{run_id:'r1',step:1,section:'impact'},undefined,identity).data.links[0]?.delivery).toBe('complete')
+  const facts=db.raw.prepare("SELECT payload FROM node_run_events WHERE type='artifact.input_served'").all()
+  expect(facts).toHaveLength(3)
+  expect(JSON.stringify(facts)).not.toContain('机密原件')
+  expect(db.raw.prepare("SELECT seq FROM events WHERE type='artifact.input_served'").all()).toHaveLength(1)
+  withTx(db,tx=>tx.run("UPDATE node_runs SET action_generation=3 WHERE node_run_id='nr2'"))
+  expect(trace().links[0]?.delivery).toBe('unknown')
+  expect(()=>get(0)).toThrow()
+}))
+
+it('rejects expired, cancelled, paused and mismatched handoffs without a receipt',()=>sample(db=>{
+  const {get}=handoff(db)
+  expect(()=>get(0,'2026-12-17T08:05:00.000Z')).toThrow()
+  withTx(db,tx=>tx.run("UPDATE node_runs SET cancel_requested_at=? WHERE node_run_id='nr2'",[now]))
+  expect(()=>get(0)).toThrow()
+  withTx(db,tx=>{
+    tx.run("UPDATE node_runs SET cancel_requested_at=NULL WHERE node_run_id='nr2'")
+    tx.run("UPDATE runs SET status='paused'")
+  })
+  expect(()=>get(0)).toThrow()
+  withTx(db,tx=>{
+    tx.run("UPDATE runs SET status='running'")
+    tx.run("UPDATE node_runs SET attempt=2 WHERE node_run_id='nr2'")
+  })
+  expect(()=>get(0,now,2)).toThrow(/输入范围/)
+  expect(db.raw.prepare("SELECT 1 FROM node_run_events WHERE type='artifact.input_served'").get()).toBeUndefined()
+}))
+
+it('limits the digest to the authorized run and rejects foreign or changed bookmarks',()=>sample(db=>{
+  steps(db,3)
+  const digest=(since?:string,ctx=identity)=>readRunTrace(db,{run_id:'r1',since},undefined,ctx).data.digest!
+  const saved=digest()
+  expect(saved.state).toBe('first')
+  expect(digest(saved.cursor).state).toBe('current')
+  withTx(db,tx=>{
+    for(const type of ['decision.created','artifact.registered','rework.proposed','decision.resolved'])
+      appendEvent(tx,{runId:'r1',nodeRunId:'nr3',type,payload:{text:'private'}})
+    appendEvent(tx,{type:'task.created'})
+  })
+  const latest=digest(saved.cursor)
+  expect(latest).toMatchObject({state:'changed',total:4,rework:1,reviews:2,outputs:1})
+  expect(latest.recent).toHaveLength(3)
+  expect(latest.recent[0]).toMatchObject({id:'nr3',step:3})
+  expect(JSON.stringify(latest)).not.toContain('private')
+  for(const ctx of [{...identity,source:'session2'},{...identity,actor:'another'},{...identity,secret:'another'}]){
+    const other=digest(latest.cursor,ctx)
+    expect(other.scope).not.toBe(latest.scope)
+    expect(other.state).toBe('reset')
+  }
+  expect(digest(latest.cursor+'0').state).toBe('reset')
 }))

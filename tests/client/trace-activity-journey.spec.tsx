@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from 'react'
-import { it, expect } from 'vitest'
+import { it, expect, vi } from 'vitest'
 import { createApiClient } from '../../src/client/api/client.ts'
 import { createResourcesApi } from '../../src/client/api/resources.ts'
 import { TaskRunSteps } from '../../src/client/panel/task-run-steps.tsx'
@@ -99,4 +99,44 @@ it('follows steps in one inspector, rejects stale results and hides a missing or
     await v.flush()
     expect(v.text()).toContain('执行 nr987')
   }finally{v.unmount()}
+})
+
+it('marks the last visible event and restores only its signed position, then follows the new handoff and returns',async()=>{
+  const scope='c'.repeat(64), cursor='24.'+'f'.repeat(64), key='dsh-orchestra:read-position:'+scope
+  const storage=new Map<string,string>()
+  vi.stubGlobal('localStorage',{getItem:(k:string)=>storage.get(k)??null,setItem:(k:string,v:string)=>storage.set(k,v)})
+  let changed=false
+  const reads:string[]=[]
+  const svc=createFakeService(({params})=>{
+    const since=params.get('since'),id=params.get('node_run_id')??'nr1'
+    reads.push(since??'')
+    return {ok:true,data:{
+      task_id:'t1',run_id:'r1',start:1,step:id==='nr1'?1:2,total:2,completed:1,selected:id,current:id,
+      items:[nodeRunView({node_run_id:id,title:'执行 '+id})],topology:true,
+      input_recorded:true,section:'inputs',page:1,counts:{inputs:1},
+      handoff:{actor:'技术编辑',pending:1,current:true},
+      links:[{id:'nr2',actor:'技术编辑',title:'核对版本',status:'done',attempt:1,evidence:'input',step:2,delivery:'partial'}],
+      digest:{scope,cursor,state:!since?'first':changed?'changed':'current',total:1,reviews:0,rework:1,outputs:0,
+        recent:changed?[{id:'nr2',step:2,actor:'技术编辑',title:'核对版本',at:'2026-12-17T00:00:00Z',type:'rework.proposed'}]:[]}
+    }}
+  })
+  const api=apiFor(svc)
+  const page=(i:number)=><TaskRunSteps key={i} api={api} nodes={[nodeRunView({})]} run={runSummary()}/>
+  const v=await renderPanel(page(1))
+  try{
+    await v.flush()
+    expect(v.text()).toContain('仅取得部分返回回执')
+    expect(v.text()).toContain('1 项返工未结')
+    await v.click(button(v,'标记为已读'));await v.flush()
+    expect(v.text()).toContain('上次标记后暂无新动态')
+    expect(window.localStorage.getItem(key)).toBe(cursor)
+    changed=true
+    await v.rerender(page(2));await v.flush()
+    expect(reads.at(-1)).toBe(cursor)
+    expect(v.text()).toContain('上次标记后新增 1 条动态')
+    await v.click(v.findAll('.rt-digest .rt-link')[0]!);await v.flush()
+    expect(v.text()).toContain('执行 nr2')
+    await v.click(button(v,'返回来源步骤'));await v.flush()
+    expect(v.text()).toContain('执行 nr1')
+  }finally{v.unmount();vi.unstubAllGlobals()}
 })

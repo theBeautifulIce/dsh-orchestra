@@ -5,6 +5,8 @@ import { intParam, stringParam } from '../http-query-params.ts'
 import { readRunBinding, pinnedRunTopology } from '../run-topology.ts'
 import { runtimeEdges } from '../rework-edges.ts'
 import { readNodeAssignees, readRunNodeDisplay, readTraceNodes, type NodeRunView } from './nodes.ts'
+import { handoffReceipts, pendingHandoffs } from './handoff.ts'
+import { returnDigest, type TraceIdentity } from './return-digest.ts'
 import { withReadTx } from './read-tx.ts'
 
 const maxNodes = 8000, maxRefs = 24000
@@ -12,7 +14,7 @@ const invalid = () => new OrchError('PAYLOAD_SCHEMA_INVALID', '步骤检索范�
 const missing = () => new OrchError('NOT_FOUND', '此运行中没有对应的步骤或执行记录')
 const tooLarge = () => new OrchError('RANGE_TOO_LARGE', '交接记录超出单次核对范围')
 type Row = {
-  node_run_id: string; node_id: string; node_type: string; run_id: string; status: string; attempt: number
+  node_run_id: string; node_id: string; node_type: string; run_id: string; status: string; attempt: number; action_generation:number
   executor_session_id: string | null; replacement_node_run_id: string | null; captured: number; rework: number; skipped: number; cancel_requested_at: string | null
 }
 
@@ -24,7 +26,7 @@ export function traceParams(url: URL): TraceQuery {
   const page = intParam(url, 'page', 1), match = intParam(url, 'match', 1)
   if (!run_id || [step, page, match].some(n => n !== undefined && (!Number.isSafeInteger(n) || n < 1)) ||
     (section !== undefined && !Object.hasOwn(traceSections, section)) || [node_run_id, query, step].filter(Boolean).length > 1) throw invalid()
-  return { run_id, node_run_id, step, query, match, section: section as TraceSection | undefined, page }
+  return { run_id, node_run_id, step, query, match, since:stringParam(url,'since',96), section: section as TraceSection | undefined, page }
 }
 
 function bucket<T>(map: Map<string,T[]>, key: string, value: T) {
@@ -34,13 +36,13 @@ function bucket<T>(map: Map<string,T[]>, key: string, value: T) {
 }
 
 /** Bounded, read-only impact evidence. Never authorizes dispatch, a new attempt or a rework plan. */
-export function readRunTrace(db: Db, q: TraceQuery, waiting?: (id: string) => boolean) {
+export function readRunTrace(db: Db, q: TraceQuery, waiting?: (id: string) => boolean, identity?:TraceIdentity) {
   const run = q.run_id
   return withReadTx(db, ctx => {
     const tx = ctx.tx
     const task = tx.get<{ task_id: string }>('SELECT task_id FROM runs WHERE run_id=?', [run])
     if (!task) throw missing()
-    const rows = tx.all<Row>(`SELECT n.node_run_id,n.node_id,n.node_type,n.run_id,n.status,n.attempt,n.executor_session_id,
+    const rows = tx.all<Row>(`SELECT n.node_run_id,n.node_id,n.node_type,n.run_id,n.status,n.attempt,n.action_generation,n.executor_session_id,
       n.replacement_node_run_id,n.cancel_requested_at,
       CASE WHEN n.status='superseded' THEN EXISTS(SELECT 1 FROM node_run_events e WHERE e.node_run_id=n.node_run_id
         AND e.type='branch.skipped') ELSE 0 END AS skipped,EXISTS(SELECT 1 FROM input_snapshots s WHERE s.consumer_node_run_id=n.node_run_id
@@ -164,6 +166,14 @@ export function readRunTrace(db: Db, q: TraceQuery, waiting?: (id: string) => bo
       input_recorded: !!selected.captured, incomplete, returned: !!selected.rework,
       matches: matches.length, match, section, page, counts, links: links[section].slice((page - 1) * traceGroupSize, page * traceGroupSize),
       current: latest.get(selected.node_id)!.node_run_id, prior: history[index - 1]?.node_run_id, later: history[index + 1]?.node_run_id,
+    }
+    data.handoff={actor:actor(selected),pending:pendingHandoffs(tx,selected),current:data.selected===data.current}
+    if(identity){
+      handoffReceipts(tx,identity.secret,data.links,selected,byId)
+      data.digest=returnDigest(tx,identity,task.task_id,run,q.since,id=>{
+        const row=byId.get(id)
+        return row?{id,step:rank.get(row.node_id)!,title:title(row),actor:actor(row)}:undefined
+      })
     }
     return { as_of_seq: ctx.as_of_seq, data }
   })

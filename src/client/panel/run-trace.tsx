@@ -5,6 +5,7 @@ import type { NodeRunView, RunSummary } from '../api/types.ts'
 import type { ResourcesApi } from '../api/resources.ts'
 import { taskDetailRead } from '../api/task-detail-read.ts'
 import { ArtifactContent } from './artifact-content.tsx'
+import { ReturnSummary, savedCursor } from './return-digest.tsx'
 import { traceStyles } from './trace-styles.ts'
 
 type Trace = RunTrace<NodeRunView>
@@ -22,6 +23,7 @@ export function useRunTrace(api?: ResourcesApi, run?: RunSummary, reload = 0, in
   const [retry, setRetry] = useState(0)
   const nav = useRef<HTMLDivElement>(null)
   const moveFocus = useRef(false)
+  const previous = useRef<{api:ResourcesApi;runId:string;taskId:string;scope:string}|undefined>(undefined)
   const runId = run?.run_id, taskId = run?.task_id
   const view = result?.api === api && result?.runId === runId && result?.taskId === taskId ? result : undefined
   const data = view?.data
@@ -35,7 +37,18 @@ export function useRunTrace(api?: ResourcesApi, run?: RunSummary, reload = 0, in
     if (!api || !runId || !taskId) return
     const ctl = new AbortController()
     setBusy(true)
-    void taskDetailRead('步骤关系', signal => api.runTrace({ ...position.here, run_id: runId }, signal), ctl.signal).then(({ data: d }) => {
+    const last=previous.current
+    const scope=last?.api===api && last.runId===runId && last.taskId===taskId ? last.scope : undefined
+    const since=scope?savedCursor(scope):undefined
+    const read=(since?:string)=>taskDetailRead('步骤关系', signal => api.runTrace({ ...position.here, run_id: runId, since }, signal), ctl.signal)
+    void read(since).then(async result=>{
+      const digest=result.data.digest
+      if(!digest || ctl.signal.aborted || result.data.run_id!==runId || result.data.task_id!==taskId)return result
+      previous.current={api,runId,taskId,scope:digest.scope}
+      const saved=savedCursor(digest.scope)
+      if(saved && saved!==since)return read(saved)
+      return result
+    }).then(({ data: d }) => {
       if (ctl.signal.aborted) return
       if (d.run_id !== runId || d.task_id !== taskId || !d.items?.some(i => i.node_run_id === d.selected) ||
         d.items.some(n => n.run_id !== runId) || d.links.some(link => link.file && link.file.run_id !== runId) ||
@@ -81,8 +94,10 @@ export function TraceNavigation({ trace }: { trace: Controller }) {
     else if (v) move({ query: v, match: hit?.query === v ? hit.match + 1 : 1 })
     else move({})
   }
-  return <div className="rt-line rt-nav" tabIndex={-1} ref={trace.nav}>
+  return <>
     <style>{traceStyles}</style>
+    {data?.digest&&<ReturnSummary key={data.digest.scope} digest={data.digest} busy={busy} jump={trace.jump} refresh={trace.retry}/>}
+    <div className="rt-line rt-nav" tabIndex={-1} ref={trace.nav}>
     <input aria-label="定位步骤" type="search" value={term} maxLength={100} placeholder="步骤号、标题或角色"
       onChange={e => setTerm(e.target.value)} onKeyDown={e => {
         if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); search() }
@@ -100,8 +115,12 @@ export function TraceNavigation({ trace }: { trace: Controller }) {
     </div>}
     {busy && <span role="status">正在核对…</span>}
     {!busy && error && <span role="status">{error} <button type="button" onClick={trace.retry}>重试</button></span>}
-  </div>
+  </div></>
 }
+
+const deliveryLabels={
+  complete:'宿主已完整返回原件',partial:'仅取得部分返回回执',unknown:'仅有输入绑定，缺少返回回执',unverified:'回执签名或内容无法核验',
+} as const
 
 const evidenceLabels: Record<TraceRef['evidence'], string> = {
   consumed: '已绑定此版本', indirect: '间接影响', dependency: '流程依赖', unknown: '缺少交接记录',
@@ -120,7 +139,8 @@ export function TraceRelations({ api, trace }: { api: ResourcesApi; trace: Contr
   return <section className="rt-panel" aria-label="步骤协作关系">
     <div className="rt-line rt-handoff">
       <strong>第 {d.step} 步{selected.attempt > 1 && ` · 第 ${selected.attempt} 次尝试`}</strong>
-      {d.returned && <span>返工</span>}
+      {d.handoff && <span>{d.handoff.actor} · {d.handoff.current?'当前执行':'历史执行'}{d.handoff.pending?' · '+d.handoff.pending+' 项返工未结':''}</span>}
+      {d.returned && !d.handoff?.pending && <span>返工执行</span>}
       {d.current !== d.selected && <button type="button" onClick={() => trace.jump(d.current)}>历史版本 · 查看当前执行</button>}
       {d.prior && <button type="button" onClick={() => trace.jump(d.prior!)}>上次执行</button>}
       {d.later && <button type="button" onClick={() => trace.jump(d.later!)}>下次执行</button>}
@@ -132,6 +152,7 @@ export function TraceRelations({ api, trace }: { api: ResourcesApi; trace: Contr
         </button>)}
     </div>
     {(!d.topology || d.incomplete) && <p>部分依赖或原件版本无法核验，影响范围可能不完整。</p>}
+    {d.section==='inputs' && d.input_recorded && d.counts.inputs>0 && <p>仅列本次执行获准的输入版本。返回回执不代表执行者已采纳内容。</p>}
     {d.section === 'impact' && <p>输入快照记录了绑定的版本，无法证明执行者已经读过。查看影响范围不会发起返工。</p>}
     {d.section === 'inputs' && !d.input_recorded ? <p>缺少本次执行的输入快照，无法确认绑定了哪些原件。</p> :
       !d.links.length && <p>{empty[d.section]}</p>}
@@ -144,6 +165,9 @@ export function TraceRelations({ api, trace }: { api: ResourcesApi; trace: Contr
           <span>{link.actor}</span><span>{link.attempt > 1 && `第 ${link.attempt} 次 · `}{operatorStatus(link.status)}</span>
           <strong>{evidenceLabels[link.evidence]}</strong>
         </div>
+        {link.delivery && <div className="rt-line rt-receipt"><b>{deliveryLabels[link.delivery]}</b>
+          {file?.retain_until&&!file.expired&&<span>有效至 {new Date(file.retain_until).toLocaleString('zh-CN',{hour12:false})}</span>}
+        </div>}
         {file && <details><summary>{file.file_name} · <code title={file.sha256}>{file.sha256.slice(0, 12)}</code>{file.expired && ' · 已过期'}</summary>
           <p>SHA-256 <code>{file.sha256}</code></p><ArtifactContent api={api} artifact={file}/>
         </details>}

@@ -16,6 +16,7 @@ import { countNativePublications } from './native-publication-count.ts'
 import { reworkRequestSchema, reworkReviewSchema, type ReworkBinding, type ReworkHost } from './rework-coordinator.ts'
 import { runIdempotentCommand, requestHashOf } from './commands/idempotency.ts'
 import { assertReworkRunActive } from './rework-runtime.ts'
+import { assertInputReader, inputChunk, recordInputSlice } from './input-receipt.ts'
 import { recordArtifactPublication } from './artifact-completion.ts'
 
 import { approvedArtifactRequirements, readApprovedTaskPlanForRun } from './task-planning.ts'
@@ -179,16 +180,21 @@ export function callDshRework(db: Db, host: ReworkHost, binding: ReworkBinding, 
     }
     if (action !== 'read') throw new OrchError('PAYLOAD_SCHEMA_INVALID', '未知成果操作')
     const data = read.parse(body)
-    const row = tx.get<{ bytes: Uint8Array; file_name: string }>(`SELECT c.bytes,c.file_name FROM artifacts a JOIN artifact_contents c USING(artifact_id)
+    assertInputReader(tx,binding,runId,now,!!secret)
+    const row = tx.get<{ bytes: Uint8Array; file_name: string; upstream:string }>(`SELECT c.bytes,c.file_name,c.node_run_id AS upstream FROM artifacts a JOIN artifact_contents c USING(artifact_id)
       WHERE a.run_id=? AND a.artifact_id=? AND a.sha256=? AND (a.retain_until IS NULL OR a.retain_until>?)
-      AND (EXISTS (SELECT 1 FROM artifact_consumptions i WHERE i.consumer_node_run_id=? AND i.artifact_id=a.artifact_id AND i.artifact_hash=a.sha256)
+      AND (EXISTS (SELECT 1 FROM artifact_consumptions i JOIN input_snapshots s
+        ON s.consumer_node_run_id=i.consumer_node_run_id AND s.consumer_attempt=i.consumer_attempt
+        JOIN node_runs u ON u.node_run_id=i.upstream_node_run_id AND u.run_id=a.run_id
+        WHERE i.consumer_node_run_id=? AND i.consumer_attempt=? AND i.upstream_node_run_id=c.node_run_id
+          AND i.artifact_id=a.artifact_id AND i.artifact_hash=a.sha256)
         OR EXISTS (SELECT 1 FROM rework_requests r WHERE r.new_node_run_id=? AND r.source_artifact_id=a.artifact_id
           AND r.source_artifact_hash=a.sha256 AND r.status='scheduled'
           OR r.new_node_run_id=? AND r.status='scheduled' AND EXISTS (
             SELECT 1 FROM json_each(r.file_manifest_json,'$.originals') m
             WHERE json_extract(m.value,'$.artifact_id')=a.artifact_id AND json_extract(m.value,'$.sha256')=a.sha256
               AND json_extract(m.value,'$.action')<>'remove')))`,
-    [runId, data.artifact_id, data.artifact_hash, now, binding.node_run_id, binding.node_run_id, binding.node_run_id])
+    [runId, data.artifact_id, data.artifact_hash, now, binding.node_run_id, binding.attempt, binding.node_run_id, binding.node_run_id])
     if (!row) throw new OrchError('FORBIDDEN', '成果不在本次执行的输入范围内')
     const bytes = Buffer.from(row.bytes)
     if (sha256Hex(bytes) !== data.artifact_hash) throw new OrchError('CONFIRMATION_MISMATCH', '成果内容校验失败')
@@ -196,10 +202,11 @@ export function callDshRework(db: Db, host: ReworkHost, binding: ReworkBinding, 
     try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes) }
     catch { throw new OrchError('RESOLUTION_NOT_AVAILABLE', '智能体文本读取支持 UTF-8 成果') }
     if (data.offset > text.length) throw new OrchError('PAYLOAD_SCHEMA_INVALID', '读取位置超过成果长度')
-    const end = Math.min(text.length, data.offset + 8192)
+    const end = Math.min(text.length, data.offset + inputChunk)
+    if(secret)recordInputSlice(tx,secret,runId,binding,{...data,end,length:text.length,upstream:row.upstream})
     if(!data.offset)recordLocalSample(db,{kind:'upstream',run:runId,node:binding.node_run_id,subject:data.artifact_id,outcome:'ok'})
     return { file_name: row.file_name, artifact_hash: data.artifact_hash, text: text.slice(data.offset, end),
       next_offset: end < text.length ? end : null,
-      next_action: end < text.length ? '按 next_offset 续读本件原文。' : '原件已读完。优先复用本件事实和出处，补齐其余原件后直接办理本次分工。仅对明确缺口或独立核验要求补查，不重复采集。' }
+      next_action: end < text.length ? '按 next_offset 续读本件原文。' : '已到原件末尾。核对是否从头连续读取，补齐其余原件后办理本次分工。仅对明确缺口或独立核验要求补查，不重复采集。' }
   })
 }

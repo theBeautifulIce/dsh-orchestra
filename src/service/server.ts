@@ -950,7 +950,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
       return
     }
     if (req.method === 'GET' && deps.queries) {
-      const read = readExecutionRoute(deps.queries, url, scopeFields)
+      const read = readExecutionRoute(deps.queries, url, scopeFields, actor)
       if (read) { sendJson(res, 200, read); return }
     }
     if (req.method === 'GET' && url.pathname === '/v1/events') {

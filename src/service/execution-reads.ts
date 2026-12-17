@@ -11,7 +11,7 @@ import { getRun, listRuns } from './queries/runs.ts'
 export function executionReads(db: Db, secret: string, isWaiting?: (id: string) => boolean) {
   return {
     listExecutionHistory: (params: Parameters<typeof listExecutionHistory>[1]) => listExecutionHistory(db, params),
-    runTrace: (url: URL) => readRunTrace(db, traceParams(url), isWaiting),
+    runTrace: (url: URL, actor?:string, source?:string) => readRunTrace(db, traceParams(url), isWaiting, {secret,actor,source}),
     runUsage: (url: URL) => readRunUsage(db, secret, usageParams(url)),
     listRuns: (query: Parameters<typeof listRuns>[1]) => listRuns(db, query),
     getRun: (runId: string) => getRun(db, runId),
@@ -27,13 +27,13 @@ export function executionHistoryParams(url: URL) {
   }
 }
 
-export function readExecutionRoute(queries: ServerQueries, url: URL, scope: { localSourceScope?: string }) {
+export function readExecutionRoute(queries: ServerQueries, url: URL, scope: { localSourceScope?: string }, actor?:string) {
   if (url.pathname === '/v1/run-usage' && queries.runUsage) {
     const { as_of_seq, data } = queries.runUsage(url)
     return okEnvelope(as_of_seq, data)
   }
   if (url.pathname === '/v1/run-trace' && queries.runTrace) {
-    const { as_of_seq, data } = queries.runTrace(url)
+    const { as_of_seq, data } = queries.runTrace(url,actor,scope.localSourceScope)
     return okEnvelope(as_of_seq, data)
   }
   if (url.pathname === '/v1/execution-history') {

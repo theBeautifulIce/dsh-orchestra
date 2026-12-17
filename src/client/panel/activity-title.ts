@@ -10,6 +10,7 @@ const LABELS: Readonly<Record<string, string>> = {
   'run.note_created': '提交便条', 'approval.role_human': '独立角色人工裁决', 'decision.blocked': '审批受阻',
   'task.created': '创建任务', 'task.restarted':'从头重跑任务', 'task.continued':'从失败步骤继续', 'task.reserved': '预留任务', 'task.paused':'暂停任务', 'task.resumed':'继续任务', 'task.deleted':'移入回收站', 'task.recovered':'从回收站恢复任务', 'task.archived': '归档任务', 'task.restored': '取回任务',
   'run.created': '创建运行', 'run.closed': '结束运行', 'decision.created': '创建审批', 'decision.resolved': '记录审批结果',
+  'artifact.input_served':'返回输入原件内容',
   'artifact.registered': '登记交付产物',
   'task_plan.proposed': '生成待确认任务计划',
   'workflow.draft_tested': '完成流程结构与模拟流转测试', 'workflow.published': '发布 Workflow 版本',

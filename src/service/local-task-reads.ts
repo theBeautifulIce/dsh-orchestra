@@ -28,7 +28,7 @@ export function localTaskRead(db:Db,target:URL,human:string,secret:string,localS
    return okEnvelope(as_of_seq,data)
  }
  case '/v1/tasks/get':return item(getTaskSummarySnapshot(db,required('task_id'),now,human))
- case '/v1/run-trace':{const r=readRunTrace(db,traceParams(target));return okEnvelope(r.as_of_seq,r.data)}
+ case '/v1/run-trace':{const r=readRunTrace(db,traceParams(target),undefined,{secret,actor:human,source:localSourceScope});return okEnvelope(r.as_of_seq,r.data)}
  case '/v1/run-usage':{const r=readRunUsage(db,secret,usageParams(target));return okEnvelope(r.as_of_seq,r.data)}
  case '/v1/execution-history':{const r=listExecutionHistory(db,{taskId:opt('task_id'),runId:opt('run_id'),nodeId:opt('node_run_id'),before:p.has('before')?Number(p.get('before')):undefined,limit:limit(),filter:opt('filter')});return okEnvelope(r.as_of_seq,r)}
  case '/v1/activity':{const r=listEventHistory(db,{...activityBrowseParams(target),localSourceScope,taskId:opt('task_id'),runId:opt('run_id'),beforeSeq:p.has('before_seq')?Number(p.get('before_seq')):undefined,limit:limit(),filter:opt('filter')});return okEnvelope(r.as_of_seq,r)}
