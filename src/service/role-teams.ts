@@ -1,3 +1,4 @@
+import { hasDraftForTeam } from './queries/plan-drafts.ts'
 import { canonicalJson, sha256Hex } from '../core/canonical.ts'
 import { OrchError } from '../core/errors.ts'
 import { defaultRole } from '../core/fixed-role.ts'
@@ -133,6 +134,7 @@ export function saveTeam(tx: Tx, workspaces: Workspaces, command: Write,
   const source = removing ? 'manual' : proposalSource(command)
   let definition: TeamDefinition
   if (removing) {
+    if (hasDraftForTeam(tx,teamId)) conflict('仍有未启动的团队草稿。请从「关联草稿」逐个工作区查看，更换分工或放弃计划后再删除。')
     definition = original!.definition
   } else {
     checkTeam(view, command.definition, original ?? undefined)

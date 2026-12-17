@@ -10,9 +10,10 @@ const text = (v:unknown) => typeof v === 'string' ? v.slice(0,160) : undefined
 
 /** Only projected, signed node facts are returned. Never include arguments,
  * prompt text, model reasoning, session IDs or a reusable permission. */
-export function brainJournal(plan?: BrainAction) {
+export function brainJournal(plan?: BrainAction, advice:BrainAction[] = []) {
   const rows: BrainAction[] = []
   if (plan) rows.push(plan)
+  rows.push(...advice)
   function observe(events: readonly Receipt[], identity: Identity) {
     const tools = new Map<string,BrainAction>()
     const proposals = new Map<string,BrainAction>()

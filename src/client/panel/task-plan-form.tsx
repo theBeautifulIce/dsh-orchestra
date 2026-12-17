@@ -1,4 +1,5 @@
-import { TeamPlanContext } from './team-plan-context.ts'
+import { PlanDraftShelf, DiscardDraft } from './plan-draft-shelf.tsx'
+import { TeamPlanContext, selectedTeam } from './team-plan-context.ts'
 import { PlanAssignment } from './plan-assignment.tsx'
 import { CURRENT_SOURCE_BOUND_PLANNING, isSourceBoundPlanning } from '../../core/source-bound-planning.ts'
 import { safeOrcFields, safeOrcIssueCodes, safePlanningTimeout, planningTimeoutText } from '../../core/diagnostic-fields.ts'
@@ -130,24 +131,23 @@ export function TaskPlanForm(props:TaskPlanFormProps) {
 function TaskPlanFormBody({api,commands,onStarted,onOpenRun,workflowRequest,onClearWorkflow}:TaskPlanFormProps) {
   const active=useRef(true)
   useEffect(()=>{active.current=true;return()=>{active.current=false}},[])
-  const team = useContext(TeamPlanContext)
-  const [open, setOpen] = useState(Boolean(workflowRequest || team))
+  const hint=useContext(TeamPlanContext)
+  const team=selectedTeam(hint)
+  const [open, setOpen] = useState(Boolean(workflowRequest || hint))
   const [capability, setCapability] = useState<'loading' | 'enabled' | 'unavailable' | 'error'>('loading')
   const [goal, setGoal] = useState(workflowRequest?.goal ?? '')
   const [criteria, setCriteria] = useState('')
   const [plan, setPlan] = useState<TaskPlanView | null>(null)
+  const [savedAssignment,setSavedAssignment]=useState<string>()
   const applied = plan?.brief.assignment_stamp?.team
   const legacy = !!plan && !plan.launch && plan.proposal.planning_protocol !== CURRENT_SOURCE_BOUND_PLANNING &&
     (!!team || isSourceBoundPlanning(plan.proposal.planning_protocol))
   const [leaving, setLeaving] = useState<{go():void; keep?():void; draftTitle?:string}>()
   const confirmLeave = useRef<HTMLDialogElement>(null)
   const pendingTeam = team && (team.id !== applied?.id || team.revision !== applied.revision)
-  const [draftReadFailed, setDraftReadFailed] = useState(false)
   const [draftRetry, setDraftRetry] = useState(0)
-  const [drafts, setDrafts] = useState<TaskPlanView[]>([])
-  const [draftPage, setDraftPage] = useState<string | undefined>(undefined)
-  const [draftNext, setDraftNext] = useState<string | null>(null)
-  const [draftLoading, setDraftLoading] = useState(false)
+  const planTitle=useRef<HTMLHeadingElement>(null)
+  useEffect(()=>{if(plan&&!plan.launch)planTitle.current?.focus()},[plan])
   const [editingDraft, setEditingDraft] = useState<TaskPlanView | null>(null)
   const scopeVersion = useRef(0)
   const [confirmed, setConfirmed] = useState(false)
@@ -160,7 +160,7 @@ function TaskPlanFormBody({api,commands,onStarted,onOpenRun,workflowRequest,onCl
     setBusyState(next)
   }
   const dirty = (!plan && !!(goal.trim() || criteria.trim())) || busy !== null
-  const guard = team?.leaveGuard
+  const guard = hint?.leaveGuard
   useLayoutEffect(() => {
     if (!guard || !dirty) return
     const check = (go:()=>void, keep?:()=>void) => setLeaving({go, keep})
@@ -177,8 +177,6 @@ function TaskPlanFormBody({api,commands,onStarted,onOpenRun,workflowRequest,onCl
   useLayoutEffect(() => {
     scopeVersion.current += 1
     setEditingDraft(null)
-    setDraftPage(undefined)
-    setDraftNext(null)
     setBusy((value) => value === 'propose' ? null : value)
     return () => {
       scopeVersion.current += 1
@@ -196,22 +194,6 @@ function TaskPlanFormBody({api,commands,onStarted,onOpenRun,workflowRequest,onCl
     return () => { current = false }
   }, [api, open])
 
-  // 生成过但没启动的计划可以取回，不必重填目标（P01）。
-  useEffect(() => {
-    if (!open || capability !== 'enabled') return
-    let current = true
-    setDraftReadFailed(false)
-    setDraftLoading(true)
-    if (!draftPage) setDrafts([])
-    void api.listPlanDrafts(undefined, draftPage).then(({ data }) => {
-      if (!current) return
-      setDrafts(previous => draftPage ? [...new Map([...previous, ...data.items].map(item => [item.plan_id, item])).values()] : data.items)
-      setDraftNext(data.next_cursor ?? null)
-    }).catch(() => { if (current) setDraftReadFailed(true) })
-      .finally(() => { if (current) setDraftLoading(false) })
-    return () => { current = false }
-  }, [api, open, capability, draftRetry, draftPage])
-
   function resume(draft: TaskPlanView) {
     if (busyRef.current !== null) return
     if (dirty) {
@@ -228,6 +210,7 @@ function TaskPlanFormBody({api,commands,onStarted,onOpenRun,workflowRequest,onCl
     setCriteria(draft.brief.requirements.map((entry) => entry.text).join('\n'))
     setFailure('')
     setConfirmed(false)
+    setSavedAssignment(undefined)
     setPlan(draft)
   }
 
@@ -260,7 +243,6 @@ function TaskPlanFormBody({api,commands,onStarted,onOpenRun,workflowRequest,onCl
       }
       setPlan(proposed)
       setEditingDraft(null)
-      setDraftPage(undefined)
       setDraftRetry(value => value + 1)
     } catch (error) {
       if (proposal.current === request) setFailure(proposalFailure(error))
@@ -273,7 +255,7 @@ function TaskPlanFormBody({api,commands,onStarted,onOpenRun,workflowRequest,onCl
   }
 
   async function start() {
-    if (pendingTeam || busyRef.current || !confirmed || !plan?.quality.ready || plan.launch) return
+    if (plan?.team_notice || pendingTeam || busyRef.current || !confirmed || !plan?.quality.ready || plan.launch) return
     const version = scopeVersion.current
     setBusy('start')
     setFailure('')
@@ -281,7 +263,7 @@ function TaskPlanFormBody({api,commands,onStarted,onOpenRun,workflowRequest,onCl
       const launch = await commands.confirmTaskPlan(plan.plan_id, plan.content_hash)
       if (!active.current || version !== scopeVersion.current) return
       setPlan({ ...plan, launch })
-      setDrafts(items => items.filter(item => item.plan_id !== plan.plan_id))
+      setDraftRetry(v=>v+1)
       onStarted?.(launch.task_id)
     } catch (error) {
       if (version === scopeVersion.current) setFailure(error instanceof Error ? error.message : '暂未获取启动回执。')
@@ -296,8 +278,10 @@ function TaskPlanFormBody({api,commands,onStarted,onOpenRun,workflowRequest,onCl
     try {
       await commands.discardTaskPlan(draft.plan_id, draft.content_hash)
       if (version !== scopeVersion.current) return
-      setDraftPage(undefined)
       setDraftRetry(value => value + 1)
+      if(plan?.plan_id===draft.plan_id || editingDraft?.plan_id===draft.plan_id){
+        setGoal('');setCriteria('')
+      }
       if (plan?.plan_id === draft.plan_id) setPlan(null)
       if (editingDraft?.plan_id === draft.plan_id) setEditingDraft(null)
       setConfirmed(false)
@@ -330,28 +314,14 @@ function TaskPlanFormBody({api,commands,onStarted,onOpenRun,workflowRequest,onCl
     }
     setOpen(opened)
   }}>
-    <summary>用自然语言规划任务</summary>
+    <summary>{hint?.mode==='mind-drafts'?'调整任务草稿':hint?.mode==='team-drafts'?'团队草稿与任务规划':'用自然语言规划任务'}</summary>
     <div style={contentStyle}>
       {pendingTeam && !legacy && (!plan || plan.quality.ready) && <p role="status" style={descriptionStyle}>已选「{team.name}」v{team.revision}。生成计划后，请在「选择团队与分工」指定执行角色。应用到草稿后才能启动。</p>}
       {workflowRequest && <button type="button" disabled={busy !== null} style={editStyle} onClick={onClearWorkflow}>
         不指定流程，从目标开始
       </button>}
-      {draftReadFailed && <p aria-live="polite">未能读取未启动的计划。 <button className="ops-button" type="button"
-        onClick={() => setDraftRetry(n => n + 1)}>重新读取</button></p>}
-      {draftLoading && <p style={descriptionStyle} aria-live="polite">正在读取未启动的计划…</p>}
-      {draftNext && !draftReadFailed && <button className="ops-button" type="button" disabled={draftLoading || busy !== null}
-        onClick={() => setDraftPage(draftNext)}>加载更早的计划</button>}
-      {drafts.length > 0 && <details style={detailStyle} open={!plan && drafts.length > 0}>
-        <summary>继续未启动的计划（{drafts.length}）</summary>
-        <ul style={listStyle}>
-          {drafts.map((draft) => <li key={draft.plan_id}>
-            <button type="button" style={editStyle} disabled={busy !== null} onClick={() => resume(draft)}>{draft.proposal.title}</button>
-            <span style={descriptionStyle}> · {draft.proposal.steps.length} 步 · {formatDraftTime(draft)}</span>
-            <PanelCommandButton disabled={busy !== null} onClick={() => { void discard(draft) }}>放弃计划</PanelCommandButton>
-          </li>)}
-        </ul>
-        <p style={descriptionStyle}>取回后会重新显示计划内容，确认启动前仍可修改目标与要求。</p>
-      </details>}
+      {capability==='enabled'&&open&&<PlanDraftShelf api={api} refresh={draftRetry} disabled={busy!==null}
+        team={hint?.mode==='team-drafts'?hint.id:undefined} selected={plan?.plan_id} resume={resume} browse={!!hint?.mode&&hint.mode!=='create'}/>}
       {capability === 'loading' && <p role="status" style={descriptionStyle}>检查主脑规划服务…</p>}
       {capability === 'unavailable' && <p role="status" style={descriptionStyle}>当前宿主尚未启用主脑规划。</p>}
       {capability === 'error' && <p role="alert" data-orchestra-motion="notice" style={descriptionStyle}>暂时无法获取主脑规划状态。</p>}
@@ -379,11 +349,13 @@ function TaskPlanFormBody({api,commands,onStarted,onOpenRun,workflowRequest,onCl
         {editingDraft.brief.requirements_contract && '原有执行约束和指定流程版本会继续保留；需要解除约束或改用另一流程时，请新建任务并重新核对。'}
       </p>}
       {plan && <section style={contentStyle} aria-label="计划复核">
-        <h2 style={headingStyle}>{plan.proposal.title}</h2>
+        <h2 ref={planTitle} tabIndex={-1} style={headingStyle}>{plan.proposal.title}</h2>
+        {!plan.launch&&savedAssignment===plan.plan_id&&<p role="status">分工已保存为新草稿。请核对后再启动任务。</p>}
+        {!plan.launch&&plan.team_notice&&<p role="status">{plan.team_notice}。原分工已保留。请在「选择团队与分工」重新指定角色，或从「角色管理 → 团队」恢复团队后载入新版。</p>}
         {!plan.launch && plan.quality.ready && plan.proposal.planning_protocol === CURRENT_SOURCE_BOUND_PLANNING &&
           <PlanAssignment key={'assign:'+plan.plan_id} plan={plan} commands={commands} disabled={busy!==null&&busy!=='assignment'}
             onEditing={value=>{if(value)setConfirmed(false);setBusy(value?'assignment':null)}}
-            onPlan={next=>{setPlan(next);setConfirmed(false);setDraftPage(undefined);setDraftRetry(n=>n+1);setBusy(null)}}/>}
+            onPlan={next=>{setSavedAssignment(next.plan_id);setPlan(next);setConfirmed(false);setDraftRetry(n=>n+1);setBusy(null)}}/>}
         <Brief plan={plan} />
         <div>
           <strong>{legacy ? '旧版计划需重新规划。请选择「调整目标并重新规划」，原目标和要求将保留。' : plan.quality.ready ? '质量检查通过，待确认' : '质量检查发现阻断项'}</strong>
@@ -405,20 +377,20 @@ function TaskPlanFormBody({api,commands,onStarted,onOpenRun,workflowRequest,onCl
 
         </details>
         {!legacy && !plan.launch && <div hidden={busy==='assignment'}><PlanMaterialPanel key={plan.plan_id} plan={plan} api={api} commands={commands}
-          onPlan={next=>{setPlan(next);setConfirmed(false);setDraftPage(undefined);setDraftRetry(n=>n+1);setBusy(null)}}
+          onPlan={next=>{setPlan(next);setConfirmed(false);setDraftRetry(n=>n+1);setBusy(null)}}
           onBusy={value=>setBusy(value?'materials':null)}/></div>}
         {plan.launch && <PlanMaterialList plan={plan} api={api}/>}
         {!plan.launch && <div style={contentStyle}>
           {!legacy && plan.quality.ready && <>
-            <label><input type="checkbox" checked={confirmed} disabled={!!pendingTeam || busy !== null}
+            <label><input type="checkbox" checked={confirmed} disabled={!!plan.team_notice || !!pendingTeam || busy !== null}
               onChange={(event) => setConfirmed(event.target.checked)} /> 我已核对目标、执行约束、交付物、风险和固定流程版本。</label>
-            <PanelCommandButton disabled={!!pendingTeam || !confirmed || busy !== null} onClick={() => { void start() }}>
+            <PanelCommandButton disabled={!!plan.team_notice || !!pendingTeam || !confirmed || busy !== null} onClick={() => { void start() }}>
               {busy === 'start' ? '正在取得启动回执…' : '确认后启动任务'}
             </PanelCommandButton>
           </>}
           <button type="button" disabled={busy !== null} style={editStyle}
             onClick={() => { setEditingDraft(plan); setPlan(null); setConfirmed(false); setFailure('') }}>调整目标并重新规划</button>
-          <PanelCommandButton disabled={busy !== null} onClick={() => { void discard(plan) }}>放弃这份计划</PanelCommandButton>
+          <DiscardDraft key={plan.plan_id} draft={plan} disabled={busy!==null} discard={discard}/>
         </div>}
         {plan.launch && <div>
           <p role="status" style={descriptionStyle}>已建立受监督的任务运行。</p>
@@ -437,6 +409,5 @@ const contentStyle = { display: 'grid', gap: 8, marginTop: 5, fontSize: FONT_PX.
 const headingStyle = { fontSize: FONT_PX.section, margin: '4px 0' }
 const descriptionStyle = { margin: '4px 0', color: COLOR.inkMuted, overflowWrap: 'anywhere' as const }
 const detailStyle = { marginTop: 4, fontSize: FONT_PX.menu, color: COLOR.inkMuted }
-const formatDraftTime = (draft: TaskPlanView) => draft.created_at ? draft.created_at.slice(0, 16).replace('T', ' ') : '时间未记录'
 const listStyle = { margin: '5px 0', paddingLeft: 22, overflowWrap: 'anywhere' as const }
 const editStyle = { justifySelf: 'start' as const, color: COLOR.ink, background: COLOR.surface, border: `1px solid ${COLOR.line}`, borderRadius: 8, minHeight: 44, padding: '0 14px' }

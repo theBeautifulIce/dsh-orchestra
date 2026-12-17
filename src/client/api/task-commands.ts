@@ -1,4 +1,4 @@
-import type { AssignmentReply, PlanAssignmentCommand } from '../../core/plan-assignment.ts'
+import type { AdviceRequest, AssignmentAdvice, AssignmentReply, PlanAssignmentCommand } from '../../core/plan-assignment.ts'
 import { isAmbiguous } from './operation-receipt.ts'
 import { ApiError, type ApiClient } from './client.ts'
 import { postWithOperationReceipt } from './commands.ts'
@@ -21,6 +21,9 @@ export function createTaskCommands(client: ApiClient) {
       return (await client.post<{ plan_id: string; discarded: true; replayed: boolean }>('/v1/task-plans/discard', {
         plan_id: planId, content_hash: contentHash,
       })).data
+    },
+    async suggestAssignment(input:AdviceRequest,signal:AbortSignal) {
+      return (await client.post<AssignmentAdvice>('/v1/task-plans/assignment',input,signal)).data
     },
     async planAssignment(input: PlanAssignmentCommand) {
       return (await client.post<AssignmentReply>('/v1/task-plans/assignment', input)).data

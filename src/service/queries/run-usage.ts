@@ -4,7 +4,7 @@ import { usagePageSize, usageCallPage, usageSort, type RunUsage, type UsageRow, 
 import type { Db } from '../../infra/sqlite/driver.ts'
 import { intParam, stringParam } from '../http-query-params.ts'
 import { brainJournal } from './brain-journal.ts'
-import { planActivity } from '../plan-usage.ts'
+import { planActivity, adviceActivity } from '../plan-usage.ts'
 import { intervalUnion, verifiedAttempts, type Attempt } from './attempt-metrics.ts'
 import { readNodeAssignees, readRunNodeDisplay } from './nodes.ts'
 import { withReadTx } from './read-tx.ts'
@@ -92,7 +92,7 @@ export function readRunUsage(db: Db, secret: string, query: UsageQuery) {
 
     const identities = new Map<string, string>()
     const assignee = readNodeAssignees(tx, run_id, (id, identity) => identities.set(id, identity))
-    const journal = brainJournal(planActivity(tx,run.task_id,run_id))
+    const journal = brainJournal(planActivity(tx,run.task_id,run_id),adviceActivity(tx,run.task_id,run_id))
     const read = verifiedAttempts(tx, secret)
     const roles = new Map<string, Bucket>()
     const all: Attempt[] = []

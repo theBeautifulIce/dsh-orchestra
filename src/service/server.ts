@@ -16,7 +16,7 @@ import { WriteQueue } from './write-queue.ts'
 import { authorizeLocalProfileHttp, type LocalProfileHttpGateway } from './local-profile-http.ts'
 import { withLocalProfileOperation } from './local-profile-operations.ts'
 import { profileCursorFilter } from './local-query-scope.ts'
-import { planAssignmentCommand } from '../core/plan-assignment.ts'
+import { planAssignmentRequest } from '../core/plan-assignment.ts'
 import { callPlanningStage } from './task-planning.ts'
 import { resultReviewSchema } from './result-review-settings.ts'
 import { planningSettingsSchema, planningTimeoutDefaults, withPlanningBudget, type PlanningSettingsHost } from './planning-settings.ts'
@@ -652,8 +652,9 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
       return
     }
     if (req.method === 'POST' && url.pathname === '/v1/task-plans/assignment' && deps.planning) {
-      const input = parseBody(planAssignmentCommand, await requestBody(), '核对计划分工')
-      const result = await runWrite(() => deps.planning!.assignment(input, actor, requestNow))
+      const input = parseBody(planAssignmentRequest, await requestBody(), '核对计划分工')
+      const result = input.action==='suggest' ? await withPlanningResponse(res,signal=>runAsyncWrite(()=>deps.planning!.suggestAssignment(input,actor,signal)))
+        : await runWrite(() => deps.planning!.assignment(input, actor, requestNow))
       sendJson(res, 200, okEnvelope(deps.asOfSeq(), result))
       return
     }
@@ -679,9 +680,9 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
       return
     }
     if (req.method === 'GET' && url.pathname === '/v1/task-plans/drafts' && deps.planning) {
-      const { items, next_cursor, as_of_seq } = deps.planning.listDrafts(actor, stringParam(url, 'task_id', 256) ?? undefined,
-        { cursor: stringParam(url, 'cursor', 4096), limit: Math.min(intParam(url, 'limit', 20), 100) })
-      sendJson(res, 200, okEnvelope(as_of_seq, { items, next_cursor }))
+      const { items, total, next_cursor, as_of_seq } = deps.planning.listDrafts(actor, stringParam(url, 'task_id', 256) ?? undefined,
+        { cursor:stringParam(url,'cursor',4096),limit:intParam(url,'limit',20),query:stringParam(url,'query',120),team:stringParam(url,'team',64) })
+      sendJson(res, 200, okEnvelope(as_of_seq, { items, total, next_cursor }))
       return
     }
     if (req.method === 'GET' && url.pathname === '/v1/task-plans/by-task' && deps.planning) {

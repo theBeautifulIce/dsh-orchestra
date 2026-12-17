@@ -2,7 +2,7 @@ import { useId, useState } from 'react'
 import { brainPageSize, type BrainAction, type BrainJournal } from '../../core/brain-usage.ts'
 import { Time } from './role-metrics.tsx'
 
-const actionLabels:Record<BrainAction['kind'],string>={plan:'主脑规划',tool:'主脑审核',progress:'主脑复查',inspection:'主脑检查',repair:'主脑返工方案'}
+const actionLabels:Record<BrainAction['kind'],string>={plan:'主脑规划',advice:'主脑分工',tool:'主脑审核',progress:'主脑复查',inspection:'主脑检查',repair:'主脑返工方案'}
 function outcome(row:BrainAction) {
   return row.resolution === 'approved' ? '用户已批准' : row.resolution === 'rejected' ? '用户已拒绝'
     : row.escalation ? '已转用户审批' : row.summary
@@ -44,7 +44,7 @@ export function BrainLog({journal:j,loading,change,locate}:{
   const id=useId()
   const first = j.items[0]
   if (!first) return <div className="ru-line ru-filter">主脑记录 · 本次运行暂无可核对的回执</div>
-  const record = (row:BrainAction) => row.kind==='plan' ? '计划编排' : '第 '+row.number+' 步 · '+row.step
+  const record = (row:BrainAction) => row.kind==='advice' ? '草稿分工' : row.kind==='plan' ? '计划编排' : '第 '+row.number+' 步 · '+row.step
   return <div className="bj">
     <style>{styles}</style>
     <button type="button" className="bj-overview" aria-expanded={expanded} aria-controls={id} onClick={()=>setExpanded(!expanded)}>

@@ -23,6 +23,12 @@ export const planAssignmentCommand = z.discriminatedUnion('action', [
   z.strictObject({ ...base, action: z.literal('apply'), ...change,
     preview_hash: hash, confirmed: z.literal(true), operation_id: z.uuidv7() }),
 ])
+const adviceCommand=z.strictObject({ ...base, action:z.literal('suggest'), request_id:z.uuidv7(), advice_hash:hash,
+  instruction:z.string().trim().min(1).max(800),team:change.team,assignments:change.assignments })
+export const planAssignmentRequest=z.union([planAssignmentCommand,adviceCommand])
+export type AdviceRequest=z.infer<typeof adviceCommand>
+export type AssignmentAdvice=Pick<AdviceRequest,'plan_id'|'content_hash'|'request_id'|'advice_hash'|'assignments'> &
+  {kind:'suggestion';meter?:import('./brain-usage.ts').BrainMeasurement}
 export type PlanAssignmentCommand = z.infer<typeof planAssignmentCommand>
 export type AssignmentIntent = Omit<Extract<PlanAssignmentCommand, { action: 'preview' }>, 'action'>
 export type AssignmentStamp = { version: 1; models?:RoutePin[]; team?: { id: string; revision: number; name: string; nodes: string[] } }
@@ -31,7 +37,7 @@ export type AssignmentStep = {
   models?:RouteOptions; fromTeam?: boolean; eligible: string[]; dependencies: string[]; locked?: string
 }
 export type AssignmentOptions = {
-  kind: 'options'; plan_id: string; content_hash: string; steps: AssignmentStep[]
+  kind: 'options'; advice_hash?:string; plan_id: string; content_hash: string; steps: AssignmentStep[]
   teams: TeamEntry[]; roles: { id: string; name: string; version: number; endpoint: string }[]
 }
 export type AssignmentDiff = {

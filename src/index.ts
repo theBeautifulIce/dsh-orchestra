@@ -277,6 +277,7 @@ export async function serveDshOrchestra(options: Omit<Parameters<typeof serveOrc
         return resolved?pinPlanningRoute(resolved):resolved
       }}
       const generateWorkflow = createDshPlanningCallback(selected,'workflow')
+      const advise = createDshPlanningCallback(selected,'assignment')
       const workflowGenerator: NonNullable<TaskPlanningOptions['workflowGenerator']> = (input,signal,onProgress) =>
         generateWorkflow({ ...input, tools: registry.list().filter(tool=>tool.capability==='read_only').map(tool=>tool.name) },signal,onProgress)
       return {
@@ -286,6 +287,7 @@ export async function serveDshOrchestra(options: Omit<Parameters<typeof serveOrc
           catch { return [] }
         },
         propose:createDshPlanningCallback(selected),
+        ...(sourceScope && {advise:(data,signal,live)=>advise(data,signal,undefined,live)}),
         ...(serviceOptions.phase==='S6'&&dsh.executionPermissionMode?{
           developmentPlanningGuide:brief=>developmentPlanningGuide(projectContext,brief),
           bindDevelopment:(brief,proposal,workflowHash,launch,workflow)=>bindDevelopmentProposal(projectContext,brief,proposal,workflowHash,launch,workflow),

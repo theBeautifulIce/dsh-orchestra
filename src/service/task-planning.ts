@@ -1,7 +1,8 @@
+import { adviceOptions, adviseAssignment, type Adviser } from './plan-advice.ts'
 import { verifyDraftModels, type RouteSource } from './plan-model-options.ts'
-import type { PlanAssignmentCommand } from '../core/plan-assignment.ts'
+import type { PlanAssignmentCommand, AdviceRequest } from '../core/plan-assignment.ts'
 import { newPlanObservation, carryPlanObservation } from './plan-usage.ts'
-import { editPlanAssignment, assertAssignmentCurrent } from './plan-assignment.ts'
+import { draftListing, editPlanAssignment, assertAssignmentCurrent } from './plan-assignment.ts'
 import { roleFitHints } from '../core/role-fit-hints.ts'
 import { assertRolesAcceptNewRun, pinRoles, roleCandidates } from './fixed-roles.ts'
 import { roleAccess, roleFitsStep, assertRoleAssignments, canGrantMaterial } from './task-plan-roles.ts'
@@ -29,7 +30,7 @@ import {
   readDraftEnding,
   type DraftRevision,
 } from './task-plan-drafts.ts'
-import { decodeCursor, encodeCursor, makeCursor } from './queries/cursor.ts'
+import { readDraftPage, type DraftPage } from './queries/plan-drafts.ts'
 import { saveMaterials, bindMaterials, revokeMaterial, materialGrant, saveHandoffDraftMaterials, readDraftMaterial, type PlanMaterial } from './plan-materials.ts'
 import { restoreInterruptedIntakes } from './chat-intake.ts'
 import { readPlanningProgress, bindPlanningProgress } from './chat-planning-progress.ts'
@@ -149,6 +150,7 @@ export {
 } from './task-plan-schema.ts'
 
 export type TaskPlanningOptions = {
+  advise?:Adviser
   ensureCommands?(): Promise<void>
   embeddedRoleSkills?: EmbeddedRoleSkills
   /** Trusted source context supplied by Desktop; not part of the request schema. */
@@ -786,8 +788,19 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
     progress(actor: string, since = Date.now() - 24*60*60_000) {
       return withReadTx(db, ({ tx, as_of_seq }) => ({ items: readPlanningProgress(tx, actor, since,localAuthorityScope(tx,scopeOf())), as_of_seq }))
     },
+    suggestAssignment(input:AdviceRequest,actor:string,signal:AbortSignal) {
+      const read=()=>{
+        const result=editPlanAssignment({db,catalog,registry,scopeOf,executionModels:options?.executionModels,
+          embedded:options?.embeddedRoleSkills,viewOf},
+          {action:'options',plan_id:input.plan_id,content_hash:input.content_hash},actor,new Date().toISOString())
+        if(result.kind!=='options')throw new OrchError('CONFIRMATION_MISMATCH','请重新读取分工')
+        return adviceOptions(result,!!options?.advise)
+      }
+      return adviseAssignment(db,options?.advise,scopeOf,read,input,signal)
+    },
     assignment(request: PlanAssignmentCommand, actor: string, now: string) {
-      return editPlanAssignment({ db, catalog, registry, scopeOf, executionModels:options?.executionModels, embedded: options?.embeddedRoleSkills, viewOf }, request, actor, now)
+      const reply=editPlanAssignment({ db, catalog, registry, scopeOf, executionModels:options?.executionModels, embedded: options?.embeddedRoleSkills, viewOf }, request, actor, now)
+      return reply.kind==='options'?adviceOptions(reply,!!options?.advise):reply
     },
     grantMaterials(input: z.infer<typeof materialGrantSchema>, actor: string, now: string) {
       return withTx(db, tx => {
@@ -849,28 +862,10 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
       })
     },
     /** 未启动的计划草稿：只有原创建者能看到，用来取回、调整或放弃（P01）。 */
-    listDrafts(actor: string, taskId?: string, page: { cursor?: string; limit?: number } = {}) {
-      const limit = Math.min(Math.max(page.limit ?? 20, 1), 100)
-      const sourceScope=withReadTx(db,({tx})=>localAuthorityScope(tx,scopeOf()))
-      const filter = { actor, taskId: taskId ?? null, limit, ...(sourceScope && {sourceScope}) }
-      const cursor = page.cursor ? decodeCursor(page.cursor, 'plan-drafts', filter) : undefined
-      return withReadTx(db, ({ tx, as_of_seq }) => {
-        const where = ["p.created_by=?", "NOT EXISTS (SELECT 1 FROM task_plan_draft_end e WHERE e.plan_id=p.plan_id)",
-          "NOT EXISTS (SELECT 1 FROM start_run_operations o2 WHERE o2.operation_id=p.launch_operation_id)"]
-        const params: unknown[] = [actor]
-        if(sourceScope){where.push('EXISTS(SELECT 1 FROM local_plan_sources s WHERE s.plan_id=p.plan_id AND s.source_scope=?)');params.push(sourceScope)}
-        if (taskId) { where.push('p.owner_task_id=?'); params.push(taskId) }
-        if (cursor) {
-          where.push('(p.created_at < ? OR (p.created_at = ? AND p.plan_id < ?))')
-          params.push(cursor.last_key, cursor.last_key, cursor.last_id)
-        }
-        const rows = tx.all<PlanRow>(PLAN_SELECT + ' WHERE ' + where.join(' AND ')
-          + ' ORDER BY p.created_at DESC, p.plan_id DESC LIMIT ?', [...params, limit + 1])
-        const items = rows.slice(0, limit)
-        const last = items.at(-1)
-        return { items: items.map(row => viewOf(row, tx)), as_of_seq,
-          next_cursor: rows.length > limit && last ? encodeCursor(makeCursor('plan-drafts', filter,
-            last.created_at, last.plan_id, as_of_seq)) : null }
+    listDrafts(actor:string, taskId?:string, page:DraftPage = {}) {
+      return withReadTx(db, ({tx,as_of_seq}) => {
+        const source=localAuthorityScope(tx,scopeOf())
+        return readDraftPage(tx,as_of_seq,draftListing(viewOf,source),source,actor,taskId,page)
       })
     },
     discard(reference: { plan_id: string; content_hash: string }, actor: string, now: string) {

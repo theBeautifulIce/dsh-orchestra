@@ -1,5 +1,6 @@
+import { PlanAdvice } from './plan-advice.tsx'
 import { PanelCommandButton } from './shell.tsx'
-import { TeamPlanContext } from './team-plan-context.ts'
+import { TeamPlanContext, selectedTeam } from './team-plan-context.ts'
 import { useContext, useEffect, useRef, useState } from 'react'
 import type { AssignmentIntent, AssignmentOptions, AssignmentPreview, PlanAssignmentCommand } from '../../core/plan-assignment.ts'
 import type { TaskCommands } from '../api/task-commands.ts'
@@ -15,9 +16,10 @@ type Review = { preview: AssignmentPreview; request: Extract<PlanAssignmentComma
 const pageSize = 5
 
 export function PlanAssignment({ plan, commands, disabled, onEditing, onPlan }: Props) {
-  const requested = useContext(TeamPlanContext)
+  const requested = selectedTeam(useContext(TeamPlanContext))
   const [options,setOptions] = useState<AssignmentOptions>()
   const closing = useRef(false)
+  const [advising,setAdvising]=useState(false)
   const [pending,setPending] = useState(false)
   const [error,setError] = useState('')
   const [teamId,setTeamId] = useState('')
@@ -62,6 +64,7 @@ export function PlanAssignment({ plan, commands, disabled, onEditing, onPlan }: 
   }
   function close() {
     if (lock.current) return
+    setAdvising(false)
     setOptions(undefined)
     setReview(undefined)
     chooseTeam('')
@@ -135,7 +138,7 @@ export function PlanAssignment({ plan, commands, disabled, onEditing, onPlan }: 
     {!options ? <div className="pa-line">
       <div className="pa-summary">
         <strong>{stamp?.team ? stamp.team.name + ' · v' + stamp.team.revision : stamp ? '本次分工已更新' : '本次执行分工'}</strong>
-        <p>{stamp ? '已保存为新草稿，请核对后再启动。' : '选择团队、执行角色或派发前可用的备选模型。'}</p>
+        <p>{stamp ? '请核对已保存的分工，启动前仍可调整。' : '手动或请主脑指定执行角色，也可设置派发前的备选模型。'}</p>
         {!!stamp?.models?.length&&<details><summary>已指定备选模型 · {stamp.models.length} 步</summary>
           {stamp.models.map(m=><p key={m.node_id}>{plan.proposal.steps.find(s=>s.node_id===m.node_id)?.description} · {m.base.ref} → {m.alternative.ref}</p>)}
         </details>}
@@ -164,12 +167,18 @@ export function PlanAssignment({ plan, commands, disabled, onEditing, onPlan }: 
       </> : <>
         <p>仅修改选中的步骤。固定审批与依赖沿用原流程，调整顺序需重新规划。</p>
         <div className="pa-line pa-tools">
-          <label>候选范围<select value={teamId} disabled={!!requested||selection.size>0} onChange={e=>chooseTeam(e.target.value)}>
+          <label>候选范围<select value={teamId} disabled={advising||!!requested||selection.size>0} onChange={e=>chooseTeam(e.target.value)}>
             <option value="">项目角色库</option>
             {options.teams.map(t=><option key={t.id} value={t.id}>{t.definition.name} · v{t.revision}</option>)}
           </select></label>
           <label>查找步骤<input type="search" value={query} placeholder="步骤号、名称或当前角色" onChange={e=>{setQuery(e.target.value);setPage(0)}}/></label>
         </div>
+        <PlanAdvice key={teamId} commands={commands} options={options} intent={intent}
+          selection={selection} busy={advising} setBusy={setAdvising} onChange={(next,first)=>{
+            setSelection(next);setError('');setQuery('')
+            setPage(Math.floor(options.steps.findIndex(s=>s.ordinal===first)/pageSize))
+          }}/>
+        <fieldset disabled={advising}>
         {changedTeam && <p role="status">原团队「{prior.name}」v{prior.revision}。更换团队或改用项目角色库，需要重新指定原团队负责的步骤。
           {unassigned.length>0 && <button type="button" onClick={()=>{setPage(0);setQuery(String(unassigned[0]!.ordinal))}}>定位待指定步骤（{unassigned.length}）</button>}</p>}
         {active && <div className="pa-members">{active.definition.members.map(m=><span key={m.name}>
@@ -227,6 +236,7 @@ export function PlanAssignment({ plan, commands, disabled, onEditing, onPlan }: 
           <button className="pa-primary" type="button" disabled={!dirty||needsRole||changedTeam&&unassigned.length>0}
             onClick={()=>void send({...intent(),action:'preview'})}>{pending?'正在核对…':'预览变更'}</button>
         </footer>
+        </fieldset>
       </>}
     </fieldset>}
   </section>

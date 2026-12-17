@@ -122,6 +122,7 @@ export const checks = ['workflow', 'coverage', 'deliverables', 'tools', 'depende
 export type PlanCheck = (typeof checks)[number]
 export type PlanQuality = { ready: boolean; checks: Array<{ check: PlanCheck; passed: boolean; issues: string[] }> }
 export type TaskPlanView = {
+  team_notice?:string
   plan_id: string
   contract_version?: 1 | 2
   content_hash: string

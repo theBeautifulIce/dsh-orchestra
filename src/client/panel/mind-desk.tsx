@@ -18,6 +18,7 @@ type Props = {
   client:ApiClient; apiFor(id:string):ResourcesApi; view:MindView; setView(next:MindView):void
   open(row:GlobalTaskRow,act:boolean):void; record(row:LocatedRecord):void
   manageable(page:GlobalTaskPage,origin:TaskLedgerOrigin):boolean
+  drafts?:()=>void
   settings?:()=>void
 }
 function recordKey(row:LocatedRecord) { return JSON.stringify([row.origin.ledger_id,row.id]) }
@@ -37,7 +38,7 @@ function current(row:GlobalTaskRow) {
 
 /** One authoritative page. A change of query or lane discards the cursor.
  * Returning from a task restores the search and re-reads the selected page. */
-export function MindDesk({client,view,setView,open,record,apiFor,manageable,settings}:Props) {
+export function MindDesk({client,view,setView,open,record,apiFor,manageable,settings,drafts}:Props) {
   const {tab,pages,query}=view, cursor=pages.at(-1)
   const [input,setInput]=useState(query)
   const [refresh,setRefresh]=useState(0)
@@ -100,6 +101,7 @@ export function MindDesk({client,view,setView,open,record,apiFor,manageable,sett
           count(page,'active')?'当前范围内没有待处理的任务。':'当前范围内暂无在途任务。'}</p>
       </div>
       <div className="tm-actions">
+        {drafts&&<button data-desk-id="drafts" onClick={drafts}>调整任务草稿</button>}
         {settings&&<button data-desk-id="settings" onClick={settings}>审批设置</button>}
         <button onClick={()=>setRefresh(n=>n+1)}>刷新监管记录</button>
       </div>

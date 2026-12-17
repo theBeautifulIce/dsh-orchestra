@@ -84,7 +84,7 @@ function Assignment({ entry }: { entry: TeamEntry }) {
 type ListProps = {
   view: TeamDirectory
   mind: boolean
-  onPlan?: (entry: TeamEntry) => void
+  onPlan?: (entry: TeamEntry, mode?:'team-drafts') => void
   modify: (entry: TeamEntry, action: 'edit' | 'toggle' | 'remove' | 'ask') => void
 }
 
@@ -116,6 +116,7 @@ export function TeamList({ view, mind, modify, onPlan }: ListProps) {
           </details>
         </div>
         <div className="tm-actions">
+          {onPlan && <button onClick={()=>onPlan(entry,'team-drafts')}>关联草稿</button>}
           {onPlan && enabled && !unavailable.length && <button className="tm-primary" onClick={()=>onPlan(entry)}>用此团队新建任务</button>}
           {mind && <button onClick={() => modify(entry, 'ask')}>主脑调整</button>}
           <button onClick={() => modify(entry, 'edit')}>编辑</button>

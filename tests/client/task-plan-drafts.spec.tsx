@@ -83,7 +83,10 @@ it('loads older drafts, revises the selected version and persists discard throug
     expect(button('更早的计划')).toBeUndefined()
     await view.click(button('加载更早的计划'))
     await view.flush()
+    expect(button('最近的计划')).toBeUndefined()
+    await view.click(button('上一页'));await view.flush()
     expect(button('最近的计划')).toBeDefined()
+    await view.click(button('加载更早的计划'));await view.flush()
     await view.click(button('更早的计划'))
     await view.click(button('调整目标并重新规划'))
     const goal = view.container.querySelector('textarea')!
@@ -100,7 +103,9 @@ it('loads older drafts, revises the selected version and persists discard throug
     } })
     expect(view.container.querySelector('[aria-label="计划复核"] h2')?.textContent).toBe('修订后的计划')
     expect(button('更早的计划')).toBeUndefined()
-    await view.click(button('放弃这份计划'))
+    await view.click(view.findAll('button').filter(b=>b.textContent==='放弃这份计划').at(-1)!)
+    expect(writes).toHaveLength(1)
+    await view.click(button('确认放弃'))
     await view.flush()
     expect(writes[1]).toEqual({ path: '/v1/task-plans/discard', body: {
       plan_id: revised.plan_id, content_hash: revised.content_hash,
@@ -256,4 +261,58 @@ it('keeps team launch gated through editing, preview and a retried apply, then r
     expect(actions.at(-1)).toMatchObject({plan_id:'next',content_hash:'new',confirmed:true})
     expect(view.text()).toContain('已建立受监督的任务运行')
   } finally {view.unmount()}
+})
+
+it('opens the requested draft, carries the first suggestion across pages and undoes only the second',async()=>{
+  const { TeamPlanContext }=await import('../../src/client/panel/team-plan-context.ts')
+  const d=draft('v1','原始草稿')
+  const plan={...d,proposal:{...d.proposal,planning_protocol:'source-bound-v2'}}
+  const ref={plan_id:plan.plan_id,content_hash:plan.content_hash,advice_hash:'a'}
+  const calls:Record<string,unknown>[]=[]
+  const service=createFakeService(({path})=>{
+    if(path.endsWith('/capability'))return {ok:true,data:{enabled:true}}
+    if(path.endsWith('/drafts'))return {ok:true,data:page([plan])}
+    if(path.endsWith('/assignment')){
+      const cmd=calls.at(-1)!
+      if(cmd.action==='options')return {ok:true,data:{...ref,kind:'options',teams:[],roles:[{id:'r',version:1,name:'主编'}],
+        steps:Array.from({length:7},(_,i)=>({id:'n'+i,title:'校对',ordinal:i+1,eligible:['r'],current:'默认执行者',dependencies:[]}))}}
+      if(cmd.action==='suggest')return {ok:true,data:{...ref,kind:'suggestion',request_id:cmd.request_id,
+        assignments:[{node_id:calls.length===2?'n1':'n6',role_id:'r',version:1}],meter:{tokens:31,elapsed:260}}}
+    }
+    return {ok:true,data:page([])}
+  })
+  const client=createApiClient('https://panel.test',async(url,init)=>{
+    if(init?.method==='POST')calls.push(JSON.parse(String(init.body)))
+    return service.fetcher(url,init)
+  })
+  const view=await renderPanel(<PanelShell activeRoute="tasks" serviceConnected onNavigate={()=>{}}>
+    <TeamPlanContext.Provider value={{mode:'mind-drafts'}}>
+      <TaskPlanForm api={createResourcesApi(client)} commands={createTaskCommands(client)}/>
+    </TeamPlanContext.Provider></PanelShell>)
+  const button=(label:string)=>view.findAll('button').find(b=>b.textContent===label)!
+  const ask=async(text:string)=>{
+    const target=view.container.querySelector('.pa-advice textarea')!
+    await act(async()=>{
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(target,text)
+      target.dispatchEvent(new Event('input',{bubbles:true}))
+    })
+    await view.click(button('生成分工建议'));await view.flush()
+  }
+  try{
+    await view.flush()
+    await view.click(button('原始草稿'))
+    await view.click(button('选择团队与分工'));await view.flush()
+    await ask('第 2 步交给主编')
+    await ask('第 7 步也交给主编')
+    expect(calls[2]).toMatchObject({action:'suggest',assignments:[{node_id:'n1',role_id:'r',version:1}]})
+    expect(view.text()).toContain('31 Token')
+    const value=(n:number)=>(view.container.querySelector('[aria-label="第 '+n+' 步执行角色"]') as HTMLSelectElement).value
+    expect(value(7)).toBe('r')
+    await view.click(button('撤销本次建议'))
+    expect(value(7)).toBe('')
+    await view.click(button('上一页'))
+    expect(value(2)).toBe('r')
+    await view.click(button('取消调整'))
+    expect(calls.map(c=>c.action)).toEqual(['options','suggest','suggest'])
+  }finally{view.unmount()}
 })

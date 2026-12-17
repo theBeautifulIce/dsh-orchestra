@@ -241,7 +241,7 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
      <style>{css}{PANEL_THEME_CSS}</style>
      <div className="local-center-back">
        <button type="button" onClick={()=>leave(()=>setTeamPlan(undefined))}>{directory==='mind'?'返回主脑':'返回团队目录'}</button>
-       <span>用「{teamPlan.name}」新建任务</span>
+       <span>{teamPlan.mode==='mind-drafts'?'主脑 · 调整任务草稿':teamPlan.mode==='team-drafts'?teamPlan.name+' · 关联草稿':'用「'+teamPlan.name+'」新建任务'}</span>
        {!sourceFetcher&&<ResourcePicker sources={resourceSources} selected={resourceSource} onChange={id=>leave(()=>setChosenSource(id))}/>}
      </div>
      {fetcher?<TeamPlanContext.Provider value={{...teamPlan,leaveGuard:roleLeave}}>
@@ -256,6 +256,10 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
      if(roleLeave.current)roleLeave.current(go);else go()
    }}/>:<TeamWorkbench key={directory} mode={directory} leaveGuard={roleLeave} navigate={setDirectory}
       supervision={directory==='mind'&&<MindDesk client={client} view={mindView} setView={setMindView} apiFor={apiFor}
+        drafts={()=>roleLeave.current?.(()=>{
+          setMindView({...mindView,focus:'drafts'})
+          setChosenSource('');setTeamPlan({mode:'mind-drafts'})
+        })}
         settings={sourceFetcher?()=>roleLeave.current?.(()=>{
           setMindView({...mindView,focus:'settings'})
           openSource('settings')
@@ -269,7 +273,7 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
           if(action)beginManage(target)
           else read(target)
         })}/>}
-      onPlan={entry=>{setChosenSource('');setTeamPlan({id:entry.id,revision:entry.revision,name:entry.definition.name})}}/>}
+      onPlan={(entry,mode)=>{setChosenSource('');setTeamPlan({mode,id:entry.id,revision:entry.revision,name:entry.definition.name})}}/>}
  </PanelShell>
  if(resourceRoute==='workflows'&&!readTarget&&!manage)return <GlobalWorkflows onNavigate={navigate}
    sources={resourceSources} clientCommands={clientCommands} onOpenRun={(origin,taskId,runId)=>read({origin,taskId,runId})}/>

@@ -1,5 +1,9 @@
 export const assignmentStyles = `
 .plan-assign{container:plan-assign/inline-size;min-width:0;--pa-line:var(--orchestra-line,#dcdcdc);--pa-ink:var(--orchestra-ink,#18181b);--pa-paper:var(--orchestra-surface,#fff);--pa-low:var(--orchestra-inkMuted,#56565b);background:var(--pa-paper);color:var(--pa-ink);border:1px solid var(--pa-line);border-inline-start:4px solid var(--pa-ink);padding:15px 18px;font-size:14px;line-height:1.6;overflow-wrap:anywhere}
+.plan-assign .pa-advice{margin:12px 0;padding:12px;background:var(--orchestra-sidebar,#f4f4f3);border-block:1px solid var(--pa-line)}
+.plan-assign .pa-advice textarea{box-sizing:border-box;display:block;margin:6px 0;width:100%;resize:vertical;min-height:62px;background:var(--pa-paper);color:var(--pa-ink);font:inherit;border:1px solid var(--pa-line);padding:7px 10px}
+.plan-assign .pa-advice small{font-size:13px;flex:1 1 190px}
+.plan-assign .pa-advice [role=status]{padding-top:10px;font-weight:600}
 .plan-assign fieldset{min-inline-size:0;border:0;padding:0;margin:0}
 .plan-assign h3{font-size:17px;margin:0}
 .plan-assign .pa-line{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px}

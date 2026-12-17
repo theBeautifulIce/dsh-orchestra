@@ -17,7 +17,7 @@ type Commit = Extract<TeamCommand, { action: 'team-save' | 'team-remove' }>
 type Props = {
   mode: 'mind' | 'teams'
   leaveGuard: RoleLeaveGuard
-  onPlan?: (entry: TeamEntry) => void
+  onPlan?: (entry: TeamEntry, mode?:'team-drafts') => void
   supervision?: import('react').ReactNode
   navigate: (mode: Props['mode'] | 'roles') => void
 }
@@ -229,7 +229,7 @@ export function TeamWorkbench({ mode, leaveGuard, navigate, onPlan, supervision 
       </section> : review && draft ? <section className="tm-block">
         <h2>{removing ? '删除「' + draft.team.name + '」' :
           '共 ' + draft.team.members.length + ' 位成员 · 复用 ' + (draft.team.members.length - newCount) + ' 位 · 新增 ' + newCount + ' 位'}</h2>
-        <p>{removing ? '仅删除团队与成员的关联。角色库和历史任务保留。' :
+        <p>{removing ? '仍有关联草稿时无法删除。删除只解除团队关系，角色库和历史任务保留。' :
           '仅更新团队分工，已有角色的配置和任务保持原样。' + (newCount ? '新增角色将同步保存至全局角色库，职责用作初始说明和指令。' : '')}</p>
         {draft.original && review.action === 'team-save' &&
           <TeamChanges before={draft.original.definition} after={review.definition}/>}
@@ -269,7 +269,7 @@ export function TeamWorkbench({ mode, leaveGuard, navigate, onPlan, supervision 
             <button className="tm-primary" disabled={!!issue || !!text.trim()} onClick={() => preview(draft.team, draft.original)}>核对团队　→</button>
           </div>
         </section> : <section className="tm-block">
-          <TeamList view={view} mind={mind} onPlan={onPlan && (entry=>leaveGuard.current?.(()=>onPlan(entry)))} modify={(entry, action) => {
+          <TeamList view={view} mind={mind} onPlan={onPlan && ((entry,origin)=>leaveGuard.current?.(()=>onPlan(entry,origin)))} modify={(entry, action) => {
             if (text.trim() && action !== 'ask') leaveGuard.current?.(() => { setText(''); begin(entry, action) })
             else begin(entry, action)
           }}/>

@@ -774,8 +774,10 @@ it.each(['manual','removed','pinned'])('narrows only material recipients and pro
       withTx(db,tx=>{
         const ws=localWorkflowWorkspace(tx,sourceScope)!
         const projects=[{id:ws.workspace_id,path:ws.workspace_path}]
-        saveTeam(tx,projects,{action:'team-remove',scope:teamDirectory(tx,projects).scope,request_id:uuidv7(),
-          confirmed:true,team_id:setup.team.team_id,base:1},()=> 'manual')
+        expect(()=>saveTeam(tx,projects,{action:'team-remove',scope:teamDirectory(tx,projects).scope,request_id:uuidv7(),
+          confirmed:true,team_id:setup.team.team_id,base:1},()=> 'manual')).toThrow('关联草稿')
+        // A historic profile could already have lost this team before the reference guard shipped.
+        tx.run('UPDATE role_teams SET deleted_at=?,name_key=NULL WHERE team_id=?',[now,setup.team.team_id])
       })
       expect(()=>host.assignment(preview,actor,now)).toThrow('团队')
       expect(()=>host.assignment({...preview,assignments:[{...setup.intent.assignments[0]!,node_id:'finish'}]},actor,now)).toThrow('原团队')
@@ -963,5 +965,82 @@ it.each(['restart','retry_failed'] as const)('enforces the approved pair before 
     profiles.splice(0,1,...frozen)
     expect(inspect().allowed).toBe(true)
     expect(submit).not.toThrow()
+  })
+})
+
+it('binds assignment advice to the original draft and directory, charges once and never applies a model answer',async()=>{
+  const {beginPlanningEvidence}=await import('../../src/core/planning-evidence.ts')
+  const {readRunUsage}=await import('../../src/service/queries/run-usage.ts')
+  await fixture(async()=>ir,async f=>{
+    const {db,registry,catalog,sourceScope,secret}=f
+    const {base,intent,apply,role_id}=await assignmentFixture(f)
+    const calls:unknown[]=[]
+    let wrong=false
+    const host=createTaskPlanningHost(db,catalog,registry,{propose:async()=>ir,localSourceScope:()=>sourceScope,
+      advise:async(payload,signal,live)=>{
+        live()
+        calls.push(payload)
+        const entry=beginPlanningEvidence('direct_model','assignment',signal)
+        entry?.finish('returned',{usage:{totalTokens:31}})
+        return wrong?{changes:[{step:1,role:1}],confirmed:true}:{changes:[{step:1,role:1}]}
+      }})
+    const o=host.assignment({...base,action:'options'},actor,now)
+    if(o.kind!=='options'||!o.advice_hash)throw Error('missing options')
+    const ask={...base,team:intent.team,action:'suggest' as const,request_id:uuidv7(),instruction:'换成交付校验员',
+      assignments:[],advice_hash:o.advice_hash}
+    const signal=new AbortController().signal
+    await expect(host.suggestAssignment({...ask,advice_hash:'f'.repeat(64)},actor,signal)).rejects.toThrow()
+    await expect(host.suggestAssignment({...ask,assignments:[{node_id:'start',role_id,version:1}]},actor,signal)).rejects.toThrow()
+    await expect(host.suggestAssignment(ask,'other',signal)).rejects.toThrow()
+    expect(calls).toHaveLength(0)
+    const answer=await host.suggestAssignment(ask,actor,signal)
+    expect(answer).toMatchObject({kind:'suggestion',assignments:intent.assignments,meter:{tokens:31}})
+    expect(Object.keys(calls[0] as object).sort()).toEqual(['instruction','roles','steps'])
+    for(const id of [role_id,sourceScope,base.plan_id,intent.team.id])expect(JSON.stringify(calls)).not.toContain(id)
+    await expect(host.suggestAssignment(ask,actor,signal)).rejects.toThrow('重复调用')
+    expect(calls).toHaveLength(1)
+    wrong=true
+    await expect(host.suggestAssignment({...ask,request_id:uuidv7()},actor,signal)).rejects.toThrow('未给出')
+    expect(host.listDrafts(actor).items.map(p=>p.plan_id)).toEqual([base.plan_id])
+    expect(db.raw.prepare('SELECT COUNT(*) n FROM runs').get()).toMatchObject({n:0})
+    const saved=host.assignment(apply,actor,now)
+    if(saved.kind!=='applied')throw Error('missing draft')
+    await expect(host.suggestAssignment({...ask,request_id:uuidv7()},actor,signal)).rejects.toThrow()
+    const plan=host.grantMaterials({plan_id:saved.plan.plan_id,content_hash:saved.plan.content_hash,
+      nodes:['calc'],items:[{name:'说明.md',body:'本地限定'}],operation_id:uuidv7()},actor,now)
+    const {run_id}=host.confirm({plan_id:plan.plan_id,content_hash:plan.content_hash,confirmed:true},actor,now)
+    const {data}=readRunUsage(db,secret,{run_id,order:'sequence',page:1,group:'steps'})
+    expect(data.brain).toMatchObject({count:2,tokens:62,items:[{kind:'advice'},{kind:'advice'}]})
+    expect(JSON.stringify(data.brain)).not.toContain(ask.instruction)
+  })
+})
+
+it('finds five drafts at a time and guards team deletion until the last active reference ends',async()=>{
+  const {teamDirectory,saveTeam}=await import('../../src/service/role-teams.ts')
+  const {localWorkflowWorkspace}=await import('../../src/service/local-workflow-directory.ts')
+  await fixture(async()=>ir,async f=>{
+    const {host,db,sourceScope}=f
+    const {apply,team}=await assignmentFixture(f)
+    const changed=host.assignment(apply,actor,now)
+    if(changed.kind!=='applied')throw Error('missing draft')
+    for(let i=0;i<5;i++)await host.propose(input,actor,now)
+    const first=host.listDrafts(actor,undefined,{limit:5,query:'余额'})
+    expect(first.items).toHaveLength(5)
+    expect(first.total).toBe(6)
+    const cursor=first.next_cursor!
+    expect(host.listDrafts(actor,undefined,{limit:5,query:'余额',cursor}).items).toHaveLength(1)
+    expect(()=>host.listDrafts(actor,undefined,{limit:5,query:'余额',team:team.team_id,cursor})).toThrow()
+    expect(host.listDrafts(actor,undefined,{team:team.team_id,query:'开发交付'}).items.map(r=>r.plan_id)).toEqual([changed.plan.plan_id])
+    expect(host.listDrafts('other',undefined,{team:team.team_id}).total).toBe(0)
+    const remove=()=>withTx(db,tx=>{
+      const ws=localWorkflowWorkspace(tx,sourceScope)!
+      const projects=[{id:ws.workspace_id,path:ws.workspace_path}]
+      return saveTeam(tx,projects,{action:'team-remove',scope:teamDirectory(tx,projects).scope,request_id:uuidv7(),
+        confirmed:true,team_id:team.team_id,base:1},()=> 'manual')
+    })
+    expect(remove).toThrow('关联草稿')
+    host.discard({plan_id:changed.plan.plan_id,content_hash:changed.plan.content_hash},actor,now)
+    expect(remove()).toMatchObject({operation:'remove'})
+    expect(host.listDrafts(actor).total).toBe(5)
   })
 })
