@@ -12,7 +12,26 @@ import { TeamChanges, TeamList, TeamRecords, TeamVersion, receiptText } from './
 import { TEAM_CSS } from './team-styles.ts'
 
 type Page = { history: TeamHistory[]; next: number | null }
-type Draft = { team: TeamDefinition; original?: TeamEntry; proposal?: string }
+type Draft = {
+  team: TeamDefinition; original?: TeamEntry; proposal?: string
+  nameEdited?: boolean; goalEdited?: boolean
+}
+
+/** Keep field provenance in this editor only, including across preview and back. */
+function updateDraft(draft: Draft, team: TeamDefinition, source?: 'preset'): Draft {
+  if (source === 'preset') {
+    return { ...draft, team: {
+      ...team,
+      name: draft.nameEdited ? draft.team.name : team.name,
+      goal: draft.goalEdited ? draft.team.goal : team.goal,
+    } }
+  }
+  return {
+    ...draft, team,
+    nameEdited: draft.nameEdited || team.name !== draft.team.name,
+    goalEdited: draft.goalEdited || team.goal !== draft.team.goal,
+  }
+}
 type Commit = Extract<TeamCommand, { action: 'team-save' | 'team-remove' }>
 type Props = {
   mode: 'mind' | 'teams'
@@ -207,7 +226,7 @@ export function TeamWorkbench({ mode, leaveGuard, navigate, onPlan, supervision 
     {error && <div role="alert" className="tm-alert tm-row">
       {error}
       {expired && draft && <button onClick={() => {
-        setDraft({ ...draft, proposal: undefined })
+        setDraft({ ...draft, proposal: undefined, nameEdited: true, goalEdited: true })
         setReview(undefined)
         setError('')
         setNotice('已保留分工，继续按手动配置核对并保存。')
@@ -263,7 +282,7 @@ export function TeamWorkbench({ mode, leaveGuard, navigate, onPlan, supervision 
         </section>}
         {draft ? <section className="tm-block">
           <TeamEditor view={view} team={draft.team} allowPresets={!draft.original && !draft.proposal}
-            change={team => { setError(''); setNotice(''); setDraft({ ...draft, team }) }}/>
+            change={(team, source) => { setError(''); setNotice(''); setDraft(updateDraft(draft, team, source)) }}/>
           <div className="tm-row tm-foot">
             <button onClick={() => leaveGuard.current?.(reset)}>取消编辑</button>
             <p>{text.trim() && parsed?.success ? '请先更新方案或清空指令' : issue}</p>

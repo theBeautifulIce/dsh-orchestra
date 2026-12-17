@@ -319,3 +319,23 @@ it('keeps same-ID runs separate, excludes unavailable receipts and discards a la
   expect(view.text()).not.toContain('Token')
   expect(button(view,'查看本页用量').getAttribute('aria-expanded')).toBe('false')
 })
+
+it.each([
+  [false, false], [true, false], [false, true],
+])('replaces only preset-supplied fields after preview (name edited %s, goal edited %s)', async (nameEdited, goalEdited) => {
+  const { panel, click, inputs, requests } = await setup()
+  await click('主脑')
+  await click('＋ 新建团队')
+  if (nameEdited) await type(inputs()[0]!, '开发交付团队')
+  await click('开发交付 · 5 岗')
+  if (goalEdited) await type(inputs()[1]!, '只核对交付记录')
+  await click('核对团队　→')
+  await click('返回编辑')
+  for (let i = 0; i < 5; i++) await click('移除')
+  await click('安全合规审查 · 4 岗')
+  expect((inputs()[0] as HTMLInputElement).value).toBe(nameEdited ? '开发交付团队' : '安全合规审查团队')
+  expect((inputs()[1] as HTMLInputElement).value).toBe(goalEdited ? '只核对交付记录' : '依据既有制度、配置记录和整改材料出具审查意见。')
+  await click('核对团队　→')
+  expect(panel.text()).toContain('合规复核员')
+  expect(requests.every(r => r.action === 'team-list')).toBe(true)
+})

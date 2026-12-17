@@ -400,7 +400,7 @@ export function LineComparison({ before, after }: { before: string; after: strin
     <thead><tr><th scope="col">行</th><th scope="col">修改前</th><th scope="col">修订后</th></tr></thead>
     <tbody>{Array.from({ length: Math.max(oldLines.length, newLines.length) }, (_, index) => <tr key={index}>
       <th scope="row">{index + 1}</th><td style={{ whiteSpace: 'pre-wrap', background: oldLines[index] !== newLines[index] ? '#fff0ed' : undefined }}>{oldLines[index] ?? ''}</td>
-      <td style={{ whiteSpace: 'pre-wrap', background: oldLines[index] !== newLines[index] ? '#edf8ee' : undefined }}>{newLines[index] ?? ''}</td>
+      <td style={{ whiteSpace: 'pre-wrap', background: oldLines[index] !== newLines[index] ? COLOR.successTint : undefined }}>{newLines[index] ?? ''}</td>
     </tr>)}</tbody></table></div>
 }
 const box: CSSProperties = { padding: 14, margin: '12px 0', border: `1px solid ${COLOR.line}`, borderRadius: 8, overflowWrap: 'anywhere' }

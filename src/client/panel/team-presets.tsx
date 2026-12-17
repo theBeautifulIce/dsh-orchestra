@@ -30,8 +30,8 @@ export function TeamPresets({ team, apply }: { team: TeamDefinition; apply(next:
     <div><b>从预设开始</b><p>填入岗位和职责，核对后保存。也可直接在下方添加角色。</p></div>
     <div className="tm-actions">
       {presets.map(p => <button key={p.name} type="button" onClick={() => apply({
-        ...team, name: team.name.trim() ? team.name : p.name + '团队',
-        goal: team.goal.trim() ? team.goal : p.goal, members: p.members.map(m => ({ ...m })),
+        ...team, name: p.name + '团队', goal: p.goal,
+        members: p.members.map(m => ({ ...m })),
       })}>{p.name} · {p.members.length} 岗</button>)}
     </div>
   </div>

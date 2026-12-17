@@ -151,11 +151,13 @@ describe('S5-J 视觉硬门槛', () => {
       expect(ratio).toBeGreaterThanOrEqual(pair.floor)
     }
     expect(COLOR.canvas).toBe('#ffffff')
+    expect(contrastRatio(COLOR.success, COLOR.successTint)).toBeGreaterThanOrEqual(4.5)
   })
 
   it('终末地正文、辅助文字、黄底与完成态都保持可读对比度', () => {
     const pairs = [
       [ENDFIELD_COLOR.ink, ENDFIELD_COLOR.canvas],
+      [ENDFIELD_COLOR.success, ENDFIELD_COLOR.successTint],
       [ENDFIELD_COLOR.inkMuted, ENDFIELD_COLOR.canvas],
       [ENDFIELD_COLOR.inkMuted, ENDFIELD_COLOR.chip],
       [ENDFIELD_COLOR.ink, ENDFIELD_COLOR.accent],

@@ -6,7 +6,7 @@ type Props = {
   allowPresets: boolean
   view: TeamDirectory
   team: TeamDefinition
-  change: (next: TeamDefinition) => void
+  change: (next: TeamDefinition, source?: 'preset') => void
 }
 
 export function TeamEditor({ view, team, change, allowPresets }: Props) {
@@ -33,7 +33,7 @@ export function TeamEditor({ view, team, change, allowPresets }: Props) {
   return <div className="tm-form">
     {allowPresets && !members.length && <TeamPresets team={team} apply={next => {
       setFilter('')
-      change(next)
+      change(next, 'preset')
       name.current?.focus()
     }}/>}
     <div className="tm-identity">

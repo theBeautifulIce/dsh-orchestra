@@ -41,7 +41,7 @@ export const ROLE_OVERVIEW_CSS = `
 .role-frame { --edge:linear-gradient(115deg,#b3c3d7,#e5ebf3 45%,#abbbcf);position:relative;isolation:isolate;border-radius:var(--role-radius);background:var(--role-panel) }
 .role-frame.SR { --edge:linear-gradient(120deg,#7694ec,#d7eaff 32%,#63cad5 60%,#acbefc) }
 .role-frame.SSR { --edge:linear-gradient(120deg,#b57926,#fff0ad 25%,#f1b964 55%,#fff1bf 75%,#c38727) }
-.role-frame.UR { --edge:linear-gradient(115deg,#8665ef,#87d7ff 19%,#ffcee3 35%,#f8ae61 49%,#ea80bc 65%,#a897ff 84%,#57c8c6) }
+.role-frame.UR { --edge:linear-gradient(115deg,#8665ef,#87d7ff 19%,#ffcee3 35%,#f8ae61 49%,#ea80bc 65%,#a897ff 84%,#7fa4dc) }
 .role-frame::before { content:"";position:absolute;inset:0;pointer-events:none;padding:1px;border-radius:inherit;background:var(--edge);background-size:160% 100%;mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);mask-composite:exclude }
 .role-frame:is(.SSR,.UR)::before { padding:2px }
 .role-frame.UR::before { animation:role-spectrum 7s ease-in-out infinite alternate }
@@ -57,7 +57,7 @@ export const ROLE_OVERVIEW_CSS = `
 .role-summary h2 button::after { content:"";position:absolute;inset:0;border-radius:var(--role-radius) }
 .role-state,.role-status-pill { display:inline-flex;gap:6px;align-items:center;font-size:12px;flex:none;color:var(--role-subtle) }
 :is(.role-state,.role-status-pill) i { width:7px;height:7px;border-radius:50%;background:#98a2b3 }
-.role-status-pill[data-enabled=true] i,.role-state[data-state="就绪"] i { background:#16a474 }
+.role-status-pill[data-enabled=true] i,.role-state[data-state="就绪"] i { background:${c.success} }
 .role-state[data-state="执行中"] i { background:#3379ed;box-shadow:0 0 0 3px #398be022 }
 .role-state:is([data-state="排队中"],[data-state="等待中"]) i { background:#ce8115 }
 .role-summary-brief { color:var(--role-subtle);line-height:1.65;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden }

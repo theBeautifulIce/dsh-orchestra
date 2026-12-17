@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { THEMED_COLOR as COLOR } from './tokens.ts'
 import type { RecoveryPreview } from '../../service/commands/task-restart.ts'
 
 const labels = { reuse: '复用', rerun: '重做', blocked: '需核对' }
@@ -20,7 +21,7 @@ dialog.orc-recovery::backdrop { background:#10172666 }
 .orc-recovery li i,.orc-recovery li span { font-style:normal; text-align:center; font-size:12px; color:#1b53b7; background:#eaf1ff; font-weight:600 }
 .orc-recovery li i { width:28px; line-height:28px; border-radius:50% }
 .orc-recovery li span { padding:3px 8px; border-radius:6px }
-.orc-recovery [data-mode=reuse] :is(i,span) { background:#def6ec; color:#156546 }
+.orc-recovery [data-mode=reuse] :is(i,span) { background:${COLOR.successTint}; color:${COLOR.success} }
 .orc-recovery [data-mode=blocked] :is(i,span) { background:#fff1da; color:#874800 }
 dialog.orc-recovery footer button { padding:7px 15px; border-radius:6px }
 dialog.orc-recovery footer .orc-confirm { background:var(--orchestra-link,#245bd8); color:white; border-color:transparent }
