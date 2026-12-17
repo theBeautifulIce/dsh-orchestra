@@ -1,3 +1,4 @@
+import { createReworkPlanningHost } from '../../src/service/rework-planning.ts'
 import { expect, it } from 'vitest'
 import { sha256Hex } from '../../src/core/canonical.ts'
 import { SystemClock } from '../../src/core/clock.ts'
@@ -282,7 +283,7 @@ it('pages the entire authorized issue list, locates a deep record and rejects un
   }finally{db.raw.close()}
 })
 
-it('a fresh request cannot reuse first-round authority or refill the allowance after three accepted revisions',()=>{
+it('a fresh request cannot reuse first-round authority or refill the allowance after three accepted revisions',async()=>{
   const {db,host}=setup()
   try{
     let id='a1',version='v1',hash=sha256Hex('old report')
@@ -294,6 +295,11 @@ it('a fresh request cannot reuse first-round authority or refill the allowance a
         const command={operation_id:uuidv7(),request_id:row.request_id,expected_revision:row.revision,action:'authorize' as const,note:'用户批准此版本'}
         if(i===4){
           expect(()=>host.review(command,OWNER,LATER)).toThrow(/预算/)
+          let calls=0
+          const plan=createReworkPlanningHost(db,TEST_SECRET,async()=>{calls++;return {}})
+          const {operation_id,request_id,expected_revision}=command
+          await expect(plan.propose({operation_id,request_id,expected_revision},OWNER,LATER)).rejects.toThrow(/预算/)
+          expect(calls).toBe(0)
           expect(host.list(OWNER,'run',{page:1,pending:true}).items[0]).toMatchObject({allowance:{used:3,left:0}})
           break
         }

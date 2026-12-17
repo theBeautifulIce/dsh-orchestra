@@ -18,3 +18,9 @@ export function verifiedReceipts(tx: ReadTx, secret: string) {
     return events
   }
 }
+
+/** A queued node may have no history. A completed execution never can. */
+export function requireExecutionReceipts(tx: ReadTx, secret: string, id: string) {
+  if (!secret || !verifiedReceipts(tx,secret)(id).length)
+    throw new OrchError('FORBIDDEN','缺少当前执行的签名记录，需人工核账')
+}

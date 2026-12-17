@@ -1,4 +1,5 @@
-import { measureRepair, recordRepair } from './rework-observation.ts'
+import { requireExecutionReceipts } from './queries/verified-receipts.ts'
+import { repairObservation, recordRepair } from './rework-observation.ts'
 import { repairAllowance } from './rework-budget.ts'
 import { z } from 'zod'
 import { canonicalJson, sha256Hex } from '../core/canonical.ts'
@@ -51,6 +52,7 @@ function snapshot(tx: ReadTx, requestId: string, actor: string, revision: number
     [request.run_id])
   const target = nodes.find(n => n.node_run_id === request.target_node_run_id && n.status === 'done')
   if (!target) throw new OrchError('STALE_GENERATION', '原成果已被接班')
+  requireExecutionReceipts(tx,secret,target.node_run_id)
   const affected = previewReworkImpact(tx, request)
   const allowed = [target.node_id, ...affected.map(n => n.node_id)]
   const definition = tx.get<{ definition_json: string }>(`SELECT w.definition_json FROM runs r JOIN workflow_versions w
@@ -168,14 +170,17 @@ export function createReworkPlanningHost(db: Db, secret: string, planner?: Rewor
       }
       if (inFlight.has(key) || inFlight.size >= 2) throw new OrchError('COMMAND_BUSY', '主脑正在规划，请稍后查看方案')
       inFlight.add(key)
+      const observation=repairObservation(db,secret,body.operation_id,'repair')
       try {
-        const {state,runId} = withReadTx(db, ({ tx }) => ({
+        const {state,runId,target} = withReadTx(db, ({ tx }) => ({
           state:snapshot(tx, body.request_id, actor, body.expected_revision, now, secret, humanOnly),
           runId:loadReworkRequest(tx,body.request_id).run_id,
+          target:loadReworkRequest(tx,body.request_id).target_node_run_id,
         }))
+        if (state.budget <= 0) throw new OrchError('FORBIDDEN','返工预算已耗尽，需人工处理')
         const existing = db.raw.prepare('SELECT * FROM rework_local_plans WHERE request_id=? AND revision=?').get(body.request_id, body.expected_revision) as PlanRow | undefined
         const unchanged = existing?.snapshot_json === canonicalJson(state)
-        const observed=unchanged ? null : await measureRepair(runId,body.operation_id,()=>callBoundedPlanner(planner,state,runId))
+        const observed=unchanged ? null : await observation.measure(runId,target,()=>callBoundedPlanner(planner,state,runId))
         const proposal = unchanged ? view(existing).proposal : validatePlan(observed?.value,state)
         return withTx(db, tx => runIdempotentCommand(tx, receipt, () => {
           const current = snapshot(tx, body.request_id, actor, body.expected_revision, new Date().toISOString(), secret, humanOnly)
@@ -198,6 +203,9 @@ export function createReworkPlanningHost(db: Db, secret: string, planner?: Rewor
             payload: { request_id: body.request_id, plan_hash: saved.plan_hash, actor } })
           return view(saved)
         }).result)
+      } catch(error) {
+        observation.recordFailure()
+        throw error
       } finally { inFlight.delete(key) }
     },
     approve(input: z.infer<typeof localPlanApproval>, actor: string, now: string) {

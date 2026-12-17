@@ -2,7 +2,7 @@ import { OrchError } from '../core/errors.ts'
 import { appendEvent, appendNodeRunEvent } from '../infra/db/ledger.ts'
 import type { Tx } from '../infra/sqlite/driver.ts'
 import type { ReworkBinding } from './rework-coordinator.ts'
-import { verifiedReceipts } from './queries/verified-receipts.ts'
+import { requireExecutionReceipts } from './queries/verified-receipts.ts'
 import { assertReworkExecutionAllowed } from './rework-guards.ts'
 
 export const inputEvent = 'artifact.input_served'
@@ -20,8 +20,7 @@ export function assertInputReader(tx:Tx, binding:ReworkBinding, run:string, now:
     throw new OrchError('STALE_GENERATION','当前执行已失效，无法读取原件')
   // Production readers are dispatched on a signed, nonempty chain. Check even
   // duplicate requests and EOF before opening the bytes or advancing its head.
-  if(secret!==undefined && (!secret || !verifiedReceipts(tx,secret)(binding.node_run_id).length))
-    throw new OrchError('FORBIDDEN','缺少当前执行的签名记录，无法读取原件')
+  if(secret!==undefined)requireExecutionReceipts(tx,secret,binding.node_run_id)
   assertReworkExecutionAllowed(tx,binding.node_run_id)
 }
 

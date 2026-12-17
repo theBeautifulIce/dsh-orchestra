@@ -86,7 +86,7 @@ export function RepairRegister({api,runId,reload,target,snapshot,render,compact,
       <input className="ops-field" aria-label="查找返工" value={input} placeholder="任务、文件或修改意见" maxLength={120}
         onChange={e=>setInput(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing&&!disabled){e.preventDefault();search(filter.pending)}}}/>
       <button type="button" className="ops-button" disabled={disabled} onClick={()=>search(filter.pending)}>查找</button>
-      {(input||filter.query)&&<button type="button" className="ops-button" disabled={disabled} onClick={()=>{setInput('');choose({filter:{page:1}})}}>清除</button>}
+      {(input||filter.query)&&<button type="button" className="ops-button" disabled={disabled} onClick={()=>{setInput('');choose({filter:{page:1,pending:filter.pending}})}}>清除</button>}
     </div>}
     {loading&&<p role="status">正在读取返工记录…</p>}
     {failed&&<p role="alert">返工记录读取失败，暂时无法操作。<button type="button" className="ops-button" onClick={()=>setRetry(n=>n+1)}>重试</button></p>}

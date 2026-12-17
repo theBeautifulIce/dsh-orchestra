@@ -1,4 +1,5 @@
-import { measureRepair, recordRepair } from './rework-observation.ts'
+import { requireExecutionReceipts } from './queries/verified-receipts.ts'
+import { repairObservation, recordRepair } from './rework-observation.ts'
 import { z } from 'zod'
 import { canonicalJson, sha256Hex } from '../core/canonical.ts'
 import { OrchError } from '../core/errors.ts'
@@ -45,6 +46,7 @@ function snapshot(tx: ReadTx, secret: string, body: InspectionInput, actor: stri
       AND node_type='agent' AND status='done' AND replacement_node_run_id IS NULL AND revision=?`,
     [body.target_node_run_id,body.run_id,body.expected_revision])
   if (!run || !node) throw new OrchError('STALE_GENERATION', '只能检查活动运行中当前已完成的 Agent 成果')
+  requireExecutionReceipts(tx,secret,node.node_run_id)
   const artifact = tx.get<{bytes: Uint8Array;file_name: string;sha256: string}>(
     `SELECT c.bytes,c.file_name,a.sha256 FROM artifacts a JOIN artifact_contents c USING(artifact_id)
       WHERE a.artifact_id=? AND a.run_id=? AND c.node_run_id=? AND a.sha256=? AND (a.retain_until IS NULL OR a.retain_until>?)`,
@@ -82,8 +84,9 @@ export function createReworkInspectionHost(db: Db, secret: string, rework: Rewor
       const target = body.run_id+'/'+body.target_node_run_id+'/'+body.source_artifact_hash
       if (inFlight.has(target)||inFlight.size>=2) throw new OrchError('COMMAND_BUSY','主脑正在检查成果，请稍后查看结果')
       inFlight.add(target)
+      const observation=repairObservation(db,secret,body.operation_id,'inspection')
       try {
-        const observed=await measureRepair(body.run_id,body.operation_id,()=>callBoundedPlanner(planner,state,body.run_id))
+        const observed=await observation.measure(body.run_id,body.target_node_run_id,()=>callBoundedPlanner(planner,state,body.run_id))
         const parsed = inspectionOutput.safeParse(observed.value)
         if (!parsed.success) throw new OrchError('PAYLOAD_SCHEMA_INVALID','主脑检查意见不符合检查契约')
         const opinion = parsed.data
@@ -111,6 +114,9 @@ export function createReworkInspectionHost(db: Db, secret: string, rework: Rewor
             verdict:result.verdict,request_id:result.request_id,artifact_id:result.artifact_id,artifact_hash:result.artifact_hash,actor:result.reviewer_actor}})
           return result
         }).result)
+      } catch(error) {
+        observation.recordFailure()
+        throw error
       } finally {inFlight.delete(target)}
     },
   }

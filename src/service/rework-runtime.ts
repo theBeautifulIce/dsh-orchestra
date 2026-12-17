@@ -1,3 +1,4 @@
+import { requireExecutionReceipts, verifiedReceipts } from './queries/verified-receipts.ts'
 
 import { runtimeEdges } from './rework-edges.ts'
 import { OrchError } from '../core/errors.ts'
@@ -5,7 +6,7 @@ import { uuidv7 } from '../core/ids.ts'
 import { TERMINAL_STATUSES, type NodeStatus } from '../core/state-machine.ts'
 import type { ReadTx } from './queries/read-tx.ts'
 import type { Tx } from '../infra/sqlite/driver.ts'
-import { appendNodeRunEvent, assertChainIntact } from '../infra/db/ledger.ts'
+import { appendNodeRunEvent } from '../infra/db/ledger.ts'
 import { applyTransition, createNodeRun } from './commands/nodes.ts'
 import { pinnedTopologyForRun } from './run-topology.ts'
 import { readReworkFiles } from './rework-manifest.ts'
@@ -74,7 +75,8 @@ export function assertReworkReplacementAllowed(tx: ReadTx, node: Pick<Node, 'run
 
 function successor(tx: Tx, secret: string, n: Node, now: string, requestId: string): string {
   assertReworkReplacementAllowed(tx, n)
-  assertChainIntact(tx, secret, n.node_run_id)
+  if (n.status === 'queued') verifiedReceipts(tx,secret)(n.node_run_id)
+  else requireExecutionReceipts(tx,secret,n.node_run_id)
   const id = 'nrun_' + uuidv7()
   createNodeRun(tx, { newNodeRunId: id, runId: n.run_id, nodeId: n.node_id, seq: n.seq, nodeType: n.node_type, attempt: n.attempt + 1, originNodeRunId: n.node_run_id, previousActionGeneration: n.action_generation, reworkRequestId: requestId, now })
   tx.run("UPDATE node_runs SET side_effect_policy='pure' WHERE node_run_id=?", [id])
@@ -97,6 +99,8 @@ export function authorizeReworkRuntime(tx: Tx, secret: string, req: RuntimeRewor
   }
   for (const d of affected) {
     assertSafe(tx, d)
+    if (d.status !== 'queued') requireExecutionReceipts(tx,secret,d.node_run_id)
+    else verifiedReceipts(tx,secret)(d.node_run_id)
     if (d.status !== 'queued' || d.node_run_id === req.requester_node_run_id
         || tx.get('SELECT 1 FROM input_snapshots WHERE consumer_node_run_id=?', [d.node_run_id])) assertReworkReplacementAllowed(tx, d)
   }
@@ -114,6 +118,8 @@ export function authorizeReworkRuntime(tx: Tx, secret: string, req: RuntimeRewor
 export function acceptReworkRuntime(tx: Tx, secret: string, req: RuntimeReworkRequest, now: string): void {
   assertReworkRunActive(tx, req.run_id)
   if (!req.new_node_run_id || nodeOf(tx, req.new_node_run_id).status !== 'done') throw new OrchError('STALE_GENERATION', 'revision has not completed')
+  requireExecutionReceipts(tx,secret,req.target_node_run_id)
+  requireExecutionReceipts(tx,secret,req.new_node_run_id)
   const impacts = tx.all<{ node_run_id: string }>('SELECT node_run_id FROM rework_impacts WHERE request_id=? AND released_at IS NULL', [req.request_id])
   for (const i of impacts) {
     const n = nodeOf(tx, i.node_run_id)

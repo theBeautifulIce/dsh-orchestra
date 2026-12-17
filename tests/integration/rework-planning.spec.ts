@@ -156,3 +156,17 @@ it('holds a final delivery before close, rejects stale bytes and closes on expli
     expect(delivery.list(operator, 'r1').items[0]).toMatchObject({ status: 'accepted', sha256: accept.sha256 })
   } finally { db.raw.close() }
 })
+
+it('checks completed history before planning and ordinary authorization, even if the request was already submitted',async()=>{
+  const {db,now,request}=setup()
+  try{
+    const row=request()
+    db.raw.exec("DROP TRIGGER trg_node_run_chain_heads_no_delete; DELETE FROM node_run_chain_heads WHERE node_run_id='nr1'")
+    const body={operation_id:uuidv7(),request_id:row.request_id,expected_revision:row.revision}
+    let calls=0
+    const host=createReworkPlanningHost(db,TEST_SECRET,async()=>{calls++;return {}})
+    await expect(host.propose(body,operator,now)).rejects.toThrow(/签名/)
+    expect(calls).toBe(0)
+    expect(db.raw.prepare('SELECT count(*) as n FROM rework_local_plans').get()).toMatchObject({n:0})
+  }finally{db.raw.close()}
+})

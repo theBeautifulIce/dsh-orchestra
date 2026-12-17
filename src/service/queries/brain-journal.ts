@@ -24,7 +24,9 @@ export function brainJournal(plan?: BrainAction) {
       if (!attempt) continue
       if(event.type==='rework.brain_review'){
         const base={...identity,attempt,node_run_id:event.node_run_id,at:event.created_at,...measurement(p.meter)}
-        if(p.kind==='inspection'){
+        if(p.failed===true && (p.kind==='inspection'||p.kind==='repair')){
+          rows.push({...base,kind:p.kind,summary:'未取得有效结论',basis:'已记录本次调用的用量。意见未生效，未授权执行。'})
+        }else if(p.kind==='inspection'){
           rows.push({...base,kind:'inspection',escalation:p.escalation===true,
             summary:p.verdict==='pass'?'检查通过':'已提出修改意见',
             basis:p.verdict==='pass'?'已按指定标准检查该版成果，仍需独立验收。':'已对检查的原件提出修改意见。可在返工记录核对范围和保留项。'})

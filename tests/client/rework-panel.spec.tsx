@@ -452,7 +452,11 @@ it('requires a concrete file list, then authorizes every original and approved a
 it('主按钮定位A后逐份验收：已验A不自动替换，剩余B可明确选择、阅读并完成本轮', async () => {
   const a = { ...revisionA, metadata: { ...revisionA.metadata, file_name: '报告.txt' } }
   const b = { ...revisionB, metadata: { ...revisionB.metadata, file_name: '附件.txt' } }
-  const versions = [source, a, b]
+  const previousB=version('oldB','old','旧附件')
+  const versions = [source, previousB, a, b]
+  const frozen = {originals:[a,b].map((file,index)=>({
+    file_name:file.metadata.file_name,action:'revise',artifact_id:versions[index]!.metadata.artifact_id,sha256:versions[index]!.metadata.sha256,
+  })),attachments:[]}
   const sealed = [a, b].map(({metadata}) => ({artifact_id:metadata.artifact_id,sha256:metadata.sha256,file_name:metadata.file_name!}))
   const accepted: typeof sealed = []
   const reads: string[] = []
@@ -476,7 +480,7 @@ it('主按钮定位A后逐份验收：已验A不自动替换，剩余B可明确�
         case '/v1/rework/holds': data={items:[]}; break
         case '/v1/rework/get': data={item:{request:item,reviews:[],attempts:[{attempt_id:'round-1',round_no:1,
           new_node_run_id:'new',result_artifact_id:'A',result_artifact_hash:a.metadata.sha256,
-          result_manifest_json:JSON.stringify(sealed),accepted_files_json:JSON.stringify(accepted)}]}}; break
+          file_manifest_json:JSON.stringify(frozen),result_manifest_json:JSON.stringify(sealed),accepted_files_json:JSON.stringify(accepted)}]}}; break
         case '/v1/artifacts/content': {
           const selected=versions.find(file=>file.metadata.artifact_id===query?.artifact_id)!
           reads.push(selected.metadata.artifact_id)
@@ -526,6 +530,8 @@ it('主按钮定位A后逐份验收：已验A不自动替换，剩余B可明确�
     await fill(next,'B')
     await view.flush()
     expect(reads).toEqual(['A','B'])
+    expect(card().textContent).toContain('原成果编号 oldB')
+    expect(card().textContent).toContain(previousB.metadata.sha256)
     expect(button(card(),'通过验收').disabled).toBe(true)
     await view.click(button(card(),'通过验收'))
     expect(posted).toHaveLength(1)
@@ -575,6 +581,28 @@ it('keeps one active issue, protects edits, fetches a bounded impact page and re
     expect(view.text()).toContain('返工版本已变化')
     expect(view.findAll('.repair-detail article')).toHaveLength(1)
     expect(find('授权返工').closest('fieldset[disabled]')).toBeTruthy()
+    expect(posts).toEqual([])
+  }finally{view.unmount()}
+})
+
+it('retries detail and original reads together without any write or needing to navigate away',async()=>{
+  const {client,posts}=clientFor()
+  const get=client.get
+  let reads=0,files=0
+  client.get=async <T,>(path:string,q?:Record<string,string|number|undefined>)=>{
+    if(path==='/v1/rework/get' && ++reads===1)throw Error('offline')
+    if(path==='/v1/artifacts')files++
+    return get<T>(path,q)
+  }
+  const view=await renderPanel(<ReworkPanel api={createResourcesApi(client)} commands={createReworkApi(client)}/>)
+  try{
+    await view.flush()
+    expect(view.text()).toContain('审核历史读取失败')
+    await view.click(button(view.container,'重试读取详情'))
+    await view.flush()
+    expect([reads,files]).toEqual([2,2])
+    expect(view.text()).toContain('允许补齐数据')
+    expect(view.text()).not.toContain('审核历史读取失败')
     expect(posts).toEqual([])
   }finally{view.unmount()}
 })

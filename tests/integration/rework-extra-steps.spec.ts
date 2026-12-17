@@ -1,3 +1,4 @@
+import { appendNodeRunEvent } from '../../src/infra/db/ledger.ts'
 import { afterEach, expect, it } from 'vitest'
 import { rmSync } from 'node:fs'
 import { sha256Hex } from '../../src/core/canonical.ts'
@@ -30,6 +31,7 @@ async function setup() {
   tx.run("INSERT INTO tasks(task_id,title,status,created_at,updated_at) VALUES('t','t','running',?,?)",[now,now])
   tx.run("INSERT INTO runs(run_id,task_id,status,workflow_id,workflow_version,workflow_definition_hash,created_at,updated_at) VALUES('r','t','running','steps','1',?,?,?)",[catalog.definitionHash('steps','1'),now,now])
   for(const [id,node,status,seq] of [['a','A','done',1],['b','B','queued',2]] as const)tx.run("INSERT INTO node_runs(node_run_id,run_id,node_id,seq,node_type,attempt,status,revision,side_effect_policy,created_at,updated_at) VALUES(?,'r',?,?,'agent',1,?,1,'pure',?,?)",[id,node,seq,status,now,now])
+  appendNodeRunEvent(tx,TEST_SECRET,'a','started',{})
  })
  registerRunArtifact(db,{artifactId:'v1',runId:'r',nodeRunId:'a',fileName:'data.txt',bytes:Buffer.from('v1')})
  const feedback=createReworkHost(db,TEST_SECRET)

@@ -1,3 +1,4 @@
+import { appendNodeRunEvent } from '../../src/infra/db/ledger.ts'
 import { afterEach, expect, it } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -40,6 +41,7 @@ it('continues an authenticated manual run after restart using the same dispatch 
   tx.run("INSERT INTO tasks(task_id,title,status,created_at,updated_at) VALUES('t','manual','running',?,?)",[now,now])
   tx.run("INSERT INTO runs(run_id,task_id,status,workflow_id,workflow_version,workflow_definition_hash,created_at,updated_at) VALUES('r','t','running','manual','1',?,?,?)",[catalog.definitionHash('manual','1'),now,now])
   for(const[id,node,status,seq]of[['a','A','done',1],['b','B','queued',2]]as const)tx.run("INSERT INTO node_runs(node_run_id,run_id,node_id,seq,node_type,attempt,status,revision,side_effect_policy,created_at,updated_at) VALUES(?,'r',?,?,'agent',1,?,1,'pure',?,?)",[id,node,seq,status,now,now])
+  appendNodeRunEvent(tx,secret,'a','started',{})
  })
  registerRunArtifact(db,{artifactId:'v1',runId:'r',nodeRunId:'a',fileName:'data.txt',bytes:Buffer.from('v1')})
  const feedback=createReworkHost(db,secret)
@@ -113,6 +115,7 @@ it.each(['permission','missing'] as const)('deduplicates visible manual %s block
   tx.run("INSERT INTO tasks(task_id,title,status,created_at,updated_at) VALUES('t','isolated','running',?,?)",[now,now])
   tx.run("INSERT INTO runs(run_id,task_id,status,workflow_id,workflow_version,workflow_definition_hash,created_at,updated_at) VALUES('r','t','running','isolation','1',?,?,?)",[catalog.definitionHash('isolation','1'),now,now])
   tx.run("INSERT INTO node_runs(node_run_id,run_id,node_id,seq,node_type,status,revision,side_effect_policy,created_at,updated_at) VALUES('a','r','A',1,'agent','done',1,'pure',?,?)",[now,now])
+  appendNodeRunEvent(tx,secret,'a','started',{})
   tx.run("INSERT INTO node_runs(node_run_id,run_id,node_id,seq,node_type,status,revision,side_effect_policy,created_at,updated_at) VALUES('sibling','r','sibling',2,'agent','queued',1,'pure',?,?)",[now,now])
   rememberManualDispatchSpecs(tx,secret,catalog,registry,'r',mode==='missing'?{sibling:specs.sibling}:specs,now)
  })
@@ -123,6 +126,7 @@ it.each(['permission','missing'] as const)('deduplicates visible manual %s block
   tx.run("INSERT INTO tasks(task_id,title,status,created_at,updated_at) VALUES('t2','healthy','running',?,?)",[now,now])
   tx.run("INSERT INTO runs(run_id,task_id,status,workflow_id,workflow_version,workflow_definition_hash,created_at,updated_at) VALUES('r2','t2','running','isolation','1',?,?,?)",[catalog.definitionHash('isolation','1'),now,now])
   tx.run("INSERT INTO node_runs(node_run_id,run_id,node_id,seq,node_type,status,revision,side_effect_policy,created_at,updated_at) VALUES('a_other','r2','A',1,'agent','done',1,'pure',?,?)",[now,now])
+  appendNodeRunEvent(tx,secret,'a_other','started',{})
   rememberManualDispatchSpecs(tx,secret,catalog,registry,'r2',{A:specs.A},now)
  })
  registerRunArtifact(db,{artifactId:'healthy-v1',runId:'r2',nodeRunId:'a_other',fileName:'data.txt',bytes:Buffer.from('v1')})

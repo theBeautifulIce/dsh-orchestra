@@ -138,12 +138,14 @@ function ReworkCard({ api, item, commands, plannerEnabled, onChanged, initialTar
   const section = useRef<HTMLElement>(null)
   useEffect(()=>{if(initialTarget)section.current?.scrollIntoView?.({block:'nearest'})},[initialTarget])
   const [history, setHistory] = useState<ReworkDetail>()
+  const [readError,setReadError]=useState('')
+  const [readAttempt,setReadAttempt]=useState(0)
   const [plan, setPlan] = useState<ReworkPlan | null>(null)
   const [terminationConfirm, setTerminationConfirm] = useState(false)
   const [selected, setSelected] = useState(initialTarget?.artifact_id ?? '')
   const [source,setSource]=useState(api)
   if(source!==api){
-    setSource(api);setNote('');setAcquired(null);setAcknowledged(false);setHistory(undefined)
+    setSource(api);setReadError('');setNote('');setAcquired(null);setAcknowledged(false);setHistory(undefined)
     setArtifacts([]);setPlan(null);setNotice('');setUnknownOperation(undefined);setTerminationConfirm(false)
     setSelected(initialTarget?.artifact_id??'')
     const original=initialManifest(item.file_manifest_json)
@@ -152,19 +154,18 @@ function ReworkCard({ api, item, commands, plannerEnabled, onChanged, initialTar
   }
   useEffect(() => {
     let live = true
-    void loadRunFiles(api,item.run_id).then(files => { if (live) setArtifacts(files) }).catch(() => { if (live) setNotice('成果列表读取失败，可刷新后重试') })
+    void loadRunFiles(api,item.run_id).then(files => { if (live) setArtifacts(files) }).catch(() => { if (live) setReadError('成果列表读取失败。') })
     void api.getRework(item.request_id).then(({ data }) => { if(live){
       const current=data.item.request
       if(current.run_id!==item.run_id||current.request_id!==item.request_id||current.revision!==item.revision||
         current.source_artifact_id!==item.source_artifact_id||current.source_artifact_hash!==item.source_artifact_hash){
-        setNotice('返工版本已变化，请刷新后重新核对。');return
+        setReadError('返工版本已变化，请刷新后重新核对。');return
       }
       setHistory(data.item)
-    } }).catch(() => { if (live) setNotice('审核历史读取失败，可刷新后重试') })
+    } }).catch(() => { if (live) setReadError('审核历史读取失败。') })
     if (plannerEnabled && commands) void commands.getPlan(item.request_id).then(({ data }) => { if (live) setPlan(data.plan) }).catch(() => {})
     return () => { live = false }
-  }, [api, item.request_id, item.run_id, commands, plannerEnabled])
-  const sourceArtifact = artifacts.find(a => a.run_id === item.run_id && a.artifact_id === item.source_artifact_id && a.sha256 === item.source_artifact_hash)
+  }, [api, item.request_id, item.run_id, commands, plannerEnabled,readAttempt])
   const currentAttempt = history?.attempts.find(a => a.round_no === item.round_no)
   const review = item.status === 'awaiting_review'
   const sealed = resultFiles(currentAttempt?.result_manifest_json)
@@ -178,8 +179,10 @@ function ReworkCard({ api, item, commands, plannerEnabled, onChanged, initialTar
     && (selected!==initialTarget?.artifact_id || a.sha256===initialTarget.sha256)) : candidates[0]
   const frozenManifest=initialManifest(currentAttempt?.file_manifest_json)
   const originalEntry=frozenManifest?.originals.find(file=>file.file_name===revised?.file_name)
-  const old=review && revised && frozenManifest ? artifacts.find(file=>file.artifact_id===originalEntry?.artifact_id
-    && file.sha256===originalEntry.sha256) : sourceArtifact
+  const bound=review && revised && frozenManifest ? originalEntry : {artifact_id:item.source_artifact_id,sha256:item.source_artifact_hash}
+  const originalLabel=bound?'原成果记录':frozenManifest?.attachments.includes(revised?.file_name??'')?'新增附件，没有原件':'未核实原件'
+  const old=bound && artifacts.find(file=>file.run_id===item.run_id && file.source_node_run_id===item.target_node_run_id
+    && file.artifact_id===bound.artifact_id && file.sha256===bound.sha256)
   const canAccept = revised ? mayReview(revised,acquired,false,acknowledged) : false
   const manifest = manifestOf(artifacts,item.target_node_run_id,item.source_artifact_id,choices,attachments)
   useEffect(()=>{setAcquired(null);setAcknowledged(false)},[revised?.artifact_id,revised?.sha256])
@@ -238,9 +241,11 @@ function ReworkCard({ api, item, commands, plannerEnabled, onChanged, initialTar
   const mayDecline = (pending || escalated) && history?.attempts.length === 0
   return <article ref={section} style={box} aria-label={`第 ${item.round_no} 轮返工`}>
     <h3>{labels[item.status] ?? operatorStatus(item.status)} · 第 {item.round_no} / {item.max_rounds} 轮</h3>
-    {(old?.file_name||item.file_name)&&<p><strong>{old?.file_name??item.file_name}</strong></p>}
+    {readError&&<p role="alert">{readError} <button type="button" className="ops-button" disabled={interactionBusy}
+      onClick={()=>{setReadError('');setHistory(undefined);setReadAttempt(n=>n+1)}}>重试读取详情</button></p>}
+    {(revised?.file_name||old?.file_name||item.file_name)&&<p><strong>{revised?.file_name??old?.file_name??item.file_name}</strong></p>}
     <p>{item.reason}</p><RepairFacts item={item}/>
-    <RepairImpact api={api} version={{run:item.run_id,target:item.target_node_run_id,file:item.source_artifact_id,hash:item.source_artifact_hash}}/>
+    {bound?<RepairImpact api={api} version={{run:item.run_id,target:item.target_node_run_id,file:bound.artifact_id,hash:bound.sha256}}/>:<p>{originalLabel}</p>}
     <p>返工范围　{scopes[item.suggested_scope] ?? '范围未确认'}</p>
     {history?.dispatch_blocks?.filter(block => !block.resolved_at).map(block =>
       <section key={block.node_run_id} aria-label="自动派发受阻">
@@ -251,7 +256,7 @@ function ReworkCard({ api, item, commands, plannerEnabled, onChanged, initialTar
     )}
     <details open={Boolean(initialTarget)}><summary>修改前后成果与版本</summary>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(min(220px,100%),1fr))', gap: 12 }}>
-        <section><h4>修改前</h4><p>{old?.file_name ?? (revised && frozenManifest ? '新增附件，没有原件' : '原成果记录')}</p>{old && <ArtifactContent api={api} artifact={old} />}</section>
+        <section><h4>修改前</h4><p>{old?.file_name ?? originalLabel}</p>{old && <ArtifactContent api={api} artifact={old} />}</section>
         <section><h4>修订成果</h4>{(candidates.length > 1 || (candidates.length > 0 && !revised)) && <label>选择修订成果<select className="ops-field" value={revised?.artifact_id ?? ''} onChange={e => setSelected(e.target.value)}>
           {!revised && <option value="" disabled>选择下一份待核对文件</option>}
           {candidates.map((a, index) => <option key={a.artifact_id} value={a.artifact_id}>{artifactVersionLabel(a, index)}</option>)}
@@ -264,7 +269,7 @@ function ReworkCard({ api, item, commands, plannerEnabled, onChanged, initialTar
       {revised && acquired?.mode==='download' && <label><input type="checkbox" checked={acknowledged} onChange={event=>setAcknowledged(event.target.checked)}/>我已核对下载的这一版</label>}
       {sealed.length>0 && <p>本轮已核对 {accepted.length} / {sealed.length} 份。</p>}
       <details><summary>查看成果版本记录</summary>
-        <p>原成果编号 <code>{item.source_artifact_id}</code> · SHA-256 <code>{item.source_artifact_hash}</code></p>
+        {bound?<p>原成果编号 <code>{bound.artifact_id}</code> · SHA-256 <code>{bound.sha256}</code></p>:<p>{originalLabel}</p>}
         {revised && <p>修订成果编号 <code>{revised.artifact_id}</code> · SHA-256 <code>{revised.sha256}</code></p>}
       </details>
       <button className="ops-button" type="button" disabled={interactionBusy || !left || !right} onClick={() => void compare()}>逐行对比修改</button>
@@ -273,7 +278,7 @@ function ReworkCard({ api, item, commands, plannerEnabled, onChanged, initialTar
     </details>
     {history?.impacts && history.impacts.length > 0 && <section><h4>受影响步骤</h4><RepairRange rows={history.impacts} render={i => <li key={i.node_run_id}>{i.node_id} · {i.released_at ? '已恢复' : '等待返工或验收'}{i.replacement_node_run_id && ' · 已有后续执行'}</li>}/></section>}
     <details><summary>返工与验收历史</summary>{history ? <><ol>{history.attempts.map(a => <li key={a.attempt_id}>第 {a.round_no} 轮 · {labels[a.status] ?? a.status}<p>{a.feedback}</p><p>{a.source_artifact_id} → {a.result_artifact_id ?? '等待修订成果'}</p><p>{a.created_at}</p></li>)}</ol><RepairRange rows={history.reviews} render={r => <li key={r.review_id}>第 {r.round_no} 轮 · {r.reviewer_actor} · {r.action === 'accept' ? '验收通过' : r.action === 'request_changes' ? '要求修改' : r.action === 'authorize' ? '授权返工' : r.action === 'reject' ? '不批准' : '升级处理'}<p>{r.note}</p>{r.artifact_id && <p>验收版本 {r.artifact_id} · {r.artifact_hash}</p>}<p>{r.created_at}</p></li>}/></> : <p>尚未读取历史。</p>}</details>
-    {commands && (pending || review || escalated) && <fieldset disabled={!canWrite || interactionBusy || !history || Boolean(unknownOperation)} style={{ border: 0, padding: 0 }}>
+    {commands && (pending || review || escalated) && <fieldset disabled={!canWrite || interactionBusy || !!readError || !history || Boolean(unknownOperation)} style={{ border: 0, padding: 0 }}>
       <label style={field}>具体修改意见或处理说明<textarea className="ops-field" value={note} onChange={e => setNote(e.target.value)} rows={3} /></label>
       {pending && manifest.originals.length>0 && <ManifestEditor sourceId={item.source_artifact_id} value={manifest} onChange={next=>{setChoices(Object.fromEntries(next.originals.map(file=>[file.artifact_id,file.action])));setAttachments(next.attachments.join('\n'))}}/>}
       {pending && item.suggested_scope==='replan_subgraph' && <button className="ops-button" type="button" disabled={!note.trim()} onClick={()=>void act('set_manifest')}>确认文件方案</button>}

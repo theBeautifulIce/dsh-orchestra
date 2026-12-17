@@ -1,3 +1,4 @@
+import { requireExecutionReceipts } from './queries/verified-receipts.ts'
 import { browseRepairs } from './rework-register.ts'
 import { repairAllowance } from './rework-budget.ts'
 import type { ReworkBrowse } from '../core/rework-register.ts'
@@ -177,6 +178,7 @@ function schedule(tx: Tx, secret: string, row: ReworkRequest, now: string, appro
   if (allowance.left <= 0 || row.round_no > row.max_rounds)
     throw new OrchError('FORBIDDEN', '返工预算或轮数已耗尽，需人工处理')
   if (!Number.isSafeInteger(workUnits) || workUnits < 1 || workUnits > allowance.left) throw new OrchError('FORBIDDEN','局部方案的执行工作量超过剩余返工预算')
+  requireExecutionReceipts(tx,secret,row.target_node_run_id)
   assertOrdinaryFileReworkTarget(tx,row.run_id,row.target_node_run_id)
   artifact(tx, row.run_id, row.target_node_run_id, row.source_artifact_id, row.source_artifact_hash, now)
   const manifest = readFileManifest(row.file_manifest_json)
@@ -237,6 +239,7 @@ export function createReworkHost(db: Db, secret: string, options: {clock?: Clock
       if (source.run_id !== target.run_id || source.node_id === target.node_id || !seen.has(source.node_id))
         throw new OrchError('FORBIDDEN', 'Agent 只能反馈当前运行中有依赖关系的上游成果')
     }
+    requireExecutionReceipts(tx,secret,target.node_run_id)
     assertOrdinaryFileReworkTarget(tx,body.run_id,target.node_run_id)
     artifact(tx, body.run_id, target.node_run_id, body.source_artifact_id, body.source_artifact_hash, now)
     evidence(tx, secret, actor, body.evidence_ids)
@@ -341,6 +344,7 @@ export function createReworkHost(db: Db, secret: string, options: {clock?: Clock
         else if (body.action === 'set_manifest') {
           if (typeof actor !== 'string' || !body.file_manifest || !['proposed','needs_human_approval'].includes(row.status))
             throw new OrchError('FORBIDDEN','只有负责人可在执行前确认文件方案')
+          requireExecutionReceipts(tx,secret,row.target_node_run_id)
           const manifest = validateFileManifest(tx,row.run_id,row.target_node_run_id,row.source_artifact_id,body.file_manifest,now)
           tx.run('UPDATE rework_requests SET file_manifest_json=?,revision=revision+1,updated_at=? WHERE request_id=?', [canonicalJson(manifest),now,row.request_id])
           row = loadReworkRequest(tx,row.request_id)
@@ -360,6 +364,8 @@ export function createReworkHost(db: Db, secret: string, options: {clock?: Clock
         else if (body.action === 'accept' || body.action === 'request_changes') {
           if (row.status !== 'awaiting_review' || !row.new_node_run_id)
             throw new OrchError('STALE_GENERATION', '修订尚未完成或不在验收阶段')
+          requireExecutionReceipts(tx,secret,row.target_node_run_id)
+          requireExecutionReceipts(tx,secret,row.new_node_run_id)
           if (typeof actor !== 'string') {
             const reviewer = bound(tx, actor), requester = row.requester_node_run_id ? loadNode(tx, row.requester_node_run_id) : null
             if (!requester || requester.node_id !== reviewer.node_id)
@@ -473,6 +479,8 @@ export function createReworkHost(db: Db, secret: string, options: {clock?: Clock
               event(tx, loadReworkRequest(tx, row.request_id), 'expired')
             }
             else if (row.status === 'scheduled' && row.new_node_run_id && loadNode(tx, row.new_node_run_id).status === 'done') {
+              requireExecutionReceipts(tx,secret,row.target_node_run_id)
+              requireExecutionReceipts(tx,secret,row.new_node_run_id)
               materializeReworkPreserved(tx, loadNode(tx,row.new_node_run_id), now)
               const attempt = tx.get<ReworkAttempt>('SELECT * FROM rework_attempts WHERE request_id=? AND round_no=?', [row.request_id,row.round_no])!
               const results = resolveReworkResults(tx,row.run_id,row.new_node_run_id,readFileManifest(attempt.file_manifest_json),now)

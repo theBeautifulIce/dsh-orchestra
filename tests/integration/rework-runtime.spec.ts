@@ -1,3 +1,4 @@
+import { appendNodeRunEvent } from '../../src/infra/db/ledger.ts'
 import { afterEach, describe, expect, it } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -28,6 +29,7 @@ function setup() {
   tx.run("INSERT INTO runs(run_id,task_id,status,workflow_id,workflow_version,created_at,updated_at) VALUES('r','t','running','w','1',?,?)",[now,now])
   tx.run('INSERT INTO workflow_versions(workflow_id,version,content_hash,definition_json,created_at) VALUES(?,?,?,?,?)',['w','1','h',JSON.stringify({edges:[{from:'a',to:'b'},{from:'a',to:'c'},{from:'b',to:'d'},{from:'c',to:'d'}]}),now])
   for (const [idx,id] of ['a','b','c','d','unrelated'].entries()) tx.run("INSERT INTO node_runs(node_run_id,run_id,node_id,seq,node_type,attempt,status,side_effect_policy,created_at,updated_at) VALUES(?,'r',?,?,'agent',1,'done','pure',?,?)",[id,id,idx,now,now])
+  for (const id of ['a','b','c','d','unrelated']) appendNodeRunEvent(tx,secret,id,'started',{})
   for (const id of ['a','b','c']) artifact(tx,id,id+'-v1')
  })
  return db

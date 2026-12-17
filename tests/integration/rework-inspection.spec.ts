@@ -1,3 +1,4 @@
+import { appendNodeRunEvent } from '../../src/infra/db/ledger.ts'
 import { beginPlanningEvidence } from '../../src/core/planning-evidence.ts'
 import { readRunUsage, usageParams } from '../../src/service/queries/run-usage.ts'
 import { expect, it, vi } from 'vitest'
@@ -174,6 +175,7 @@ it('a child run inspection inherits the current root task plan owner and rejects
       tx.run('INSERT INTO task_plans(plan_id,created_by,input_json,proposal_json,quality_json,content_hash,launch_operation_id,created_at) VALUES(?,?,\'{}\',\'{}\',\'{}\',?,?,?)',['plan','human:task-owner','hash',launch,now])
       tx.run("INSERT INTO runs(run_id,task_id,status,revision,parent_run_id,parent_node_run_id,root_run_id,workflow_id,workflow_version,created_at,updated_at) VALUES('child','t1','running',1,'r1','parent-control','r1','inspection','1',?,?)",[now,now])
       tx.run("INSERT INTO node_runs(node_run_id,run_id,node_id,seq,node_type,status,revision,side_effect_policy,created_at,updated_at) VALUES('child-node','child','n1',1,'agent','done',1,'pure',?,?)",[now,now])
+      appendNodeRunEvent(tx,TEST_SECRET,'child-node','started',{})
     })
     const bytes=Buffer.from('Child report')
     registerRunArtifact(db,{artifactId:'child-output',runId:'child',nodeRunId:'child-node',bytes,fileName:'child.md'})
@@ -202,5 +204,48 @@ it('shows the signed inspection fee exactly once and does not promote an opinion
     expect(journal.items[0]).toMatchObject({tokens:912,kind:'inspection',node_run_id:'nr1',escalation:false})
     expect(journal.items[0]?.resolution).toBeUndefined()
     expect(JSON.stringify(journal)).not.toContain('Report without timestamp')
+  }finally{db.raw.close()}
+})
+
+function loseHistory(db:ReturnType<typeof setup>['db']){
+  db.raw.exec(`DROP TRIGGER trg_node_run_events_no_delete;
+    DROP TRIGGER trg_node_run_chain_heads_no_delete;
+    DELETE FROM node_run_events WHERE node_run_id='nr1';
+    DELETE FROM node_run_chain_heads WHERE node_run_id='nr1'`)
+}
+
+it.each(['before','during'])('refuses a missing completed history %s model review without recreating it',async when=>{
+  const {db,now,body,rework}=setup()
+  try{
+    if(when==='before')loseHistory(db)
+    const planner=vi.fn(async()=>{
+      if(when==='during')loseHistory(db)
+      return {verdict:'changes',reason:'需要修改',expected_result:'补齐日期',preserve_requirements:[]}
+    })
+    await expect(createReworkInspectionHost(db,TEST_SECRET,rework,planner).inspect(body,owner,now)).rejects.toThrow(/签名记录/)
+    expect(planner).toHaveBeenCalledTimes(when==='before'?0:1)
+    expect(db.raw.prepare("SELECT count(*) AS n FROM node_run_events").get()).toMatchObject({n:0})
+    expect(db.raw.prepare("SELECT count(*) AS n FROM node_runs").get()).toMatchObject({n:1})
+    expect(db.raw.prepare("SELECT count(*) AS n FROM rework_requests").get()).toMatchObject({n:0})
+  }finally{db.raw.close()}
+})
+
+it('counts actual fees even when the first answer is unusable, without creating another opinion or approval',async()=>{
+  const {db,now,body,rework}=setup()
+  try{
+    let calls=0
+    const host=createReworkInspectionHost(db,TEST_SECRET,rework,async (_input,signal)=>{
+      beginPlanningEvidence('direct_model','rework',signal)?.finish('returned',{usage:{totalTokens:912}})
+      return ++calls===1?{unexpected:'bad'}:{verdict:'pass',reason:'符合要求'}
+    })
+    await expect(host.inspect(body,owner,now)).rejects.toThrow(/检查契约/)
+    expect(host.list('r1',owner).items).toHaveLength(0)
+    await host.inspect(body,owner,now)
+    await host.inspect(body,owner,now)
+    const journal=readRunUsage(db,TEST_SECRET,usageParams(new URL('http://localhost?run_id=r1'))).data.brain!
+    expect(journal).toMatchObject({count:2,tokens:1824})
+    expect(journal.items.find(row=>row.summary==='未取得有效结论')).toMatchObject({kind:'inspection',tokens:912})
+    expect(host.list('r1',owner).items).toHaveLength(1)
+    expect(calls).toBe(2)
   }finally{db.raw.close()}
 })
