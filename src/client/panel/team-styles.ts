@@ -51,6 +51,12 @@ export const TEAM_CSS = `
 .tm-page ol:not(.tm-members) { padding-inline-start:20px }
 .tm-page li { padding-block:6px }
 .tm-page em { background:var(--well);font-size:${font.helper}px;font-style:normal;padding:2px 6px;margin-left:6px }
+.tm-presets,.tm-match { display:flex;gap:8px 14px;align-items:center;flex-wrap:wrap;justify-content:space-between }
+.tm-presets { padding:14px;background:var(--well);border-inline-start:4px solid var(--ink) }
+.tm-presets p { font-size:${font.menu}px }
+.tm-match { grid-column:2/-1;align-items:center }
+.tm-match small { flex:1 1 160px }
+.tm-page .tm-match button { max-width:100%;overflow-wrap:anywhere }
 .tm-identity,.tm-versions { display:grid;grid-template-columns:1fr 2fr;gap:14px }
 .tm-page label:not(.tm-check) { display:grid;gap:6px;font-size:${font.menu}px;font-weight:600 }
 .tm-page label :is(input:not([type=checkbox]),select) { width:100%;font-size:${font.body}px;font-weight:400 }

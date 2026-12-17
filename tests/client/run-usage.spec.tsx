@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { recordedUsage } from '../../src/client/panel/usage-totals.ts'
 import { act } from 'react'
 import { expect, it } from 'vitest'
 import { RunUsageChart } from '../../src/client/panel/run-usage.tsx'
@@ -7,7 +8,7 @@ import { createResourcesApi } from '../../src/client/api/resources.ts'
 import { createFakeService, deferred, renderPanel, type FakeReply } from './harness.ts'
 import { emptyUsageTokens } from '../../src/core/role-metrics.ts'
 
-const summary = { tokens: 23, elapsed: 2500, calls: 2, attempts: 2, token_partial: false, elapsed_partial: false }
+const summary = { tokens: 23, elapsed: 2500, calls: 2, attempts: 2, calls_partial: false, token_partial: false, elapsed_partial: false }
 function reply(p: URLSearchParams, run = 'r1'): FakeReply {
   const role = p.get('group') === 'roles', elapsed = p.get('order') === 'elapsed'
   const row = { ...summary, id: 'id1', actor: '技术编辑', sequence: 1, node_id: 's1', title: role ? '技术编辑' : elapsed ? '最长步骤' : '核对数据' }
@@ -127,6 +128,7 @@ it('keeps the supervisor visible with a collapsed chart and links an escalation 
     await click('执行统计')
     await click('主脑记录')
     expect(view.text()).toContain('主脑用量')
+    expect(view.text()).toContain('本次已记录 64 Token')
     expect(view.findAll('.bj-path')[0]?.textContent).toContain('技术编辑→主脑审核→用户')
     await click('查看本次执行')
     await view.flush()
@@ -134,4 +136,16 @@ it('keeps the supervisor visible with a collapsed chart and links an escalation 
     expect(view.text()).toContain('第 2 次执行')
     expect(service.calls.every(call=>call.path==='/v1/run-usage')).toBe(true)
   } finally {view.unmount()}
+})
+
+it('keeps missing receipts distinct from zero and never overflows the recorded sum', () => {
+  const brain = { count:1, tokens:0, elapsed:100, page:1, planned:true, partial:false, items:[] }
+  const step = { ...summary, tokens:0 }
+  expect(recordedUsage({ total:step, brain })).toEqual({tokens:0,brain:0,partial:false})
+  expect(recordedUsage({ total:summary })).toEqual({tokens:23,brain:null,partial:true})
+  expect(recordedUsage({ total:{...step,tokens:null},brain:{...brain,tokens:5} }))
+    .toEqual({tokens:5,brain:5,partial:true})
+  expect(recordedUsage({ total:{...step,tokens:null} }).tokens).toBeNull()
+  expect(recordedUsage({ total:summary, brain:{...brain,tokens:Number.MAX_SAFE_INTEGER} }).tokens).toBeNull()
+  expect(recordedUsage({ total:summary, brain:{...brain,tokens:100,count:0} }).tokens).toBe(23)
 })

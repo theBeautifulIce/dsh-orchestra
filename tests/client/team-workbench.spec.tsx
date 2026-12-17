@@ -6,7 +6,7 @@ import type { TeamCommand } from '../../src/core/role-team.ts'
 import { applySteps, loadSteps } from '../../src/infra/db/migrate.ts'
 import { openDb } from '../../src/infra/sqlite/driver.ts'
 import { createTeamCommands } from '../../src/service/role-team-chat.ts'
-import { renderPanel, type PanelView } from './harness.ts'
+import { deferred, renderPanel, type PanelView } from './harness.ts'
 
 const clean: (() => void)[] = []
 afterEach(() => { while (clean.length) clean.pop()!(); vi.unstubAllGlobals() })
@@ -216,4 +216,106 @@ it('主脑直达本机审批设置，按来源及记录恢复审核列表的筛�
   expect(filter().value).toBe('工具2')
   expect(panel.findAll('.approval-row-open')).toHaveLength(1)
   expect(document.activeElement).toBe(panel.findAll('.approval-row-open')[0])
+})
+
+it('prepares editable teams from both entries without model calls, implicit reuse or early writes', async () => {
+  const { panel, click, inputs, requests } = await setup()
+  await click('角色管理')
+  await click('团队管理')
+  await click('＋ 新建团队')
+  await type(inputs()[0]!, '交付一队')
+  await type(inputs()[1]!, '保留测试目标')
+  await click('开发交付 · 5 岗')
+  expect(document.activeElement).toBe(inputs()[0])
+  expect((inputs()[0] as HTMLInputElement).value).toBe('交付一队')
+  expect((inputs()[1] as HTMLInputElement).value).toBe('保留测试目标')
+  expect(panel.findAll('.tm-members li')).toHaveLength(5)
+  expect(panel.text()).not.toContain('安全合规审查 · 4 岗')
+  await click('核对团队　→')
+  expect(requests.filter(c => c.action !== 'team-list')).toEqual([])
+  await click('确认创建')
+  const first = requests.find(c => c.action === 'team-save')
+  expect(first?.definition.members.map(m => [m.name,m.independent])).toEqual([
+    ['产品经理',false],['架构师',false],['开发工程师',false],['测试工程师',true],['交付经理',false],
+  ])
+  await click('编辑')
+  expect(panel.text()).not.toContain('开发交付 · 5 岗')
+  await click('取消编辑')
+  await click('放弃并离开')
+  await click('主脑')
+  await click('＋ 新建团队')
+  await click('开发交付 · 5 岗')
+  expect(button(panel,'核对团队　→').disabled).toBe(true)
+  for (const [i, member] of first!.definition.members.entries()) {
+    await click('复用「' + member.name + '」')
+    expect(document.activeElement).toBe(panel.findAll('.tm-members select')[i])
+  }
+  await click('核对团队　→')
+  await click('确认创建')
+  const second = requests.filter(c => c.action === 'team-save')[1]!
+  expect(second.definition.members.map(m => [m.kind,m.duty,m.independent])).toEqual(
+    first!.definition.members.map(m => ['existing',m.duty,m.independent]))
+  await click('＋ 新建团队')
+  await click('安全合规审查 · 4 岗')
+  await click('核对团队　→')
+  expect(panel.text()).toContain('合规复核员')
+  await click('返回编辑')
+  await click('取消编辑')
+  await click('放弃并离开')
+  expect(requests.filter(c => c.action === 'team-save')).toHaveLength(2)
+  expect(requests.some(c => c.action === 'team-propose')).toBe(false)
+})
+
+it('keeps same-ID runs separate, excludes unavailable receipts and discards a late page', async () => {
+  const pending = deferred<Response>()
+  const reads: string[] = []
+  let paused = false
+  const origin = (ledger: string) => ({
+    ledger_id: ledger, workspace_id: 'w', session_id: 's', source_state: ledger === 'lost' ? 'unavailable' : 'available',
+  })
+  const item = (id: string) => ({ origin: origin(id), task_id:'task', task:{
+    task_id:'task', title:id, status:'running', lane:'attention', current_run_id:'run', run_count:1,
+    step_total:1, step_done:0, open_decision_count:1, attention_reason:'待复核',
+  }})
+  const data = (ledger: string) => ok({
+    task_id: ledger === 'wrong' ? 'unrelated' : 'task', run_id:'run', group:'steps', order:'sequence', items:[],
+    total:{tokens:ledger === 'one' ? 100 : 300, token_partial:false},
+    brain:{tokens:ledger === 'one' ? 20 : 30, count:1, partial:false, planned:true},
+  })
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const params = new URL(String(input),'http://localhost').searchParams
+    const u = new URL(params.get('path')!, 'http://localhost')
+    if (u.pathname === '/v1/local-roles') return ok({teams:[],roles:[]})
+    if (u.pathname === '/v1/local-task-center') return ok({
+      items: u.searchParams.get('lane') ? ['one','two','wrong','lost'].map(item) : [],
+      total:4, decisions:[], pending_decisions:0, next_cursor:null,
+      lane_counts:{attention:4,running:0,upcoming:0,finished:0},workspaces:[{id:'w',label:'审阅'}],
+      ledger_count:4, unavailable_ledgers:0, captured_at:'2026-12-16T01:00:00Z',
+    })
+    if (u.pathname !== '/v1/run-usage') return ok({items:[]})
+    const ledger = params.get('ledgerId')!
+    reads.push([init?.method,params.get('scope'),ledger,u.searchParams.get('run_id')].join('/'))
+    return paused ? pending.promise : data(ledger)
+  })
+  const view = await renderPanel(<DshTaskCenter/>)
+  clean.push(view.unmount)
+  const click = async (name: string) => { await view.click(button(view,name)); await view.flush() }
+  await click('主脑')
+  expect(reads).toEqual([])
+  await click('查看本页用量')
+  expect(reads).toEqual(['one','two','wrong'].map(k => 'GET/task-center/'+k+'/run'))
+  expect(view.text()).toContain('本页已记录 450 Token')
+  expect(view.text()).toContain('主脑用量 50 Token')
+  expect(view.text()).toContain('2 项暂不可读')
+  expect(view.findAll('.mdesk-row').map(el=>el.querySelector('.md-usage b')?.textContent))
+    .toEqual(['120 Token','330 Token',undefined,undefined])
+  await click('收起本页用量')
+  paused = true
+  await click('查看本页用量')
+  expect(view.text()).not.toContain('450 Token')
+  await click('待处理4')
+  pending.resolve(data('one'))
+  await view.flush()
+  expect(view.text()).not.toContain('Token')
+  expect(button(view,'查看本页用量').getAttribute('aria-expanded')).toBe('false')
 })

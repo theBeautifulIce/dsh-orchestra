@@ -15,6 +15,10 @@ export const mindStyles=`
  box-shadow:inset 0 -4px #161616!important}
 [data-orchestra-style=endfield] .tm-page .mdesk .mdesk-nav button[aria-pressed=true] b{
  background:#fffa00;color:#161616;padding-inline:5px;line-height:1.3}
+.md-usage,.md-usage-bar{display:flex;align-items:center;flex-wrap:wrap;gap:4px 14px}
+.md-usage{font-size:14px;font-variant-numeric:tabular-nums;line-height:1.8}
+.md-usage-bar>div{flex:1 1 350px}
+.md-usage-bar:has([aria-expanded=true]){background:var(--well);padding:10px 14px}
 .mdesk-search{display:flex;gap:8px;flex-wrap:wrap}
 .mdesk-search input{flex:1 1 110px}
 .mdesk-row{padding-bottom:14px;border-bottom:1px solid var(--edge)}

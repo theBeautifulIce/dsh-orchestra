@@ -1,3 +1,4 @@
+import { recordedUsage } from './usage-totals.ts'
 import { BrainLog } from './brain-journal.tsx'
 import { Fragment, useEffect, useId, useRef, useState } from 'react'
 import { usageSort, usagePageSize, usageCallPage, type RunUsage, type UsageRow, type UsageQuery } from '../../core/run-usage.ts'
@@ -114,6 +115,7 @@ export function RunUsageChart({ api, taskId, runId, reload }: Props) {
     update({ ...base, group: 'roles', role: undefined, order: dest?.order ?? base.order, page: dest?.page ?? 1 }, rowSelector(dest?.index ?? 0))
   }
   const total = data?.total
+  const recorded = data?.brain?.count ? recordedUsage(data) : undefined
   return <section className="run-usage" aria-label="执行统计" ref={root}>
     <style>{usageStyles}</style>
     {data?.brain && <BrainLog journal={data.brain} loading={loading || changing}
@@ -128,6 +130,8 @@ export function RunUsageChart({ api, taskId, runId, reload }: Props) {
     <div className="ru-line ru-heading">
       <button type="button" className="ru-toggle" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
         <span aria-hidden="true">{open ? '−' : '+'}</span> 执行统计</button>
+      {recorded && <span>本次已记录 <strong>{recorded.tokens === null ? '未回传' : fmt(recorded.tokens) + ' Token'}</strong>
+        {recorded.partial && recorded.tokens !== null && ' · 部分'}</span>}
       {total && <><span>步骤用量 <strong>{fmt(total.tokens)}</strong> Token{total.tokens !== null && total.token_partial && ' · 部分'}</span>
         <span>执行耗时 <strong><Time value={total.elapsed}/></strong>{total.elapsed !== null && total.elapsed_partial && ' · 部分'}</span></>}
       {view?.error && <span role="status">{view.error} <button type="button" onClick={() => update({ ...query }, query.detail ? '.ru-row[aria-expanded=true]' : '.ru-toggle')}>重试</button>

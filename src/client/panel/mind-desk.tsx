@@ -1,3 +1,4 @@
+import { UsageFigures, useDeskUsage } from './desk-usage.tsx'
 import { DeskFollow } from './trace-review.tsx'
 import { useEffect, useRef, useState } from 'react'
 import { flowFocusTargets } from '../../core/task-flow-summary.ts'
@@ -13,7 +14,7 @@ import { mindStyles } from './mind-styles.ts'
 
 const lanes = {active:'在途任务',attention:'待处理',running:'执行中',upcoming:'待执行',finished:'已结束',brain:'工具审核记录'} as const
 type Tab = keyof typeof lanes
-export type MindView = { tab:Tab; query:string; pages:string[]; focus?:string; filter?:RegisterFilter }
+export type MindView = { tab:Tab; query:string; pages:string[]; usage?:boolean; focus?:string; filter?:RegisterFilter }
 export const firstMindView:MindView = {tab:'active',query:'',pages:[]}
 type Props = {
   client:ApiClient; apiFor(id:string):ResourcesApi; view:MindView; setView(next:MindView):void
@@ -48,6 +49,8 @@ export function MindDesk({client,view,setView,open,record,apiFor,manageable,sett
   const key=JSON.stringify([tab,cursor,query,refresh])
   const currentLoad=load?.key===key?load:undefined
   const page=currentLoad?.page
+  const showUsage=!!view.usage&&!records
+  const usage=useDeskUsage(showUsage?page:undefined,apiFor)
   const list=useRef<HTMLElement>(null)
   const restore=useRef(view.focus)
   const reset=()=>setView({tab,query,pages:[]})
@@ -120,6 +123,15 @@ export function MindDesk({client,view,setView,open,record,apiFor,manageable,sett
     {!currentLoad?<p role="status">正在读取任务…</p>:!page?<p role="alert">{currentLoad.error}
       <button onClick={()=>{reset();setRefresh(n=>n+1)}}>{cursor?'返回首页':'重试'}</button></p>:<>
       {page.unavailable_ledgers>0&&<p role="alert">有 {page.unavailable_ledgers} 个账本暂不可读。当前统计仅含可读取的任务。</p>}
+      {!records && page.items.length > 0 && <div className="md-usage-bar">
+        <button type="button" aria-expanded={showUsage} onClick={()=>setView({...view,usage:!showUsage})}>
+          {showUsage?'收起本页用量':'查看本页用量'}</button>
+        {showUsage && <div role="status">
+          <UsageFigures entry={usage?.total} summary/>
+          <small>仅含本页各任务的当前运行，主脑用量已计入。
+            {!!usage?.unavailable && <b>{usage.unavailable} 项暂不可读，未计入。请刷新监管记录。</b>}</small>
+        </div>}
+      </div>}
       {records?<RecordList key={key} kind="brain" items={page.records??[]} apiFor={r=>apiFor(r.origin.ledger_id)}
         identify={recordKey} origin={r=>label(r.origin)}
         filter={{value:view.filter,change:filter=>setView({...view,filter})}}
@@ -131,6 +143,7 @@ export function MindDesk({client,view,setView,open,record,apiFor,manageable,sett
               <small>{label(row.origin)}　·　{taskCardStatus(t).label}{t.step_total?'　'+(t.step_done??'—')+' / '+t.step_total+' 步':''}</small>
               <h3>{t.title}</h3>
               {summary&&<p>{summary}</p>}
+              {showUsage&&<UsageFigures entry={usage?.row(row)}/>}
               {t.current_run_id&&<DeskFollow key={t.current_run_id} api={apiFor(row.origin.ledger_id)} run={t.current_run_id}
                 task={row.task_id} updated={page} open={id=>visit(row,false,id)}/>}
               {t.attention_reason && t.attention_reason!==summary&&<p>{t.attention_reason}</p>}

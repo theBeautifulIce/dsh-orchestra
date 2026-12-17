@@ -83,4 +83,9 @@ export const usageStyles = `
   .run-usage .ru-options button{min-width:44px}
   .run-usage .ru-pages{gap:4px}
 }
+@container run-usage (max-width:370px){
+  .run-usage .ru-pages{display:grid;width:100%;grid-template-columns:34px minmax(45px,64px) auto minmax(40px,1fr) 34px}
+  .run-usage .ru-pages>span:first-child{grid-column:1/-1}
+  .run-usage .ru-pages input{width:100%;padding-inline:3px}
+}
 `

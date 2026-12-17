@@ -1,15 +1,25 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
+import { MatchingRole, TeamPresets } from './team-presets.tsx'
 import { existingMember, type TeamDefinition, type TeamDirectory, type TeamMember } from '../../core/role-team.ts'
 
 type Props = {
+  allowPresets: boolean
   view: TeamDirectory
   team: TeamDefinition
   change: (next: TeamDefinition) => void
 }
 
-export function TeamEditor({ view, team, change }: Props) {
+export function TeamEditor({ view, team, change, allowPresets }: Props) {
+  const name = useRef<HTMLInputElement>(null)
   const [filter, setFilter] = useState('')
   const members = team.members
+  const list = useRef<HTMLOListElement>(null)
+  const reused = useRef<number | null>(null)
+  useLayoutEffect(() => {
+    if (reused.current === null) return
+    list.current?.children[reused.current]?.querySelector('select')?.focus()
+    reused.current = null
+  }, [members])
   const update = (items: TeamMember[]) => change({ ...team, members: items })
   const replace = (index: number, item: TeamMember) => update(members.map((m, i) => i === index ? item : m))
   function move(index: number, by: number) {
@@ -21,8 +31,13 @@ export function TeamEditor({ view, team, change }: Props) {
     !members.some(m => m.kind === 'existing' && m.role_id === r.id))
   const choices = available.filter(r => r.name.includes(filter.trim()) || r.brief.includes(filter.trim()))
   return <div className="tm-form">
+    {allowPresets && !members.length && <TeamPresets team={team} apply={next => {
+      setFilter('')
+      change(next)
+      name.current?.focus()
+    }}/>}
     <div className="tm-identity">
-      <label>团队名称<input maxLength={64} value={team.name} placeholder="例如，开发交付团队"
+      <label>团队名称<input ref={name} maxLength={64} value={team.name} placeholder="例如，开发交付团队"
         onChange={e => change({ ...team, name: e.target.value })}/></label>
       <label>交付目标<input maxLength={600} value={team.goal} placeholder="可选，填写团队共同交付的成果"
         onChange={e => change({ ...team, goal: e.target.value })}/></label>
@@ -32,7 +47,7 @@ export function TeamEditor({ view, team, change }: Props) {
         onChange={e => change({ ...team, enabled: e.target.checked })}/>启用团队</label>
     </div>
     <p>顺序用于展示分工。独立复核表示该成员负责检查其他成员的交付物。</p>
-    <ol className="tm-members">
+    <ol className="tm-members" ref={list}>
       {members.map((member, i) => <li key={i} aria-label={'成员 ' + (i + 1)}>
         <span className="tm-number">{String(i + 1).padStart(2, '0')}</span>
         {member.kind === 'new'
@@ -54,6 +69,7 @@ export function TeamEditor({ view, team, change }: Props) {
           <button aria-label={'下移第 ' + (i + 1) + ' 位成员'} disabled={i === members.length - 1} onClick={() => move(i, 1)}>↓</button>
           <button className="tm-link" onClick={() => update(members.filter((_, n) => i !== n))}>移除</button>
         </div>
+        <MatchingRole member={member} roles={view.roles} reuse={next => { reused.current = i; replace(i, next) }}/>
       </li>)}
     </ol>
     {members.length < 32 && <div className="tm-add">

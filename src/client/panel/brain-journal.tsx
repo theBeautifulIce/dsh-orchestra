@@ -71,7 +71,7 @@ export function BrainLog({journal:j,loading,change,locate}:{
         </div>}
       </article>)}
       <div className="ru-line bj-bottom">
-        <span>主脑用量单列，耗时按调用累加。{!j.planned && '未计入规划用量。'}转交记录不代表当前仍待审批。</span>
+        <span>本次用量已合并步骤和主脑的已知记录。主脑耗时按调用累加。{!j.planned && '未计入规划用量。'}转交记录不代表当前仍待审批。</span>
         {j.count>brainPageSize && <div className="ru-line">
           <button type="button" disabled={loading||j.page<=1} onClick={()=>change(j.page-1)}>上一页</button>
           <span>{j.page} / {Math.ceil(j.count/brainPageSize)}</span>

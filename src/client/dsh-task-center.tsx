@@ -1,6 +1,6 @@
 import { GlobalWorkflows } from './panel/global-workflows.tsx'
 import { ResourcePicker, type ResourceSource } from './panel/resource-picker.tsx'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { PluginUpdates } from './panel/plugin-updates.tsx'
 import { DisplayPreferenceSettings } from './panel/display-preference-settings.tsx'
 import { centerClient, createCenterFetcher, localPanelBase, resolveCenterOrigin } from './dsh-task-center-api.ts'
@@ -139,7 +139,11 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
  useEffect(()=>{setTeamPlan(undefined);setSourceRoute(undefined);setResourceRoute(old=>old==='workflows'?old:undefined);setChosenSource('')},[sourceFetcher])
  useEffect(()=>{setPage(old=>({...EMPTY,workspaces:old.workspaces}));setError('')},[search,workspace,archived,cursor,decisionCursor,route])
  const apis=useRef(new Map<string,ReturnType<typeof createResourcesApi>>())
- const apiFor=(id:string)=>{let a=apis.current.get(id);if(!a){a=createResourcesApi(centerClient(id));apis.current.set(id,a)}return a}
+ const apiFor=useCallback((id:string)=>{
+    let api=apis.current.get(id)
+    if(!api){api=createResourcesApi(centerClient(id));apis.current.set(id,api)}
+    return api
+  },[])
  const commandsByLedger=useRef(new Map<string,ReturnType<typeof createTaskCommands>>())
  function commandsFor(id:string) {
   let commands=commandsByLedger.current.get(id)

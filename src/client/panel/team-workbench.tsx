@@ -22,7 +22,7 @@ type Props = {
   navigate: (mode: Props['mode'] | 'roles') => void
 }
 const targetOf = (entry?: TeamEntry) => entry ? { team_id: entry.id, base: entry.revision } : null
-const example = '创建一个开发交付团队，包含产品经理、开发工程师和独立复核员，明确每个角色的交付物。'
+const example = '创建一个开发交付团队，包含产品经理、架构师、开发工程师、测试工程师和交付经理。由测试工程师独立复核，明确每个角色的交付物。'
 
 export function TeamWorkbench({ mode, leaveGuard, navigate, onPlan, supervision }: Props) {
   const mind = mode === 'mind'
@@ -262,7 +262,8 @@ export function TeamWorkbench({ mode, leaveGuard, navigate, onPlan, supervision 
           </div>
         </section>}
         {draft ? <section className="tm-block">
-          <TeamEditor view={view} team={draft.team} change={team => { setError(''); setNotice(''); setDraft({ ...draft, team }) }}/>
+          <TeamEditor view={view} team={draft.team} allowPresets={!draft.original && !draft.proposal}
+            change={team => { setError(''); setNotice(''); setDraft({ ...draft, team }) }}/>
           <div className="tm-row tm-foot">
             <button onClick={() => leaveGuard.current?.(reset)}>取消编辑</button>
             <p>{text.trim() && parsed?.success ? '请先更新方案或清空指令' : issue}</p>
