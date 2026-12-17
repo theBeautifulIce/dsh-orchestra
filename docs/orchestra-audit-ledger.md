@@ -582,3 +582,10 @@ G1–G5 签署依赖的专项从 `01b3571` 开始。候选范围、默认联检�
 | [第 1 轮](audits/S6-flex-independent-audit-round1.md) | `7d0e90b6` | 待复验 | 0 | 3 | 3 | 模型恢复、目录、回执、预览、焦点和反馈 |
 | [第 2 轮](audits/S6-flex-independent-audit-round2.md) | `081df38f` | 待复验 | 0 | 1 | 1 | 合法返工后继误拦、已替代误报超时 |
 | [第 3 轮](audits/S6-flex-independent-audit-round3.md) | `e4feeb2a` | 通过 | 0 | 0 | 0 | 后继、迟报、签收和 22 条隔离用量记录 |
+
+### 分工建议与草稿管理 DRAFT
+
+| 轮次 | 候选 | 结论 | P0 | P1 | P2 | 复核要点 |
+| --- | --- | --- | --- | --- | --- | --- |
+| [第 1 轮](audits/S6-draft-independent-audit-round1.md) | `658b0aac` | 待复验 | 0 | 0 | 3 | 独立岗位冲突、预览和切换文件夹后选择丢失 |
+| [第 2 轮](audits/S6-draft-independent-audit-round2.md) | `30710f6d` | 通过 | 0 | 0 | 0 | 合并校验、恢复上下文、离开确认及撤销 |
