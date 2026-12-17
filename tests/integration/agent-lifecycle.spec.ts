@@ -17,6 +17,26 @@ import { freshLedger, seed, TEST_SECRET } from '../fixtures/ledger.ts'
 
 const NOW = '2026-11-13T03:00:00.000Z'
 
+it('reports a displaced monitored turn as stale even after rework clears the session',()=>{
+  const {db,dir}=freshLedger()
+  try{
+    seed(db)
+    const lease=withTx(db,tx=>{
+      tx.run("UPDATE node_runs SET status='queued',attempt=1 WHERE node_run_id='nr1'")
+      const lease=acquireLease(tx,TEST_SECRET,{nodeRunId:'nr1',ownerEpoch:db.epoch,leaseTtlMs:1000,now:NOW})
+      tx.run("UPDATE node_runs SET status='superseded',lease_id=NULL,executor_agent_id=NULL,executor_session_id=NULL WHERE node_run_id='nr1'")
+      return lease
+    })
+    const binding={nodeRunId:'nr1',attempt:1,actionGeneration:lease.actionGeneration,executorAgentId:'agent',executorSessionId:'session'}
+    const bridge=new BridgeClient({async request(){throw Error('unexpected dispatch')},async *listen(){}})
+    const sup=superviseOrdinaryAttempt({db,secret:TEST_SECRET,bridge,binding,
+      clock:new ScriptedClock('fixture-boot',{wallClockMs:Date.parse(NOW)}),leaseId:lease.leaseId,
+      ownerEpoch:db.epoch,nowAt:()=>NOW,timeoutMs:100,unknownWatchdogMs:120000})
+    expect(sup.mayUseTools()).toBe(false)
+    expect(()=>sup.poll()).toThrow(expect.objectContaining({code:'STALE_GENERATION'}))
+  }finally{db.raw.close();rmSync(dir,{recursive:true,force:true})}
+})
+
 it.each([
   { observedRunning: true, hasToolCall: true, expected: 'stopping' },
   { observedRunning: true, hasToolCall: false, expected: 'stopping' },

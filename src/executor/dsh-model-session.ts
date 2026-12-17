@@ -91,6 +91,25 @@ export function observedModel(events: ReturnType<DshAgent['session']['snapshotEv
 
 type DshEvents = ReturnType<DshAgent['session']['snapshotEvents']>
 
+export type ModelObservation={sessionId:string;nodeRunId:string;attempt:number;provider:string;model:string;reasoning_effort?:string|null}
+
+/** A final report and a confirmed stop can observe the same session headers.
+ * Report each verified request once, including attempts displaced before their final turn. */
+export function modelUseObserver(emit?: (use:ModelObservation)=>void) {
+  const last=new WeakMap<object,number>()
+  return (step:{nodeRunId:string;attempt:number;route:PinnedModel},sessionId:string,events:DshEvents)=>{
+    const requests=observedModel(events,step.route)
+    if(emit)for(const event of events){
+      if(event.type!=='request/header'||event.seq<=(last.get(step)??-1))continue
+      const request=event.data.header.config
+      last.set(step,event.seq)
+      emit({sessionId,nodeRunId:step.nodeRunId,attempt:step.attempt,provider:request.provider,model:request.model,
+        ...(request.reasoningEffort===undefined?{}:{reasoning_effort:request.reasoningEffort})})
+    }
+    return requests
+  }
+}
+
 export function readJsonOutput(events: DshEvents, planning = false): unknown {
   const reason = events.findLast((event) => event.type === 'turn/end')?.data.reason
   if (reason?.kind !== 'completed') {

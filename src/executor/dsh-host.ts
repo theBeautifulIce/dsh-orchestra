@@ -61,7 +61,7 @@ import {
   childOptions,
   requireLiveParent,
   requireAvailableModel,
-  observedModel,
+  observedModel, modelUseObserver, type ModelObservation,
   readJsonOutput,
   prompt,
 } from './dsh-model-session.ts'
@@ -133,7 +133,7 @@ const privateCaptureInput = z.strictObject({ action: z.literal('capture_brain') 
 export function createDshExecutor(options: ExecutionCatalogOptions & {
   context: Context
   parentForNode(nodeRunId: string): DshAgent | undefined
-  onModelUse?: (usage: { sessionId: string; nodeRunId: string; attempt: number; provider: string; model: string; reasoning_effort?: string | null }) => void
+  onModelUse?: (usage: ModelObservation) => void
   collaboration?: (binding: DshCollaborationBinding, input: unknown) => unknown
   coordination?: Pick<RunCoordination, 'call' | 'updates'>
   runNote?: (binding: RunNoteBinding, input: unknown, requestId: string, now: string) => unknown
@@ -154,6 +154,7 @@ export function createDshExecutor(options: ExecutionCatalogOptions & {
   onRoleHumanDecision?: (receipt: import('../core/execution-permissions.ts').RoleHumanReceipt) => void
   onNativeApprovalPending?: (input: { nodeRunId: string; executorSessionId: string; callId: string; tool: string; mode: 'brain' | 'user'; requiresHuman: true }) => (() => void) | void
 }) {
+  const observeUse = modelUseObserver(options.onModelUse)
   const reviewNative = createDshReview(options.context.llm)
   async function reviewBusinessCall(parent:DshAgent,task:string|undefined,tool:string,args:unknown,policy:NativeExecutionPolicy,effect:NativeReviewReceipt['declared_effect'],signal:AbortSignal,live:()=>void) {
     const reviewSignal=AbortSignal.any([signal,AbortSignal.timeout(NATIVE_REVIEW_TIMEOUT_MS)])
@@ -1160,12 +1161,7 @@ export function createDshExecutor(options: ExecutionCatalogOptions & {
         report = corrected
       }
       const events = agent.session.snapshotEvents()
-      const requests = observedModel(events, child.route)
-      for (const request of requests) {
-        options.onModelUse?.({ sessionId: agent.session.id, nodeRunId: child.nodeRunId,
-          attempt: child.attempt, provider: request.provider, model: request.model,
-          ...(request.reasoningEffort === undefined ? {} : { reasoning_effort: request.reasoningEffort }) })
-      }
+      const requests = observeUse(child,agent.session.id,events)
       const completion = child.nativeMode ? readExecutionCompletion(report) : undefined
       // A refused post-deadline call cannot justify success. Keep an honest
       // incomplete report so the stopped pure attempt can report its failure.
@@ -1270,7 +1266,7 @@ export function createDshExecutor(options: ExecutionCatalogOptions & {
       if (!child.sent) return
       const events = child.handle.agent.session.snapshotEvents()
       if (!events.some((event) => event.type === 'request/header')) return child.auxiliaryUsage?.length ? modelUse(child, events, []) : undefined
-      return modelUse(child, events, observedModel(events, child.route))
+      return modelUse(child, events, observeUse(child,child.handle.agent.session.id,events))
     },
     async request<T>(method: string, input: unknown): Promise<T> {
       if (method === 'executor.spawn') return await spawn(input as SpawnParams) as T

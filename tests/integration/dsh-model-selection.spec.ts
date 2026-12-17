@@ -341,3 +341,21 @@ it('分别固定同名模型的供应商与思考档，并核验并行子会话�
     })
   } finally { await host.close() }
 })
+
+it('observes each verified request once across interrupted stops and repeated final snapshots',async()=>{
+  const {modelUseObserver}=await import('../../src/executor/dsh-model-session.ts')
+  const observed=vi.fn()
+  const notify=modelUseObserver(observed)
+  const route={provider:'local',model:'reader'}
+  const child={nodeRunId:'step',attempt:1,route}
+  const events=(ids:number[],provider='local')=>ids.map(seq=>({seq,type:'request/header',data:{header:{config:{...route,provider}}}})) as unknown as Parameters<typeof notify>[2]
+  expect(notify(child,'first',events([1]))).toHaveLength(1)
+  notify(child,'first',events([1]))
+  notify(child,'first',events([1,6]))
+  expect(observed).toHaveBeenCalledTimes(2)
+  expect(()=>notify(child,'first',events([8],'other'))).toThrow()
+  expect(observed).toHaveBeenCalledTimes(2)
+  notify({...child,attempt:2},'second',events([1]))
+  expect(observed).toHaveBeenCalledTimes(3)
+  expect(observed).toHaveBeenLastCalledWith({sessionId:'second',nodeRunId:'step',attempt:2,...route})
+})

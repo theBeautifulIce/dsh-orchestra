@@ -63,13 +63,14 @@ function planRoute(tx:ReadTx,node:NodeRunRow,profiles:Profiles){
 function available(tx:ReadTx,n:NodeRunRow){
   return !n.fence_state && !!tx.get(`SELECT 1 FROM node_runs n JOIN runs r USING(run_id) JOIN tasks t USING(task_id)
     WHERE n.node_run_id=? AND n.run_id=? AND n.cancel_requested_at IS NULL AND n.replacement_node_run_id IS NULL
-      AND n.origin_node_run_id IS NULL AND r.cancel_requested_at IS NULL
+      AND r.cancel_requested_at IS NULL
       AND r.status='running' AND t.current_run_id=r.run_id AND t.operator_paused_at IS NULL`,[n.node_run_id,n.run_id])
     && !reworkBlocksNode(tx,n.node_run_id)
 }
 export function previewChoice(tx:ReadTx,secret:string,node:NodeRunRow,profiles:Profiles):ChoiceView{
   if(node.status!=='queued'||node.lease_id||!available(tx,node))return locked('此步骤已派发或不可调整。正在运行的执行保持原模型。')
-  if(node.attempt!==1||node.parent_node_run_id||node.node_id!==resolvePinnedNodeId(tx,node.node_run_id))
+  if(node.attempt!==1||node.parent_node_run_id||node.node_id!==resolvePinnedNodeId(tx,node.node_run_id)||
+    tx.get('SELECT 1 FROM node_runs WHERE node_run_id=? AND origin_node_run_id IS NOT NULL',[node.node_run_id]))
     return locked('备选只适用于计划中的首次执行。重试与返工沿用批准范围。')
   const route=planRoute(tx,node,profiles)
   if(!route)return locked('此步骤没有可用的备选模型。可在新计划的「选择团队与分工」中预先指定。')

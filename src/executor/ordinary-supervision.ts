@@ -1,3 +1,4 @@
+import { OrchError } from '../core/errors.ts'
 import { deadlineFromAnchors, deadlineFromRow, deadlineFromSample, type ClockProvider } from '../core/clock.ts'
 import { progressWindow } from './progress-review.ts'
 import { appendNodeRunEvent, assertChainIntact } from '../infra/db/ledger.ts'
@@ -103,7 +104,17 @@ export function superviseOrdinaryAttempt(deps: {
 
   function poll(finalReport?: BridgeEvent): boolean {
     const row = current()
-    if (!row || finalDeadline() <= performance.now() || remaining(row) <= 0) return false
+    if (!row || row.status==='superseded') {
+      // A rework claim can clear the session before the final bridge turn.
+      // The old turn cannot be applied and the attempt did not time out.
+      const last=row??readNode.get(binding.nodeRunId) as ExecutionRow|undefined
+      if(!deps.signal?.aborted && last?.status==='superseded' && last.attempt===binding.attempt &&
+        last.action_generation===binding.actionGeneration && last.owner_epoch===deps.ownerEpoch){
+        throw new OrchError('STALE_GENERATION','该次执行已被替代，不能再提交旧回报')
+      }
+      return false
+    }
+    if (finalDeadline() <= performance.now() || remaining(row) <= 0) return false
     if (!finalReport && review.enabled() && mayUse(row) && performance.now() >= review.due()) {
       const observation = bridge.liveAttempt({ ...binding, rearmGeneration: row.rearm_generation })
       if (observation?.progress && (observation.observedRunning || observation.hasToolCall)) {

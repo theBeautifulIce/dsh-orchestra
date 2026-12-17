@@ -199,10 +199,33 @@ async function verifyInDsh(context) {
       escalation = { assessment_path: explicitDiagnosis ? 'operator-confirmed HTTP diagnosis' : 'automatic pre-dispatch diagnosis',
         rejected, diagnosis, stronger_session: session }
     }
-    await call('/v1/rework/review',{operation_id:uuidv7(),request_id:human.request_id,expected_revision:human.revision,action:'accept',note:'第三章修改符合要求',artifact_id:finalArtifact.artifact_id,artifact_hash:finalArtifact.sha256})
+    // The owner's exact final review also closes the matching delivery hold.
+    // A stale artifact or another operator must never be able to release it.
+    const getHold = async () => (await call('/v1/rework/holds?run_id='+runId)).items.find(h=>h.node_id==='c')
+    const beforeHold=await getHold()
+    assert.equal(beforeHold.status,'held')
+    assert.equal(beforeHold.node_run_id,finalNode.node_run_id)
+    const reviewBody={operation_id:uuidv7(),request_id:human.request_id,expected_revision:human.revision,
+      action:'accept',note:'第三章修改符合要求',artifact_id:finalArtifact.artifact_id,artifact_hash:finalArtifact.sha256}
+    const reviewPath='/v1/rework/review'
+    if(stage==='S6')await assert.rejects(call(reviewPath,reviewBody,'other'),{code:'FORBIDDEN'})
+    await assert.rejects(call(reviewPath,{...reviewBody,operation_id:uuidv7(),artifact_id:report1.artifact_id,artifact_hash:report1.sha256}),
+      {code:'STALE_GENERATION'})
+    assert.deepEqual(await getHold(),beforeHold)
     assert.equal((await call('/v1/runs/get?run_id='+runId)).status,'running','manual hold must prevent premature success')
-    await call('/v1/rework/hold',{operation_id:uuidv7(),run_id:runId,node_run_id:finalNode.node_run_id,action:'accept',artifact_id:finalArtifact.artifact_id,sha256:finalArtifact.sha256})
-    await call('/v1/runs/dispatch',{runId,nodes:{}})
+    const accepted=await call(reviewPath,reviewBody)
+    assert.equal(accepted.status,'closed')
+    assert.deepEqual(await call(reviewPath,reviewBody),accepted)
+    const signed=await getHold()
+    assert.equal(signed.hold_id,beforeHold.hold_id)
+    assert.equal(signed.revision,beforeHold.revision+1)
+    assert.equal(signed.status,'accepted')
+    assert.equal(signed.node_run_id,finalNode.node_run_id)
+    assert.equal(signed.artifact_id,finalArtifact.artifact_id)
+    assert.equal(signed.sha256,finalArtifact.sha256)
+    assert.deepEqual(signed.pending,[])
+    assert.equal(signed.reviewed_files.length,1)
+    assert.equal(signed.reviewed_files[0].sha256,finalArtifact.sha256)
     const closed=await call('/v1/runs/get?run_id='+runId)
     assert.equal(closed.status,'succeeded')
     const before=await call('/v1/artifacts/content?run_id='+runId+'&artifact_id='+v1.artifact_id+'&mode=preview')

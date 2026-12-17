@@ -23,6 +23,7 @@ import { materialGrant,readMaterial } from '../../src/service/plan-materials.ts'
 import { defaultRole } from '../../src/core/fixed-role.ts'
 import { uuidv7 } from '../../src/core/ids.ts'
 import { executionFeedbackContext } from '../../src/service/rework-execution.ts'
+import { createNodeRun } from '../../src/service/commands/nodes.ts'
 import { transitionNode } from '../../src/service/commands/node-state.ts'
 import { acquireNodeRunInTx } from '../../src/service/commands/runtime.ts'
 import { acquireLease, releaseLease, loadNodeRun } from '../../src/service/commands/lease.ts'
@@ -934,8 +935,18 @@ it.each(['restart','retry_failed'] as const)('enforces the approved pair before 
         acquireLease(tx,secret,{nodeRunId:id,ownerEpoch:db.epoch,now,leaseTtlMs:60_000})
         const row=loadNodeRun(tx,id)
         const acquire=()=>resolveModelAssignment(tx,db,row,routing,(all,base)=>service.select(tx,row,all,base,now))
-        if(expected)expect(acquire()).toMatchObject({model_ref:'primary',provider:'local',model:'primary',requires_usage_receipt:true})
-        else expect(acquire).toThrow()
+        if(expected){
+          expect(acquire()).toMatchObject({model_ref:'primary',provider:'local',model:'primary',requires_usage_receipt:true})
+          releaseLease(tx,{nodeRunId:id,now})
+          tx.run("UPDATE node_runs SET status='superseded' WHERE node_run_id=?",[id])
+          const next=uuidv7()
+          createNodeRun(tx,{newNodeRunId:next,runId:run.run_id,nodeId:row.node_id,seq:row.seq,nodeType:'agent',
+            attempt:2,originNodeRunId:id,previousActionGeneration:row.action_generation,preserveOriginSideEffectPolicy:true,now})
+          acquireLease(tx,secret,{nodeRunId:next,ownerEpoch:db.epoch,now,leaseTtlMs:60_000})
+          const successor=loadNodeRun(tx,next)
+          const routed=resolveModelAssignment(tx,db,successor,routing,(all,base)=>service.select(tx,successor,all,base,now))
+          expect(routed).toMatchObject({model_ref:'primary',provider:'local',requires_usage_receipt:true})
+        }else expect(acquire).toThrow()
         throw rollback
       })}catch(err){if(err!==rollback)throw err}
     }
