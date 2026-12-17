@@ -38,6 +38,7 @@ ${TASK_DETAIL_CONTROLS_CSS}
 .task-search { display: flex; gap: 6px; min-width: 0; max-width: 100%; }
 .task-search input { box-sizing: border-box; max-width: 100%; }
 .task-board-scroll { container-type: inline-size; overflow-x: auto; min-width: 0; padding: 1px 1px 5px; }
+.task-board > .task-column:only-child { grid-column: 1 / -1; }
 .task-board { display: grid; grid-template-columns: repeat(4, minmax(140px, 1fr)); gap: 14px; align-items: stretch; }
 .task-column { min-width: 0; min-height: 258px; display: flex; flex-direction: column; gap: 12px; padding: 12px; background: #f8fafc; border: 1px solid ${COLOR.line}; border-radius: 12px; }
 .task-column-title { display: flex; align-items: center; justify-content: space-between; gap: 5px; min-height: 27px; margin: 0 0 1px; padding-bottom: 7px; border-bottom: 1px solid ${COLOR.line}; font-size: ${FONT_PX.body}px; }

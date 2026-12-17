@@ -21,6 +21,7 @@ export type PanelHostProps = {
   /** 首屏路由；不给就是任务页。 */
   initialRoute?: PanelRoute
   initialWorkflowId?: string
+  leaveGuard?: PanelAppProps['leaveGuard']
   onGlobalNavigate?: PanelAppProps['onGlobalNavigate']
   initialLocation?: PanelReceiptLocation
   initialTaskId?: string
@@ -91,7 +92,7 @@ export function PanelHost(props: PanelHostProps): ReactElement {
         ...previous,
         serviceConnected: true,
         protocolMismatch: false,
-        phase: typeof result.data.phase === 'string' ? result.data.phase : previous.phase,
+        phase: typeof result.data.phase === 'string' ? result.data.phase : undefined,
         memoryEnabled: typeof result.data.memory_enabled === 'boolean' ? result.data.memory_enabled : undefined,
         memoryProposalOnly: result.data.memory_proposal_only === true,
         modelRoutingEnabled: result.data.model_routing_enabled === true,
@@ -115,6 +116,7 @@ export function PanelHost(props: PanelHostProps): ReactElement {
       setStatus((previous) => ({
         ...previous,
         serviceConnected: mismatch,
+        phase: undefined,
         protocolMismatch: mismatch ? true : undefined,
       }))
       return false
@@ -147,6 +149,7 @@ export function PanelHost(props: PanelHostProps): ReactElement {
     initialRoute={props.initialRoute}
     initialWorkflowId={props.initialWorkflowId}
     onGlobalNavigate={props.onGlobalNavigate}
+    leaveGuard={props.leaveGuard}
     initialLocation={props.initialLocation}
     initialTaskId={props.initialTaskId}
     initialTaskAction={props.initialTaskAction}

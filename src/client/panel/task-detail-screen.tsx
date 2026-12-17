@@ -10,6 +10,7 @@ import { ModelEscalation } from './model-escalation.tsx'
 import { useEffect, useRef, useState } from 'react'
 import { stopDecisionText } from '../../core/stop-decision-summary.ts'
 import { taskDetailRead } from '../api/task-detail-read.ts'
+import { StartMemory } from './start-memory.tsx'
 import { ApiError } from '../api/client.ts'
 import type { TaskCommands } from '../api/task-commands.ts'
 import type { createTaskTriggerCommands } from '../api/task-trigger-commands.ts'
@@ -359,11 +360,13 @@ function TaskTriggerCard({ api, task, commands, reloadVersion }: {
     <dl className="task-run-facts">
       <div><dt>{scheduled ? '排期' : '事件类型'}</dt><dd>{scheduled ? `每天 ${trigger.daily_time}` : trigger.event_type}</dd></div>
       <div><dt>{scheduled ? '下次触发' : '触发器状态'}</dt><dd>{!trigger.enabled ? '已暂停'
+        : trigger.workflow_available === false ? '绑定流程不可用，触发将跳过'
         : scheduled ? (trigger.next_fire_at ? formatTaskDate(trigger.next_fire_at, zone) : '暂无排期') : '等待匹配事件'}</dd></div>
       {zone && <div><dt>时区</dt><dd>{zone}</dd></div>}
       {trigger.last_fired_at && <div><dt>上次触发</dt><dd>{formatTaskDate(trigger.last_fired_at, zone)}</dd></div>}
     </dl>
-    {commands && <PanelCommandButton disabled={writing} style={{ ...quietButtonStyle, marginTop: 9 }} onClick={() => { void toggle(trigger) }}>
+    {trigger.workflow_available === false && <p role="status" className="ops-meta">流程 {trigger.workflow_id} · v{trigger.workflow_version} 已停用或不可用。请先在流程管理中恢复该版本。</p>}
+    {commands && <PanelCommandButton disabled={writing || (!trigger.enabled && trigger.workflow_available === false)} style={{ ...quietButtonStyle, marginTop: 9 }} onClick={() => { void toggle(trigger) }}>
       {writing ? '正在更新…' : trigger.enabled ? '暂停触发' : '恢复触发'}
     </PanelCommandButton>}
     {writeError && <p role="alert" data-orchestra-motion="notice" style={mutedStyle}>{writeError}</p>}
@@ -453,44 +456,6 @@ function TaskOrchestration({ api, task, run, reloadVersion, reworkEnabled, onOpe
 const stepCounts = (run: RunSummary) => run.step_counts ?? run.counts
 const doneCount = (run: RunSummary) => stepCounts(run)?.find((count) => count.status === 'done')?.count ?? 0
 const stepTotal = (run: RunSummary) => (run.step_counts ?? run.counts ?? []).reduce((sum, count) => sum + count.count, 0) || run.total
-function StartMemory({ runId, commands, onOpenMemory }: { runId: string; commands: TaskCommands; onOpenMemory: () => void }) {
-  const [reason, setReason] = useState('')
-  const [operationId, setOperationId] = useState<string>()
-  const [state, setState] = useState<'idle' | 'busy' | 'unknown' | 'done' | 'error'>('idle')
-  const [errorText, setErrorText] = useState('')
-
-  async function submit() {
-    const id = operationId ?? newOperationId()
-    setOperationId(id)
-    setState('busy')
-    try {
-      await commands.startMemory(runId, reason.trim(), id)
-      setState('done')
-    } catch (error) {
-      if (error instanceof ApiError && error.code === 'OPERATION_OUTCOME_UNKNOWN') {
-        setState('unknown')
-      } else {
-        setOperationId(undefined)
-        setState('error')
-        setErrorText(error instanceof Error ? error.message : '暂时无法发起记忆整理。')
-      }
-    }
-  }
-
-  return <details style={{ marginTop: 18 }}>
-    <summary>整理为记忆</summary>
-    {state === 'done'
-      ? <><p role="status">已取得整理回执，可在记忆页查看批次状态。</p><button type="button" style={quietButtonStyle} onClick={onOpenMemory}>查看记忆批次</button></>
-      : <form onSubmit={(event) => { event.preventDefault(); void submit() }} style={{ display: 'grid', gap: 8, marginTop: 8 }}>
-        <label style={{ display: 'grid', gap: 6 }}>希望下次复用什么？<textarea className="ops-field" rows={3} style={{ width: '100%', resize: 'vertical' }} value={reason} required maxLength={500} placeholder="例如：保留这次核对数据口径的步骤和验证依据" disabled={state === 'busy' || state === 'unknown'} onChange={(event) => setReason(event.target.value)} /></label>
-        <p style={mutedStyle}>系统会从本次运行提议记忆条目。请在审批中心核对，获批条目的写入结果可在「记忆」中查看。</p>
-        {state === 'error' && <p role="alert" data-orchestra-motion="notice">{errorText}</p>}
-        {state === 'unknown' && <p role="status">结果暂不可确认。再次查询会保留原回执编号。</p>}
-        <PanelCommandButton type="submit" disabled={state === 'busy' || !reason.trim()}>{state === 'unknown' ? '查询或重试' : '发起整理'}</PanelCommandButton>
-      </form>}
-  </details>
-}
-
 function ArchiveAction({ task, commands, onChange }: { task: TaskSummary; commands: TaskCommands; onChange?: () => void }) {
   const [confirm, setConfirm] = useState(false)
   const [busy, setBusy] = useState(false)

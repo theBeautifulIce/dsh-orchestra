@@ -1,3 +1,4 @@
+import { useSettingsEdit } from './settings-drafts.tsx'
 import { useEffect, useState, type Ref } from 'react'
 import type { ApiClient } from '../api/client.ts'
 import { postWithOperationReceipt } from '../api/commands.ts'
@@ -143,6 +144,7 @@ export function ModelRoutingSettings({ client, reloadVersion = 0, onSnapshot, pl
   const capacityFor = (profile: ModelCatalogProfile) => capacityOf(profile.ref)
     ?? (profile.host_capacity === undefined ? profile.capacity : profile.host_capacity)
   const dirty = plannerChanged || changedEfforts.length + changedNotes.length + changedCapacities.length + changedDefaults.length > 0
+  useSettingsEdit('模型分配', dirty, busy)
   const unavailableDrafts = modelDrafts.size - changedModels.length
   const locked = busy || loadedVersion !== version
   const updateModel = (ref: string, update: (draft: ModelDraft) => ModelDraft) => setModelDrafts((current) => {

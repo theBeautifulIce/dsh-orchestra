@@ -499,8 +499,10 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
         if(previous && !previous.requirements_contract && options.interpret && input.requirements_contract)
           throw new OrchError('CONFIRMATION_REQUIRED','历史草稿须从原始需求重新准备待确认计划',{reason:'handoff_contract_invalid',fields:['requirements_contract']})
         if (!input.requirements_contract && options.interpret) {
+          // The interpreter owns the idle clock because only it sees model output.
+          // This outer limit still bounds an unresponsive or non-streaming adapter.
           const interpreted = await callPlanningStage(signal => options.interpret!(structuredClone(input), signal, previous && structuredClone(previous),budget), caller,
-            { timeout: '需求解释超过处理时限', failure: '暂时未能解释任务需求', stage: 'requirements_preparation' }, budget.task)
+            { timeout: '需求解释超过处理时限', failure: '暂时未能解释任务需求', stage: 'requirements_preparation' }, budget.task, null)
           const result = planInputSchema.safeParse(interpreted)
           if (!result.success || !result.data.requirements_contract) {
             throw new OrchError('PAYLOAD_SCHEMA_INVALID', '需求解释缺少完整的结构化约束，请补充后重新规划')

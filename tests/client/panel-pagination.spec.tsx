@@ -33,6 +33,26 @@ function loadMore(view: { findAll: (selector: string) => Element[] }): Element {
 }
 
 describe('收到 reload 之后重新从第一页取数', () => {
+  it.each(['CURSOR_EXPIRED','CURSOR_FILTER_MISMATCH'])('任务翻页遇到 %s 时刷新首页，清除筛选后不继承分组', async code=>{
+    const cursors: Array<string|null> = []
+    const {api,service}=apiFrom(({params})=>{
+      cursors.push(params.get('cursor'))
+      if(params.has('cursor'))return {ok:false,error:{code,message:'游标不可用',retryable:false}}
+      return {ok:true,data:page([taskSummary({title:'待处理项目',lane:'attention'})],'old')}
+    })
+    const view=await renderPanel(<TaskListScreen api={api} onSelectTask={noop} initialLane="attention"/>)
+    try {
+      await view.click(loadMore(view))
+      await view.flush()
+      expect(view.text()).toContain('列表已变化，已返回第一页')
+      expect(view.text()).not.toContain('查询失败')
+      expect(cursors).toEqual([null,null,'old',null])
+      await view.click(view.findAll('button').find(el=>el.textContent==='清除筛选')!)
+      await view.flush()
+      expect(service.calls.at(-1)?.params.has('lane')).toBe(false)
+      expect(view.text()).not.toContain('列表已变化')
+    } finally {view.unmount()}
+  })
   it('任务页在第二页收到 reload：从首页重建已加载窗口并移除已归档行', async () => {
     const first = taskSummary({ task_id: 't1', title: '任务一' })
     const second = taskSummary({ task_id: 't2', title: '任务二' })

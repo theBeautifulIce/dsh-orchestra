@@ -221,7 +221,7 @@ it('真实 HTTP 事件入口要求认证，固定版本，重放同一事件；�
     const firstEvent = { event_id: 'project-ready-1', event_type: 'project.ready' }
     const response = await request(service, '/event', firstEvent)
     const started = await response.json()
-    expect(started).toMatchObject({ data: { replayed: false, items: [{ task_id: rule.task_id, status: 'started', reason: null }] } })
+    expect(started).toMatchObject({ data: { replayed: false, items: [{ title: rule.title, trigger_id: rule.trigger_id, task_id: rule.task_id, status: 'started', reason: null }] } })
     expect(await (await request(service, '/event', firstEvent)).json()).toMatchObject({ data: { ...started.data, replayed: true } })
     expect((await request(service, '/event', { ...firstEvent, event_type: 'other' })).status).toBe(409)
     const pause = { operation_id: uuidv7(), trigger_id: rule.trigger_id, expected_revision: rule.revision, enabled: false }
@@ -229,6 +229,17 @@ it('真实 HTTP 事件入口要求认证，固定版本，重放同一事件；�
     expect((await request(service, '/enabled', { ...pause, operation_id: uuidv7() })).status).toBe(409)
     const paused = { ...firstEvent, event_id: 'project-ready-2' }
     expect(await (await request(service, '/event', paused)).json()).toMatchObject({ data: { replayed: false, items: [] } })
+    service.orchestra.commands.setWorkflowStatus({
+      workflowId,status:'disabled',expectedStatus:'active',now:NOW,actor:'tester',operationId:uuidv7(),
+    })
+    expect(await (await request(service,'?task_id='+rule.task_id)).json()).toMatchObject({
+      data:{items:[{trigger_id:rule.trigger_id,enabled:false,workflow_available:false}]},
+    })
+    const denied = await request(service, '/enabled', { ...pause, expected_revision: rule.revision + 1, enabled: true, operation_id: uuidv7() })
+    expect(await denied.json()).toMatchObject({error:{code:'WORKFLOW_NOT_PUBLISHED'}})
+    service.orchestra.commands.setWorkflowStatus({
+      workflowId,status:'active',expectedStatus:'disabled',now:NOW,actor:'tester',operationId:uuidv7(),
+    })
     expect(await (await request(service, '/enabled', { ...pause, expected_revision: rule.revision + 1, enabled: true, operation_id: uuidv7() })).json())
       .toMatchObject({ data: { enabled: true } })
     expect(await (await request(service, '/event', paused)).json()).toMatchObject({ data: { replayed: true, items: [] } })

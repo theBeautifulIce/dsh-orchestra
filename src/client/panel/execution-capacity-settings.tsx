@@ -1,3 +1,4 @@
+import { useSettingsEdit, useEditRevision } from './settings-drafts.tsx'
 import { useEffect, useState } from 'react'
 import type { ExecutionCapacitySettingsView, ExecutionCapacityValues } from '../../service/execution-capacity-settings.ts'
 import { ApiError, type ApiClient } from '../api/client.ts'
@@ -50,13 +51,20 @@ export function ExecutionCapacitySettings({ client, reloadVersion = 0, onSnapsho
   const [notice, setNotice] = useState<{ message: string; error?: boolean; field?: Field }>()
   const version = reloadVersion + ':' + reload
   const ready = saved && draft && loaded === version
+  const dirty = !!(saved && draft && Object.entries(toDraft(saved.values)).some(([key, value]) => draft[key as Field] !== value))
+  useSettingsEdit('执行与排队', dirty, busy, pending)
+  const refresh = useEditRevision(client, reload, dirty || !!pending, saved?.revision)
   useEffect(() => {
     let active = true
     void client.get<ExecutionCapacitySettingsView>(path).then(({ data, as_of_seq }) => {
       if (!active) return
-      setSaved(data)
-      setDraft(toDraft(data.values))
-      setLoaded(version)
+      const action = refresh(data.revision)
+      if (action === 'replace') {
+        setSaved(data)
+        setDraft(toDraft(data.values))
+      }
+      if (action === 'conflict') setNotice({ error:true, message:'执行与排队设置已在其他位置修改。已保留当前输入，请重新读取后核对。' })
+      setLoaded(action === 'conflict' ? '' : version)
       onSnapshot?.(as_of_seq)
     }).catch(() => { if (active) setNotice({ message: '暂时无法读取执行与排队设置。', error: true }) })
     return () => { active = false }

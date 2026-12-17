@@ -51,6 +51,7 @@ export type MemoryItemView = {
 
 /** 一次记忆整理批次。面板只读这个投影，不自己推算写入结果。 */
 export type MemoryBatchView = {
+  source_run_id?: string
   batch_id: string
   task_id: string
   status: MemoryBatchStatus

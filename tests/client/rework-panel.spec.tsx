@@ -55,13 +55,13 @@ function content({ metadata, text }: Version, mode: string | number | undefined 
     : { ...identity, kind: 'preview', text, truncated: false }
 }
 
-function versionsFixture({ before = source, a = revisionA, b = revisionB, form = false, locked = false } = {}) {
+function versionsFixture({ before = source, a = revisionA, b = revisionB, form = false, locked = false, reviews = [] as unknown[] } = {}) {
   const versions = [before, a, b]
   const item = { ...request, source_artifact_id: before.metadata.artifact_id, source_artifact_hash: before.metadata.sha256 }
   const history = {
     request: item, attempts: locked ? [{ attempt_id: 'attempt1', round_no: 1, result_artifact_id: a.metadata.artifact_id,
       result_artifact_hash: a.metadata.sha256, source_artifact_id: before.metadata.artifact_id }] : [],
-    reviews: [],
+    reviews,
   }
   const { client, posts } = clientFor(item)
   const get = client.get
@@ -275,6 +275,23 @@ describe('成果审核与返工', () => {
     } finally { view.unmount() }
   })
 
+
+  it('分别显示终止请求、升级、清单变更、未识别操作与实际验收版本', async () => {
+    const reviews = ['reject_final','escalate','set_manifest','future','accept'].map((action,i)=>({
+      action,review_id:'rev'+i,round_no:1,reviewer_actor:'用户',artifact_id:'v'+i,artifact_hash:'hash'+i,
+    }))
+    const view = await renderPanel(versionsFixture({reviews}).panel)
+    try {
+      const text = openDetails(view,'返工与验收历史').textContent!
+      expect(text).toContain('已请求终止整次运行')
+      expect(text).toContain('关联版本 v0')
+      expect(text.match(/升级处理/g)).toHaveLength(1)
+      expect(text).toContain('更新文件清单')
+      expect(text).toContain('未识别的审核操作')
+      expect(text.match(/验收版本/g)).toHaveLength(1)
+      expect(text).toContain('验收版本 v4')
+    } finally { view.unmount() }
+  })
   it('checks the content filename on both sides of the comparison', async () => {
     const fixture = versionsFixture()
     fixture.read.mockResolvedValueOnce({ ...content(source), file_name: 'unexpected.txt' })

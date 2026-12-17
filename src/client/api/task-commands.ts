@@ -45,9 +45,9 @@ export function createTaskCommands(client: ApiClient) {
         throw new ApiError('OPERATION_OUTCOME_UNKNOWN', '这份计划的启动回执暂未确认，可用同一计划重试', true)
       }
     },
-    startMemory(runId: string, reason: string, operationId: string) {
+    startMemory(runId: string, reason: string, operationId: string, retry = false) {
       return postWithOperationReceipt(client, '/v1/memory/runs/start', 'memory.start_run', {
-        source_run_id: runId, reason, request_key: operationId, operation_id: operationId,
+        source_run_id: runId, reason, request_key: operationId, operation_id: operationId, ...(retry && { retry }),
       })
     },
     async previewRecovery(task: import('./types.ts').TaskSummary, action: 'restart' | 'retry_failed', signal: AbortSignal) {

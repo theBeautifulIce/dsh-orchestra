@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { ApiError } from '../api/client.ts'
 import { usePanelCommandsEnabled } from './shell.tsx'
 import type { ResourcesApi } from '../api/resources.ts'
-import type { ReworkApi, ReworkScope, ReworkPlan, ReviewHold, ReworkItem, ReworkDetail } from '../api/rework.ts'
+import type { ReworkReviewInput, ReworkApi, ReworkScope, ReworkPlan, ReviewHold, ReworkItem, ReworkDetail } from '../api/rework.ts'
 import type { NodeRunView, RunArtifact } from '../api/types.ts'
 import type { ReworkInspection } from '../../service/rework-inspection.ts'
 import { ArtifactContent, artifactContentKey, matchesArtifactContent, useArtifactRetention } from './artifact-content.tsx'
@@ -73,6 +73,14 @@ function ManifestEditor({value,onChange,sourceId}:{value:ReworkFileManifest;onCh
 function resultFiles(raw: string | null | undefined): ReworkFile[] {
   try { const files: unknown = JSON.parse(raw ?? '[]'); return Array.isArray(files) ? files as ReworkFile[] : [] }
   catch { return [] }
+}
+
+const reviewLabels: Record<ReworkReviewInput['action'], string> = {
+  authorize: '授权返工', set_manifest: '更新文件清单', reject: '不批准',
+  reject_final: '已请求终止整次运行', accept: '验收通过', request_changes: '要求修改', escalate: '升级处理',
+}
+function reviewLabel(action: string) {
+  return Object.hasOwn(reviewLabels, action) ? reviewLabels[action as ReworkReviewInput['action']] : '未识别的审核操作'
 }
 
 const labels: Record<string, string> = { proposed: '等待授权', evaluating: '正在评估', needs_human_approval: '等待人工授权', authorized: '已授权', scheduled: '等待返工', executing: '正在返工', awaiting_review: '等待重新验收', accepted: '验收通过', closed: '已完成', declined: '未批准', escalated: '等待人工处理', cancelled: '已取消' }
@@ -195,7 +203,7 @@ function ReworkCard({ api, item, commands, plannerEnabled, onChanged, initialTar
   if (comparison.key !== comparisonKey) setComparison({ key: comparisonKey })
   const interactionBusy = busy || comparison.pending
   useEffect(()=>{lock(busy||!!unknownOperation);return ()=>lock(false)},[busy,unknownOperation,lock])
-  async function act(action: 'authorize' | 'set_manifest' | 'reject' | 'reject_final' | 'accept' | 'request_changes' | 'escalate') {
+  async function act(action: ReworkReviewInput['action']) {
     if (!canWrite || !commands || action==='accept' && !canAccept) return
     setBusy(true); setNotice('')
     try {
@@ -277,7 +285,7 @@ function ReworkCard({ api, item, commands, plannerEnabled, onChanged, initialTar
       {left && right && comparison.key === comparisonKey && comparison.result && <>{comparison.result.truncated && <p>仅对比内容预览，完整成果请分别下载核对。</p>}<LineComparison before={comparison.result.before} after={comparison.result.after} /></>}
     </details>
     {history?.impacts && history.impacts.length > 0 && <section><h4>受影响步骤</h4><RepairRange rows={history.impacts} render={i => <li key={i.node_run_id}>{i.node_id} · {i.released_at ? '已恢复' : '等待返工或验收'}{i.replacement_node_run_id && ' · 已有后续执行'}</li>}/></section>}
-    <details><summary>返工与验收历史</summary>{history ? <><ol>{history.attempts.map(a => <li key={a.attempt_id}>第 {a.round_no} 轮 · {labels[a.status] ?? a.status}<p>{a.feedback}</p><p>{a.source_artifact_id} → {a.result_artifact_id ?? '等待修订成果'}</p><p>{a.created_at}</p></li>)}</ol><RepairRange rows={history.reviews} render={r => <li key={r.review_id}>第 {r.round_no} 轮 · {r.reviewer_actor} · {r.action === 'accept' ? '验收通过' : r.action === 'request_changes' ? '要求修改' : r.action === 'authorize' ? '授权返工' : r.action === 'reject' ? '不批准' : '升级处理'}<p>{r.note}</p>{r.artifact_id && <p>验收版本 {r.artifact_id} · {r.artifact_hash}</p>}<p>{r.created_at}</p></li>}/></> : <p>尚未读取历史。</p>}</details>
+    <details><summary>返工与验收历史</summary>{history ? <><ol>{history.attempts.map(a => <li key={a.attempt_id}>第 {a.round_no} 轮 · {labels[a.status] ?? a.status}<p>{a.feedback}</p><p>{a.source_artifact_id} → {a.result_artifact_id ?? '等待修订成果'}</p><p>{a.created_at}</p></li>)}</ol><RepairRange rows={history.reviews} render={r => <li key={r.review_id}>第 {r.round_no} 轮 · {r.reviewer_actor} · {reviewLabel(r.action)}<p>{r.note}</p>{r.artifact_id && <p>{r.action === 'accept' ? '验收版本' : '关联版本'} {r.artifact_id} · {r.artifact_hash}</p>}<p>{r.created_at}</p></li>}/></> : <p>尚未读取历史。</p>}</details>
     {commands && (pending || review || escalated) && <fieldset disabled={!canWrite || interactionBusy || !!readError || !history || Boolean(unknownOperation)} style={{ border: 0, padding: 0 }}>
       <label style={field}>具体修改意见或处理说明<textarea className="ops-field" value={note} onChange={e => setNote(e.target.value)} rows={3} /></label>
       {pending && manifest.originals.length>0 && <ManifestEditor sourceId={item.source_artifact_id} value={manifest} onChange={next=>{setChoices(Object.fromEntries(next.originals.map(file=>[file.artifact_id,file.action])));setAttachments(next.attachments.join('\n'))}}/>}

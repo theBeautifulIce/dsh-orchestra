@@ -1,3 +1,5 @@
+import type { TaskCommands } from '../api/task-commands.ts'
+import { StartMemory } from './start-memory.tsx'
 import { Fragment, useEffect, useId, useMemo, useState } from 'react'
 import { ApiError } from '../api/client.ts'
 import { describeDecisionError } from '../api/decision-commands.ts'
@@ -20,17 +22,17 @@ export function memoryCopy(batch: MemoryBatchView): MemoryCopy {
   if (batch.status === 'applying' && batch.recovery_available) return { text: '写入结果待核对', tone: 'wait' }
   switch (batch.status) {
     case 'draft': return { text: '正在整理', tone: 'neutral' }
-    case 'evaluating': return { text: '管家在看有没有重复', tone: 'neutral' }
-    case 'awaiting_human': return { text: `有 ${batch.pending_count} 条等你确认`, tone: 'wait' }
-    case 'approved': return { text: '开始写入', tone: 'neutral' }
+    case 'evaluating': return { text: '正在检查重复条目', tone: 'neutral' }
+    case 'awaiting_human': return { text: `有 ${batch.pending_count} 条待审批`, tone: 'wait' }
+    case 'approved': return { text: '已批准，等待写入', tone: 'neutral' }
     case 'applying': return { text: '正在写入', tone: 'neutral' }
-    case 'applied': return { text: `写了 ${batch.applied_count} 条`, tone: 'good' }
-    case 'empty': return { text: '这次没有需要写的', tone: 'neutral' }
-    case 'blocked': return { text: '有 1 条拿不准，这次没写', tone: 'warn' }
-    case 'declined': return { text: '你选择先不写', tone: 'warn' }
-    case 'expired': return { text: '超过 24 小时没确认，这次没写', tone: 'warn' }
-    case 'failed': return { text: '没写成：裁判没给出结果', tone: 'warn' }
-    case 'indeterminate': return { text: '写到一半，等你确认', tone: 'wait' }
+    case 'applied': return { text: `已写入 ${batch.applied_count} 条`, tone: 'good' }
+    case 'empty': return { text: '无新增条目', tone: 'neutral' }
+    case 'blocked': return { text: '存在待核实条目，本批未写入', tone: 'warn' }
+    case 'declined': return { text: '审批未通过，本批未写入', tone: 'warn' }
+    case 'expired': return { text: '审批已过期，本批未写入', tone: 'warn' }
+    case 'failed': return { text: '评估未完成，本批未写入', tone: 'warn' }
+    case 'indeterminate': return { text: '部分写入，待核实', tone: 'wait' }
     default: return { text: String(batch.status), tone: 'neutral' }
   }
 }
@@ -40,14 +42,15 @@ const NOT_WRITTEN_STATUSES = new Set(['blocked', 'declined', 'expired', 'failed'
 
 // 每种没写成的原因配一句可以做的事。
 const NEXT_STEP: Record<string, string> = {
-  blocked: '可以再让管家判断一次这条要不要记。',
-  declined: '想记的话，可以让管家改一版。',
-  expired: '可以让管家重新整理一批，这次重新确认。',
-  failed: '可以让管家改一版，或者再试一次。',
-  indeterminate: '如果这次不想写了，可以放弃这次写入。',
+  blocked: '请先核实条目依据，再决定是否重新整理。',
+  declined: '可修改整理要求后重新提议。',
+  expired: '重新整理需发起新一轮审批。',
+  failed: '核实失败原因后可修改要求并重新整理。',
+  indeterminate: '如果确认不再写入，可终止本次写入。',
 }
 
 export type MemoryPanelProps = {
+  commands?: Pick<TaskCommands, 'startMemory'>
   api: ResourcesApi
   recovery?: MemoryRecoveryApi
   memoryEnabled?: boolean
@@ -93,7 +96,7 @@ export function MemoryPanel(props: MemoryPanelProps) {
   return <MemoryPanelContent key={source.generation} {...props} />
 }
 
-function MemoryPanelContent({ api, recovery, memoryEnabled, proposalOnly, reloadVersion = 0, onSnapshot, onOpenDecisions, onOpenTasks }: MemoryPanelProps) {
+function MemoryPanelContent({ api, commands, recovery, memoryEnabled, proposalOnly, reloadVersion = 0, onSnapshot, onOpenDecisions, onOpenTasks }: MemoryPanelProps) {
   const itemDetailsId = useId()
   const [readResult, setReadResult] = useState<ReadResult | null>(null)
   const [retry, setRetry] = useState(0)
@@ -239,7 +242,7 @@ function MemoryPanelContent({ api, recovery, memoryEnabled, proposalOnly, reload
         ? <p style={mutedStyle}>{paged ? '本页没有待确认的记忆。' : !readOnly && proposalOnly ? '没有可查看的提议' : '没有待确认'}</p>
         : <>
           <p style={statusStyle}>{readOnly ? `有 ${pendingTotal} 条提议待确认，当前仅可查看。`
-            : proposalOnly ? `有 ${pendingTotal} 条记忆提议可查看` : `有 ${pendingTotal} 条等你确认`}</p>
+            : proposalOnly ? `有 ${pendingTotal} 条记忆提议可查看` : `有 ${pendingTotal} 条待审批`}</p>
           {!readOnly && <button type="button" onClick={() => onOpenDecisions?.()} disabled={!onOpenDecisions} className="ops-review-button">
             {proposalOnly ? '查看提议' : '查看审批'}
           </button>}
@@ -264,13 +267,16 @@ function MemoryPanelContent({ api, recovery, memoryEnabled, proposalOnly, reload
     <section aria-labelledby="memory-q3-title" className="ops-memory-section" data-orchestra-motion="block">
       <h2 id="memory-q3-title">未写入条目</h2>
       {notWrittenBatches.length === 0
-        ? <p style={mutedStyle}>这次没有没写成的条目。</p>
+        ? <p style={mutedStyle}>没有未写入条目。</p>
         : notWrittenBatches.map((batch) => {
           const hideItems = batch.status === 'indeterminate'
           const notWritten = batch.items.filter((item) => item.status !== 'applied')
           return <div key={batch.batch_id} className="ops-memory-batch" data-orchestra-motion="row">
             <p style={statusStyle}>{batchStateText(batch, readOnly)}</p>
-            {!readOnly && <p style={mutedStyle}>{NEXT_STEP[batch.status] ?? '可以再让管家处理一次。'}</p>}
+            {!readOnly && <p style={mutedStyle}>{NEXT_STEP[batch.status] ?? '请先核实写入结果。'}</p>}
+            {!readOnly && memoryEnabled && commands && batch.source_run_id && ['declined','failed','expired'].includes(batch.status) &&
+              <StartMemory key={batch.batch_id} runId={batch.source_run_id} commands={commands} retry
+                onOpenMemory={()=>{changePage(undefined);setRetry(n=>n+1)}}/>}
             {!hideItems && notWritten.map((item) => <p key={item.client_key} style={mutedStyle}>
               {item.title}：{item.judge_reason ?? '这次没有写进去'}
             </p>)}
@@ -287,8 +293,7 @@ function MemoryPanelContent({ api, recovery, memoryEnabled, proposalOnly, reload
         : <>
           {latest.status === 'failed' || latest.status === 'declined'
             ? <>
-              <p style={mutedStyle}>让管家改一版</p>
-              <p style={mutedStyle}>再试一次</p>
+              <p style={mutedStyle}>可从原任务的「结果」中打开「整理为记忆」，修改整理要求后新建批次。</p>
             </>
             : <p style={mutedStyle}>{latest.status === 'awaiting_human'
               ? proposalOnly ? '可以查看提议及其来源' : '先确认要写哪几条'

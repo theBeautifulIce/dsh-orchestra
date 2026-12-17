@@ -281,6 +281,20 @@ describe('S5-J 视觉硬门槛', () => {
     view.unmount()
   })
 
+  it('断连或协议不匹配时，不将仍在收流的旧快照显示为最新', async () => {
+    const panel = (connected: boolean, mismatch = false) => <SettingsScreen serviceConnected={connected}
+      protocolMismatch={mismatch || undefined} phase="ready" streamStatus="live" snapshotStale={false} />
+    const view = await renderPanel(panel(false))
+    const values = () => view.findAll('dd').map(row => row.textContent)
+    try {
+      expect(values().slice(2,5)).toEqual(['可能已过期','连接待核实','未知'])
+      await view.rerender(panel(true,true))
+      expect(values().slice(2,5)).toEqual(['可能已过期','连接待核实','未知'])
+      await view.rerender(panel(true))
+      expect(values().slice(2,5)).toEqual(['最新','实时更新','ready'])
+    } finally { view.unmount() }
+  })
+
   it('健康检查失败时协议为未知，重新检测成功后才显示一致', async () => {
     let reachable = false
     const service = createFakeService(({ path }) => {

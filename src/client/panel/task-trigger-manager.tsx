@@ -40,7 +40,7 @@ export function TaskTriggerManager({ api, commands, onChanged }: {
     let active = true
     setReadError(false)
     void api.listWorkflows({ status: 'active', limit: 100 }).then(({ data }) => {
-      if (active) setWorkflows(data.items.filter((workflow) => workflow.scope === 'reusable' && workflow.current_version !== null))
+      if (active) setWorkflows(data.items.filter((workflow) => workflow.scope === 'reusable' && workflow.status === 'active' && workflow.current_version !== null))
     }).catch(() => { if (active) setReadError(true) })
     return () => { active = false }
   }, [api, view, retry])
@@ -132,9 +132,10 @@ export function TaskTriggerManager({ api, commands, onChanged }: {
     </form>}
     {notice && <p role={fault ? 'alert' : 'status'} style={noticeStyle}>{notice}</p>}
     {emitted && (emitted.length === 0 ? <p style={noticeStyle}>当时没有匹配的启用规则。</p> : <ul style={noticeStyle}>
-      {emitted.map((occurrence) => <li key={occurrence.trigger_id}>{occurrence.reason
-        ? `已跳过 · ${REASON_LABEL[occurrence.reason]}`
-        : `已创建运行 · ${occurrence.run_id}`}</li>)}
+      {emitted.map(item => <li key={item.trigger_id} style={{overflowWrap:'anywhere'}}>
+        <strong>{item.title || '触发任务'}</strong> · {item.reason ? '已跳过 · '+REASON_LABEL[item.reason] : '已创建运行 · '+item.run_id}
+        <div className="ops-meta">规则编号　{item.trigger_id}</div>
+      </li>)}
     </ul>)}
   </div>
 }

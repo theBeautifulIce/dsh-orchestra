@@ -15,7 +15,7 @@ type OverviewProps = {
   api: ResourcesApi
   reloadVersion: number
   onSnapshot: (seq: number) => void
-  onNavigate: (route: PanelRoute) => void
+  onNavigate: (route: PanelRoute, lane?: 'attention') => void
   onSelectTask?: (taskId: string, trigger: HTMLButtonElement, runId?: string, action?: TaskNextAction) => void
 }
 
@@ -84,7 +84,7 @@ export function OverviewScreen({ api, reloadVersion, onSnapshot, onNavigate, onS
           <AttentionSignal count={data.summary.unverified_effects} label="待核实" hint="核对外部操作的实际结果"
             tone="warning" onClick={() => onNavigate('effects')} />
           <AttentionSignal count={lanes.attention} label="待处理任务" hint="查看验收、返工和执行异常"
-            tone="blue" onClick={() => onNavigate('tasks')} />
+            tone="blue" onClick={() => onNavigate('tasks', 'attention')} />
         </div>
         <div className="ops-surface ops-overview-task-list" data-overview-lane="attention">
           {data.attention.length > 0 ? data.attention.map((task) => <OverviewTask key={task.task_id} task={task} onSelect={openTask} />)

@@ -1,3 +1,4 @@
+import { useSettingsEdit } from './settings-drafts.tsx'
 import { useEffect, useMemo, useState } from 'react'
 import { ApiError, type ApiClient } from '../api/client.ts'
 import { postWithOperationReceipt } from '../api/commands.ts'
@@ -55,6 +56,7 @@ export function WorkflowConcurrencySettings({ client, reloadVersion = 0, onSnaps
   const key = JSON.stringify([workflowId, nodeId])
   const version = reloadVersion + ':' + reload
   const draft = drafts.get(key)
+  useSettingsEdit('流程并发', drafts.size > 0, busy, pending)
   const saved = loaded?.key === key ? loaded.view : undefined
   const ready = Boolean(saved && loaded?.version === version && (readError?.key !== key || readError.version !== version))
   const conflict = Boolean(saved && draft && saved.revision !== draft.revision)

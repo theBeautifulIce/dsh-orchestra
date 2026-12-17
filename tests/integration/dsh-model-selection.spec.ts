@@ -125,7 +125,7 @@ it('每个主脑阶段固定该次选择，旧供应商额度错误可安全回�
 })
 
 it.each([
-  ['plan', 'success'], ['workflow', 'success'], ['plan', 'reused_header'], ['workflow', 'reused_header'],
+  ['plan', 'long'], ['plan','maximum'], ['plan', 'success'], ['workflow', 'success'], ['plan', 'reused_header'], ['workflow', 'reused_header'],
   ['plan', 'truncated'], ['plan', 'no_message'], ['plan', 'no_initial_header'],
   ['plan', 'wrong_route'], ['plan', 'wrong_initial_route'], ['rework', 'truncated'],
 ] as const)('handles a native length stop in the same %s agent (%s)', async (purpose, followup) => {
@@ -134,7 +134,7 @@ it.each([
   const prompts: string[] = []
   const dispose = vi.fn(async () => {})
   const create = vi.fn(async (options: { agentOptions: typeof route & { maxTokens: number } }) => {
-    expect(options.agentOptions.maxTokens).toBe(8192)
+    expect(options.agentOptions.maxTokens).toBe(followup === 'long' ? 16384 : followup === 'maximum' ? 24576 : 8192)
     const agent = { session: { id:'planning-child',snapshotEvents: () => [...events] }, whenIdle: async () => {},
       followup(message: { content: { text: string }[] }) {
         prompts.push(message.content[0]!.text)
@@ -157,12 +157,18 @@ it.each([
     resolveModelInfo: async () => ({ reasoning: { efforts: [{ id: 'high' }] } }) } } as unknown as Context
   const receipts: Record<string,unknown>[]=[]
   const result = withPlanningEvidence({source_scope:'fixture',request_key:'request',entry:'orc'},record=>receipts.push(record),()=>
-    inPlanningPhase('plan_generation',()=>createDshPlanningCallback({ context, parent: () => parent, model: route }, purpose)({ goal: 'fixture input marker' })))
-  if (followup === 'success' || followup === 'reused_header') await expect(result).resolves.toEqual({ complete: true })
+    inPlanningPhase('plan_generation',()=>createDshPlanningCallback({ context, parent: () => parent, model: route }, purpose)({
+      goal: 'fixture input marker', source_fragments: [],
+      workflows: [{nodes:Array(followup==='long'?15:followup==='maximum'?100:2).fill({type:'agent'})}],
+    })))
+  if (followup === 'success' || followup === 'reused_header' || followup === 'long' || followup === 'maximum') await expect(result).resolves.toEqual({ complete: true })
   else if (followup === 'wrong_route' || followup === 'wrong_initial_route' || followup === 'no_initial_header') {
     await expect(result).rejects.toMatchObject({ code: 'PROTOCOL_VERSION_MISMATCH' })
   }
   else await expect(result).rejects.toMatchObject({ details: { planning_issue: followup === 'no_message' ? 'format' : 'length' } })
+  expect(receipts.find(r=>r.event==='model_prepared')).toMatchObject({
+    requested_route:{max_tokens:followup === 'long' ? 16384 : followup === 'maximum' ? 24576 : 8192},
+  })
   expect(create).toHaveBeenCalledTimes(1)
   expect(dispose).toHaveBeenCalledTimes(1)
   expect(prompts).toHaveLength(purpose === 'rework' || followup === 'wrong_initial_route' || followup === 'no_initial_header' ? 1 : 2)

@@ -55,7 +55,7 @@ const RULE_STATE_KEY = ''
 const STATE_SELECT = 'SELECT trigger_id, occurrence_key, run_id, state, reason, fired_at, updated_at FROM task_trigger_execution_state'
 
 function view(tx: StateReader, { enabled, autonomy: _autonomy, archived_at: _archive, run_status: _run, ...row }: TriggerRow): TriggerView {
-  return { ...row, enabled: enabled === 1, readiness: readinessOf(tx, row.trigger_id) }
+  return { ...row, enabled: enabled === 1, workflow_available: publishedReusable(tx, row.workflow_id, row.workflow_version), readiness: readinessOf(tx, row.trigger_id) }
 }
 
 /** 先改后插：状态迁移幂等，重放同一个触发不会多出一行 */
@@ -192,6 +192,9 @@ export function createTaskTriggerHost(db: Db, catalog: WorkflowCatalog, options?
       }, () => {
         const row = loadRule(tx, input.trigger_id)
         if (row.revision !== input.expected_revision) throw new OrchError('STALE_GENERATION', '触发规则已变化，请刷新')
+        if (input.enabled && !publishedReusable(tx, row.workflow_id, row.workflow_version)) {
+          throw new OrchError('WORKFLOW_NOT_PUBLISHED', '绑定的流程版本已停用或不可用，请先恢复流程。')
+        }
         if (row.enabled === Number(input.enabled)) return view(tx, row)
         const next = input.enabled && row.kind === 'scheduled' ? nextDailyFire(row.daily_time!, row.time_zone!, now) : null
         tx.run('UPDATE task_triggers SET enabled = ?, revision = revision + 1, next_fire_at = ?, updated_at = ? WHERE trigger_id = ?',
@@ -215,8 +218,8 @@ export function createTaskTriggerHost(db: Db, catalog: WorkflowCatalog, options?
             throw new OrchError('OPERATION_ID_CONFLICT', '事件编号已经用于另一种事件或接收主体')
           }
           const items = tx.all<TaskTriggerOccurrence>(
-            'SELECT o.trigger_id,a.task_id,o.due_at,o.run_id,o.status,o.reason FROM task_trigger_occurrences o '
-            + 'JOIN task_triggers a ON a.trigger_id = o.trigger_id WHERE o.source_event_id = ? ORDER BY o.trigger_id', [input.event_id],
+            'SELECT o.trigger_id,a.task_id,t.title,o.due_at,o.run_id,o.status,o.reason FROM task_trigger_occurrences o '
+            + 'JOIN task_triggers a ON a.trigger_id = o.trigger_id JOIN tasks t ON t.task_id=a.task_id WHERE o.source_event_id = ? ORDER BY o.trigger_id', [input.event_id],
           )
           return { items, replayed: true }
         }
@@ -263,7 +266,7 @@ function fire(tx: Tx, catalog: WorkflowCatalog, row: TriggerRow, occurrenceKey: 
     triggerKind: row.kind, autonomy: row.autonomy, operationId: uuidv7(), now,
   }) : null
   const occurrence: TaskTriggerOccurrence = {
-    trigger_id: row.trigger_id, task_id: row.task_id, due_at: dueAt, run_id: run?.run_id ?? null, status: run ? 'started' : 'skipped', reason,
+    trigger_id: row.trigger_id, task_id: row.task_id, title: row.title, due_at: dueAt, run_id: run?.run_id ?? null, status: run ? 'started' : 'skipped', reason,
   }
   tx.run(`INSERT INTO task_trigger_occurrences (trigger_id,occurrence_key,source_event_id,due_at,run_id,status,reason,created_at)
     VALUES (?,?,?,?,?,?,?,?)`, [row.trigger_id, occurrenceKey, eventId, dueAt, occurrence.run_id, occurrence.status, reason, now])

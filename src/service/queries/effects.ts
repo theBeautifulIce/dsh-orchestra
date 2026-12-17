@@ -1,4 +1,5 @@
 import { profileQueryScope, profileRunPredicate, profileCursorFilter } from '../local-query-scope.ts'
+import { ordinaryAbandonTargets, type OrdinaryRecoveryCard } from '../decision/ordinary-recovery.ts'
 import { OrchError } from '../../core/errors.ts'
 import type { Db } from '../../infra/sqlite/driver.ts'
 import { UNVERIFIED_EFFECT_OCCURRED } from '../../infra/db/unverified-effects.ts'
@@ -66,8 +67,8 @@ export function listUnverifiedEffects(db: Db, params: ListEffectsParams = {}): {
       + 'n.stop_evidence, n.started_at, n.created_at, m.stopped_at, m.evidence_id, '
       + 'COALESCE(m.abandon_ack_id, m.decision_id, n.contradiction_decision_id, (SELECT d.decision_id FROM decisions d '
       + 'WHERE d.run_id = n.run_id AND d.node_run_id = n.node_run_id '
-      + "AND d.kind IN ('verify_human','action_overrun','abandon_ack','report_contradicted') "
-      + 'ORDER BY d.created_at DESC, d.decision_id DESC LIMIT 1)) AS decision_id '
+      + "AND d.kind IN ('verify_human','startup_unknown','action_overrun','abandon_ack','report_contradicted') "
+      + "ORDER BY (d.status IN ('pending','acknowledged','blocked_for_human')) DESC, d.created_at DESC, d.decision_id DESC LIMIT 1)) AS decision_id "
       + 'FROM node_runs n LEFT JOIN memory_write_recoveries m ON m.node_run_id = n.node_run_id '
       + 'WHERE ' + where.join(' AND ')
       + ' ORDER BY COALESCE(n.started_at, n.created_at) DESC, n.node_run_id DESC LIMIT ?',
@@ -76,6 +77,19 @@ export function listUnverifiedEffects(db: Db, params: ListEffectsParams = {}): {
     const now = params.now ?? Date.now()
     const hasMore = rows.length > limit
     const page = hasMore ? rows.slice(0, limit) : rows
+    // The signature is a run-level decision. Resolve it only for the verified
+    // members of this generation, never for every unconfirmed effect in a run.
+    const runs = [...new Set(page.filter(row => row.status === 'abandoned_unverified').map(row => row.run_id))]
+    const signatures = new Map<string, string>()
+    if (runs.length) {
+      const cards = ctx.tx.all<OrdinaryRecoveryCard>(
+        `SELECT decision_id, run_id, node_run_id, kind, payload_json FROM decisions
+           WHERE kind='abandon_ack' AND node_run_id IS NULL AND status IN ('pending','acknowledged','blocked_for_human')
+           AND run_id IN (${runs.map(() => '?').join(',')})`, runs)
+      for (const card of cards) {
+        for (const target of ordinaryAbandonTargets(ctx.tx, card)) signatures.set(target.node_run_id, card.decision_id)
+      }
+    }
     const items = page.map((row): UnverifiedEffectView => ({
       run_id: row.run_id,
       node_run_id: row.node_run_id,
@@ -93,7 +107,7 @@ export function listUnverifiedEffects(db: Db, params: ListEffectsParams = {}): {
       stopped_at: typeof row.stopped_at === 'string' ? row.stopped_at : null,
       last_known_phase: null,
       evidence: typeof row.evidence_id === 'string' ? row.evidence_id : null,
-      decision_id: typeof row.decision_id === 'string' ? row.decision_id : null,
+      decision_id: signatures.get(row.node_run_id) ?? (typeof row.decision_id === 'string' ? row.decision_id : null),
     }))
     const lastRow = page[page.length - 1]
     const cursor = hasMore && lastRow

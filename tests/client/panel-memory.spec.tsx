@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { PanelShell } from '../../src/client/panel/shell.tsx'
 // 面板侧 S5-I 的行为测试：记忆屏四问、十二句状态文案、记忆审批卡、开发者视图与只读边界。
 import { describe, expect, it } from 'vitest'
 import { act } from 'react'
@@ -136,24 +137,24 @@ function approvalCardPayload(over: Record<string, unknown> = {}): Record<string,
 describe('记忆面板的十二句状态文案', () => {
   it('AC1 十二句状态文案与规格逐字相等', () => {
     expect(memoryCopy(memoryBatch({ status: 'draft' })).text).toBe('正在整理')
-    expect(memoryCopy(memoryBatch({ status: 'evaluating' })).text).toBe('管家在看有没有重复')
-    expect(memoryCopy(memoryBatch({ status: 'awaiting_human', pending_count: 3 })).text).toBe('有 3 条等你确认')
-    expect(memoryCopy(memoryBatch({ status: 'approved' })).text).toBe('开始写入')
+    expect(memoryCopy(memoryBatch({ status: 'evaluating' })).text).toBe('正在检查重复条目')
+    expect(memoryCopy(memoryBatch({ status: 'awaiting_human', pending_count: 3 })).text).toBe('有 3 条待审批')
+    expect(memoryCopy(memoryBatch({ status: 'approved' })).text).toBe('已批准，等待写入')
     expect(memoryCopy(memoryBatch({ status: 'applying' })).text).toBe('正在写入')
-    expect(memoryCopy(memoryBatch({ status: 'applied', applied_count: 2 })).text).toBe('写了 2 条')
-    expect(memoryCopy(memoryBatch({ status: 'empty' })).text).toBe('这次没有需要写的')
-    expect(memoryCopy(memoryBatch({ status: 'blocked' })).text).toBe('有 1 条拿不准，这次没写')
-    expect(memoryCopy(memoryBatch({ status: 'declined' })).text).toBe('你选择先不写')
-    expect(memoryCopy(memoryBatch({ status: 'expired' })).text).toBe('超过 24 小时没确认，这次没写')
-    expect(memoryCopy(memoryBatch({ status: 'failed' })).text).toBe('没写成：裁判没给出结果')
-    expect(memoryCopy(memoryBatch({ status: 'indeterminate' })).text).toBe('写到一半，等你确认')
+    expect(memoryCopy(memoryBatch({ status: 'applied', applied_count: 2 })).text).toBe('已写入 2 条')
+    expect(memoryCopy(memoryBatch({ status: 'empty' })).text).toBe('无新增条目')
+    expect(memoryCopy(memoryBatch({ status: 'blocked' })).text).toBe('存在待核实条目，本批未写入')
+    expect(memoryCopy(memoryBatch({ status: 'declined' })).text).toBe('审批未通过，本批未写入')
+    expect(memoryCopy(memoryBatch({ status: 'expired' })).text).toBe('审批已过期，本批未写入')
+    expect(memoryCopy(memoryBatch({ status: 'failed' })).text).toBe('评估未完成，本批未写入')
+    expect(memoryCopy(memoryBatch({ status: 'indeterminate' })).text).toBe('部分写入，待核实')
   })
 
   it('AC1 面板上显示的状态句与同一句映射一致', async () => {
     const { api } = memoryService([memoryBatch({ status: 'applied', applied_count: 2 })])
     const view = await renderPanel(<MemoryPanel api={api} />)
     await view.flush()
-    expect(view.text()).toContain('最近批次 · 写了 2 条')
+    expect(view.text()).toContain('最近批次 · 已写入 2 条')
     view.unmount()
   })
 })
@@ -166,7 +167,7 @@ describe('记忆屏的四问', () => {
     const { api } = panelService(() => (++requestCount === 1 ? first.promise : retry.promise))
     const view = await renderPanel(<MemoryPanel api={api} memoryEnabled={false} />)
     const assertNoData = () => {
-      for (const text of ['已写入条目', '还没有记下东西', '没有待确认', '没有没写成的条目', '暂无整理记录']) {
+      for (const text of ['已写入条目', '还没有记下东西', '没有待确认', '没有未写入条目', '暂无整理记录']) {
         expect(view.text()).not.toContain(text)
       }
     }
@@ -206,7 +207,7 @@ describe('记忆屏的四问', () => {
       onOpenDecisions={() => {}} />
     const view = await renderPanel(render())
     const assertOldHidden = () => {
-      for (const text of ['最近批次', '旧来源的条目', '旧来源全文', '有 1 条等你确认', '查看审批']) {
+      for (const text of ['最近批次', '旧来源的条目', '旧来源全文', '有 1 条待审批', '查看审批']) {
         expect(view.text()).not.toContain(text)
       }
     }
@@ -248,8 +249,8 @@ describe('记忆屏的四问', () => {
       expect(view.text()).toContain('连接正常时，仍可查看已有条目')
       expect(view.text()).toContain('面板测试用 Vitest')
       expect(view.text()).toContain('有 2 条提议待确认，当前仅可查看')
-      expect(view.text()).toContain('没写成：裁判没给出结果')
-      for (const text of ['写入尚未开放', '查看审批', '核对记忆写入', '再试一次', '去任务中选择一次成功运行', '批准写入']) {
+      expect(view.text()).toContain('评估未完成，本批未写入')
+      for (const text of ['写入尚未开放', '查看审批', '核对记忆写入', '新建批次', '去任务中选择一次成功运行', '批准写入']) {
         expect(view.text()).not.toContain(text)
       }
       expect(service.calls.map(({ path }) => path)).toEqual(['/v1/memory/batches'])
@@ -295,7 +296,7 @@ describe('记忆屏的四问', () => {
     const view = await renderPanel(<MemoryPanel api={api} />)
     try {
       await view.flush()
-      expect(view.text()).toContain('最近批次 · 写了 1 条')
+      expect(view.text()).toContain('最近批次 · 已写入 1 条')
       await view.click(view.findAll('button').filter((button) => button.textContent === '展开看全文与来源')[1]!)
       expect(view.text()).toContain('本次项目')
       expect(view.text()).not.toContain('历史项目')
@@ -315,19 +316,46 @@ describe('记忆屏的四问', () => {
     view.unmount()
   })
 
-  it('AC2 有待确认批次时显示有 N 条等你确认，并能跳到同一张审批卡', async () => {
+  it('AC2 有待确认批次时显示有 N 条待审批，并能跳到同一张审批卡', async () => {
     const { api } = memoryService([memoryBatch({ status: 'awaiting_human', pending_count: 3, applied_count: 0, items: [] })])
     let opened = 0
     const view = await renderPanel(<MemoryPanel api={api} onOpenDecisions={() => { opened += 1 }} />)
     await view.flush()
     const text = view.text()
-    expect(text).toContain('有 3 条等你确认')
+    expect(text).toContain('有 3 条待审批')
     expect(text).not.toContain('没有待确认')
     const link = view.findAll('button').find((button) => button.textContent === '查看审批')
     expect(link).toBeDefined()
     await view.click(link!)
     expect(opened).toBe(1)
     view.unmount()
+  })
+
+  it('从被拒批次按原运行重新提议，人工提交、新操作号，不复用旧审批', async () => {
+    const {api} = memoryService([memoryBatch({status:'declined', applied_count:0, source_run_id:'source-run'})])
+    const calls: unknown[][] = []
+    const commands = {startMemory:async (...args:unknown[])=>{ calls.push(args) }}
+    const view = await renderPanel(<PanelShell activeRoute="memory" serviceConnected onNavigate={()=>{}}><MemoryPanel api={api} memoryEnabled commands={commands}/></PanelShell>)
+    const button = (name:string) => view.findAll('button').find(el=>el.textContent===name)!
+    try {
+      await view.flush()
+      expect(calls).toHaveLength(0)
+      const summary = view.findAll('summary').find(el=>el.textContent==='按原运行重新整理')!
+      await view.click(summary)
+      const reason = view.container.querySelector('textarea')!
+      await act(async()=>{
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(reason,'重新核对三项版本')
+        reason.dispatchEvent(new Event('input',{bubbles:true}))
+      })
+      expect(calls).toHaveLength(0)
+      await view.click(button('新建批次并重新审批'))
+      expect(calls).toEqual([['source-run','重新核对三项版本',expect.any(String),true]])
+    } finally { view.unmount() }
+    const history = await renderPanel(<MemoryPanel api={api} memoryEnabled={false} commands={commands}/>)
+    try {
+      await history.flush()
+      expect(history.text()).not.toContain('按原运行重新整理')
+    } finally { history.unmount() }
   })
 
   it('AC2 批次失败时说明哪条没写成、为什么，并给出下一步', async () => {
@@ -339,16 +367,16 @@ describe('记忆屏的四问', () => {
     const view = await renderPanel(<MemoryPanel api={api} />)
     await view.flush()
     const text = view.text()
-    expect(text).toContain('没写成：裁判没给出结果')
-    expect(text).toContain('可以让管家改一版，或者再试一次。')
+    expect(text).toContain('评估未完成，本批未写入')
+    expect(text).toContain('核实失败原因后可修改要求并重新整理。')
     expect(text).toContain('没写成的那条')
     expect(text).toContain('这次裁判没给出结果')
-    expect(text).toContain('让管家改一版')
-    expect(text).toContain('再试一次')
+    expect(text).toContain('修改整理要求')
+    expect(text).toContain('新建批次')
     view.unmount()
   })
 
-  it('AC2 批次被驳回时说明是你选择先不写，并给出下一步', async () => {
+  it('AC2 批次被驳回时说明是审批未通过，本批未写入，并给出下一步', async () => {
     const { api } = memoryService([memoryBatch({
       status: 'declined',
       applied_count: 0,
@@ -357,11 +385,11 @@ describe('记忆屏的四问', () => {
     const view = await renderPanel(<MemoryPanel api={api} />)
     await view.flush()
     const text = view.text()
-    expect(text).toContain('你选择先不写')
-    expect(text).toContain('想记的话，可以让管家改一版。')
+    expect(text).toContain('审批未通过，本批未写入')
+    expect(text).toContain('可修改整理要求后重新提议。')
     expect(text).toContain('这次不写的那条')
-    expect(text).toContain('让管家改一版')
-    expect(text).toContain('再试一次')
+    expect(text).toContain('修改整理要求')
+    expect(text).toContain('新建批次')
     view.unmount()
   })
 
@@ -370,8 +398,8 @@ describe('记忆屏的四问', () => {
     const view = await renderPanel(<MemoryPanel api={api} />)
     await view.flush()
     const text = view.text()
-    expect(text).toContain('超过 24 小时没确认，这次没写')
-    expect(text).toContain('可以让管家重新整理一批，这次重新确认。')
+    expect(text).toContain('审批已过期，本批未写入')
+    expect(text).toContain('重新整理需发起新一轮审批。')
     view.unmount()
   })
 
@@ -391,7 +419,7 @@ describe('记忆屏的四问', () => {
     const view = await renderPanel(<PanelApp client={client} serviceConnected initialRoute="memory" />)
     await view.flush()
     const text = view.text()
-    expect(text).toContain('写到一半，等你确认')
+    expect(text).toContain('部分写入，待核实')
     expect(text).toContain('已经写进去的一条')
     expect(text).not.toContain('没写进去的那一条')
     expect(view.findAll('button').some((button) => button.textContent === '放弃这次写入')).toBe(false)
@@ -673,7 +701,7 @@ describe('记忆路由', () => {
     const text = view.text()
     expect(text).not.toContain('此页面尚未接入真实数据。')
     expect(text).toContain('已写入条目')
-    expect(text).toContain('最近批次 · 写了 1 条')
+    expect(text).toContain('最近批次 · 已写入 1 条')
     view.unmount()
   })
 })

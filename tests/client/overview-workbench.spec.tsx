@@ -52,6 +52,20 @@ describe('A 版总览工作台', () => {
     expect(view.container.querySelector('[role="progressbar"]')?.getAttribute('aria-valuemax')).toBe('6')
   })
 
+
+  it('区分待处理及全部任务两个入口的筛选意图', async () => {
+    const service = createFakeService(({ path }) => path === '/v1/tasks'
+      ? {ok:true, asOfSeq:11, data:page([])} : baseReply(path))
+    const navigate = vi.fn()
+    const view = await renderPanel(<OverviewScreen api={createResourcesApi(createApiClient('http://panel.test',service.fetcher))}
+      reloadVersion={0} onSnapshot={vi.fn()} onNavigate={navigate}/>)
+    views.push(view)
+    await view.flush()
+    await view.click(view.findAll('button').find(b=>b.textContent?.includes('待处理任务'))!)
+    expect(navigate).toHaveBeenCalledWith('tasks','attention')
+    await view.click(view.findAll('button').find(b=>b.textContent?.startsWith('全部任务'))!)
+    expect(navigate).toHaveBeenLastCalledWith('tasks')
+  })
   it('主操作原样传递服务端 action 和运行目标，标题只打开任务当前运行', async () => {
     const action: TaskNextAction = { kind: 'decision', label: '审阅待授权步骤', decision_id: 'decision-exact', run_id: 'run-action' }
     const service = createFakeService(({ path, params }) => path === '/v1/tasks'

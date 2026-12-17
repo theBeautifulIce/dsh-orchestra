@@ -47,6 +47,8 @@ export function SettingsScreen(props: SettingsScreenProps) {
 }
 
 export function buildRows(props: SettingsScreenProps): SettingRow[] {
+  const unconfirmed = props.serviceConnected === false || props.protocolMismatch === true
+  const stale = unconfirmed || props.snapshotStale === true || props.streamStatus === 'stale'
   return [
     {
       key: 'service',
@@ -63,19 +65,19 @@ export function buildRows(props: SettingsScreenProps): SettingRow[] {
     {
       key: 'snapshot',
       label: '数据快照',
-      value: snapshotValue(props),
-      tone: props.snapshotStale === true || props.streamStatus === 'stale' ? 'warn' : props.streamStatus === undefined ? 'plain' : 'ok',
+      value: stale ? '可能已过期' : snapshotValue(props),
+      tone: stale || props.streamStatus === 'polling' ? 'warn' : props.streamStatus === undefined ? 'plain' : 'ok',
     },
     {
       key: 'stream',
       label: '实时事件流',
-      value: streamValue(props.streamStatus),
-      tone: props.streamStatus === undefined ? 'plain' : props.streamStatus === 'live' ? 'ok' : 'warn',
+      value: unconfirmed ? '连接待核实' : streamValue(props.streamStatus),
+      tone: unconfirmed ? 'warn' : props.streamStatus === undefined ? 'plain' : props.streamStatus === 'live' ? 'ok' : 'warn',
     },
     {
       key: 'phase',
       label: '当前阶段',
-      value: props.phase ?? UNKNOWN,
+      value: unconfirmed ? UNKNOWN : props.phase ?? UNKNOWN,
       tone: 'plain',
     },
     {
@@ -88,9 +90,7 @@ export function buildRows(props: SettingsScreenProps): SettingRow[] {
 }
 
 function snapshotValue(props: SettingsScreenProps): string {
-  if (props.snapshotStale === true) return '可能已过期'
   if (props.streamStatus === undefined) return UNKNOWN
-  if (props.streamStatus === 'stale') return '可能已过期'
   if (props.streamStatus === 'polling') return '可能滞后'
   return '最新'
 }

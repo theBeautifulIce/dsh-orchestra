@@ -20,6 +20,19 @@ import {
   prompt,
 } from './dsh-model-session.ts'
 
+// A proposal must describe each real node and its source binding in one
+// response. Size for the largest single candidate, never the sum of the catalog.
+// Keep the same ceiling for the single in-session correction.
+function planningTokenLimit(input: unknown): number {
+  if (!input || typeof input !== 'object' || !('source_fragments' in input) || !Array.isArray(input.source_fragments)
+    || !('workflows' in input) || !Array.isArray(input.workflows)) return 8192
+  let largest = 0
+  for (const candidate of input.workflows) {
+    if (Array.isArray(candidate?.nodes)) largest = Math.max(largest, candidate.nodes.length)
+  }
+  return largest <= 10 ? 8192 : largest <= 20 ? 16384 : 24576
+}
+
 /** A dedicated tool-free DSH child may propose a plan. Review and launch remain service commands. */
 export function createDshPlanningCallback(options: {
   context: Context
@@ -75,7 +88,8 @@ export function createDshPlanningCallback(options: {
       const selection = typeof configured === 'function' ? await Promise.race([deadline, configured(parent, controller.signal)]) : configured
       if (!selection) throw new OrchError('FORBIDDEN', '当前 DSH 会话没有可用于规划的模型，请先选择模型')
       const route = { ...selection }
-      evidence?.note('model_prepared',{requested_route:evidenceRoute({...route,maxTokens:8192})})
+      const maxTokens = purpose === 'plan' ? planningTokenLimit(input) : 8192
+      evidence?.note('model_prepared',{requested_route:evidenceRoute({...route,maxTokens})})
       await Promise.race([deadline, requireAvailableModel(options.context, route)])
       assertPlanningOrigin()
       const allocation=childOptions(parent, route, (ctx, agent) => {
@@ -87,7 +101,7 @@ export function createDshPlanningCallback(options: {
             if (chunk.type === 'block-end' && (chunk.block.type === 'text' || chunk.block.type === 'reasoning')
               && chunk.block.text.length > 0) {onProgress?.();evidence?.progress()}
           })
-        }, 8192)
+        }, maxTokens)
       evidence?.note('child_allocated',{child_session_id:allocation.sessionId})
       const creation = parent.ctx.agents.create({...allocation,signal:controller.signal})
       void creation.then((child) => controller.signal.aborted ? child.dispose() : undefined).catch(() => {})

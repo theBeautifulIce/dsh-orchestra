@@ -13,7 +13,7 @@ type Props = {
   pending: boolean
   hasSource: boolean
   onRetry: () => void
-  onNavigate: (route: PanelRoute) => void
+  onNavigate: (route: PanelRoute, lane?: 'attention') => void
   onOpen: (row: GlobalTaskRow, runId?: string, action?: TaskNextAction) => void
   originLabel: (origin: TaskLedgerOrigin) => string
   children?: ReactNode
@@ -39,6 +39,21 @@ export function GlobalOverview({ page, error, pending, hasSource, onRetry, onNav
       <span>总览读取失败。{error}</span><button type="button" className="ops-button" onClick={onRetry}>重试</button>
     </div>}
     {!error && pending && !page.captured_at && <p role="status" data-orchestra-loading="true">正在读取总览…</p>}
+    {error && page.captured_at && hasReadableTaskIndex(page) &&
+      <section className="ops-surface" aria-label="上次总览快照">
+        <header className="ops-surface-head"><h2>上次总览快照 · 只读</h2>
+          <time dateTime={page.captured_at}>{formatTaskDate(page.captured_at)}</time></header>
+        <p className="ops-meta">数据可能已过期。快照中有 {page.total} 项任务，{page.pending_decisions} 项待审批。</p>
+        {sections.map(([lane, label]) => {
+          const rows = page.items.filter(row => row.task.lane === lane)
+          return rows.length > 0 && <div className="ops-inset" key={lane}>
+            <strong>{label} · {page.lane_counts[lane]} 项</strong>
+            <ul>{rows.map(row => <li key={globalTaskKey(row)} style={{overflowWrap:'anywhere'}}>
+              {row.task.title} · {originLabel(row.origin)}
+            </li>)}</ul>
+          </div>
+        })}
+      </section>}
     {confirmed && <>
       {!page.total&&!page.pending_decisions&&!page.unavailable_ledgers&&<section className="ops-overview-section" aria-label="首次使用">
         <h2>开始第一次交办</h2>
@@ -54,7 +69,7 @@ export function GlobalOverview({ page, error, pending, hasSource, onRetry, onNav
           <p className="ops-meta"><time dateTime={page.captured_at}>更新于 {formatTaskDate(page.captured_at)}</time></p></header>
         <div className="ops-overview-signals">
           <AttentionSignal count={page.pending_decisions} label="待审批" hint="查看需要确认的事项" tone="warning" onClick={() => onNavigate('decisions')} />
-          <AttentionSignal count={page.lane_counts.attention} label="待处理任务" hint="查看验收、返工和异常" tone="warning" onClick={() => onNavigate('tasks')} />
+          <AttentionSignal count={page.lane_counts.attention} label="待处理任务" hint="查看验收、返工和异常" tone="warning" onClick={() => onNavigate('tasks', 'attention')} />
           <AttentionSignal count={page.total} label="全部任务" hint="查看未归档任务" tone="blue" onClick={() => onNavigate('tasks')} />
         </div>
       </section>

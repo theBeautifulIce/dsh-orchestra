@@ -364,6 +364,38 @@ describe('流程画布', () => {
     expect(qAll(view, '[data-canvas-id="draft-canvas"] [data-node-id]')).toHaveLength(2)
   })
 
+  it('版本列表只读打开指定发布版本，拒绝错误身份，返回保留页码', async () => {
+    const versions = Array.from({length:12}, (_,i)=>({version:12-i,published_at:NOW,publish_note:'发布说明'+(12-i)}))
+    const workflow = viewFixture({versions, current:{...viewFixture().current!,version:12}})
+    let invalid=true
+    const api = {
+      getWorkflow: async () => ({data:workflow,as_of_seq:7}),
+      getWorkflowVersion: async (id:string, version:number) => ({data:{
+        ...viewFixture().current!,workflow_id:id,version:invalid?12:version,definition_hash:'pinned-old-hash',
+        definition:{...DOC,nodes:[{...DOC.nodes[0],title:'第一版入口'}]},
+      },as_of_seq:7}),
+    } as unknown as ResourcesApi
+    const view=await renderPanel(<WorkflowCanvas api={api} workflowId="wf1" onBack={()=>{}}/>)
+    async function select(label:string) {
+      await view.click(view.findAll('button').find(b=>(b.getAttribute('aria-label')||b.textContent)===label)!)
+      await view.flush()
+    }
+    try {
+      await select('版本记录')
+      await select('下一页')
+      await select('查看 v1 定义')
+      expect(view.text()).not.toContain('第一版入口')
+      expect(view.text()).toContain('无法读取 v1')
+      invalid=false
+      await select('重试读取版本')
+      expect(view.text()).toContain('第一版入口')
+      expect(view.text()).toContain('pinned-old-hash')
+      expect(qAll(view,'[data-canvas-readonly="true"]').length).toBeGreaterThan(0)
+      await select('返回版本记录')
+      expect(view.text()).toContain('发布说明2')
+      expect(view.text()).not.toContain('发布说明12')
+    } finally {view.unmount()}
+  })
   it('已发布只读视图保留：没有命令客户端时画布只读', async () => {
     const api = {
       getWorkflow: async () => ({ data: viewFixture(), as_of_seq: 7 }),

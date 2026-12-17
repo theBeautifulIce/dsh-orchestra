@@ -1,7 +1,8 @@
 // 决定控制面命令客户端：两条写命令（接手 / 处理）。
 // 规则：写操作一律带 operation_id（UUIDv7）；结果不可确认时只按同一 operation_id 查回执，绝不重发。
 import { ApiError, type ApiClient } from './client.ts'
-import { isAmbiguous, recoverResult } from './operation-receipt.ts'
+import { isAmbiguous, fetchReceipt } from './operation-receipt.ts'
+import { verifiedDecisionResult } from './decision-receipt.ts'
 import { operatorReason } from '../../core/operator-language.ts'
 import { newOperationId } from './workflow-commands.ts'
 
@@ -86,8 +87,10 @@ async function submitDecisionCommand<T>(
       if (typeof challenge === 'string' && challenge.length > 0) throw new DecisionConfirmationRequired({ operationId, challenge })
     }
     if (!isAmbiguous(error)) throw error
-    const recovered = await recoverResult(client, operationId)
-    if (recovered === null) {
+    const recovered = verifiedDecisionResult(await fetchReceipt(client, operationId), {
+      operationId, kind, decisionId: String(body.decisionId), revision: Number(body.revision),
+    })
+    if (!recovered) {
       throw new ApiError('OPERATION_OUTCOME_UNKNOWN', '结果未知，正在查回执', true, { operation_id: operationId, kind })
     }
     return { operation_id: operationId, kind, replayed: true, result: recovered as T }

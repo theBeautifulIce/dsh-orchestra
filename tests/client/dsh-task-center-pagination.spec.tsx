@@ -12,6 +12,77 @@ function result(p:URLSearchParams):GlobalTaskPage{
  const task=taskSummary({task_id:'t'+offset,title:'任务 '+offset,lane:'running',current_run_id:null})
  return {items:p.get('view')==='decisions'?[]:[{origin,task_id:task.task_id,task}],decisions:[{origin,decision_id:'d1',task_id:'t1',run_id:'r1',title:'审批任务',kind:'pre_execution',target_summary:'请核对本次采购数据并批准',workflow_approval:true,confirm_required:true,status:'pending',created_at:'2026-11-27T00:00:00Z'}],next_cursor:offset===1&&p.get('view')!=='decisions'?'task-2':null,decision_next_cursor:'decision-2',lane_counts:{running:2,attention:0,upcoming:0,finished:0},total:2,pending_decisions:2,workspaces:[{id:'w',label:'研发'}],ledger_count:1,unavailable_ledgers:0,captured_at:'2026-11-27T00:00:00Z'}
 }
+
+it('总览断线展示带时间的只读快照，权限撤回立即清除摘要与标题', async () => {
+  let mode = 'ok'
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const path = new URL(String(input),'http://dsh.test').searchParams.get('path')!
+    if (mode === 'network') throw new TypeError('offline')
+    if (mode === 'denied') return Response.json({ok:false,error:{code:'FORBIDDEN',message:'无权查看',retryable:false}},{status:403})
+    return response(result(new URL(path,'http://local').searchParams))
+  }))
+  const panel = await renderPanel(<DshTaskCenter/>)
+  const go = async (label:string) => {
+    await panel.click(panel.findAll('button').find(b=>b.textContent===label)!)
+    await panel.flush()
+  }
+  try {
+    vi.useFakeTimers()
+    await panel.click(panel.findAll('button').find(b=>b.textContent==='总览')!)
+    await act(async()=>{await vi.advanceTimersByTimeAsync(10)})
+    expect(panel.text()).toContain('任务 1')
+    mode='network'
+    await act(async()=>{await vi.advanceTimersByTimeAsync(4000)})
+    vi.useRealTimers()
+    const stale=panel.container.querySelector('[aria-label="上次总览快照"]')
+    expect(stale?.textContent).toContain('任务 1')
+    expect(stale?.querySelector('time')?.dateTime).toBe('2026-11-27T00:00:00Z')
+    expect(stale?.querySelector('a,button')).toBeNull()
+    mode='denied'
+    await go('重试')
+    expect(panel.text()).not.toContain('任务 1')
+    expect(panel.container.querySelector('[aria-label="上次总览快照"]')).toBeNull()
+  } finally {panel.unmount();vi.useRealTimers();vi.unstubAllGlobals()}
+})
+
+it('总览只展示待处理任务，翻页保留范围，清除或从全部任务进入不继承范围', async () => {
+  const calls: URLSearchParams[] = []
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const path = new URL(String(input), 'http://dsh.test').searchParams.get('path')!
+    const p = new URL(path, 'http://local').searchParams
+    calls.push(p)
+    const data = result(p)
+    const attention = taskSummary({ task_id:'verify', title:'技术稿待验收', lane:'attention', current_run_id:null })
+    if (p.get('lane') === 'attention') data.items = []
+    data.items.push({ origin, task_id:attention.task_id, task:attention })
+    return response({ ...data, lane_counts:{...data.lane_counts,attention:1}, total:3 })
+  }))
+  const panel = await renderPanel(<DshTaskCenter/>)
+  async function go(label: string) {
+    await panel.click(panel.findAll('button').find(b => b.textContent?.includes(label))!)
+    await panel.flush()
+  }
+  try {
+    await go('总览')
+    await go('待处理任务')
+    expect(calls.at(-1)?.get('lane')).toBe('attention')
+    expect(panel.text()).toContain('技术稿待验收')
+    expect(panel.text()).not.toContain('任务 1')
+    await go('下一页')
+    expect(calls.at(-1)?.get('lane')).toBe('attention')
+    expect(calls.at(-1)?.get('cursor')).toBe('task-2')
+    await go('清除状态筛选')
+    expect(calls.at(-1)?.has('lane')).toBe(false)
+    expect(calls.at(-1)?.has('cursor')).toBe(false)
+    expect(panel.text()).toContain('任务 1')
+    await go('总览')
+    await go('待处理任务')
+    await go('总览')
+    await go('全部任务')
+    expect(calls.at(-1)?.get('view')).toBe('tasks')
+    expect(calls.at(-1)?.has('lane')).toBe(false)
+  } finally { panel.unmount(); vi.unstubAllGlobals() }
+})
 it('keeps task and approval cursors separate and resets them on switching lists',async()=>{
  const calls:URLSearchParams[]=[]
  vi.stubGlobal('fetch',vi.fn(async(input:RequestInfo|URL)=>{const u=new URL(String(input),'http://dsh.test');const p=new URL(u.searchParams.get('path')!,'http://local').searchParams;calls.push(p);return response(result(p))}))

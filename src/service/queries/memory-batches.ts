@@ -55,6 +55,7 @@ export type MemoryItemView = {
 
 /** 一次记忆整理批次（面板只读）。字段与 src/client/api/types.ts:52-71 一一对应。 */
 export type MemoryBatchView = {
+  source_run_id?: string;
   batch_id: string;
   task_id: string;
   status: MemoryBatchStatus;
@@ -188,8 +189,10 @@ function toItemView(row: ItemRow, preview = false): MemoryItemView {
     digest: digestOf(String(row.content ?? '')),
     content: !preview && typeof row.content === 'string' ? row.content : null,
     ...(preview && { content_deferred: true as const }),
-    // memory_items 没有 source 列：服务端没提供就是 null，面板写「服务端未提供」。
-    source: null,
+    // Only an authorized, same-task run can supply provenance. A batch
+    // reference alone is not evidence of the origin of an individual claim.
+    source: typeof row.source_run_id === 'string' && typeof row.source_title === 'string'
+      ? row.source_title + ' · 来源运行 ' + row.source_run_id : null,
     status: toItemStatus(row.status),
     verdict: text(row.verdict),
     judge_reason: text(row.judge_reason),
@@ -260,6 +263,8 @@ export function listMemoryBatches(db: Db, params: ListMemoryBatchesParams = {}):
     const rows = ctx.tx.all<BatchRow>(
       'SELECT memory_batches.batch_id,task_id,status,attempt,outcome,proposal_hash,evaluation_id,decision_id,'
       + 'error_message,memory_batches.created_at,updated_at'
+      + (preview ? `, (SELECT r.run_id FROM runs r
+          WHERE r.run_id=memory_batches.source_run_id AND r.task_id=memory_batches.task_id AND r.status='succeeded') AS source_run_id` : '')
       + (params.recoveryEnabled ? `, EXISTS (SELECT 1 FROM node_runs n
           LEFT JOIN memory_write_recoveries mr ON mr.node_run_id = n.node_run_id
           WHERE n.node_run_id = memory_batches.apply_node_run_id
@@ -307,6 +312,7 @@ export function listMemoryBatches(db: Db, params: ListMemoryBatchesParams = {}):
       const decisionId = text(row.decision_id);
       const decision = decisionId ? decisionById.get(decisionId) : undefined;
       return {
+        ...(preview && typeof row.source_run_id === 'string' ? { source_run_id: row.source_run_id } : {}),
         ...toBatchView(row, itemsByBatch.get(batchId) ?? [], decision),
         ...(params.recoveryEnabled ? { recovery_available: row.recovery_available === 1 } : {}),
       };
@@ -327,8 +333,11 @@ export function getMemoryItem(db: Db, params: MemoryItemParams): { item: MemoryI
   }
   return withReadTx(db, ctx => {
     const scope=profileQueryScope(ctx.tx,params.localSourceScope);
-    const item=ctx.tx.get<ItemRow>(`SELECT i.batch_id,i.client_key,i.layer,i.title,i.content,i.status,i.verdict,i.judge_reason
+    const item=ctx.tx.get<ItemRow>(`SELECT i.batch_id,i.client_key,i.layer,i.title,i.content,i.status,i.verdict,i.judge_reason,
+        r.run_id AS source_run_id, t.title AS source_title
       FROM memory_items i JOIN memory_batches ON memory_batches.batch_id=i.batch_id
+      LEFT JOIN runs r ON r.run_id=memory_batches.source_run_id AND r.task_id=memory_batches.task_id
+      LEFT JOIN tasks t ON t.task_id=r.task_id
       WHERE i.batch_id=? AND i.client_key=?` + (scope ? ' AND '+profileTaskPredicate(scope,'memory') : ''),
       [params.batch_id,params.client_key,...(scope?[scope]:[])]);
     if (!item) throw new OrchError('NOT_FOUND','未找到可读取的记忆条目');

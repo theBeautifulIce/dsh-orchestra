@@ -1,5 +1,6 @@
 import { usePlanGuard, leavePlan, type PlanGuard } from './team-plan-context.ts'
 import { Component, createRef, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { ApiError } from '../api/client.ts'
 import type { ListTasksParams, ResourcesApi } from '../api/resources.ts'
 import type { TaskNextAction, TaskSummary } from '../api/types.ts'
 import { TASK_LANES, type TaskLane } from '../../core/task-workspace.ts'
@@ -26,6 +27,7 @@ const ATTENTION_LABEL: Record<string, string> = {
 const EFFECT_LABEL: Record<string, string> = { pure: '只读步骤', compensable: '可能需要补偿', irreversible: '涉及不可逆操作' }
 
 export type TaskListScreenProps = {
+  initialLane?: TaskLane
   planGuard?:PlanGuard
   api: ResourcesApi
   onSelectTask: (taskId: string, trigger: HTMLButtonElement, runId?: string, action?: TaskNextAction) => void
@@ -88,13 +90,13 @@ class TaskBoardScroll extends Component<{ children: ReactNode }> {
   }
 }
 
-export function TaskListScreen({ api, planGuard, onSelectTask, selectedTaskId, reloadVersion = 0, onSnapshot, commands, triggerManager, reworkEnabled, collaborationEnabled, workflowLaunchRequiresPlan, scopeLabel = '当前连接' }: TaskListScreenProps) {
+export function TaskListScreen({ api, initialLane, planGuard, onSelectTask, selectedTaskId, reloadVersion = 0, onSnapshot, commands, triggerManager, reworkEnabled, collaborationEnabled, workflowLaunchRequiresPlan, scopeLabel = '当前连接' }: TaskListScreenProps) {
   const guard=usePlanGuard(planGuard)
   const [search, setSearch] = useState('')
   const [view, setView] = useState(() => readDisplayPreferences().preferences.taskView)
   const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null)
-  const [filter, setFilter] = useState<Omit<ListTasksParams, 'cursor' | 'limit'>>({})
-  const [status, setStatus] = useState('')
+  const [filter, setFilter] = useState<Omit<ListTasksParams, 'cursor' | 'limit'>>(() => initialLane ? { lane: initialLane } : {})
+  const status = filter.lane ? 'lane:' + filter.lane : filter.status ?? ''
   const [period, setPeriod] = useState('')
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
@@ -120,6 +122,7 @@ export function TaskListScreen({ api, planGuard, onSelectTask, selectedTaskId, r
     setReload((value) => value + 1)
   }, [reloadVersion])
 
+  const [cursorReset, setCursorReset] = useState(false)
   const [visiblePages, setVisiblePages] = useState(1)
   const flowMode = view === 'flow' && !filter.archived
   useEffect(() => {
@@ -133,7 +136,7 @@ export function TaskListScreen({ api, planGuard, onSelectTask, selectedTaskId, r
       let counts: Partial<Record<TaskLane, number>> = {}
       let waterline = 0
       // Automatically load the active window (bounded to 100 tasks); history can be loaded explicitly.
-      for (let page=0; current && (page<visiblePages || (flowMode && page<5 && [...all.values()].filter(t => t.lane && t.lane !== 'finished').length < (counts.running ?? 0)+(counts.attention ?? 0)+(counts.upcoming ?? 0))); page++) {
+      for (let page=0; current && (page<visiblePages || (flowMode && !cursorReset && page<5 && [...all.values()].filter(t => t.lane && t.lane !== 'finished').length < (counts.running ?? 0)+(counts.attention ?? 0)+(counts.upcoming ?? 0))); page++) {
         const r = await api.listTasks({ ...filter, limit: flowMode ? 20 : 50, cursor, ...(flowMode ? { flow: '1' } : {}) })
         if (!current) return
         if (page===0) counts = (r.data as {lane_counts?: typeof counts}).lane_counts ?? {}
@@ -150,17 +153,36 @@ export function TaskListScreen({ api, planGuard, onSelectTask, selectedTaskId, r
       setNextCursor(cursor ?? null)
       onSnapshot?.(waterline)
     }
-    void readWindow().catch(() => { if (current) setError(true) })
+    void readWindow().catch((error) => {
+      if (!current) return
+      if (!cursorReset && error instanceof ApiError && ['CURSOR_EXPIRED','CURSOR_FILTER_MISMATCH'].includes(error.code)) {
+        setVisiblePages(1)
+        setItems([])
+        setNextCursor(null)
+        setCursorReset(true)
+      } else setError(true)
+    })
       .finally(() => { if (current) setLoading(false) })
     return () => { current = false }
-  }, [api,filter,visiblePages,reload,onSnapshot,flowMode])
+  }, [api,filter,visiblePages,reload,onSnapshot,flowMode,cursorReset])
 
   function updateFilter(next: Partial<ListTasksParams>) {
+    setCursorReset(false)
+    setLaneCounts({})
     setVisiblePages(1)
     setNextCursor(null)
     setItems([])
     setLoading(true)
     setFilter((current) => ({ ...current, ...next }))
+  }
+
+  function clearFilters() {
+    setSearch('')
+    setPeriod('')
+    setDateFrom('')
+    setDateTo('')
+    setDateInvalid(false)
+    updateFilter({query:undefined, lane:undefined, status:undefined, trigger_kind:undefined, updated_from:undefined, updated_before:undefined})
   }
 
   function submitSearch(event: FormEvent<HTMLFormElement>) {
@@ -215,7 +237,6 @@ export function TaskListScreen({ api, planGuard, onSelectTask, selectedTaskId, r
     <div className="task-toolbar">
       <label>状态 <select value={status} onChange={(event) => {
         const value = event.target.value
-        setStatus(value)
         updateFilter({ lane: value.startsWith('lane:') ? value.slice(5) as TaskLane : undefined,
           status: value && !value.startsWith('lane:') ? value : undefined })
       }}>
@@ -247,12 +268,15 @@ export function TaskListScreen({ api, planGuard, onSelectTask, selectedTaskId, r
         <input id="task-search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="搜索任务名称" style={searchInputStyle} />
         <button type="submit" style={buttonStyle}>搜索</button>
       </form>
+      {(search || filter.query || period || status || filter.trigger_kind) &&
+        <button type="button" className="ops-button" onClick={clearFilters}>清除筛选</button>}
       <button type="button" onClick={refresh} disabled={loading} style={quietButtonStyle}>{loading ? '正在更新…' : '刷新'}</button>
       {!filter.archived && <div className="task-view-group" role="group" aria-label="任务视图">
         {TASK_VIEWS.map(({ id, label }) => <button type="button" key={id} aria-pressed={view === id} onClick={() => { if (id !== view && (id === 'flow' || view === 'flow')) { setVisiblePages(1); setNextCursor(null) } setView(id) }}>{label}</button>)}
       </div>}
     </div>
 
+    {cursorReset && !error && <p role="status" className="ops-meta">列表已变化，已返回第一页。</p>}
     {error && <div role="alert" data-orchestra-motion="notice" style={errorStyle}>
       <span>{COPY.queryFailed}</span>
       <button type="button" onClick={refresh} style={quietButtonStyle}>{COPY.retry}</button>
@@ -262,7 +286,7 @@ export function TaskListScreen({ api, planGuard, onSelectTask, selectedTaskId, r
       : Object.values(filter).some(Boolean) ? '没有符合筛选条件的任务。'
         : COPY.emptyTasks}</div>}
     {!filter.archived && view === 'board' && !error && <TaskBoardScroll>{(!loading || items.length > 0) && <div className="task-board">
-      {[...TASK_LANES].sort((a, b) => Number(b.id === 'attention') - Number(a.id === 'attention')).map(({ id, label }) => <section key={id} className="task-column" data-task-column={id} aria-labelledby={`tasks-${id}`}>
+      {TASK_LANES.filter(lane => !filter.lane || lane.id === filter.lane).sort((a, b) => Number(b.id === 'attention') - Number(a.id === 'attention')).map(({ id, label }) => <section key={id} className="task-column" data-task-column={id} aria-labelledby={`tasks-${id}`}>
         <h2 id={`tasks-${id}`} className="task-column-title">{label}<span>{laneCounts[id] ?? grouped[id].length}</span></h2>
         {grouped[id].length === 0 && <p className="task-column-empty">{(laneCounts[id] ?? 0) > 0 ? '此页暂无，继续加载可看到' : '暂无任务'}</p>}
         {grouped[id].map((task) => <TaskCard key={task.task_id} task={task} actions={quick?.(task)} selected={task.task_id === selectedTaskId} compact={Boolean(selectedTaskId)}
@@ -280,7 +304,7 @@ export function TaskListScreen({ api, planGuard, onSelectTask, selectedTaskId, r
     {items.length > 0 && !filter.archived && view === 'queue' &&
       <TaskFlowView actions={quick} reworkEnabled={reworkEnabled} api={api} tasks={items} onOpenTask={onSelectTask} reloadVersion={reload} queue />}
     {nextCursor && !error && <div style={{ display: 'flex', justifyContent: 'center' }}>
-      <button type="button" disabled={loading} onClick={() => setVisiblePages(n=>flowMode ? Math.max(n,Math.ceil(items.length/20))+1 : n+1)} style={buttonStyle}>加载更多</button>
+      <button type="button" disabled={loading} onClick={() => {setCursorReset(false);setVisiblePages(n=>flowMode ? Math.max(n,Math.ceil(items.length/20))+1 : n+1)}} style={buttonStyle}>加载更多</button>
     </div>}
   </section>
 }

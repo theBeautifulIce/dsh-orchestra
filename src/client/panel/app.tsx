@@ -1,4 +1,5 @@
-import { usePlanGuard, leavePlan } from './team-plan-context.ts'
+import { SettingsDrafts } from './settings-drafts.tsx'
+import { usePlanGuard, leavePlan, type PlanGuard } from './team-plan-context.ts'
 import { RunDiagnostics } from './run-diagnostics.tsx'
 import { createReworkApi } from '../api/rework.ts'
 import { createModelEscalationApi } from '../api/model-escalation.ts'
@@ -63,7 +64,8 @@ export type PanelAppProps = {
   reworkPlannerEnabled?: boolean
   initialRoute?: PanelRoute
   initialWorkflowId?: string
-  onGlobalNavigate?: (route: GlobalTaskView|'roles'|'mind'|'workflows') => void
+  leaveGuard?: PlanGuard
+  onGlobalNavigate?: (route: GlobalTaskView|'roles'|'mind'|'workflows', lane?: 'attention') => void
   initialLocation?: PanelReceiptLocation
   initialTaskId?: string
   initialTaskAction?: TaskDetailScreenProps['initialAction']
@@ -103,7 +105,8 @@ export function PanelApp(props: PanelAppProps) {
   const writableTriggers = props.taskTriggersEnabled === true ? triggerCommands : undefined
   const [approvalTab,setApprovalTab]=useState<ApprovalTab>('pending')
   const [resultTab,setResultTab]=useState<'results'|'deliveries'>('results')
-  const planGuard=usePlanGuard()
+  const planGuard=usePlanGuard(props.leaveGuard)
+  const [initialTaskLane, setInitialTaskLane] = useState<'attention'>()
   const [route, setRoute] = useState<PanelRoute>(props.initialLocation?.kind === 'decision' ? 'decisions' : props.initialRoute ?? 'tasks')
   const [taskId, setTaskId] = useState<string | null>(props.initialLocation?.kind === 'task' ? props.initialLocation.taskId : props.initialLocation?.kind === 'decision' ? null : props.initialTaskId ?? null)
   const [taskRunId, setTaskRunId] = useState<string | undefined>(props.initialLocation?.kind === 'task' ? props.initialLocation.runId : undefined)
@@ -239,9 +242,15 @@ export function PanelApp(props: PanelAppProps) {
     { id: 'memory-capability-title', label: '任务记忆' },
   ]
 
-  function navigate(next: PanelRoute) {
-    if (props.onGlobalNavigate && (isGlobalTaskView(next)||next==='mind'||next==='roles'||next==='workflows')) { props.onGlobalNavigate(next); return }
+  function navigate(next: PanelRoute, lane?: 'attention') {
+    if (props.onGlobalNavigate && (isGlobalTaskView(next)||next==='mind'||next==='roles'||next==='workflows')) {
+      const open = () => lane ? props.onGlobalNavigate?.(next, lane) : props.onGlobalNavigate?.(next)
+      if (props.leaveGuard) open()
+      else leavePlan(planGuard, open)
+      return
+    }
     const go=()=>{
+      setInitialTaskLane(next === 'tasks' ? lane : undefined)
       setDecisionId(undefined); setRoute(next)
       if (next !== 'tasks') setTaskId(null)
       if (next !== 'workflows') setWorkflowId(null)
@@ -254,7 +263,7 @@ export function PanelApp(props: PanelAppProps) {
     screen = <OverviewScreen api={api} reloadVersion={reloadVersion} onSnapshot={onSnapshot} onNavigate={navigate} onSelectTask={openTask} />
   } else if (route === 'tasks') {
     screen = <div className="task-workspace">
-      <TaskListScreen planGuard={planGuard} reworkEnabled={props.reworkEnabled} collaborationEnabled={props.collaborationEnabled}
+      <TaskListScreen initialLane={initialTaskLane} planGuard={planGuard} reworkEnabled={props.reworkEnabled} collaborationEnabled={props.collaborationEnabled}
         workflowLaunchRequiresPlan={props.workflowLaunchRequiresPlan} scopeLabel={props.scopeLabel} api={api} commands={taskCommands} selectedTaskId={taskId}
         triggerManager={!writableTriggers ? undefined :
           <TaskTriggerManager api={api} commands={writableTriggers} onChanged={() => setReloadVersion((version) => version + 1)} />} onSelectTask={openTask}
@@ -277,7 +286,7 @@ export function PanelApp(props: PanelAppProps) {
       onOpenRun={(task, run) => { setTaskAction(undefined); setTaskId(task); setTaskRunId(run) }} />
   } else if (route === 'memory') {
     screen = props.additionalScreens?.memory
-      ?? <MemoryPanel api={api} recovery={memoryRecovery} memoryEnabled={props.memoryEnabled} proposalOnly={props.memoryProposalOnly}
+      ?? <MemoryPanel api={api} commands={taskCommands} recovery={memoryRecovery} memoryEnabled={props.memoryEnabled} proposalOnly={props.memoryProposalOnly}
         reloadVersion={reloadVersion} onSnapshot={onSnapshot} onOpenDecisions={() => navigate('decisions')} onOpenTasks={() => navigate('tasks')} />
   } else if (route === 'settings' && props.focusOnly && props.initialRoute === 'settings') {
     screen = <section className="ops-page ops-settings-page">
@@ -292,7 +301,7 @@ export function PanelApp(props: PanelAppProps) {
   } else if (route === 'settings') {
     screen = <section className="ops-page ops-settings-page"><header className="ops-page-header"><div>
       <h1 data-orchestra-motion="title">设置</h1><p className="ops-meta">管理会话、模型与执行方式，查看当前服务和记忆能力。</p>
-    </div></header><div className="ops-settings-section">
+    </div></header><SettingsDrafts guard={planGuard}><div className="ops-settings-section">
       {props.onGlobalNavigate && <><PluginUpdates /><RunDiagnostics /></>}
       {props.nativeCommandSettingsEnabled && <CommandSettings client={client} reloadVersion={settingsReloadVersion} writable={writesEnabled.current} clientCommands={props.clientCommands} />}
       {props.nativeExecutionPermissionsEnabled && <ExecutionPermissionSettings client={client} reloadVersion={settingsReloadVersion} writable={writesEnabled.current} />}
@@ -311,10 +320,10 @@ export function PanelApp(props: PanelAppProps) {
         <div className="ops-inset">
           <p>{!props.serviceConnected ? '服务未连接，记忆整理状态待确认。' : props.memoryEnabled === true ? '宿主已启用记忆整理。' : props.memoryEnabled === false ? '当前宿主未启用记忆整理。' : '宿主尚未报告记忆整理状态。'}</p>
           <p>{props.memoryProposalOnly ? '当前工作区开放记忆提议。你可以从成功任务的「结果」整理经验，在记忆页查看建议和来源。' : '在成功任务的「结果」中发起整理。你在审批中心确认条目后，可到记忆页查看实际写入的内容和来源。'}</p>
-          <button type="button" className="ops-button" onClick={() => setRoute('memory')}>查看记忆与写入结果</button>
+          <button type="button" className="ops-button" onClick={() => navigate('memory')}>查看记忆与写入结果</button>
         </div>
       </section>
-    </div></section>
+    </div></SettingsDrafts></section>
   } else if (route === 'workflows') {
     screen = <>
       {!focusedWorkflow && <div hidden={workflowId !== null}><WorkflowListScreen api={api} onSelectWorkflow={setWorkflowId} reloadVersion={reloadVersion} onSnapshot={onSnapshot} commands={commands} /></div>}

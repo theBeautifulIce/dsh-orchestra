@@ -1,4 +1,5 @@
 export type TaskTriggerView = {
+  workflow_available?: boolean
   trigger_id: string
   task_id: string
   title: string
@@ -28,6 +29,7 @@ export type TaskTriggerCreate = {
 )
 
 export type TaskTriggerOccurrence = {
+  title?: string
   trigger_id: string
   task_id: string
   due_at: string

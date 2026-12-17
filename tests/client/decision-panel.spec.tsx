@@ -362,6 +362,51 @@ describe('决定命令的错误提示', () => {
     } finally { view.unmount() }
   })
 
+
+  it.each(['接手','裁决'])('丢失%s回执后只按原操作查证，其他事项或版本的回执不能解锁', async action => {
+    const target = decisionView({ decision_id:'verify', current_revision:1, allowed_resolutions:['approved'], confirm_required:false })
+    const checks: string[] = []
+    const { api, commands, posts } = panelService(({path,params}) => {
+      if (path === '/v1/decisions') return {ok:true, data:page([target])}
+      if (path !== '/v1/operations/get') return {ok:false, error:{code:'OPERATION_OUTCOME_UNKNOWN',message:'断开',retryable:true}}
+      const operation_id = params.get('operation_id')!
+      checks.push(operation_id)
+      if (checks.length === 1) return {ok:false,error:{code:'SERVICE_UNAVAILABLE',message:'未连接',retryable:true}}
+      const kind = action === '接手' ? 'decision.acknowledge' : 'decision.resolve'
+      const result = { decisionId: checks.length === 2 ? 'other' : 'verify', revision: checks.length === 3 ? 9 : 2 }
+      return {ok:true,data:{operation_id,kind,status:'applied',receipt_json:JSON.stringify({operation_id,kind,result})}}
+    })
+    const view = await renderPanel(<DecisionInbox api={api} commands={commands}/>)
+    const find = (label:string) => view.findAll('button').find(b=>b.textContent===label)
+    try {
+      await openApprovalDetail(view)
+      await view.click(action === '接手' ? find('接手')! : view.container.querySelector('.ops-decision-option button')!)
+      expect(checks).toHaveLength(1)
+      expect(view.text()).toContain(String(posts[0]!.body.operation_id))
+      for (let i=0; i<3; i++) {
+        expect((find('接手') as HTMLButtonElement | undefined)?.disabled ?? true).toBe(true)
+        expect(view.container.querySelector('input[aria-label="选择这条决定"]')).toBeNull()
+        await view.click(find('查原操作回执')!)
+      }
+      expect(find('查原操作回执')).toBeUndefined()
+      expect(checks).toEqual(Array(4).fill(posts[0]!.body.operation_id))
+      expect(posts).toHaveLength(1)
+    } finally {view.unmount()}
+  })
+
+  it('只允许待处理项接手，已接手和已转交人工的事项仍能查看', async () => {
+    const {api,commands,posts} = panelService(() => ({ok:true,data:page([
+      decisionView({decision_id:'taken',status:'acknowledged'}),
+      decisionView({decision_id:'held',status:'blocked_for_human'}),
+    ])}))
+    const view = await renderPanel(<DecisionInbox api={api} commands={commands}/>)
+    try {
+      await openApprovalDetail(view)
+      expect(view.findAll('input[aria-label="选择这条决定"]')).toHaveLength(0)
+      expect(view.findAll('button').some(b=>b.textContent==='接手')).toBe(false)
+      expect(posts).toHaveLength(0)
+    } finally {view.unmount()}
+  })
   it('结果不明时只查回执，不重发', async () => {
     const { api, commands, posts } = panelService((query) => {
       if (query.path === '/v1/decisions') return { ok: true, data: page([decisionView()]) }
@@ -377,7 +422,7 @@ describe('决定命令的错误提示', () => {
     await view.click(button!)
     await view.flush()
     expect(posts.filter((post) => post.path === '/v1/decisions/acknowledge').length).toBe(1)
-    expect(view.text()).toContain('结果未知，正在查回执')
+    expect(view.text()).toContain('结果待核实')
   })
 })
 

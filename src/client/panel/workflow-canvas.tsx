@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ResourcesApi } from '../api/resources.ts'
-import type { RunSummary, WorkflowView } from '../api/types.ts'
+import type { RunSummary, WorkflowVersionView, WorkflowView } from '../api/types.ts'
 import type { WorkflowCommandsApi } from '../api/workflow-commands.ts'
 import { COPY } from './copy.ts'
 import { THEMED_COLOR as COLOR, FONT_PX } from './tokens.ts'
@@ -130,26 +130,78 @@ export function WorkflowCanvas({ api, workflowId, onBack, onEdit, onOpenRun, rel
           </div>
         </section>}
       </>}
-      {view === 'versions' && <section aria-labelledby="workflow-versions-title" className="ops-surface">
-        <header className="ops-surface-head"><h2 id="workflow-versions-title">已发布版本</h2></header>
-        {workflow.versions.length === 0 ? <p className="ops-empty">还没有已发布版本。</p> :
-          <div className="ops-table-scroll"><table className="ops-table"><thead><tr><th>版本</th><th>发布时间</th><th>发布说明</th></tr></thead>
-          <tbody>{workflow.versions.map((version) => <tr key={version.version}>
-            <td><strong>v{version.version}</strong>{workflow.current?.version === version.version && <span className="ops-status" data-tone="info" style={{ marginLeft: 6 }}>当前</span>}</td>
-            <td><time dateTime={version.published_at}>{formatDate(version.published_at)}</time></td><td>{version.publish_note || '—'}</td>
-          </tr>)}</tbody></table></div>}
-      </section>}
+      {view === 'versions' && workflow.workflow.workflow_id===workflowId && !failed &&
+        <WorkflowHistory key={workflowId} api={api} workflow={workflow}/>}
     </>}
   </section>
 }
 
-function DefinitionPanel({ definition }: { definition: unknown }) {
+function WorkflowHistory({ api, workflow }: { api: ResourcesApi; workflow: WorkflowView }) {
+  const [page, setPage] = useState(0)
+  const [version, setVersion] = useState<number>()
+  const [jump, setJump] = useState('')
+  const pageSize = 10
+  const rows = workflow.versions.slice(page*pageSize, (page+1)*pageSize)
+  if (version !== undefined) return <PublishedVersion key={version} api={api} workflowId={workflow.workflow.workflow_id}
+    version={version} back={()=>setVersion(undefined)}/>
+  const valid = /^[1-9]\d{0,14}$/.test(jump)
+  return <section aria-labelledby="workflow-versions-title" className="ops-surface">
+    <header className="ops-surface-head"><h2 id="workflow-versions-title">已发布版本</h2>
+      {workflow.versions.length > 0 && <form className="ops-actions" onSubmit={e=>{e.preventDefault();if(valid)setVersion(Number(jump))}}>
+        <label>查找版本 <input className="ops-field" inputMode="numeric" maxLength={15} style={{width:'8em'}}
+          placeholder="输入版本号" value={jump} onChange={e=>setJump(e.target.value.trim())}/></label>
+        <button className="ops-button" type="submit" disabled={!valid}>查看定义</button>
+      </form>}
+    </header>
+    {!rows.length ? <p className="ops-empty">还没有已发布版本。</p> :
+      <div className="ops-table-scroll"><table className="ops-table"><thead><tr><th>版本</th><th>发布时间</th><th>发布说明</th><th>操作</th></tr></thead>
+        <tbody>{rows.map(row => <tr key={row.version}>
+          <td><strong>v{row.version}</strong>{workflow.current?.version === row.version && <span className="ops-status" data-tone="info" style={{ marginLeft:6 }}>当前</span>}</td>
+          <td><time dateTime={row.published_at}>{formatDate(row.published_at)}</time></td><td>{row.publish_note || '—'}</td>
+          <td><button type="button" className="ops-button" aria-label={'查看 v'+row.version+' 定义'}
+            onClick={()=>setVersion(row.version)}>查看定义</button></td>
+        </tr>)}</tbody></table></div>}
+    {workflow.versions.length > pageSize && <div className="ops-actions ops-inset">
+      <button type="button" className="ops-button" disabled={page===0} onClick={()=>setPage(page-1)}>上一页</button>
+      <span>第 {page+1} / {Math.ceil(workflow.versions.length/pageSize)} 页 · 更早版本可按版本号查找</span>
+      <button type="button" className="ops-button" disabled={(page+1)*pageSize>=workflow.versions.length} onClick={()=>setPage(page+1)}>下一页</button>
+    </div>}
+  </section>
+}
+
+function PublishedVersion({ api, workflowId, version, back }: {
+  api: ResourcesApi; workflowId: string; version: number; back: () => void
+}) {
+  const [record, setRecord] = useState<WorkflowVersionView | null>()
+  const [retry, setRetry] = useState(0)
+  useEffect(()=>{
+    let live=true
+    setRecord(undefined)
+    void api.getWorkflowVersion(workflowId, version).then(({data})=>{
+      if(live) setRecord(data.workflow_id===workflowId && data.version===version ? data : null)
+    }).catch(()=>{if(live)setRecord(null)})
+    return ()=>{live=false}
+  },[api, workflowId, version, retry])
+  return <section className="ops-stack" aria-label={'已发布版本 v'+version}>
+    <div className="ops-surface ops-inset ops-actions">
+      <button type="button" className="ops-button" onClick={back}>返回版本记录</button>
+      <strong>已发布版本 v{version} · 只读</strong>
+      {record && <span className="ops-meta" style={{overflowWrap:'anywhere'}}>定义摘要　{record.definition_hash}</span>}
+    </div>
+    {record === undefined ? <p role="status">正在读取 v{version}…</p>
+      : record === null ? <div role="alert" className="ops-actions">无法读取 v{version}，请核对版本号和当前来源。
+        <button type="button" className="ops-button" onClick={()=>setRetry(n=>n+1)}>重试读取版本</button></div>
+      : <DefinitionPanel definition={record.definition} canvasId="historical-canvas"/>}
+  </section>
+}
+
+function DefinitionPanel({ definition, canvasId = 'published-canvas' }: { definition: unknown; canvasId?: string }) {
   const doc = readCanvasDoc(definition)
-  return <section aria-labelledby="workflow-definition-title" className="ops-surface">
-    <header className="ops-surface-head"><h2 id="workflow-definition-title">流程定义</h2><span className="ops-status">只读</span></header>
+  return <section aria-labelledby={canvasId+'-title'} className="ops-surface">
+    <header className="ops-surface-head"><h2 id={canvasId+'-title'}>流程定义</h2><span className="ops-status">只读</span></header>
     {definition == null ? <p className="ops-empty">流程定义暂不可用。</p> : <div className="ops-inset">
       {doc && <WorkflowDependencyView doc={doc} />}
-      <WorkflowCanvasView definition={definition} readOnly runtimeCompact inspectNodes workspace canvasId="published-canvas" />
+      <WorkflowCanvasView definition={definition} readOnly runtimeCompact inspectNodes workspace canvasId={canvasId} />
       <details><summary>查看定义 JSON</summary><pre style={jsonStyle}>{JSON.stringify(definition, null, 2)}</pre></details>
     </div>}
   </section>

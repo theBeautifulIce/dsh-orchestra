@@ -162,6 +162,9 @@ describe('记忆批次只读投影', () => {
       expect(preview).toMatchObject({content:null,content_deferred:true,digest:content.slice(0,80)})
       expect(JSON.stringify(preview)).not.toContain(content)
       expect(getMemoryItem(db,{batch_id:'batch',client_key:'entry'}).item.content).toBe(content)
+      expect(preview.source).toBeNull()
+      expect(getMemoryItem(db,{batch_id:'batch',client_key:'entry'}).item.source).toBe('记忆任务 · 来源运行 source')
+      expect(listMemoryBatches(db,{projection:'preview'}).items[0]?.source_run_id).toBe('source')
       expect(listMemoryBatches(db).items[0]!.items[0]!.content).toBe(content)
       expect(()=>getMemoryItem(db,{batch_id:'another',client_key:'entry'})).toThrow(/未找到/)
     } finally {db.raw.close()}

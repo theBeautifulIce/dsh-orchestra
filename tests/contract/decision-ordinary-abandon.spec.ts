@@ -1,3 +1,4 @@
+import { listUnverifiedEffects } from '../../src/service/queries/effects.ts'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -234,6 +235,8 @@ it.each(['signed', 'expired'] as const)('opens ordinary recovery cards from main
     })
     sweepNow(service.orchestra.runtime, now())
     const first = card('startup_unknown')
+    const linked = (id:string) => listUnverifiedEffects(db()).items.find(item=>item.node_run_id===id)?.decision_id
+    expect(linked('uncertain')).toBe(first.decision_id)
     expect((await view(first.decision_id)).body).toMatchObject({ data: { allowed_resolutions: ['abandon'] } })
     const abandon = command(first, 'abandon')
     expect((await submit(abandon, false)).status).toBe(403)
@@ -242,12 +245,15 @@ it.each(['signed', 'expired'] as const)('opens ordinary recovery cards from main
     expect(race.map(reply => reply.body.data?.replayed).sort()).toEqual([false, true])
     expect(node('uncertain')).toMatchObject({ status: 'abandoned_unverified', attempt: 2, action_generation: 7, rearm_generation: 4, lease_id: null })
     const ack = card('abandon_ack')
+    expect(linked('uncertain')).toBe(ack.decision_id)
+    expect(linked('unverified')).not.toBe(ack.decision_id)
     expect(run()).toEqual({ status: 'running' })
 
     const second = card('verify_human')
     expect((await submit(command(second, 'abandon'))).status).toBe(200)
     const combined = card('abandon_ack')
     expect(combined.decision_id).toEqual(ack.decision_id)
+    expect(linked('unverified')).toBe(ack.decision_id)
     expect(combined.revision).toEqual(ack.revision + 1)
     expect(JSON.parse(combined.payload_json).affected.map((entry: { node_run_id: string }) => entry.node_run_id)).toEqual(['uncertain', 'unverified'])
     expect((await submit(command(ack, 'approved'))).body).toMatchObject({ error: { code: 'DECISION_REVISION_CONFLICT' } })
@@ -265,6 +271,7 @@ it.each(['signed', 'expired'] as const)('opens ordinary recovery cards from main
       service = await serveOrchestra(options)
       sweepNow(service.orchestra.runtime, expiresAt.expires_at)
       const followup = card('abandon_ack')
+      expect(linked('uncertain')).toBe(followup.decision_id)
       expect(followup.decision_id).not.toBe(combined.decision_id)
       expect(JSON.parse(followup.payload_json)).toMatchObject({ previous_ack:combined.decision_id })
       expect((await view(followup.decision_id)).body).toMatchObject({data:{allowed_resolutions:['approved']}})

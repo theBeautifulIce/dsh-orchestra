@@ -13,6 +13,35 @@ const messages = { timeout: '生成超时', failure: '模型暂时不可用' }
 
 afterEach(() => vi.useRealTimers())
 
+it('uses the captured requirements deadline without a second idle timer over the adapter', async () => {
+  const { db, dir } = freshLedger()
+  try {
+    vi.useFakeTimers()
+    let signal!: AbortSignal
+    const propose = vi.fn(async () => ({}))
+    const planning = createTaskPlanningHost(db, new WorkflowCatalog('S5', db), undefined, {
+      timeoutMs: 75_000, propose,
+      interpret: (_input, incoming, _previous, budget) => {
+        signal = incoming
+        expect(budget?.task).toBe(75_000)
+        return new Promise<never>(() => {})
+      },
+    })
+    const request = planning.propose({goal:'整理双语发布资料', requirements:[]}, 'user', '2026-11-20T00:00:00Z')
+    const result = expect(request).rejects.toMatchObject({ code:'OPERATION_TIMEOUT',
+      details:{boundary:'maximum', planning_stage:'requirements_preparation'} })
+    await vi.advanceTimersByTimeAsync(74_999)
+    expect(signal.aborted).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    await result
+    expect(signal.aborted).toBe(true)
+    expect(propose).not.toHaveBeenCalled()
+  } finally {
+    db.raw.close()
+    rmSync(dir, {recursive:true, force:true})
+  }
+})
+
 it('honors a non-streaming extension timeout above the streaming idle limit without supplying a progress callback', async () => {
   const { db, dir } = freshLedger()
   try {
