@@ -3,7 +3,8 @@ import { usePlanGuard, leavePlan, type PlanGuard } from './team-plan-context.ts'
 import { RunDiagnostics } from './run-diagnostics.tsx'
 import { createReworkApi } from '../api/rework.ts'
 import { createModelEscalationApi } from '../api/model-escalation.ts'
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { usePanelSourceKey } from './source-key.ts'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ApiError, type ApiClient } from '../api/client.ts'
 import { createResourcesApi } from '../api/resources.ts'
 import { createDecisionCommandsApi } from '../api/decision-commands.ts'
@@ -18,7 +19,7 @@ import { DecisionInbox } from './decision-inbox.tsx'
 import { ActivityScreen } from './activity-screen.tsx'
 import { CollaborationScreen } from './collaboration-screen.tsx'
 import { OverviewScreen } from './overview-screen.tsx'
-import { MemoryPanel } from './memory-panel.tsx'
+import { MemoryPanel, memoryConnectionText, type MemoryPanelProps } from './memory-panel.tsx'
 import { SettingsScreen } from './settings-screen.tsx'
 import { ModelRoutingSettings } from './model-routing-settings.tsx'
 import { ResultReviewSettings } from './result-review-settings.tsx'
@@ -80,24 +81,35 @@ export type PanelAppProps = {
   additionalScreens?: Partial<Record<Exclude<PanelRoute, 'tasks'>, ReactNode>>
 }
 
-function memoryCapabilityText(connected: boolean | undefined, enabled: boolean | undefined) {
-  if (connected === undefined) return '正在确认记忆整理状态…'
-  if (!connected) return '服务未连接，记忆整理状态待确认。'
+function memoryCapabilityText(issue: MemoryPanelProps['connectionIssue'], enabled: boolean | undefined) {
+  if (issue) return memoryConnectionText[issue]
   if (enabled === undefined) return '宿主尚未报告记忆整理状态。'
   return enabled ? '宿主已启用记忆整理。' : '当前宿主未启用记忆整理。'
 }
 
 export function PanelApp(props: PanelAppProps) {
+  // 宿主也可以直接挂载 PanelApp，不经过 PanelHost。
+  const source = usePanelSourceKey(props)
+  return <PanelContents key={source} {...props} />
+}
+
+function PanelContents(props: PanelAppProps) {
   const [streamStatus, setStreamStatus] = useState<StreamStatus>()
   const [resyncRequest, setResyncRequest] = useState<number | null>(null)
+  const mounted = useRef(true)
+  useLayoutEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
   const writesEnabled = useRef(false)
   const snapshotStale = props.snapshotStale || streamStatus === 'stale' || resyncRequest !== null
   const connectionPending = props.serviceConnected === undefined
+  const connectionIssue = connectionPending ? 'checking' : !props.serviceConnected ? 'offline' : undefined
   writesEnabled.current = props.serviceConnected === true && !props.protocolMismatch && !snapshotStale
   const client = useMemo<ApiClient>(() => ({
     get: (...args) => props.client.get(...args),
     async post<T>(path: string, payload: unknown, signal?: AbortSignal) {
-      if (!writesEnabled.current) throw new ApiError('PANEL_WRITE_UNAVAILABLE', '当前为只读状态，刷新成功后再操作', false)
+      if (!mounted.current || !writesEnabled.current) throw new ApiError('PANEL_WRITE_UNAVAILABLE', '当前为只读状态，刷新成功后再操作', false)
       return props.client.post<T>(path, payload, signal)
     },
   }), [props.client])
@@ -295,7 +307,8 @@ export function PanelApp(props: PanelAppProps) {
       onOpenRun={(task, run) => { setTaskAction(undefined); setTaskId(task); setTaskRunId(run) }} />
   } else if (route === 'memory') {
     screen = props.additionalScreens?.memory
-      ?? <MemoryPanel api={api} commands={taskCommands} recovery={memoryRecovery} memoryEnabled={props.memoryEnabled} proposalOnly={props.memoryProposalOnly}
+      ?? <MemoryPanel api={api} commands={taskCommands} recovery={memoryRecovery} connectionIssue={connectionIssue}
+        memoryEnabled={props.memoryEnabled} proposalOnly={props.memoryProposalOnly}
         reloadVersion={reloadVersion} onSnapshot={onSnapshot} onOpenDecisions={id => id ? openDecision(id) : navigate('decisions')} onOpenTasks={() => navigate('tasks')} />
   } else if (route === 'settings' && props.focusOnly && props.initialRoute === 'settings') {
     screen = <section className="ops-page ops-settings-page">
@@ -328,7 +341,7 @@ export function PanelApp(props: PanelAppProps) {
       <section className="ops-surface" aria-labelledby="memory-capability-title">
         <header className="ops-surface-head"><h2 id="memory-capability-title" className="ops-settings-anchor" tabIndex={-1}>任务记忆</h2></header>
         <div className="ops-inset">
-          <p>{memoryCapabilityText(props.serviceConnected, props.memoryEnabled)}</p>
+          <p>{memoryCapabilityText(connectionIssue, props.memoryEnabled)}</p>
           <p>{props.memoryProposalOnly ? '当前工作区开放记忆提议。你可以从成功任务的「结果」整理经验，在记忆页查看建议和来源。' : '在成功任务的「结果」中发起整理。你在审批中心确认条目后，可到记忆页查看实际写入的内容和来源。'}</p>
           <button type="button" className="ops-button" onClick={() => navigate('memory')}>查看记忆与写入结果</button>
         </div>
@@ -365,7 +378,7 @@ export function PanelApp(props: PanelAppProps) {
       onOpenDecision={openDecision}
       notesClient={props.runNotesEnabled ? client : undefined}
       stopRun={props.runStopEnabled ? taskCommands.stopRun : undefined}
-      onOpenMemory={props.memoryEnabled && !props.focusOnly ? () => navigate('memory') : undefined}
+      onOpenMemory={!connectionIssue && props.memoryEnabled && !props.focusOnly ? () => navigate('memory') : undefined}
       reloadVersion={reloadVersion} onSnapshot={onSnapshot} />}
   </PanelShell>
 }

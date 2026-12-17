@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { expect, it } from 'vitest'
-import { formatNativeOrchestraApprovalCards } from '../../src/client/dsh-orchestra-approval-card.ts'
+import { formatNativeOrchestraApprovalCards, handoffChanges } from '../../src/client/dsh-orchestra-approval-card.ts'
 import { formatChatApproval } from '../../src/core/chat-approval-text.ts'
 
 it('preserves field breaks only within Orchestra native approval cards', async () => {
@@ -73,4 +73,17 @@ it('同一句原文同时禁止读写时只展示一次，保留所有独立条�
   expect(text).toContain('用户限制：不外发')
   expect(text).toContain('不读取工作区文件，包括 ORCHESTRA.md')
   expect(constraints.map(item => item.kind)).toEqual(['no_workspace_read', 'no_workspace_files', 'no_external_send'])
+})
+
+it('交接高亮只比较用户原文，忽略历史建议，不跨到步骤或限制区', () => {
+  const text = [
+    'Orchestra 审批', '本次　启动本次任务吗？', '', '【本次命令与交接确认】',
+    '本次交办原文：开始做吧', '本次补充：保留原件',
+    '待确认工作说明：编写双语稿， 保留原件；退回 3 件。出具附件📄！',
+    '上下文覆盖：采用 2 条历史消息', '用户原文 1：编写双语稿，退回 2 件。',
+    '智能体历史建议（非授权） 2：退回 3 件。', '', '【执行范围与限制】', '用户原文 3：出具附件📄',
+  ].join('\n')
+  expect(handoffChanges(text).map(r => text.slice(r.from, r.to))).toEqual(['退回 3 件', '出具附件📄'])
+  expect(handoffChanges(text.replace('交接确认', '历史文本'))).toEqual([])
+  expect(handoffChanges(text.replace('待确认工作说明', '历史文本'))).toEqual([])
 })

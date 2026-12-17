@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } 
 import { ApiError, createApiClient, type ApiClient, type FetchLike } from './api/client.ts'
 import { createConnectedEventStream } from './api/event-stream.ts'
 import type { StreamStatus } from './api/sse.ts'
+import { usePanelSourceKey } from './panel/source-key.ts'
 import { PanelApp, type PanelAppProps } from './panel/app.tsx'
 import type { PanelRoute } from './panel/shell.tsx'
 import type { ClientCommandReservations } from './dsh-command-reservations.ts'
@@ -66,6 +67,11 @@ export function createPanelHost(options: PanelHostProps): () => ReactElement {
 }
 
 export function PanelHost(props: PanelHostProps): ReactElement {
+  const source = usePanelSourceKey(props)
+  return <BoundSource key={source} {...props} />
+}
+
+function BoundSource(props: PanelHostProps): ReactElement {
   const fetcher = useMemo<FetchLike>(
     () => props.fetcher ?? globalThis.fetch.bind(globalThis),
     [props.fetcher],
@@ -79,8 +85,7 @@ export function PanelHost(props: PanelHostProps): ReactElement {
     requestInitRef.current = props.requestInit
   }, [props.requestInit])
 
-  const [observation, setObservation] = useState<PanelHostStatus & { client: ApiClient }>()
-  const status: PanelHostStatus = observation?.client === client ? observation : {}
+  const [status, setStatus] = useState<PanelHostStatus>({})
   const probeGeneration = useRef(0)
 
   // 新来源必须等自己的 /health 回执。失败重试仍保留同一来源的设置表单。
@@ -89,8 +94,7 @@ export function PanelHost(props: PanelHostProps): ReactElement {
     try {
       const result = await client.get<{ ok?: boolean; phase?: string; epoch?: number; memory_enabled?: boolean; memory_proposal_only?: boolean; model_routing_enabled?: boolean; planning_timeouts_enabled?: boolean; execution_capacity_enabled?: boolean; workflow_concurrency_enabled?: boolean; native_command_settings_enabled?: boolean; native_execution_permissions_enabled?: boolean; model_escalation_enabled?: boolean; collaboration_enabled?: boolean; rework_enabled?: boolean; rework_planner_enabled?: boolean; run_notes_enabled?: boolean; run_stop_enabled?: boolean; task_triggers_enabled?: boolean }>('/health')
       if (generation !== probeGeneration.current) return false
-      setObservation({
-        client,
+      setStatus({
         serviceConnected: true,
         protocolMismatch: false,
         phase: typeof result.data.phase === 'string' ? result.data.phase : undefined,
@@ -114,9 +118,8 @@ export function PanelHost(props: PanelHostProps): ReactElement {
     } catch (error) {
       if (generation !== probeGeneration.current) return false
       const mismatch = error instanceof ApiError && error.code === 'PROTOCOL_VERSION_MISMATCH'
-      setObservation(previous => ({
-        ...(previous?.client === client ? previous : {}),
-        client,
+      setStatus(previous => ({
+        ...previous,
         serviceConnected: mismatch,
         phase: undefined,
         protocolMismatch: mismatch ? true : undefined,
@@ -126,7 +129,6 @@ export function PanelHost(props: PanelHostProps): ReactElement {
   }, [client])
 
   useEffect(() => {
-    setObservation(undefined)
     void probe()
     return () => { probeGeneration.current += 1 }
   }, [probe])
@@ -162,7 +164,7 @@ export function PanelHost(props: PanelHostProps): ReactElement {
     scopeLabel={props.scopeLabel}
     runNotesEnabled={status.runNotesEnabled}
     runStopEnabled={status.runStopEnabled}
-    memoryEnabled={status.serviceConnected ? status.memoryEnabled : false}
+    memoryEnabled={status.serviceConnected ? status.memoryEnabled : undefined}
     memoryProposalOnly={status.serviceConnected && status.memoryProposalOnly}
     modelRoutingEnabled={status.modelRoutingEnabled}
     planningTimeoutsEnabled={status.planningTimeoutsEnabled}

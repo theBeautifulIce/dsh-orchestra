@@ -121,7 +121,7 @@ export function PanelShell(props: PanelShellProps) {
   }
 
   const isStale = props.snapshotStale || props.streamStatus === 'stale'
-  const pending = props.connectionPending && !isStale
+  const pending = props.connectionPending
   const stateLabel = pending ? '正在连接' : !props.serviceConnected ? COPY.serviceDown
     : isStale ? '数据可能已过期' : props.streamStatus === 'polling' ? '轮询更新' : props.streamStatus === 'live' ? '实时更新' : '服务已连接'
   const commandsEnabled = props.serviceConnected && !isStale && !pending

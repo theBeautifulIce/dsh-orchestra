@@ -50,7 +50,13 @@ const NEXT_STEP: Record<string, string> = {
   indeterminate: '如果确认不再写入，可终止本次写入。',
 }
 
+export const memoryConnectionText = {
+  checking: '正在确认记忆整理状态…',
+  offline: '服务未连接，记忆整理状态待确认。',
+} as const
+
 export type MemoryPanelProps = {
+  connectionIssue?: keyof typeof memoryConnectionText
   commands?: Pick<TaskCommands, 'startMemory'>
   api: ResourcesApi
   recovery?: MemoryRecoveryApi
@@ -88,16 +94,17 @@ function recoveryError(error: unknown): string {
 
 export function MemoryPanel(props: MemoryPanelProps) {
   const { api, recovery, memoryEnabled, proposalOnly } = props
-  const [source, setSource] = useState({ api, recovery, memoryEnabled, proposalOnly, generation: 0 })
+  const unavailable = Boolean(props.connectionIssue)
+  const [source, setSource] = useState({ api, recovery, memoryEnabled, proposalOnly, unavailable, generation: 0 })
   // Reset expanded items and recovery proofs before rendering another source or permission mode.
-  if (source.api !== api || source.recovery !== recovery
+  if (source.api !== api || source.recovery !== recovery || source.unavailable !== unavailable
     || source.memoryEnabled !== memoryEnabled || source.proposalOnly !== proposalOnly) {
-    setSource({ api, recovery, memoryEnabled, proposalOnly, generation: source.generation + 1 })
+    setSource({ api, recovery, memoryEnabled, proposalOnly, unavailable, generation: source.generation + 1 })
   }
   return <MemoryPanelContent key={source.generation} {...props} />
 }
 
-function MemoryPanelContent({ api, commands, recovery, memoryEnabled, proposalOnly, reloadVersion = 0, onSnapshot, onOpenDecisions, onOpenTasks }: MemoryPanelProps) {
+function MemoryPanelContent({ api, commands, recovery, connectionIssue, memoryEnabled, proposalOnly, reloadVersion = 0, onSnapshot, onOpenDecisions, onOpenTasks }: MemoryPanelProps) {
   const [readResult, setReadResult] = useState<ReadResult | null>(null)
   const [retry, setRetry] = useState(0)
   const [history, setHistory] = useState(false)
@@ -125,7 +132,7 @@ function MemoryPanelContent({ api, commands, recovery, memoryEnabled, proposalOn
   const result = readResult?.retry === retry && readResult.history === history && readResult.cursor === cursor && readResult.reloadVersion === reloadVersion && readResult.onSnapshot === onSnapshot
     ? readResult : null
   const batches = result?.status === 'ready' ? result.batches : EMPTY_BATCHES
-  const readOnly = history || memoryEnabled === false
+  const readOnly = history || Boolean(connectionIssue) || memoryEnabled === false
   const paged = Boolean(cursor || (result?.status === 'ready' && result.next))
   function changePage(next?: string) {
     setCursor(next)
@@ -199,7 +206,9 @@ function MemoryPanelContent({ api, commands, recovery, memoryEnabled, proposalOn
     <header className="ops-page-header">
       <div>
         <h1 data-orchestra-motion="title" id="memory-panel-title">记忆管理</h1>
-        <p className="ops-meta">{history ? '正在查看本会话升级前的记忆整理记录。' : readOnly ? '当前宿主未启用记忆整理，页面为只读。连接正常时，仍可查看已有条目和历史整理结果。'
+        <p className="ops-meta">{history ? '正在查看本会话升级前的记忆整理记录。'
+          : connectionIssue ? memoryConnectionText[connectionIssue] + '页面为只读。'
+          : readOnly ? '当前宿主未启用记忆整理，页面为只读。连接正常时，仍可查看已有条目和历史整理结果。'
           : proposalOnly ? '当前工作区开放记忆提议和来源核对，写入尚未开放。'
             : memoryEnabled ? '把成功任务中值得复用的经验整理成条目，核对提议和来源后，再批准写入。'
               : '查看任务整理出的记忆条目、提议和来源。'}</p>
