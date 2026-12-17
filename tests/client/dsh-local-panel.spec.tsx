@@ -218,3 +218,94 @@ it('prefers an explicit adapter and returns to the one local panel when the adap
   }
   expect(entries.size).toBe(0)
 })
+
+it.each([
+  ['新建 Workflow', '#workflow-new-name', 'archive'],
+  ['自然语言生成', '#workflow-generate-goal', 'ambiguous'],
+  ['新建 Workflow', '#workflow-new-name', 'remove'],
+  ['自然语言生成', '#workflow-generate-goal', 'transfer'],
+] as const)('工作区刷新保留 %s 输入，来源失效时撤销旧编辑器 (%s, %s)', async (button, selector, change) => {
+  const sessions = store<SessionSnapshot>({ byId: { [selectedRow.id]: selectedRow } })
+  const current = { ...workspace, title: '项目甲' }
+  const other = { workspaceId: 'another', title: '项目乙', sessionIds: ['other'] }
+  const workspaces = store<WorkspaceSnapshot>({ items: [current, other], archivedSessionIds: [] })
+  const writes: string[] = []
+  const streams: AbortSignal[] = []
+  const result = (data: unknown) => Response.json({ ok: true, schema_version: 1, as_of_seq: 2, data })
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const outer = new URL(String(input), 'dsh-app://app').searchParams
+    const path = new URL(outer.get('path')!, 'http://service.test').pathname
+    if (init?.method === 'POST') writes.push(path)
+    if (path === '/v1/local-workflows') return result({
+      ...page([]), workspaces: [{ id: current.workspaceId, label: current.title }],
+      counts: { reusable: 0, task_local: 0 }, unavailable_ledgers: 0,
+    })
+    if (path === '/v1/workflows/generate/capability') return result({ enabled: true })
+    if (path === '/health') return result({ ok: true, phase: 'S6' })
+    if (path === '/v1/events/stream') {
+      streams.push(init!.signal!)
+      return new Response(new ReadableStream({
+        start(controller) { init?.signal?.addEventListener('abort', () => controller.close(), { once: true }) },
+      }), { headers: { 'content-type': 'text/event-stream' } })
+    }
+    return result({ ...page([]), decisions: [], workspaces: [], lane_counts: {}, pending_decisions: 0,
+      unavailable_ledgers: 0, total: 0, ledger_count: 0, captured_at: '2026-11-20T00:00:00Z' })
+  })
+  const panel = () => <DshLocalPanel sessions={{ list: sessions }} workspaces={{ list: workspaces }} />
+  const view = await renderPanel(panel())
+  const field = () => view.container.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector)
+  const click = async (label: string) => {
+    await view.click(view.findAll('button').find(el => el.textContent?.includes(label))!)
+    await view.flush()
+  }
+  const refresh = async (items: WorkspaceSnapshot['items'], archivedSessionIds: string[] = []) => {
+    await act(async () => workspaces.set({ items, archivedSessionIds }))
+    await view.flush()
+  }
+  try {
+    await click('Workflow 管理')
+    await click('新建或编辑')
+    await click(button)
+    const before = field()!
+    const draft = '项目甲未提交的输入'
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(before), 'value')!.set!.call(before, draft)
+      before.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(field()?.value).toBe(draft)
+    await refresh([current, { ...other, title: '项目乙改名' }])
+    expect(field()?.value).toBe(draft)
+    await refresh([other, { ...current, title: '项目甲改名' }])
+    await act(async () => sessions.set({ byId: { [selectedRow.id]: { ...selectedRow, title: '新标题' } } }))
+    await view.rerender(panel())
+    expect(field() === before).toBe(true)
+    expect(field()?.value).toBe(draft)
+    expect(streams).toHaveLength(1)
+    expect(streams[0]?.aborted).toBe(false)
+
+    // 请求体尚在读取时撤销授权。重新加入同一会话也不能让旧请求复活。
+    const pending = deferred<string>()
+    const body = vi.spyOn(Request.prototype, 'text').mockImplementationOnce(() => pending.promise)
+    try {
+      await click(button === '新建 Workflow' ? '创建草稿' : '生成草稿')
+      expect(body).toHaveBeenCalledTimes(1)
+      const transferred = { ...other, sessionIds: [selectedRow.id] }
+      if (change === 'archive') await refresh([current, other], [selectedRow.id])
+      if (change === 'ambiguous') await refresh([current, transferred])
+      if (change === 'remove') await refresh([other])
+      if (change === 'transfer') await refresh([transferred])
+      expect(before.isConnected).toBe(false)
+      expect(streams[0]?.aborted).toBe(true)
+      await refresh([current, other])
+      await act(async () => pending.resolve('{}'))
+      await view.flush()
+      expect(field()?.value ?? '').toBe('')
+      expect(writes).toEqual([])
+    } finally {
+      body.mockRestore()
+    }
+  } finally {
+    view.unmount()
+    vi.unstubAllGlobals()
+  }
+})

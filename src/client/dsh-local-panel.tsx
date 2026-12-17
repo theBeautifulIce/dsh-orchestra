@@ -1,5 +1,5 @@
 import { resourceKey } from './panel/resource-picker.tsx'
-import { useMemo, useSyncExternalStore } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { FetchLike } from './api/client.ts'
 import { DshTaskCenter } from './dsh-task-center.tsx'
 import { localPanelBase } from './dsh-task-center-api.ts'
@@ -101,6 +101,47 @@ export function createLocalSessionFetcher(sources: DshLocalPanelSources, workspa
     && workspaceForSession(sessionId, sources.workspaces.list.getSnapshot()) === workspaceId)
 }
 
+type ResourceBinding = {
+  id: string
+  sessionId: string
+  workspace: string
+  fetcher: FetchLike
+}
+
+function useResourceBindings(store: Store<WorkspaceList>, snapshot: WorkspaceList) {
+  const active = useRef<ReadonlyMap<string, ResourceBinding> | null>(null)
+  function bind(previous?: ReadonlyMap<string, ResourceBinding>) {
+    const owners = new Map<string, WorkspaceList['items'][number] | null>()
+    const archived = new Set(snapshot.archivedSessionIds)
+    for (const workspace of snapshot.items) {
+      for (const id of new Set(workspace.sessionIds)) {
+        if (!archived.has(id)) owners.set(id, owners.has(id) ? null : workspace)
+      }
+    }
+    const entries = new Map<string, ResourceBinding>()
+    for (const [sessionId, owner] of owners) {
+      if (!owner) continue
+      const { workspaceId, title } = owner
+      const id = resourceKey(workspaceId, sessionId)
+      // 仅显示名或其他工作区更新时复用连接。重新加入时旧句柄永不恢复有效。
+      const fetcher: FetchLike = previous?.get(id)?.fetcher ?? createLocalFetcher(workspaceId, sessionId,
+        () => active.current?.get(id)?.fetcher === fetcher && workspaceForSession(sessionId, store.getSnapshot()) === workspaceId)
+      entries.set(id, { id, sessionId, workspace: title || workspaceId, fetcher })
+    }
+    return { store, snapshot, entries }
+  }
+
+  const [bindings, setBindings] = useState(() => bind())
+  if (bindings.snapshot !== snapshot || bindings.store !== store) {
+    setBindings(bind(bindings.store === store ? bindings.entries : undefined))
+  }
+  useLayoutEffect(() => {
+    active.current = bindings.entries
+    return () => { active.current = null }
+  }, [bindings])
+  return bindings.entries
+}
+
 export function DshLocalPanel({ sessions = noSessions, workspaces = noWorkspaces, clientCommands, initialLocation, receiptNavigation }: Partial<DshLocalPanelSources> & {
   clientCommands?: ClientCommandReservations; initialLocation?: PanelReceiptLocation; receiptNavigation?: import('./dsh-panel-navigation.ts').ReceiptNavigationControl
 }) {
@@ -112,20 +153,19 @@ export function DshLocalPanel({ sessions = noSessions, workspaces = noWorkspaces
   )
   const sessionId = selectedSession(sessionList)
   const workspaceId = workspaceForSession(sessionId, workspaceList)
+  const sessionStore = sessions.list
+  const workspaceStore = workspaces.list
   const fetcher = useMemo(() => {
     if (!workspaceId || !sessionId) return undefined
-    return createLocalSessionFetcher({ sessions, workspaces }, workspaceId, sessionId)
-  }, [sessionId, workspaceId, sessions, workspaces])
-  const resourceBindings=useMemo(()=>{
-    const owners=new Map<string,number>()
-    for(const workspace of workspaceList.items)for(const id of new Set(workspace.sessionIds))owners.set(id,(owners.get(id)??0)+1)
-    const archived=new Set(workspaceList.archivedSessionIds)
-    return workspaceList.items.flatMap(w=>[...new Set(w.sessionIds)].filter(id=>owners.get(id)===1&&!archived.has(id)).map(id=>({
-      id:resourceKey(w.workspaceId,id),sessionId:id,workspace:w.title||w.workspaceId,
-      fetcher:createLocalFetcher(w.workspaceId,id,()=>workspaceForSession(id,workspaces.list.getSnapshot())===w.workspaceId),
-    })))
-  },[workspaceList,workspaces])
-  const resourceSources=resourceBindings.map(s=>({id:s.id,active:s.sessionId===sessionId,fetcher:s.fetcher,label:s.workspace+' / '+(sessionList.byId[s.sessionId]?.title||s.sessionId)}))
+    return createLocalSessionFetcher({ sessions: { list: sessionStore }, workspaces: { list: workspaceStore } }, workspaceId, sessionId)
+  }, [sessionId, workspaceId, sessionStore, workspaceStore])
+  const bindings = useResourceBindings(workspaceStore, workspaceList)
+  const resourceSources = Array.from(bindings.values(), source => ({
+    id: source.id,
+    active: source.sessionId === sessionId,
+    fetcher: source.fetcher,
+    label: source.workspace + ' / ' + (sessionList.byId[source.sessionId]?.title || source.sessionId),
+  }))
 
   // Selection is only the context for creating work / source tools. Global task
   // visibility and identity never depend on which conversation is open.
