@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { PluginUpdates } from './panel/plugin-updates.tsx'
 import { DisplayPreferenceSettings } from './panel/display-preference-settings.tsx'
 import { centerClient, createCenterFetcher, localPanelBase, resolveCenterOrigin } from './dsh-task-center-api.ts'
+import { TeamWorkbench } from './panel/team-workbench.tsx'
 import { RoleManager } from './panel/role-manager.tsx'
 import { taskDetailRead } from './api/task-detail-read.ts'
 import { EffectEvidenceReview } from './panel/effect-evidence-review.tsx'
@@ -115,7 +116,8 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
    return ()=>document.removeEventListener('visibilitychange',changed)
  },[])
  const [filterOpen,setFilterOpen]=useState(false)
- const [showRoles,setShowRoles]=useState(false)
+ const [directory,setDirectory]=useState<'roles'|'teams'|'mind'>()
+ const showRoles=!!directory
  const [approvalTab,setApprovalTab]=useState<ApprovalTab>('pending')
  const [resultTab,setResultTab]=useState<'results'|'deliveries'>('results')
  const records=route==='results'?resultTab:route==='decisions'&&approvalTab!=='pending'?approvalTab:undefined
@@ -160,7 +162,7 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
    const abort=new AbortController()
    const follow=()=>{
    if(abort.signal.aborted)return
-   setShowRoles(false)
+   setDirectory(undefined)
    receiptRequest.current=abort
    setShowArchive(false);setManage(undefined);setReadTarget(undefined);setSourceRoute(undefined);setResourceRoute(undefined);setReceiptError('')
    void resolveCenterOrigin(initialLocation,abort.signal).then(origin=>{
@@ -201,15 +203,15 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
    else setReceiptError('此来源工具需要活动会话；全局总览、任务及审批查询仍可使用。')
  }
  function navigate(next: PanelRoute) {
-   if(roleLeave.current && next!=='roles'){roleLeave.current(()=>navigateNow(next));return}
+   if(roleLeave.current && next!==directory){roleLeave.current(()=>navigateNow(next));return}
    navigateNow(next)
  }
  function navigateNow(next: PanelRoute) {
    setFilterOpen(false)
    setReadTarget(undefined); setShowArchive(false);setResourceRoute(undefined);setManage(undefined)
-   setShowRoles(next==='roles')
+   setDirectory(next==='roles'||next==='mind'?next:undefined)
    if(next==='workflows'){dismissReceipt();setSourceRoute(undefined);setResourceRoute(next);return}
-   if(next==='roles'){dismissReceipt();setSourceRoute(undefined);return}
+   if(next==='roles'||next==='mind'){dismissReceipt();setSourceRoute(undefined);return}
    if (!isGlobalTaskView(next)) { openSource(next); return }
    dismissReceipt()
    setSourceRoute(undefined)
@@ -226,10 +228,12 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
    navigate(next)
  }
  const back=()=>{dismissReceipt();setManage(undefined);setSourceRoute(undefined);setReadTarget(undefined)}
- if(showRoles&&!readTarget&&!manage)return <PanelShell rolesEnabled activeRoute="roles" onNavigate={navigate} serviceConnected={confirmedIndex}><RoleManager leaveGuard={roleLeave} openTask={(origin,taskId,runId)=>{
-   const go=()=>read({origin,taskId,runId})
-   if(roleLeave.current)roleLeave.current(go);else go()
- }}/></PanelShell>
+ if(directory&&!readTarget&&!manage)return <PanelShell rolesEnabled activeRoute={directory==='mind'?'mind':'roles'} onNavigate={navigate} serviceConnected={confirmedIndex}>
+   {directory==='roles'?<RoleManager leaveGuard={roleLeave} onTeams={()=>setDirectory('teams')} openTask={(origin,taskId,runId)=>{
+     const go=()=>read({origin,taskId,runId})
+     if(roleLeave.current)roleLeave.current(go);else go()
+   }}/>:<TeamWorkbench key={directory} mode={directory} leaveGuard={roleLeave} navigate={setDirectory}/>}
+ </PanelShell>
  if(resourceRoute==='workflows'&&!readTarget&&!manage)return <GlobalWorkflows onNavigate={navigate}
    sources={resourceSources} clientCommands={clientCommands} onOpenRun={(origin,taskId,runId)=>read({origin,taskId,runId})}/>
  if(resourceRoute==='settings'&&!sourceFetcher)return <PanelShell rolesEnabled activeRoute="settings" onNavigate={navigate} serviceConnected={confirmedIndex}>

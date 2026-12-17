@@ -40,11 +40,7 @@ import {
 import { createExecutionSchedulerPool, type ConfigurableExecutionScheduler } from './execution-scheduler.ts'
 import { loadConfig } from '../core/config.ts'
 import { liveSourceBinding } from './local-live-authority.ts'
-import {
-  localProfileAuthority,
-  localProfileLedgerName,
-  assertLocalProfileLedgerStartup,
-} from './local-profile-authority.ts'
+import { localProfileAuthority, localProfileLedgerName, assertLocalProfileLedgerStartup } from './local-profile-authority.ts'
 import { readModelRoutingSettings } from './model-routing-settings.ts'
 import {
   assertSettlementGeneration,
@@ -63,11 +59,10 @@ import { createDshJsonCompletion } from '../executor/dsh-json.ts'
 import { defaultRole } from '../core/fixed-role.ts'
 import { generateRoleSuggestion } from './fixed-role-suggestions.ts'
 import { startAutoRoleSuggestions } from './fixed-role-auto-suggestions.ts'
-import type { ReadCtx } from './queries/read-tx.ts'
-import { withReadTx } from './queries/read-tx.ts'
+import { withReadTx, type ReadCtx, type ReadTx } from './queries/read-tx.ts'
 import { discoverLocalRoleOptions } from '../executor/fixed-role-tools.ts'
 import type { LocalRoleOptions, ProjectRoleOptions } from '../core/role-options.ts'
-import { createRoleChat, roleChatInstructions } from './fixed-role-chat.ts'
+import { createRoleManagement, isManagementAction } from './role-management.ts'
 import { mutateRole, roleConfigDirectory, roleWorkload, roleMutation, roleProjectKey } from './fixed-roles.ts'
 import { profilePublicOrigin, profileReadSources, profileLedgerPresent } from './local-profile-reads.ts'
 import type { ChatOutcome } from './chat-display.ts'
@@ -282,7 +277,7 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
     const automaticRoleBrain=createDshJsonCompletion(host.llm,'auto-role-suggestion')
     let autoSuggestions:ReturnType<typeof startAutoRoleSuggestions>|undefined
     type ProfileEngine=NonNullable<typeof profileEngine>
-    const roleChats=new WeakMap<ProfileEngine,ReturnType<typeof createRoleChat>>()
+    const roleManagers=new WeakMap<ProfileEngine,ReturnType<typeof createRoleManagement>>()
     function roleBrainRoute(engine:ProfileEngine,catalog:NativeModelCatalog){
       const configured=readModelRoutingSettings(makeTx(engine.service.orchestra.db.raw)).planner_model
       const fallback=host.get('agentDefaultModel') as {currentSelection():Model|undefined}|undefined
@@ -731,42 +726,46 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
             const projectOptions=roleOptionsFor(host.workspaceRegistry.list().map(w=>roleProjectKey(w.id,w.path)))
             return Response.json(okEnvelope(0,{models:localModelsFor(models,undefined).map(m=>({id:m.ref,label:m.name})),...projectOptions,local_tools:local.tools,local_skills:local.skills,scope_project:optionProject}),{headers:{'cache-control':'no-store'}})
           }
-          if(raw?.action==='role-chat'||raw?.action==='role-chat-apply'){
-            diagnostics.record({kind:'role_chat',reason:'started'})
+          if(isManagementAction(raw?.action)){
+            const usingModel=raw.action==='role-chat'||raw.action==='team-propose'
+            if(usingModel)diagnostics.record({kind:'role_chat',reason:'started'})
             const owner=authority
             const signal=AbortSignal.any([request.signal,stop.signal,AbortSignal.timeout(60_000)])
             const verify=()=>verifyRoleOwner(engine,signal)
-            let chat=roleChats.get(engine)
-            if(!chat){chat=createRoleChat();roleChats.set(engine,chat)}
+            let manage=roleManagers.get(engine)
+            if(!manage){manage=createRoleManagement();roleManagers.set(engine,manage)}
+            const workspaces=(tx:ReadTx)=>{
+              assertRoleOwner(engine,signal)
+              requireProfileActivation(tx,owner,engine.secret)
+              return host.workspaceRegistry.list()
+            }
             let chatCatalog:NativeModelCatalog|undefined
             let local:LocalRoleOptions = {tools:[],skills:[]}
-            const result=await chat(raw,{
-              db,verify,
+            const result=await manage(raw,{
+              db,verify,workspaces,
               refreshOptions:async project=>{local=await discoverLocalRoleOptions(host,signal,workspaceFor(project))},
               snapshot:tx=>{
-                assertRoleOwner(engine,signal)
-                requireProfileActivation(tx,owner,engine.secret)
-                const {roles,projects}=roleConfigDirectory(tx,host.workspaceRegistry.list())
+                const {roles,projects}=roleConfigDirectory(tx,workspaces(tx))
                 return {roles,projects,options:roleOptionsFor(projects.map(p=>p.id)).projects,localTools:local.tools,localSkills:local.skills}
               },
               workload:(id,project)=>withReadTx(db,ctx=>{
-                assertRoleOwner(engine,signal);requireProfileActivation(ctx.tx,owner,engine.secret)
+                const available=workspaces(ctx.tx)
                 const sources=profileReadSources(ctx,owner,host.workspaceRegistry)
                 const origins=new Map([...sources.values()].filter(s=>!project||roleProjectKey(s.origin.workspaceId,s.origin.workspacePath)===project).map(s=>[s.origin.identity,profilePublicOrigin(owner,s.origin,s.state)]))
-                return roleWorkload(ctx.tx,origins,host.workspaceRegistry.list(),id)
+                return roleWorkload(ctx.tx,origins,available,id)
               }),
               models:async()=>localModelsFor(chatCatalog=await desktopModelCatalog(host),undefined).map(m=>m.ref),
-              complete:async(data,check)=>{
+              complete:async(data,check,instructions)=>{
                 if(!manualRoleBrain||!chatCatalog)throw new OrchError('SERVICE_UNAVAILABLE','角色配置主脑暂不可用')
                 const catalog=chatCatalog
                 await verify();check()
                 const route=roleBrainRoute(engine,catalog)
                 if(!route)throw new OrchError('SERVICE_UNAVAILABLE','请在主脑模型设置中选择可用模型，再重试角色配置')
-                return manualRoleBrain(route,roleChatInstructions,data,signal,()=>assertRoleOwner(engine,signal),
+                return manualRoleBrain(route,instructions,data,signal,()=>assertRoleOwner(engine,signal),
                   undefined,async()=>{await verify();check()})
               },
             })
-            diagnostics.record({kind:'role_chat',reason:'finished',outcome:'ok'})
+            if(usingModel)diagnostics.record({kind:'role_chat',reason:'finished',outcome:'ok'})
             return Response.json(okEnvelope(0,result),{headers:{'cache-control':'no-store'}})
           }
           if(raw?.action==='suggest'){

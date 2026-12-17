@@ -1,0 +1,135 @@
+// @vitest-environment jsdom
+import { act } from 'react'
+import { afterEach, expect, it, vi } from 'vitest'
+import { DshTaskCenter } from '../../src/client/dsh-task-center.tsx'
+import type { TeamCommand } from '../../src/core/role-team.ts'
+import { applySteps, loadSteps } from '../../src/infra/db/migrate.ts'
+import { openDb } from '../../src/infra/sqlite/driver.ts'
+import { createTeamCommands } from '../../src/service/role-team-chat.ts'
+import { renderPanel, type PanelView } from './harness.ts'
+
+const clean: (() => void)[] = []
+afterEach(() => { while (clean.length) clean.pop()!(); vi.unstubAllGlobals() })
+const ok = (data: unknown) => Response.json({ ok: true, schema_version: 1, as_of_seq: 0, data })
+
+async function type(el: Element, text: string) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value')!.set!.call(el, text)
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
+function button(panel: PanelView, label: string) {
+  const found = panel.findAll('button').find(b => b.textContent?.trim() === label)
+  if (!found) throw Error('找不到按钮 ' + label + ' · ' + panel.container.innerText?.slice(0, 250))
+  return found as HTMLButtonElement
+}
+async function setup() {
+  const db = openDb(':memory:')
+  clean.push(() => db.raw.close())
+  applySteps(db, loadSteps('src/infra/sqlite/migrations'))
+  const dispatch = createTeamCommands()
+  const requests: TeamCommand[] = []
+  let drop = false
+  const ctx = { db, workspaces: () => [], verify: async () => {},
+    complete: vi.fn(async (body: unknown) => ({
+      kind: 'proposal', name: '开发交付团队', goal: '发布测试版本',
+      members: [{ role_id: null, name: '产品经理', duty: '定义范围', independent: false },
+        ...(JSON.stringify(body).includes('增加复核') ?
+          [{ role_id: null, name: '独立复核员', duty: '验收', independent: true }] : [])],
+    })) }
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const query = new URL(String(input), 'http://localhost').searchParams
+    const path = new URL(query.get('path')!, 'http://orchestra.invalid').pathname
+    if (path === '/v1/local-task-center') return ok({
+      items: [], decisions: [], total: 0, pending_decisions: 0, next_cursor: null, decision_next_cursor: null,
+      lane_counts: { running: 0, attention: 0, upcoming: 0, finished: 0 }, workspaces: [], ledger_count: 1,
+      unavailable_ledgers: 0, captured_at: '2026-12-01T08:00:00Z',
+    })
+    if (path === '/v1/local-roles' && init?.method === 'POST') {
+      expect(query.get('scope')).toBe('role-manager')
+      expect(query.has('workspaceId') || query.has('sessionId') || query.has('ledgerId')).toBe(false)
+      const raw: TeamCommand = JSON.parse(String(init.body))
+      requests.push(raw)
+      const data = await dispatch(raw, ctx)
+      if (drop && raw.action === 'team-save') { drop = false; throw Error('lost response') }
+      return ok(data)
+    }
+    if (path === '/v1/local-roles') return ok({ projects: [], roles: [], evidenceTasks: [], proposals: [] })
+    throw Error('unexpected ' + path)
+  })
+  const panel = await renderPanel(<DshTaskCenter/>)
+  clean.push(panel.unmount)
+  const click = async (label: string) => { await panel.click(button(panel, label)); await panel.flush() }
+  const ask = async (message: string, label: string) => {
+    await type(panel.findAll('.tm-compose textarea')[0]!, message)
+    await click(label + '　→')
+  }
+  const inputs = () => panel.findAll('.tm-form input:not([type=checkbox])')
+  return { panel, ask, click, inputs, requests, loseResponse: () => { drop = true } }
+}
+
+it('continues one proposal, edits duties, recovers a lost reply and opens the same version through both entries', async () => {
+  const { panel, ask, click, inputs, requests, loseResponse } = await setup()
+  await click('主脑')
+  await ask('创建开发交付团队', '生成方案')
+  await ask('增加复核', '更新方案')
+  expect(requests.at(-1)).toMatchObject({ action: 'team-propose', target: null, draft: { name: '开发交付团队' } })
+  await type(inputs()[5]!, '验收并反馈')
+  await click('核对团队　→')
+  await click('返回编辑')
+  await click('核对团队　→')
+  expect(requests.some(r => r.action === 'team-save')).toBe(false)
+  expect(panel.text()).toContain('验收并反馈')
+  loseResponse()
+  await click('确认创建')
+  expect(panel.byRole('alert').length).toBeGreaterThan(0)
+  await click('确认创建')
+  const writes = requests.filter(r => r.action === 'team-save')
+  expect(writes).toHaveLength(2)
+  expect(writes[0]).toEqual(writes[1])
+  expect(panel.text()).toContain('主脑拟定 · 用户修订')
+  await click('团队管理')
+  expect(panel.text()).toContain('开发交付团队')
+  await click('编辑')
+  expect(button(panel, '核对团队　→').disabled).toBe(true)
+  await type(inputs()[2]!, '提交验收清单')
+  await click('核对团队　→')
+  await click('确认修改')
+  await click('主脑')
+  await click('变更记录')
+  expect(panel.text()).toContain('v1 → v2')
+  expect(panel.text()).toContain('职责调整 产品经理')
+  expect(panel.text()).toContain('提交验收清单')
+  expect(panel.text()).toContain('定义范围')
+})
+
+it('supports creation from zero, protects drafts, toggles availability and confirms removal separately', async () => {
+  const { panel, click, inputs, requests } = await setup()
+  await click('角色管理')
+  await click('团队管理')
+  await click('＋ 新建团队')
+  await type(inputs()[0]!, '验收团队')
+  await click('＋ 新建角色')
+  await type(inputs()[2]!, '质检员')
+  await type(inputs()[3]!, '验收清单')
+  await click('主脑')
+  await click('继续编辑')
+  await click('核对团队　→')
+  await click('确认创建')
+  expect(panel.text()).toContain('验收团队')
+  await click('停用')
+  await click('确认修改')
+  expect(panel.text()).toContain('已停用')
+  expect(panel.text()).not.toContain('复制分工')
+  await click('启用')
+  await click('确认修改')
+  await click('复制分工')
+  expect(panel.findAll('textarea[readonly]')).toHaveLength(1)
+  await click('删除')
+  await click('取消')
+  expect(requests.some(r => r.action === 'team-remove')).toBe(false)
+  await click('删除')
+  await click('确认删除')
+  expect(panel.text()).toContain('暂无团队')
+  expect(requests.some(r => r.action === 'team-propose')).toBe(false)
+})

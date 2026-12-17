@@ -37,6 +37,16 @@ export function assertRoleVisible(tx:ReadTx,id:string,workspaces:readonly {id:st
   const row=tx.get<Row>(listedSQL+' AND r.role_id=?',[id])
   if(!row||!canManage(decode(row),new Set(workspaces.map(w=>roleProjectKey(w.id,w.path)))))throw new OrchError('NOT_FOUND','角色不可见')
 }
+/** History may refer to a removed role. The current project grants still apply. */
+export function visibleRoleHistoryIds(tx: ReadTx, workspaces: readonly { id: string; path: string }[], ids: Set<string>) {
+  const projects = new Set(workspaces.map(w => roleProjectKey(w.id, w.path)))
+  const rows = tx.all<Row>(currentSQL + ' WHERE r.role_id IN (SELECT value FROM json_each(?))', [JSON.stringify([...ids])])
+  return new Set(rows.flatMap(row => {
+    const role = directoryRole(row)
+    return role && canManage(role, projects) ? [row.role_id] : []
+  }))
+}
+
 export function roleCandidates(tx:ReadTx,scope?:string) {
   if(!scope || !isProfileLedger(tx))return []
   const ws=localWorkflowWorkspace(tx,scope)
@@ -184,6 +194,8 @@ export function mutateRole(tx:Tx,input:z.infer<typeof roleMutation>,projects:Set
       throw new OrchError('NOT_FOUND','角色已删除')
     }
     const deleting=input.action==='delete'
+    if (deleting && tx.get('SELECT 1 FROM role_team_members WHERE role_id=? LIMIT 1', [row.role_id]))
+      throw new OrchError('WORKFLOW_REVISION_CONFLICT','该角色仍有团队引用，请先从团队中移除')
     const enabled=input.action==='set-enabled'&&input.enabled
     const version=writeRoleVersion(tx,row.role_id,input.base,{...role,enabled},row,deleting)
     if(deleting){

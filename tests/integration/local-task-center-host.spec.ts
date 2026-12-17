@@ -142,7 +142,7 @@ function addPrivateFlow(db: ReturnType<typeof openDb>, name: string, localSource
   })
 }
 
-it.each([81, 82, 83, 84, 85, 86, 87, 95])('reads workflow drafts and publications without upgrading signed schema %i', async schema => {
+it.each([81, 82, 83, 84, 85, 86, 87, 95, 96])('reads workflow drafts and publications without upgrading signed schema %i', async schema => {
   const directory = mkdtempSync(join(tmpdir(), 'orch-catalog-schema-'))
   const workspace = { id: 'project', path: directory, sessionIds: ['source'] }
   const saved = seedLegacy(directory, workspace, 'source', human, 81)

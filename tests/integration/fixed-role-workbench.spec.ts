@@ -541,12 +541,12 @@ it.each(['consent','project','role','acceptance','shutdown'] as const)('discards
 it('runs the role conversation through the registered owner writer and pinned tool-free brain, with project-isolated facts and no task side effects',async()=>{
   const f=await setup(),host=new Context()
   let handler:((r:Request)=>Promise<Response>)|undefined,credential=master
-  let output:unknown,afterPrepare=()=>{}
+  let output:unknown,afterPrepare=()=>{},assistant='角色配置助手'
   const role=uuidv7()
   const reg=f.registry
   const stream=vi.fn(async function*(options:{tools:unknown[];messages:unknown[];system:string}){
     expect(options.tools).toEqual([])
-    expect(options.system).toContain('角色配置助手')
+    expect(options.system).toContain(assistant)
     yield {type:'block-end',block:{type:'text',text:JSON.stringify(output)}}
     yield {type:'finish',reason:{kind:'stop'}}
   })
@@ -592,8 +592,35 @@ it('runs the role conversation through the registered owner writer and pinned to
     expect(updated.definition.template.max_results).toBe(3)
     expect(effectiveRole(updated.definition,f.projects[0]!).template.max_results).toBe(2)
     expect(effectiveRole(updated.definition,f.projects[1]!).template.max_results).toBe(3)
+    assistant='团队配置助手'
+    const directory=(await (await post({action:'team-list'})).json()).data
+    expect(directory.teams).toEqual([])
+    expect(directory.roles).toHaveLength(1)
+    output={kind:'proposal',name:'开发交付团队',goal:'检查交付质量',members:[
+      {role_id:role,name:roleDefinition.name,duty:'独立复核交付物',independent:true},
+      {role_id:null,name:'交付负责人',duty:'组织验收',independent:false},
+    ]}
+    const request={action:'team-propose',scope:directory.scope,target:null,instruction:'创建开发交付团队'}
+    const proposed=await (await post(request)).json()
+    expect(proposed).toMatchObject({ok:true,data:{kind:'proposal',target:null}})
+    expect(f.view().roles).toHaveLength(1)
+    const {proposal_id,definition}=proposed.data
+    const save={action:'team-save',scope:directory.scope,confirmed:true,request_id:uuidv7(),target:null,proposal_id,definition}
+    expect((await post(save,'task-center')).status).toBe(403)
+    expect((await post(save,'role-manager',{'x-orchestra-request':'0'})).status).toBe(403)
+    credential='b'.repeat(64)
+    expect((await post(save)).status).toBe(403)
+    credential=master
+    const receipt=await (await post(save)).json()
+    expect(receipt).toMatchObject({ok:true,data:{revision:1,source:'assistant',operation:'create'}})
+    expect((await (await post(save)).json()).data).toEqual(receipt.data)
+    expect(f.view().roles).toHaveLength(2)
+    expect((await (await post({action:'team-history'})).json()).data.history).toHaveLength(1)
     afterPrepare=()=>{credential='b'.repeat(64)}
     const streamsBefore=stream.mock.calls.length
+    expect((await post(request)).ok).toBe(false)
+    credential=master
+    assistant='角色配置助手'
     expect((await post(ask)).ok).toBe(false)
     expect(stream).toHaveBeenCalledTimes(streamsBefore)
     expect(makeTx(f.db.raw).get('SELECT (SELECT COUNT(*) FROM tasks) AS tasks,(SELECT COUNT(*) FROM fixed_role_proposals) AS evidence')).toEqual({tasks:2,evidence:0})

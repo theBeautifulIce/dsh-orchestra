@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } 
 import { ApiError, createApiClient, type ApiClient, type FetchLike } from './api/client.ts'
 import { createConnectedEventStream } from './api/event-stream.ts'
 import type { StreamStatus } from './api/sse.ts'
-import { PanelApp } from './panel/app.tsx'
+import { PanelApp, type PanelAppProps } from './panel/app.tsx'
 import type { PanelRoute } from './panel/shell.tsx'
 import type { ClientCommandReservations } from './dsh-command-reservations.ts'
 import type { PanelReceiptLocation } from '../core/receipt-location.ts'
@@ -21,7 +21,7 @@ export type PanelHostProps = {
   /** 首屏路由；不给就是任务页。 */
   initialRoute?: PanelRoute
   initialWorkflowId?: string
-  onGlobalNavigate?: (route: import('../core/local-task-center.ts').GlobalTaskView|'roles'|'workflows') => void
+  onGlobalNavigate?: PanelAppProps['onGlobalNavigate']
   initialLocation?: PanelReceiptLocation
   initialTaskId?: string
   initialTaskAction?: import('./api/types.ts').TaskNextAction

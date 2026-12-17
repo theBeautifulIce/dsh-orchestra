@@ -62,7 +62,7 @@ export type PanelAppProps = {
   reworkPlannerEnabled?: boolean
   initialRoute?: PanelRoute
   initialWorkflowId?: string
-  onGlobalNavigate?: (route: GlobalTaskView|'roles'|'workflows') => void
+  onGlobalNavigate?: (route: GlobalTaskView|'roles'|'mind'|'workflows') => void
   initialLocation?: PanelReceiptLocation
   initialTaskId?: string
   initialTaskAction?: TaskDetailScreenProps['initialAction']
@@ -240,7 +240,7 @@ export function PanelApp(props: PanelAppProps) {
   ]
 
   function navigate(next: PanelRoute) {
-    if (props.onGlobalNavigate && (isGlobalTaskView(next)||next==='roles'||next==='workflows')) { props.onGlobalNavigate(next); return }
+    if (props.onGlobalNavigate && (isGlobalTaskView(next)||next==='mind'||next==='roles'||next==='workflows')) { props.onGlobalNavigate(next); return }
     setDecisionId(undefined); setRoute(next)
     if (next !== 'tasks') setTaskId(null)
     if (next !== 'workflows') setWorkflowId(null)

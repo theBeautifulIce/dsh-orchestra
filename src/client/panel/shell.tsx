@@ -13,6 +13,7 @@ import { EndfieldWordmark } from './endfield-wordmark.tsx'
 
 export const PANEL_ROUTES = [
   { id: 'overview', label: '总览' },
+  { id: 'mind', label: '主脑' },
   { id: 'tasks', label: '任务' },
   { id: 'results', label: '结果管理' },
   { id: 'decisions', label: '审批中心' },
@@ -27,7 +28,7 @@ export const PANEL_ROUTES = [
 
 export type PanelRoute = (typeof PANEL_ROUTES)[number]['id']
 const NAV_GROUPS: readonly { label: string; routes: readonly PanelRoute[] }[] = [
-  { label: '工作空间', routes: ['overview', 'tasks', 'results'] },
+  { label: '工作空间', routes: ['overview', 'mind', 'tasks', 'results'] },
   { label: '处理与核验', routes: ['decisions', 'effects'] },
   { label: '资源与记录', routes: ['roles','workflows', 'activity', 'collaboration', 'memory'] },
   { label: '偏好与服务', routes: ['settings'] },
@@ -147,10 +148,10 @@ export function PanelShell(props: PanelShellProps) {
             <button type="button" className="ops-nav-button ops-nav-more" aria-expanded={showMore} onClick={()=>setShowMore(!showMore)}>{showMore?'收起':'更多'}</button>
             {NAV_GROUPS.map((group) => <div key={group.label} className="ops-nav-group" role="group" aria-label={group.label}>
               <div className="ops-nav-group-label" aria-hidden="true">{group.label}</div>
-              {PANEL_ROUTES.filter((route) => group.routes.includes(route.id) && (route.id!=='roles'||props.rolesEnabled) && (route.id !== 'collaboration' || props.collaborationEnabled)).map((route) => <button
+              {PANEL_ROUTES.filter((route) => group.routes.includes(route.id) && ((route.id!=='roles' && route.id!=='mind')||props.rolesEnabled) && (route.id !== 'collaboration' || props.collaborationEnabled)).map((route) => <button
                 key={route.id}
                 type="button"
-                className="ops-nav-button" data-primary={route.id==='tasks'||route.id==='decisions'}
+                className="ops-nav-button" data-primary={route.id==='mind'||route.id==='tasks'||route.id==='decisions'}
                 aria-current={props.activeRoute === route.id ? 'page' : undefined}
                 aria-expanded={route.id === 'settings' && props.settingsSections?.length ? settingsOpen : undefined}
                 aria-controls={route.id === 'settings' && settingsOpen ? settingsMenuId : undefined}

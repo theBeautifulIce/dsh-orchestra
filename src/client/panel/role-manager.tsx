@@ -17,7 +17,7 @@ const tabs=[['settings','角色设定'],['history','履历与任务'],['suggesti
 const css=ROLE_OVERVIEW_CSS+ROLE_SETTINGS_CSS
 
 export type RoleLeaveGuard={current:((go:()=>void,keep?:()=>void)=>void)|undefined}
-export function RoleManager({openTask,leaveGuard}:{leaveGuard?:RoleLeaveGuard;openTask:(origin:TaskLedgerOrigin,task:string,run:string)=>void}){
+export function RoleManager({openTask,leaveGuard,onTeams}:{onTeams?:()=>void;leaveGuard?:RoleLeaveGuard;openTask:(origin:TaskLedgerOrigin,task:string,run:string)=>void}){
   const client=useMemo(()=>centerClient(),[]),writer=useMemo(()=>createApiClient(localPanelBase,createCenterFetcher('role-manager')),[])
   const [choices,setChoices]=useState<RoleOptions>()
   const [optionsError,setOptionsError]=useState('')
@@ -240,6 +240,7 @@ export function RoleManager({openTask,leaveGuard}:{leaveGuard?:RoleLeaveGuard;op
     {!draft?<header className="role-toolbar">
       <div><h1>角色管理</h1>{data&&<p className="role-directory-count">已启用 <b>{data.enabled_count??data.roles.filter(row=>row.definition.enabled).length}</b> 位角色 · {data.projects.length} 个项目</p>}</div>
       <div className="role-actions">
+        {onTeams&&<button type="button" disabled={busy} onClick={onTeams}><RoleIcon name="folder"/>团队管理</button>}
         {data?.compact&&<button type="button" disabled={busy||loading} aria-pressed={focus.current==='new'} onClick={()=>{
           focus.current=focus.current==='new'?undefined:'new'
           setSource('');void refresh().catch(e=>setError(String(e)))
