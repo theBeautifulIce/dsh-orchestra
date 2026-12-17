@@ -1,8 +1,8 @@
 import { useMemo, useRef, useState } from 'react'
-import { ApiError, createApiClient } from './api/client.ts'
+import { ApiError, createApiClient, type FetchLike } from './api/client.ts'
 import { createResourcesApi } from './api/resources.ts'
 import { createReworkApi } from './api/rework.ts'
-import { createLocalSessionFetcher, localPanelBase, type DshLocalPanelSources } from './dsh-local-panel.tsx'
+import { useChatSession, localPanelBase, type DshLocalPanelSources } from './dsh-local-panel.tsx'
 import { ArtifactContent, useArtifactRetention } from './panel/artifact-content.tsx'
 import { mayReview, type AcquiredVersion } from './panel/acquired-version.ts'
 import { operatorReason } from '../core/operator-language.ts'
@@ -11,8 +11,12 @@ import type { ChatDeliveryReview } from '../service/chat-delivery-review.ts'
 export type DshDeliveryReview = { workspaceId: string; sessionId: string; reviews: ChatDeliveryReview[] }
 
 export function DshDeliveryReviewCard({ scope, sources }: { scope: DshDeliveryReview; sources: DshLocalPanelSources }) {
-  const client = useMemo(() => createApiClient(localPanelBase, createLocalSessionFetcher(sources, scope.workspaceId, scope.sessionId)),
-    [sources, scope.workspaceId, scope.sessionId])
+  const { fetcher, key } = useChatSession(sources, scope.workspaceId, scope.sessionId)
+  return fetcher ? <BoundDeliveryReview key={key} scope={scope} fetcher={fetcher} /> : null
+}
+
+function BoundDeliveryReview({ scope, fetcher }: { scope: DshDeliveryReview; fetcher: FetchLike }) {
+  const client = useMemo(() => createApiClient(localPanelBase, fetcher), [fetcher])
   const api = useMemo(() => createResourcesApi(client), [client])
   const commands = useMemo(() => createReworkApi(client), [client])
   return <section aria-label="待审成果">

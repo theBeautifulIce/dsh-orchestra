@@ -2,9 +2,9 @@
 import { act } from 'react'
 import { expect, it, vi } from 'vitest'
 import { DshDeliveryReviewCard, type DshDeliveryReview } from '../../src/client/dsh-delivery-review-card.tsx'
-import { renderPanel } from './harness.ts'
+import { deferred, renderPanel } from './harness.ts'
 
-it.each(['accept', 'request_changes'] as const)('allows a human to inspect and %s the exact result from chat', async (action) => {
+it.each(['accept', 'request_changes', 'unmount', 'inactive'] as const)('聊天交付审核按来源和版本校验操作（%s）', async (action) => {
   const sessionId = 'source-session'
   const workspaceId = 'workspace'
   const artifact = {
@@ -38,6 +38,28 @@ it.each(['accept', 'request_changes'] as const)('allows a human to inspect and %
     expect(view.findAll('pre')[0]?.textContent).toBe('计算数据')
     expect(button('下载产物')).toBeDefined()
     expect(fetcher).not.toHaveBeenCalled()
+    if (action === 'inactive') {
+      const archive = { list: { getSnapshot: () => ({ items: [], archivedSessionIds: [sessionId] }), subscribe: () => () => {} } }
+      await view.rerender(<DshDeliveryReviewCard scope={scope} sources={{ ...sources, workspaces: archive }} />)
+      expect(view.text()).not.toContain('计算数据')
+      expect(button('通过验收')).toBeUndefined()
+      expect(fetcher).not.toHaveBeenCalled()
+      return
+    }
+    if (action === 'unmount') {
+      const pending = deferred<string>()
+      const body = vi.spyOn(Request.prototype, 'text').mockImplementationOnce(() => pending.promise)
+      try {
+        await view.click(button('通过验收'))
+        expect(body).toHaveBeenCalledTimes(1)
+        await view.rerender(null)
+        await act(async () => pending.resolve('{}'))
+        expect(fetcher).not.toHaveBeenCalled()
+      } finally {
+        body.mockRestore()
+      }
+      return
+    }
     if (action === 'request_changes') {
       await view.click(button('要求修改'))
       expect((button('提交修改意见') as HTMLButtonElement).disabled).toBe(true)

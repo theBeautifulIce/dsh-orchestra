@@ -1,8 +1,7 @@
 import { useCallback, useMemo, useState, useSyncExternalStore } from 'react'
-import { createApiClient } from './api/client.ts'
+import { createApiClient, type FetchLike } from './api/client.ts'
 import { createResourcesApi } from './api/resources.ts'
-import { createLocalSessionFetcher, localPanelBase, selectedSession, workspaceForSession,
-  type DshLocalPanelSources } from './dsh-local-panel.tsx'
+import { useChatSession, localPanelBase, type DshLocalPanelSources } from './dsh-local-panel.tsx'
 import { ArtifactContent } from './panel/artifact-content.tsx'
 import { taskStatusView } from './panel/task-status.ts'
 import type { ArtifactView } from './api/types.ts'
@@ -40,17 +39,17 @@ type ReceiptProps = { location: ReceiptLocation; sources: DshLocalPanelSources; 
 type Attention = { title?: string; seq?: number; history?: AttentionHistory }
 
 export function ReceiptAction({ location, sources, openLocation, attention }: ReceiptProps & { attention?: Attention }) {
-  const sessions = useSyncExternalStore((cb) => sources.sessions.list.subscribe(cb), () => sources.sessions.list.getSnapshot())
-  const workspaces = useSyncExternalStore((cb) => sources.workspaces.list.subscribe(cb), () => sources.workspaces.list.getSnapshot())
-  // 切换会话/工作区后旧回执不再展示，晚到的结果也不会落到新会话（T16）。
-  if (selectedSession(sessions) !== location.sessionId
-    || workspaceForSession(location.sessionId, workspaces) !== location.workspaceId) return null
-  if (attention && location.kind !== 'artifact') return <CurrentAttention key={JSON.stringify(location)} location={location}
-    sources={sources} openLocation={openLocation} attention={attention} />
-  return <ScopedReceipt key={JSON.stringify(location)} location={location} sources={sources} openLocation={openLocation} />
+  const { fetcher, key } = useChatSession(sources, location.workspaceId, location.sessionId)
+  if (!fetcher) return null
+  const identity = JSON.stringify([location, key])
+  if (attention && location.kind !== 'artifact') return <CurrentAttention key={identity} location={location}
+    fetcher={fetcher} openLocation={openLocation} attention={attention} />
+  return <ScopedReceipt key={identity} location={location} fetcher={fetcher} openLocation={openLocation} />
 }
 
-function CurrentAttention({ attention, location, ...props }: ReceiptProps & { location: PanelReceiptLocation; attention: Attention }) {
+type BoundReceipt = Omit<ReceiptProps, 'sources'> & { fetcher: FetchLike }
+
+function CurrentAttention({ attention, location, ...props }: BoundReceipt & { location: PanelReceiptLocation; attention: Attention }) {
   const projection = attention.history?.(location.sessionId)
   const subscribe = useCallback((listener: () => void) => projection?.subscribe?.(listener) ?? (() => {}), [projection])
   const visible = useSyncExternalStore(subscribe, () => isCurrentAttention(projection, location, attention.seq))
@@ -60,12 +59,8 @@ function CurrentAttention({ attention, location, ...props }: ReceiptProps & { lo
   </div>
 }
 
-function ScopedReceipt({ location, sources, openLocation }: {
-  location: ReceiptLocation; sources: DshLocalPanelSources; openLocation?: OpenPanelReceipt
-}) {
-  const api = useMemo(() => createResourcesApi(createApiClient(localPanelBase,
-    createLocalSessionFetcher(sources, location.workspaceId, location.sessionId))),
-  [sources, location.workspaceId, location.sessionId])
+function ScopedReceipt({ location, fetcher, openLocation }: BoundReceipt) {
+  const api = useMemo(() => createResourcesApi(createApiClient(localPanelBase, fetcher)), [fetcher])
   const [panel, setPanel] = useState<ReceiptPanel>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')

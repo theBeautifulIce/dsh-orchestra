@@ -219,16 +219,7 @@ it('prefers an explicit adapter and returns to the one local panel when the adap
   expect(entries.size).toBe(0)
 })
 
-it.each([
-  ['新建 Workflow', '#workflow-new-name', 'archive'],
-  ['自然语言生成', '#workflow-generate-goal', 'ambiguous'],
-  ['新建 Workflow', '#workflow-new-name', 'remove'],
-  ['自然语言生成', '#workflow-generate-goal', 'transfer'],
-] as const)('工作区刷新保留 %s 输入，来源失效时撤销旧编辑器 (%s, %s)', async (button, selector, change) => {
-  const sessions = store<SessionSnapshot>({ byId: { [selectedRow.id]: selectedRow } })
-  const current = { ...workspace, title: '项目甲' }
-  const other = { workspaceId: 'another', title: '项目乙', sessionIds: ['other'] }
-  const workspaces = store<WorkspaceSnapshot>({ items: [current, other], archivedSessionIds: [] })
+function stubPanelTransport() {
   const writes: string[] = []
   const streams: AbortSignal[] = []
   const result = (data: unknown) => Response.json({ ok: true, schema_version: 1, as_of_seq: 2, data })
@@ -236,11 +227,16 @@ it.each([
     const outer = new URL(String(input), 'dsh-app://app').searchParams
     const path = new URL(outer.get('path')!, 'http://service.test').pathname
     if (init?.method === 'POST') writes.push(path)
+    if (path === '/v1/task-plans') return result({
+      plan_id: 'local-plan', content_hash: 'hash', brief: { goal: '准备报告', requirements: [] },
+      proposal: { title: '报告计划', workflow_id: 'wf', workflow_version: '1', steps: [], deliverables: [], risks: [] },
+      quality: { ready: true, checks: [] }, launch: null,
+    })
     if (path === '/v1/local-workflows') return result({
-      ...page([]), workspaces: [{ id: current.workspaceId, label: current.title }],
+      ...page([]), workspaces: [{ id: workspace.workspaceId, label: '项目甲' }],
       counts: { reusable: 0, task_local: 0 }, unavailable_ledgers: 0,
     })
-    if (path === '/v1/workflows/generate/capability') return result({ enabled: true })
+    if (path === '/v1/workflows/generate/capability' || path === '/v1/task-plans/capability') return result({ enabled: true })
     if (path === '/health') return result({ ok: true, phase: 'S6' })
     if (path === '/v1/events/stream') {
       streams.push(init!.signal!)
@@ -251,6 +247,20 @@ it.each([
     return result({ ...page([]), decisions: [], workspaces: [], lane_counts: {}, pending_decisions: 0,
       unavailable_ledgers: 0, total: 0, ledger_count: 0, captured_at: '2026-11-20T00:00:00Z' })
   })
+  return { writes, streams }
+}
+
+it.each([
+  ['新建 Workflow', '#workflow-new-name', 'archive'],
+  ['自然语言生成', '#workflow-generate-goal', 'ambiguous'],
+  ['新建 Workflow', '#workflow-new-name', 'remove'],
+  ['自然语言生成', '#workflow-generate-goal', 'transfer'],
+] as const)('工作区刷新保留 %s 输入，来源失效时撤销旧编辑器 (%s, %s)', async (button, selector, change) => {
+  const sessions = store<SessionSnapshot>({ byId: { [selectedRow.id]: selectedRow } })
+  const current = { ...workspace, title: '项目甲' }
+  const other = { workspaceId: 'another', title: '项目乙', sessionIds: ['other'] }
+  const workspaces = store<WorkspaceSnapshot>({ items: [current, other], archivedSessionIds: [] })
+  const { writes, streams } = stubPanelTransport()
   const panel = () => <DshLocalPanel sessions={{ list: sessions }} workspaces={{ list: workspaces }} />
   const view = await renderPanel(panel())
   const field = () => view.container.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector)
@@ -309,3 +319,52 @@ it.each([
     vi.unstubAllGlobals()
   }
 })
+
+it.each(['switch', 'store', 'unmount', 'batched', 'rename'] as const)(
+  '活动来源的迟到请求只在原连接持续有效时发送 (%s)', async change => {
+    const current: SessionSnapshot = { byId: { [selectedRow.id]: selectedRow } }
+    const sessions = { list: store(current) }
+    const workspaces = { list: store(initialWorkspaces) }
+    const { writes } = stubPanelTransport()
+    const view = await renderPanel(<DshLocalPanel sessions={sessions} workspaces={workspaces} />)
+    const pending = deferred<string>()
+    const body = vi.spyOn(Request.prototype, 'text').mockImplementationOnce(() => pending.promise)
+    try {
+      await view.flush()
+      await view.click(view.findAll('button').find(el => el.textContent === '补充交办 / 新建任务 / 来源工具')!)
+      await view.flush()
+      await view.click(view.findAll('summary').find(el => el.textContent === '用自然语言规划任务')!)
+      await view.flush()
+      const field = view.container.querySelector('textarea')!
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, '准备报告')
+        field.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      await view.click(view.findAll('button').find(el => el.textContent === '生成计划')!)
+      expect(body).toHaveBeenCalledTimes(1)
+      if (change === 'switch') {
+        await act(async () => sessions.list.set({ byId: {} }))
+        await act(async () => sessions.list.set(current))
+      } else if (change === 'store') {
+        await view.rerender(<DshLocalPanel sessions={sessions} workspaces={{ list: store(initialWorkspaces) }} />)
+      } else if (change === 'unmount') {
+        await view.rerender(null)
+      } else if (change === 'batched') {
+        await act(async () => {
+          workspaces.list.set({ ...initialWorkspaces, archivedSessionIds: [selectedRow.id] })
+          workspaces.list.set(initialWorkspaces)
+        })
+      } else {
+        await act(async () => workspaces.list.set({ ...initialWorkspaces, items: [{ ...workspace, title: '项目改名' }] }))
+      }
+      await act(async () => pending.resolve('{"goal":"准备报告"}'))
+      await view.flush()
+      expect(writes).toEqual(change === 'rename' ? ['/v1/task-plans'] : [])
+      if (change === 'rename') expect(view.text()).toContain('报告计划')
+    } finally {
+      body.mockRestore()
+      view.unmount()
+      vi.unstubAllGlobals()
+    }
+  },
+)

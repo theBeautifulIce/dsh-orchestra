@@ -1,3 +1,4 @@
+import { usePanelSourceKey } from './panel/source-key.ts'
 import { resourceKey } from './panel/resource-picker.tsx'
 import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { FetchLike } from './api/client.ts'
@@ -59,6 +60,7 @@ function createLocalFetcher(
   workspaceId: string,
   sessionId: string,
   isCurrent: () => boolean,
+  stores: readonly Store<unknown>[],
 ): FetchLike {
   return async (input, init) => {
     const request = new Request(input, init)
@@ -77,11 +79,26 @@ function createLocalFetcher(
       headers.set('content-type', 'application/json')
       headers.set('x-orchestra-request', '1')
     }
-    const body = isCommand ? await request.text() : undefined
-    if (!isCurrent()) throw new DOMException('DSH workspace selection changed', 'AbortError')
-    // 直接把调用方的信号交给最终 fetch：Request 构造出来的 signal 在部分运行环境里
-    // 不再跟随父信号，切会话或强制回收时会漏掉取消（H04）。
+    // 只在读取请求体期间订阅。即使同一轮渲染内离开又回来，原请求也不能恢复。
     const signal = init?.signal ?? request.signal
+    let revoked = false
+    const check = () => { if (!isCurrent()) revoked = true }
+    const requireCurrent = () => {
+      if (revoked || signal.aborted || !isCurrent()) throw new DOMException('DSH workspace selection changed', 'AbortError')
+    }
+    requireCurrent()
+    let body: string | undefined
+    if (isCommand) {
+      const release: Array<() => void> = []
+      try {
+        for (const store of stores) release.push(store.subscribe(check))
+        body = await request.text()
+      } finally {
+        for (const stop of release) stop()
+      }
+      requireCurrent()
+    }
+    // 直接交给 fetch 调用方的原始信号，保留事件流的取消行为（H04）。
     return window.fetch(`${route}?${query}`, {
       method: request.method,
       body,
@@ -95,10 +112,49 @@ function createLocalFetcher(
   }
 }
 
-export function createLocalSessionFetcher(sources: DshLocalPanelSources, workspaceId: string, sessionId: string) {
+export function createLocalSessionFetcher(
+  sources: DshLocalPanelSources, workspaceId: string, sessionId: string, active = () => true,
+) {
+  const sessions = sources.sessions.list
+  const workspaces = sources.workspaces.list
   return createLocalFetcher(workspaceId, sessionId, () =>
-    selectedSession(sources.sessions.list.getSnapshot()) === sessionId
-    && workspaceForSession(sessionId, sources.workspaces.list.getSnapshot()) === workspaceId)
+    active() && selectedSession(sessions.getSnapshot()) === sessionId
+    && workspaceForSession(sessionId, workspaces.getSnapshot()) === workspaceId, [sessions, workspaces])
+}
+
+// 页面卸载或宿主更换列表实例时，旧连接的权限随它一起结束。
+function useLocalSessionFetcher(sources: DshLocalPanelSources, workspaceId?: string, sessionId?: string) {
+  const sessions = sources.sessions.list
+  const workspaces = sources.workspaces.list
+  const active = useRef<FetchLike | undefined>(undefined)
+  const fetcher = useMemo(() => {
+    if (!workspaceId || !sessionId) return undefined
+    const bound: FetchLike = createLocalSessionFetcher(
+      { sessions: { list: sessions }, workspaces: { list: workspaces } }, workspaceId, sessionId,
+      () => active.current === bound,
+    )
+    return bound
+  }, [workspaceId, sessionId, sessions, workspaces])
+  useLayoutEffect(() => {
+    active.current = fetcher
+    return () => { active.current = undefined }
+  }, [fetcher])
+  return fetcher
+}
+
+// 聊天里的审批卡和回执也只属于当前会话，失去来源时一起撤销。
+export function useChatSession(sources: DshLocalPanelSources, workspaceId: string, sessionId: string) {
+  const { sessions, workspaces } = sources
+  const selected = useSyncExternalStore(
+    fn => sessions.list.subscribe(fn), () => selectedSession(sessions.list.getSnapshot()),
+  )
+  const owner = useSyncExternalStore(
+    fn => workspaces.list.subscribe(fn), () => workspaceForSession(sessionId, workspaces.list.getSnapshot()),
+  )
+  const matches = selected === sessionId && owner === workspaceId
+  const fetcher = useLocalSessionFetcher(sources, matches ? workspaceId : undefined, sessionId)
+  const key = usePanelSourceKey({ fetcher })
+  return { fetcher, key }
 }
 
 type ResourceBinding = {
@@ -125,7 +181,7 @@ function useResourceBindings(store: Store<WorkspaceList>, snapshot: WorkspaceLis
       const id = resourceKey(workspaceId, sessionId)
       // 仅显示名或其他工作区更新时复用连接。重新加入时旧句柄永不恢复有效。
       const fetcher: FetchLike = previous?.get(id)?.fetcher ?? createLocalFetcher(workspaceId, sessionId,
-        () => active.current?.get(id)?.fetcher === fetcher && workspaceForSession(sessionId, store.getSnapshot()) === workspaceId)
+        () => active.current?.get(id)?.fetcher === fetcher && workspaceForSession(sessionId, store.getSnapshot()) === workspaceId, [store])
       entries.set(id, { id, sessionId, workspace: title || workspaceId, fetcher })
     }
     return { store, snapshot, entries }
@@ -153,13 +209,8 @@ export function DshLocalPanel({ sessions = noSessions, workspaces = noWorkspaces
   )
   const sessionId = selectedSession(sessionList)
   const workspaceId = workspaceForSession(sessionId, workspaceList)
-  const sessionStore = sessions.list
-  const workspaceStore = workspaces.list
-  const fetcher = useMemo(() => {
-    if (!workspaceId || !sessionId) return undefined
-    return createLocalSessionFetcher({ sessions: { list: sessionStore }, workspaces: { list: workspaceStore } }, workspaceId, sessionId)
-  }, [sessionId, workspaceId, sessionStore, workspaceStore])
-  const bindings = useResourceBindings(workspaceStore, workspaceList)
+  const fetcher = useLocalSessionFetcher({ sessions, workspaces }, workspaceId, sessionId)
+  const bindings = useResourceBindings(workspaces.list, workspaceList)
   const resourceSources = Array.from(bindings.values(), source => ({
     id: source.id,
     active: source.sessionId === sessionId,
