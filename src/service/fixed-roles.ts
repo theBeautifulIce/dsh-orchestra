@@ -37,14 +37,34 @@ export function assertRoleVisible(tx:ReadTx,id:string,workspaces:readonly {id:st
   const row=tx.get<Row>(listedSQL+' AND r.role_id=?',[id])
   if(!row||!canManage(decode(row),new Set(workspaces.map(w=>roleProjectKey(w.id,w.path)))))throw new OrchError('NOT_FOUND','角色不可见')
 }
-/** History may refer to a removed role. The current project grants still apply. */
-export function visibleRoleHistoryIds(tx: ReadTx, workspaces: readonly { id: string; path: string }[], ids: Set<string>) {
+type RoleRevision = { role_id: string; version: number }
+
+/** A scope change cannot grant access to earlier assignments. Soft deletion alone
+ * does not revoke history. Read all pinned and current versions in one snapshot. */
+export function roleRevisionVisibility(tx: ReadTx, workspaces: readonly { id: string; path: string }[],
+  references: RoleRevision[]) {
   const projects = new Set(workspaces.map(w => roleProjectKey(w.id, w.path)))
-  const rows = tx.all<Row>(currentSQL + ' WHERE r.role_id IN (SELECT value FROM json_each(?))', [JSON.stringify([...ids])])
-  return new Set(rows.flatMap(row => {
+  const rows = references.length ? tx.all<Row & { revision: number }>(
+    `WITH requested AS (
+       SELECT json_extract(value,'$[0]') AS id,json_extract(value,'$[1]') AS version FROM json_each(?)
+     ), revisions AS (
+       SELECT id,version FROM requested UNION
+       SELECT role_id,revision FROM fixed_roles WHERE role_id IN (SELECT id FROM requested)
+     )
+     SELECT v.*,r.revision FROM revisions q JOIN fixed_role_versions v
+       ON v.role_id=q.id AND v.version=q.version JOIN fixed_roles r ON r.role_id=q.id`,
+    [JSON.stringify(references.map(ref => [ref.role_id, ref.version]))]) : []
+  const live = new Set<string>()
+  const allowed = new Map<string, Set<number>>()
+  for (const row of rows) {
     const role = directoryRole(row)
-    return role && canManage(role, projects) ? [row.role_id] : []
-  }))
+    if (!role || !canManage(role, projects)) continue
+    if (row.version === row.revision) live.add(row.role_id)
+    const versions = allowed.get(row.role_id) ?? new Set<number>()
+    versions.add(row.version)
+    allowed.set(row.role_id, versions)
+  }
+  return (ref: RoleRevision) => live.has(ref.role_id) && allowed.get(ref.role_id)?.has(ref.version) === true
 }
 
 export function roleCandidates(tx:ReadTx,scope?:string) {

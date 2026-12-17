@@ -44,7 +44,16 @@ function resolveTarget(input: Propose, view: TeamDirectory) {
   const matches = view.teams.filter(t => input.instruction.includes(t.definition.name))
   if (matches.length > 1) throw new OrchError('PAYLOAD_SCHEMA_INVALID', '涉及多个团队，请先明确选择一个团队')
   const team = matches[0]
-  return team ? { team_id: team.id, base: team.revision } : null
+  if (!team) return null
+  // A substring (e.g. 研发 in 研发二队) is never enough to select an edit target.
+  // Free-form requests can always select an explicit team in the same composer.
+  const name = team.definition.name
+  const start = input.instruction.indexOf(name)
+  const prefix = input.instruction.slice(0, start).trim()
+  const rest = input.instruction.slice(start + name.length)
+  if (!/^(?:请|请帮我|帮我)?(?:把|将|调整|编辑|修改|更新)$/u.test(prefix) || !/^(?:$|的|[，,。\s])/u.test(rest))
+    throw new OrchError('PAYLOAD_SCHEMA_INVALID', '名称与现有团队相近，请选择“创建新团队”或指定要调整的团队')
+  return { team_id: team.id, base: team.revision }
 }
 
 function forModel(view: TeamDirectory, input: Propose, target: Pending['target']) {

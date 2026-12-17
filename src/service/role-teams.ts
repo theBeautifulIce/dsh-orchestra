@@ -10,7 +10,7 @@ import {
 import { appendEvent } from '../infra/db/ledger.ts'
 import { markLedgerChanged, type Tx } from '../infra/sqlite/driver.ts'
 import type { ReadTx } from './queries/read-tx.ts'
-import { mutateRole, roleConfigDirectory, roleEditScope, roleProjectKey, visibleRoleHistoryIds } from './fixed-roles.ts'
+import { mutateRole, roleConfigDirectory, roleEditScope, roleProjectKey, roleRevisionVisibility } from './fixed-roles.ts'
 
 type Workspaces = readonly { id: string; path: string }[]
 type Write = Extract<TeamCommand, { action: 'team-save' | 'team-remove' }>
@@ -32,8 +32,10 @@ function decode(json: string, hash: string) {
   return parsed.data
 }
 
-function canSee(definition: TeamDefinition, visible: Set<string>) {
-  return definition.members.every(m => m.kind === 'existing' && visible.has(m.role_id))
+function teamVisibility(tx: ReadTx, workspaces: Workspaces, definitions: (TeamDefinition | null)[]) {
+  const members = definitions.flatMap(d => d?.members ?? []).filter(m => m.kind === 'existing')
+  const visible = roleRevisionVisibility(tx, workspaces, members)
+  return (team: TeamDefinition) => team.members.every(m => m.kind === 'existing' && visible(m))
 }
 
 export function teamDirectory(tx: ReadTx, workspaces: Workspaces): TeamDirectory {
@@ -41,17 +43,20 @@ export function teamDirectory(tx: ReadTx, workspaces: Workspaces): TeamDirectory
   const roles = directory.roles.map(({ id, version, definition: { name, brief, enabled } }) =>
     ({ id, version, name, brief, enabled }))
   const byId = new Map(roles.map(r => [r.id, r]))
-  const visible = new Set(byId.keys())
-  const teams = tx.all<Snapshot>(current + ' ORDER BY v.seq DESC').flatMap(row => {
-    const definition = decode(row.definition, row.definition_hash)
-    if (!canSee(definition, visible)) return []
-    // Live links follow the role library. History always reads immutable snapshots.
-    definition.members = definition.members.map(m => {
+  const entries = tx.all<Snapshot>(current + ' ORDER BY v.seq DESC').map(row => ({
+    id: row.team_id, revision: row.revision, definition: decode(row.definition, row.definition_hash),
+  }))
+  const visible = teamVisibility(tx, workspaces, entries.map(t => t.definition))
+  const teams = entries.flatMap(entry => {
+    const { definition } = entry
+    if (!visible(definition) || definition.members.some(m => m.kind === 'existing' && !byId.has(m.role_id))) return []
+    // Only after checking pinned access, refresh the live names and versions.
+    const members = definition.members.map(m => {
       if (m.kind !== 'existing') return m
       const role = byId.get(m.role_id)!
       return { ...m, version: role.version, name: role.name }
     })
-    return [{ id: row.team_id, revision: row.revision, definition }]
+    return [{ ...entry, definition: { ...definition, members } }]
   })
   return { scope: roleEditScope(directory.projects.map(p => p.id)), roles, teams }
 }
@@ -62,18 +67,16 @@ export function teamHistory(tx: ReadTx, workspaces: Workspaces, before?: number)
       prior.definition prior,prior.definition_hash prior_hash FROM role_team_versions v LEFT JOIN role_team_versions prior
       ON prior.team_id=v.team_id AND prior.revision=v.revision-1
       WHERE v.seq < ? ORDER BY v.seq DESC LIMIT 21`, [before ?? Number.MAX_SAFE_INTEGER])
-  const ids = new Set<string>()
   const entries = rows.slice(0, 20).map(({ seq: _, prior, prior_hash, definition, definition_hash, ...receipt }) => {
     if (receipt.revision > 1 && !prior) throw new OrchError('CONFIRMATION_MISMATCH', '缺少上一版团队记录')
     const previous = prior ? decode(prior, prior_hash ?? '') : null
     const next = decode(definition, definition_hash)
-    for (const m of [...(previous?.members ?? []), ...next.members]) if (m.kind === 'existing') ids.add(m.role_id)
     return { previous, next, receipt }
   })
-  const visible = visibleRoleHistoryIds(tx, workspaces, ids)
+  const visible = teamVisibility(tx, workspaces, entries.flatMap(item => [item.previous, item.next]))
   const history: TeamHistory[] = []
   for (const { previous, next, receipt } of entries) {
-    if (!canSee(next, visible) || (previous && !canSee(previous, visible))) continue
+    if (!visible(next) || (previous && !visible(previous))) continue
     history.push({ ...receipt, before: previous, after: receipt.operation === 'remove' ? null : next })
   }
   return { history, next: rows.length > 20 ? rows[19]!.seq : null }
@@ -115,8 +118,8 @@ export function saveTeam(tx: Tx, workspaces: Workspaces, command: Write,
   if (prior) {
     if (prior.request_hash !== hash) throw new OrchError('OPERATION_ID_CONFLICT', '请求编号已用于其他变更')
     const saved = decode(prior.definition, prior.definition_hash)
-    const members = new Set(saved.members.flatMap(m => m.kind === 'existing' ? [m.role_id] : []))
-    if (!canSee(saved, visibleRoleHistoryIds(tx, workspaces, members)))
+    const visible = teamVisibility(tx, workspaces, [saved])
+    if (!visible(saved))
       throw new OrchError('NOT_FOUND', '原始变更不可见')
     const { request_hash, definition, definition_hash, ...receipt } = prior
     return receipt

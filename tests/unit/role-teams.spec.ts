@@ -109,6 +109,51 @@ it('allows only one competing edit, separates the model target and retains unrel
   expect(f.roles()).toHaveLength(4)
 })
 
+it('requires visibility of both the saved and live role versions for teams, past assignments and retries', async () => {
+  const f = fixture()
+  const original = (await f.list()).roles[0]!
+  const saved = { ...f.save, definition: { ...definition, members: [existingMember(original, 'A 的专属职责')] } }
+  await f.execute(saved)
+  const t = (await f.list()).teams[0]!
+  await f.execute({ action: 'team-remove', team_id: t.id, base: 1, confirmed: true, scope: f.save.scope, request_id: uuidv7() })
+  await f.execute({ ...saved, request_id: uuidv7(), definition: { ...saved.definition, name: '另一个启用的团队' } })
+  const a = f.spaces[0]!, b = { id: 'B', path: '/work/B' }
+  f.spaces.push(b)
+  const projects = new Set(f.spaces.map(w => roleProjectKey(w.id, w.path)))
+  withTx(f.ctx.db, tx => mutateRole(tx, {
+    action: 'save', role_id: original.id, base: 1, edit_scope: roleEditScope(projects),
+    definition: { ...f.role, projects: [roleProjectKey(b.id, b.path)], name: 'B 项目产品经理' },
+  }, projects, new Set()))
+  const records = async () => (await f.execute({ action: 'team-history' }) as { history: TeamHistory[] }).history
+  expect(await records()).toHaveLength(3)
+  expect((await f.list()).teams[0]?.definition.members[0]?.name).toBe('B 项目产品经理')
+  f.spaces.splice(0, 1)
+  expect((await f.list()).roles).toHaveLength(1)
+  expect((await f.list()).teams).toEqual([])
+  expect(await records()).toEqual([])
+  f.spaces.splice(0, 1, a)
+  expect((await f.list()).teams).toEqual([])
+  expect(await records()).toEqual([])
+  await expect(f.execute(saved)).rejects.toThrow(/不可见/)
+})
+
+it('does not select an existing team by substring or send its assignments to the model during creation', async () => {
+  const f = fixture()
+  await f.execute({ ...f.save, definition: { ...definition, name: '研发' } })
+  const ask = { ...f.ask, instruction: '新建研发二队，添加编辑' }
+  await expect(f.execute(ask)).rejects.toThrow(/指定要调整/)
+  await expect(f.execute({ ...ask, instruction: '调整研发二队的角色' })).rejects.toThrow(/指定要调整/)
+  expect(f.ctx.complete).not.toHaveBeenCalled()
+  f.ctx.complete.mockResolvedValueOnce({ ...reply, name: '研发二队',
+    members: [{ role_id: null, name: '编辑', duty: '编辑稿件', independent: false }] })
+  const proposal = await f.execute({ ...ask, target: null }) as Extract<TeamProposal, { kind: 'proposal' }>
+  expect(proposal.target).toBeNull()
+  expect(f.ctx.complete.mock.calls[0]![0]).toMatchObject({ mode: 'create', current: null })
+  await f.execute({ ...f.save, request_id: uuidv7(), target: proposal.target, definition: proposal.definition,
+    proposal_id: proposal.proposal_id })
+  expect((await f.list()).teams.map(t => [t.definition.name, t.revision])).toEqual([['研发二队', 1], ['研发', 1]])
+})
+
 it('rolls back roles, memberships, events and receipt together if the last insert fails', async () => {
   const f = fixture()
   const events = f.tx.all('SELECT * FROM events')
