@@ -1,3 +1,4 @@
+import type { ReworkBrowse, ReworkPage } from '../../core/rework-register.ts'
 import type { ActivitySearch, ActivityPage } from '../../core/activity-browse.ts'
 import type { RunTrace, TraceQuery } from '../../core/run-trace.ts'
 import type { RunUsage, UsageQuery } from '../../core/run-usage.ts'
@@ -35,7 +36,9 @@ export function createResourcesApi(client: ApiClient) {
   return {
     reader: {get:client.get},
     getReworkTopology: (run_id: string) => client.get<import('./rework.ts').RunTopology>('/v1/rework/topology', { run_id }),
-    listRework: (run_id?: string, signal?: AbortSignal) => client.get<{ items: import('./rework.ts').ReworkItem[] }>('/v1/rework', { run_id }, signal),
+    listRework: (run_id?: string, signal?: AbortSignal, browse?:ReworkBrowse) =>
+      client.get<{ items: import('./rework.ts').ReworkItem[];page_info?:ReworkPage }>('/v1/rework',
+        compact({run_id,...browse,pending:browse?.pending?'1':undefined}),signal),
     getRework: (request_id: string) => client.get<{ item: import('./rework.ts').ReworkDetail }>('/v1/rework/get', { request_id }),
     getWorkspaceOverview: () => client.get<import('../../service/queries/tasks.ts').WorkspaceOverview>('/v1/workspace/overview'),
     listTasks: (params: ListTasksParams = {}): Promise<ApiResult<Page<TaskSummary>>> =>

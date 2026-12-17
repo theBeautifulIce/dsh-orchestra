@@ -15,12 +15,31 @@ export function brainJournal(plan?: BrainAction) {
   if (plan) rows.push(plan)
   function observe(events: readonly Receipt[], identity: Identity) {
     const tools = new Map<string,BrainAction>()
+    const proposals = new Map<string,BrainAction>()
     for (const event of events) {
-      if (![NATIVE_REVIEW_EVENT,'approval.role_human','executor.progress_review'].includes(event.type)) continue
+      if (![NATIVE_REVIEW_EVENT,'approval.role_human','executor.progress_review','rework.brain_review'].includes(event.type)) continue
       let p: Fields
       try { p = JSON.parse(event.payload) } catch { continue }
       const attempt = metricCount(p?.attempt)
       if (!attempt) continue
+      if(event.type==='rework.brain_review'){
+        const base={...identity,attempt,node_run_id:event.node_run_id,at:event.created_at,...measurement(p.meter)}
+        if(p.kind==='inspection'){
+          rows.push({...base,kind:'inspection',escalation:p.escalation===true,
+            summary:p.verdict==='pass'?'检查通过':'已提出修改意见',
+            basis:p.verdict==='pass'?'已按指定标准检查该版成果，仍需独立验收。':'已对检查的原件提出修改意见。可在返工记录核对范围和保留项。'})
+        }else if(p.kind==='repair' && typeof p.id==='string' && typeof p.plan_hash==='string'){
+          const key=JSON.stringify([attempt,p.id,p.plan_hash])
+          const prior=proposals.get(key)
+          if(p.approved===true){if(prior)prior.resolution='approved'}
+          else{
+            const entry:BrainAction={...base,kind:'repair',escalation:true,summary:'已提出返工方案',basis:'用户授权仅适用于本次确认的范围与版本。'}
+            proposals.set(key,entry)
+            rows.push(entry)
+          }
+        }
+        continue
+      }
       const link = JSON.stringify([attempt,p.action_generation,p.executor_session_id,p.call_id,p.tool,p.arguments_hash,p.policy_hash])
       if (event.type === 'approval.role_human') {
         const prior = tools.get(link)

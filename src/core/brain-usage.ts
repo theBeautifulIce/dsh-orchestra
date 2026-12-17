@@ -2,7 +2,7 @@ import { metricCount } from './role-metrics.ts'
 
 export type BrainMeasurement = { tokens: number | null; elapsed: number | null; partial: boolean }
 export type BrainAction = BrainMeasurement & {
-  at: string; kind: 'plan' | 'tool' | 'progress'; summary: string; basis: string
+  at: string; kind: 'plan' | 'tool' | 'progress' | 'inspection' | 'repair'; summary: string; basis: string
   actor?: string; tool?: string; step?: string; number?: number; attempt?: number
   node_run_id?: string; usage_id?: string; model?: string; escalation?: boolean; resolution?: 'approved' | 'rejected'
 }

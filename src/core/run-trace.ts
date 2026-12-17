@@ -1,3 +1,4 @@
+import type { ReworkAllowance } from './rework-register.ts'
 export const traceSize = 10
 export const traceGroupSize = 6
 export type TraceQuery = {
@@ -28,6 +29,6 @@ export type RunTrace<NodeRunView> = {
   matches: number; match: number; returned: boolean
   section: TraceSection; page: number; counts: Record<TraceSection, number>; links: TraceRef[]
   digest?: ReturnDigest
-  handoff?: { actor:string; pending:number; current:boolean }
+  handoff?: { actor:string; pending:number; current:boolean; repair?:ReworkAllowance }
   current: string; prior?: string; later?: string
 }

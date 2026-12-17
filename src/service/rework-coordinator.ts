@@ -1,3 +1,6 @@
+import { browseRepairs } from './rework-register.ts'
+import { repairAllowance } from './rework-budget.ts'
+import type { ReworkBrowse } from '../core/rework-register.ts'
 import { z } from 'zod'
 import { canonicalJson, sha256Hex } from '../core/canonical.ts'
 import { assertOrdinaryFileReworkTarget, reworkFileManifestSchema, readFileManifest, readReworkFiles, validateFileManifest, resolveReworkResults, materializeReworkPreserved } from './rework-manifest.ts'
@@ -170,9 +173,10 @@ function event(tx: Tx, row: ReworkRequest, action: string) { appendEvent(tx, { t
 function schedule(tx: Tx, secret: string, row: ReworkRequest, now: string, approvedPlan = false, workUnits = 1): ReworkRequest {
   if (row.suggested_scope === 'replan_subgraph' && !approvedPlan)
     throw new OrchError('FORBIDDEN', '局部重规划必须通过独立方案审核')
-  if (row.budget_remaining <= 0 || row.round_no > row.max_rounds)
+  const allowance=repairAllowance(tx,row.run_id,row.target_node_run_id,row.budget_remaining)
+  if (allowance.left <= 0 || row.round_no > row.max_rounds)
     throw new OrchError('FORBIDDEN', '返工预算或轮数已耗尽，需人工处理')
-  if (!Number.isSafeInteger(workUnits) || workUnits < 1 || workUnits > row.budget_remaining) throw new OrchError('FORBIDDEN','局部方案的执行工作量超过剩余返工预算')
+  if (!Number.isSafeInteger(workUnits) || workUnits < 1 || workUnits > allowance.left) throw new OrchError('FORBIDDEN','局部方案的执行工作量超过剩余返工预算')
   assertOrdinaryFileReworkTarget(tx,row.run_id,row.target_node_run_id)
   artifact(tx, row.run_id, row.target_node_run_id, row.source_artifact_id, row.source_artifact_hash, now)
   const manifest = readFileManifest(row.file_manifest_json)
@@ -273,6 +277,8 @@ export function createReworkHost(db: Db, secret: string, options: {clock?: Clock
     if (body.suggested_scope === 'targeted_revision' && !(body.file_manifest && typeof actor !== 'string')) {
       tx.exec('SAVEPOINT rework_auto_authorize')
       try {
+        if (repairAllowance(tx,row.run_id,row.target_node_run_id).used)
+          throw new OrchError('FORBIDDEN','本步骤已有返工记录，新请求须由用户单独授权')
         const impacts = previewReworkImpact(tx, row)
         if (impacts.some(node => node.status !== 'queued' && node.node_run_id !== row.requester_node_run_id))
           throw new OrchError('FORBIDDEN', '多个已执行步骤受到影响，需要局部方案或人工审核')
@@ -396,7 +402,7 @@ export function createReworkHost(db: Db, secret: string, options: {clock?: Clock
             const priorManifest = readFileManifest(attempt.file_manifest_json)
             const manifest = priorManifest ? { originals: files.map(file => ({...file, action: file.artifact_id === body.artifact_id ? 'revise' as const : 'keep' as const})), attachments: [] } : null
             tx.run('UPDATE rework_requests SET file_manifest_json=? WHERE request_id=?', [manifest ? canonicalJson(manifest) : null,row.request_id])
-            const exhausted = row.round_no >= row.max_rounds || row.budget_remaining <= 0
+            const exhausted = row.round_no >= row.max_rounds || repairAllowance(tx,row.run_id,row.target_node_run_id,row.budget_remaining).left===0
             tx.run('UPDATE rework_requests SET status=?,target_node_run_id=?,target_attempt=?,source_artifact_id=?,source_artifact_hash=?,new_node_run_id=NULL,round_no=round_no+?,reason=?,revision=revision+1,updated_at=? WHERE request_id=?', [exhausted ? 'escalated' : 'proposed', row.new_node_run_id, loadNode(tx, row.new_node_run_id).attempt, body.artifact_id, body.artifact_hash, exhausted ? 0 : 1, body.note, now, row.request_id])
           }
           row = loadReworkRequest(tx, row.request_id)
@@ -413,10 +419,11 @@ export function createReworkHost(db: Db, secret: string, options: {clock?: Clock
         return row
       }).result)
     },
-    list(actor: ReworkActor, runId?: string) {
+    list(actor: ReworkActor, runId?: string, browse?:ReworkBrowse) {
       return withReadTx(db, ({ tx, as_of_seq }) => {
         if (typeof actor === 'string') {
           if (options.humanOnly && runId) requireReviewOperator(tx, secret, actor, runId, true)
+          if(browse)return {...browseRepairs(tx,actor,runId,browse),as_of_seq}
           return { items: tx.all<ReworkRequest & { source_artifact_count: number }>(`SELECT r.*,
             (SELECT COUNT(DISTINCT c.file_name) FROM artifact_contents c WHERE c.node_run_id = r.target_node_run_id) AS source_artifact_count
             FROM rework_requests r WHERE r.owner_actor=? AND (? IS NULL OR r.run_id=?)

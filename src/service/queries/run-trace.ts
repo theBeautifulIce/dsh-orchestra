@@ -1,3 +1,4 @@
+import { repairAllowance } from '../rework-budget.ts'
 import { OrchError } from '../../core/errors.ts'
 import { traceSize, traceSections, traceGroupSize, type RunTrace, type TraceFile, type TraceRef, type TraceQuery, type TraceSection } from '../../core/run-trace.ts'
 import type { Db } from '../../infra/sqlite/driver.ts'
@@ -175,7 +176,8 @@ export function readRunTrace(db: Db, q: TraceQuery, waiting?: (id: string) => bo
       matches: matches.length, match, section, page, counts, links: links[section].slice((page - 1) * traceGroupSize, page * traceGroupSize),
       current: latest.get(selected.node_id)!.node_run_id, prior: history[index - 1]?.node_run_id, later: history[index + 1]?.node_run_id,
     }
-    data.handoff={actor:actor(selected),pending:pendingHandoffs(tx,selected),current:data.selected===data.current}
+    data.handoff={actor:actor(selected),pending:pendingHandoffs(tx,selected),current:data.selected===data.current,
+      ...(section==='impact'&&selected.node_type==='agent'&&{repair:repairAllowance(tx,run,selected.node_run_id)})}
     if(identity){
       handoffReceipts(tx,identity.secret,data.links,selected,byId)
       data.digest=returnDigest(tx,identity,task.task_id,run,q.since,id=>{

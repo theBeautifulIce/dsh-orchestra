@@ -2,6 +2,7 @@ import { useId, useState } from 'react'
 import { brainPageSize, type BrainAction, type BrainJournal } from '../../core/brain-usage.ts'
 import { Time } from './role-metrics.tsx'
 
+const actionLabels:Record<BrainAction['kind'],string>={plan:'主脑规划',tool:'主脑审核',progress:'主脑复查',inspection:'主脑检查',repair:'主脑返工方案'}
 function outcome(row:BrainAction) {
   return row.resolution === 'approved' ? '用户已批准' : row.resolution === 'rejected' ? '用户已拒绝'
     : row.escalation ? '已转用户审批' : row.summary
@@ -58,7 +59,7 @@ export function BrainLog({journal:j,loading,change,locate}:{
           <time dateTime={row.at}>{new Date(row.at).toLocaleString('zh-CN',{hour12:false})}　{record(row)}{row.attempt && ' · 第 '+row.attempt+' 次执行'}</time>
           <div className="bj-path">
             {row.actor && <><span>{row.actor}</span><i>→</i></>}
-            <b>{row.kind==='tool'?'主脑审核':row.kind==='progress'?'主脑复查':'主脑规划'}</b>
+            <b>{actionLabels[row.kind]}</b>
             {row.escalation && <><i>→</i><span>用户</span></>}
             <strong> · {outcome(row)}</strong>
           </div>

@@ -1,3 +1,5 @@
+import { beginPlanningEvidence } from '../../src/core/planning-evidence.ts'
+import { readRunUsage, usageParams } from '../../src/service/queries/run-usage.ts'
 import { expect, it, vi } from 'vitest'
 import { sha256Hex } from '../../src/core/canonical.ts'
 import { uuidv7 } from '../../src/core/ids.ts'
@@ -183,4 +185,22 @@ it('a child run inspection inherits the current root task plan owner and rejects
     withTx(db,tx=>tx.run("UPDATE tasks SET current_run_id='another-root' WHERE task_id='t1'"))
     await expect(inspection.inspect({...childBody,operation_id:uuidv7()},'human:task-owner',now)).rejects.toThrow(/活动运行/)
   } finally {db.raw.close()}
+})
+
+it('shows the signed inspection fee exactly once and does not promote an opinion to user approval',async()=>{
+  const {db,now,body,rework}=setup()
+  try{
+    const service=createReworkInspectionHost(db,TEST_SECRET,rework,async (_input,signal)=>{
+      const call=beginPlanningEvidence('direct_model','rework',signal)
+      call?.finish('returned',{usage:{totalTokens:912}})
+      return {verdict:'pass',reason:'符合要求'}
+    })
+    await service.inspect(body,owner,now)
+    await service.inspect(body,owner,now)
+    const journal=readRunUsage(db,TEST_SECRET,usageParams(new URL('http://localhost?run_id=r1'))).data.brain!
+    expect(journal.count).toBe(1)
+    expect(journal.items[0]).toMatchObject({tokens:912,kind:'inspection',node_run_id:'nr1',escalation:false})
+    expect(journal.items[0]?.resolution).toBeUndefined()
+    expect(JSON.stringify(journal)).not.toContain('Report without timestamp')
+  }finally{db.raw.close()}
 })

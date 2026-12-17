@@ -1,3 +1,4 @@
+import { readRunUsage, usageParams } from '../../src/service/queries/run-usage.ts'
 import { expect, it } from 'vitest'
 import { canonicalJson, sha256Hex } from '../../src/core/canonical.ts'
 import { uuidv7 } from '../../src/core/ids.ts'
@@ -80,6 +81,8 @@ it('validates the local planner scope before writes, pins approval, and injects 
     const revised = planning.approve(approval, operator, now)
     expect(planning.approve(approval, operator, now)).toEqual(revised)
     expect(revised.approved_scope).toBe('replan_subgraph')
+    const journal=readRunUsage(db,TEST_SECRET,usageParams(new URL('http://localhost?run_id=r1'))).data.brain!
+    expect(journal.items.filter(i=>i.kind==='repair')).toMatchObject([{resolution:'approved',node_run_id:'nr1',partial:true}])
     expect(executionFeedbackContext(db, catalog, revised.new_node_run_id!, now).plan_instruction)
       .toEqual({ plan_hash: plan.plan_hash, instruction: proposal.changes[0]!.instruction })
     expect(db.raw.prepare("SELECT COUNT(*) AS n FROM node_runs WHERE node_id='n1'").get()?.n).toBe(2)

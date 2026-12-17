@@ -1,3 +1,4 @@
+import type { ReworkSummary } from '../../core/rework-register.ts'
 import { isAmbiguous } from './operation-receipt.ts'
 import { ApiError, type ApiClient } from './client.ts'
 import { newOperationId } from './workflow-commands.ts'
@@ -5,7 +6,7 @@ import type { OperationRow } from './types.ts'
 import type { ReworkRequest, ReworkAttempt, ReworkReview as ReviewRecord } from '../../service/rework-coordinator.ts'
 import type { ReworkFileManifest } from '../../service/rework-manifest.ts'
 import type { InspectionInput, InspectionResult, ReworkInspection } from '../../service/rework-inspection.ts'
-export type ReworkItem = ReworkRequest & { source_artifact_count?: number }
+export type ReworkItem = ReworkRequest & Partial<ReworkSummary>
 export type ReworkDetail = {
   request: ReworkRequest
   attempts: ReworkAttempt[]

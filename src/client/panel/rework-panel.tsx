@@ -1,3 +1,5 @@
+import { RepairImpact,RepairRange } from './repair-impact.tsx'
+import { RepairRegister, RepairFacts } from './rework-register.tsx'
 import { isRunTerminal } from '../../core/task-controls.ts'
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { ApiError } from '../api/client.ts'
@@ -81,29 +83,18 @@ export function ReworkPanel({ api, commands, runId, runStatus, reloadVersion = 0
   api: ResourcesApi; commands?: ReworkApi; runId?: string; runStatus?: string | null; reloadVersion?: number; plannerEnabled?: boolean
   onSnapshot?: (seq: number) => void; compact?: boolean; initialTarget?: ReworkInitialTarget
 }) {
-  const [items, setItems] = useState<ReworkItem[]>([])
-  const [failed, setFailed] = useState(false)
-  const [loading, setLoading] = useState(true)
-  const [retry, setRetry] = useState(0)
-  useEffect(() => {
-    let current = true
-    setLoading(true); setFailed(false)
-    void api.listRework(runId).then(({ data, as_of_seq }) => { if (current) { setItems(data.items); onSnapshot?.(as_of_seq) } })
-      .catch(() => { if (current) setFailed(true) }).finally(() => { if (current) setLoading(false) })
-    return () => { current = false }
-  }, [api, runId, reloadVersion, retry, onSnapshot])
+  const [retry,setRetry]=useState(0)
+  const [formSource,setFormSource]=useState({api,key:0})
+  if(api!==formSource.api)setFormSource({api,key:formSource.key+1})
   const runEnded = Boolean(runStatus && isRunTerminal(runStatus))
-  // 已结束且没有返工记录时不再占首屏：空框对普通交付没有意义（T11）。
-  if (!compact && !loading && !failed && items.length === 0 && runEnded) return null
   return <section aria-label="成果审核与返工" style={box}>
     <h2 style={{ fontSize: FONT_PX.section, margin: '0 0 8px' }}>成果审核与返工</h2>
-    {initialTarget?.request_id && !loading && !items.some(item=>item.request_id===initialTarget.request_id) && <p role="status">这条返工待办已变化，请刷新任务后重新打开。</p>}
-    {loading && <p role="status">正在读取返工记录…</p>}
-    {failed && <p role="alert" data-orchestra-motion="notice">返工记录读取失败。<button className="ops-button" type="button" onClick={() => setRetry(n => n + 1)}>重试</button></p>}
-    {!loading && !failed && items.length === 0 && <p>这次运行还没有返工记录。要改稿时可在下方提交具体意见。</p>}
-    {items.filter(item => !runId || item.run_id === runId).map(item => compact ? <p key={item.request_id}>{labels[item.status] ?? operatorStatus(item.status)} · 第 {item.round_no} 轮 · {item.reason}</p>
-      : <ReworkCard initialTarget={initialTarget?.request_id===item.request_id?initialTarget:undefined} key={item.request_id + ':' + item.revision} api={api} item={item} commands={commands} plannerEnabled={plannerEnabled} onChanged={() => setRetry(n => n + 1)} />)}
-    {runId && commands && !compact && <ReworkRequestForm key={runId} api={api} runId={runId} commands={commands}
+    <RepairRegister key={JSON.stringify([runId,initialTarget?.request_id])} api={api} runId={runId} reload={reloadVersion+retry}
+      snapshot={onSnapshot} compact={compact} target={initialTarget?.request_id??undefined}
+      render={!compact?(item,refresh,lock)=><ReworkCard key={item.request_id+':'+item.revision}
+        initialTarget={initialTarget?.request_id===item.request_id?initialTarget:undefined}
+        api={api} item={item} commands={commands} plannerEnabled={plannerEnabled} onChanged={refresh} lock={lock}/>:undefined}/>
+    {runId && commands && !compact && <ReworkRequestForm key={JSON.stringify([formSource.key,runId])} api={api} runId={runId} commands={commands}
       plannerEnabled={plannerEnabled} runEnded={runEnded} initialTarget={initialTarget?.request_id?undefined:initialTarget}
       onChanged={() => setRetry(n => n + 1)} />}
   </section>
@@ -130,8 +121,8 @@ type Comparison = {
   notice?: string
 }
 
-function ReworkCard({ api, item, commands, plannerEnabled, onChanged, initialTarget }: {
-  api: ResourcesApi; item: ReworkItem; commands?: ReworkApi; plannerEnabled: boolean; onChanged: () => void; initialTarget?: ReworkInitialTarget
+function ReworkCard({ api, item, commands, plannerEnabled, onChanged, initialTarget, lock }: {
+  lock:(busy:boolean)=>void; api: ResourcesApi; item: ReworkItem; commands?: ReworkApi; plannerEnabled: boolean; onChanged: () => void; initialTarget?: ReworkInitialTarget
 }) {
   const canWrite = usePanelCommandsEnabled(true)
   const [note, setNote] = useState('')
@@ -149,10 +140,27 @@ function ReworkCard({ api, item, commands, plannerEnabled, onChanged, initialTar
   const [history, setHistory] = useState<ReworkDetail>()
   const [plan, setPlan] = useState<ReworkPlan | null>(null)
   const [terminationConfirm, setTerminationConfirm] = useState(false)
+  const [selected, setSelected] = useState(initialTarget?.artifact_id ?? '')
+  const [source,setSource]=useState(api)
+  if(source!==api){
+    setSource(api);setNote('');setAcquired(null);setAcknowledged(false);setHistory(undefined)
+    setArtifacts([]);setPlan(null);setNotice('');setUnknownOperation(undefined);setTerminationConfirm(false)
+    setSelected(initialTarget?.artifact_id??'')
+    const original=initialManifest(item.file_manifest_json)
+    setChoices(Object.fromEntries((original?.originals??[]).map(f=>[f.artifact_id,f.action])))
+    setAttachments(original?.attachments.join('\n')??'')
+  }
   useEffect(() => {
     let live = true
     void loadRunFiles(api,item.run_id).then(files => { if (live) setArtifacts(files) }).catch(() => { if (live) setNotice('成果列表读取失败，可刷新后重试') })
-    void api.getRework(item.request_id).then(({ data }) => { if (live) setHistory(data.item) }).catch(() => { if (live) setNotice('审核历史读取失败，可刷新后重试') })
+    void api.getRework(item.request_id).then(({ data }) => { if(live){
+      const current=data.item.request
+      if(current.run_id!==item.run_id||current.request_id!==item.request_id||current.revision!==item.revision||
+        current.source_artifact_id!==item.source_artifact_id||current.source_artifact_hash!==item.source_artifact_hash){
+        setNotice('返工版本已变化，请刷新后重新核对。');return
+      }
+      setHistory(data.item)
+    } }).catch(() => { if (live) setNotice('审核历史读取失败，可刷新后重试') })
     if (plannerEnabled && commands) void commands.getPlan(item.request_id).then(({ data }) => { if (live) setPlan(data.plan) }).catch(() => {})
     return () => { live = false }
   }, [api, item.request_id, item.run_id, commands, plannerEnabled])
@@ -166,7 +174,6 @@ function ReworkCard({ api, item, commands, plannerEnabled, onChanged, initialTar
     && !accepted.some(file=>file.artifact_id===a.artifact_id && file.sha256===a.sha256)
     && (sealed.length ? sealed.some(file=>file.artifact_id===a.artifact_id && file.sha256===a.sha256)
       : !currentAttempt?.result_artifact_id || (a.artifact_id === currentAttempt.result_artifact_id && a.sha256 === currentAttempt.result_artifact_hash)))
-  const [selected, setSelected] = useState(initialTarget?.artifact_id ?? '')
   const revised = selected ? candidates.find(a => a.artifact_id === selected
     && (selected!==initialTarget?.artifact_id || a.sha256===initialTarget.sha256)) : candidates[0]
   const frozenManifest=initialManifest(currentAttempt?.file_manifest_json)
@@ -184,6 +191,7 @@ function ReworkCard({ api, item, commands, plannerEnabled, onChanged, initialTar
   const [comparison, setComparison] = useState<Comparison>({ key: comparisonKey })
   if (comparison.key !== comparisonKey) setComparison({ key: comparisonKey })
   const interactionBusy = busy || comparison.pending
+  useEffect(()=>{lock(busy||!!unknownOperation);return ()=>lock(false)},[busy,unknownOperation,lock])
   async function act(action: 'authorize' | 'set_manifest' | 'reject' | 'reject_final' | 'accept' | 'request_changes' | 'escalate') {
     if (!canWrite || !commands || action==='accept' && !canAccept) return
     setBusy(true); setNotice('')
@@ -230,9 +238,10 @@ function ReworkCard({ api, item, commands, plannerEnabled, onChanged, initialTar
   const mayDecline = (pending || escalated) && history?.attempts.length === 0
   return <article ref={section} style={box} aria-label={`第 ${item.round_no} 轮返工`}>
     <h3>{labels[item.status] ?? operatorStatus(item.status)} · 第 {item.round_no} / {item.max_rounds} 轮</h3>
-    <p>原步骤的第 {item.target_attempt} 次尝试{old?.file_name && <> · {old.file_name}</>}</p>
-    <p>{item.reason}</p><p>期望结果：{item.expected_result}</p>
-    <p>范围：{scopes[item.suggested_scope] ?? '范围未确认'}</p>
+    {(old?.file_name||item.file_name)&&<p><strong>{old?.file_name??item.file_name}</strong></p>}
+    <p>{item.reason}</p><RepairFacts item={item}/>
+    <RepairImpact api={api} version={{run:item.run_id,target:item.target_node_run_id,file:item.source_artifact_id,hash:item.source_artifact_hash}}/>
+    <p>返工范围　{scopes[item.suggested_scope] ?? '范围未确认'}</p>
     {history?.dispatch_blocks?.filter(block => !block.resolved_at).map(block =>
       <section key={block.node_run_id} aria-label="自动派发受阻">
         <h4>{block.node_id} 的自动派发已暂停</h4>
@@ -241,7 +250,7 @@ function ReworkCard({ api, item, commands, plannerEnabled, onChanged, initialTar
       </section>
     )}
     <details open={Boolean(initialTarget)}><summary>修改前后成果与版本</summary>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(220px,1fr))', gap: 12 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(min(220px,100%),1fr))', gap: 12 }}>
         <section><h4>修改前</h4><p>{old?.file_name ?? (revised && frozenManifest ? '新增附件，没有原件' : '原成果记录')}</p>{old && <ArtifactContent api={api} artifact={old} />}</section>
         <section><h4>修订成果</h4>{(candidates.length > 1 || (candidates.length > 0 && !revised)) && <label>选择修订成果<select className="ops-field" value={revised?.artifact_id ?? ''} onChange={e => setSelected(e.target.value)}>
           {!revised && <option value="" disabled>选择下一份待核对文件</option>}
@@ -262,19 +271,19 @@ function ReworkCard({ api, item, commands, plannerEnabled, onChanged, initialTar
       {comparison.key === comparisonKey && comparison.notice && <p role="status">{comparison.notice}</p>}
       {left && right && comparison.key === comparisonKey && comparison.result && <>{comparison.result.truncated && <p>仅对比内容预览，完整成果请分别下载核对。</p>}<LineComparison before={comparison.result.before} after={comparison.result.after} /></>}
     </details>
-    {history?.impacts && history.impacts.length > 0 && <section><h4>受影响步骤</h4><ul>{history.impacts.map(i => <li key={i.node_run_id}>{i.node_id} · {i.released_at ? '已恢复' : '等待返工或验收'}{i.replacement_node_run_id && ' · 已有后续执行'}</li>)}</ul></section>}
-    <details><summary>返工与验收历史</summary>{history ? <><ol>{history.attempts.map(a => <li key={a.attempt_id}>第 {a.round_no} 轮 · {labels[a.status] ?? a.status}<p>{a.feedback}</p><p>{a.source_artifact_id} → {a.result_artifact_id ?? '等待修订成果'}</p><p>{a.created_at}</p></li>)}</ol><ol>{history.reviews.map(r => <li key={r.review_id}>第 {r.round_no} 轮 · {r.reviewer_actor} · {r.action === 'accept' ? '验收通过' : r.action === 'request_changes' ? '要求修改' : r.action === 'authorize' ? '授权返工' : r.action === 'reject' ? '不批准' : '升级处理'}<p>{r.note}</p>{r.artifact_id && <p>验收版本 {r.artifact_id} · {r.artifact_hash}</p>}<p>{r.created_at}</p></li>)}</ol></> : <p>尚未读取历史。</p>}</details>
-    {commands && (pending || review || escalated) && <fieldset disabled={!canWrite || interactionBusy || Boolean(unknownOperation)} style={{ border: 0, padding: 0 }}>
+    {history?.impacts && history.impacts.length > 0 && <section><h4>受影响步骤</h4><RepairRange rows={history.impacts} render={i => <li key={i.node_run_id}>{i.node_id} · {i.released_at ? '已恢复' : '等待返工或验收'}{i.replacement_node_run_id && ' · 已有后续执行'}</li>}/></section>}
+    <details><summary>返工与验收历史</summary>{history ? <><ol>{history.attempts.map(a => <li key={a.attempt_id}>第 {a.round_no} 轮 · {labels[a.status] ?? a.status}<p>{a.feedback}</p><p>{a.source_artifact_id} → {a.result_artifact_id ?? '等待修订成果'}</p><p>{a.created_at}</p></li>)}</ol><RepairRange rows={history.reviews} render={r => <li key={r.review_id}>第 {r.round_no} 轮 · {r.reviewer_actor} · {r.action === 'accept' ? '验收通过' : r.action === 'request_changes' ? '要求修改' : r.action === 'authorize' ? '授权返工' : r.action === 'reject' ? '不批准' : '升级处理'}<p>{r.note}</p>{r.artifact_id && <p>验收版本 {r.artifact_id} · {r.artifact_hash}</p>}<p>{r.created_at}</p></li>}/></> : <p>尚未读取历史。</p>}</details>
+    {commands && (pending || review || escalated) && <fieldset disabled={!canWrite || interactionBusy || !history || Boolean(unknownOperation)} style={{ border: 0, padding: 0 }}>
       <label style={field}>具体修改意见或处理说明<textarea className="ops-field" value={note} onChange={e => setNote(e.target.value)} rows={3} /></label>
       {pending && manifest.originals.length>0 && <ManifestEditor sourceId={item.source_artifact_id} value={manifest} onChange={next=>{setChoices(Object.fromEntries(next.originals.map(file=>[file.artifact_id,file.action])));setAttachments(next.attachments.join('\n'))}}/>}
       {pending && item.suggested_scope==='replan_subgraph' && <button className="ops-button" type="button" disabled={!note.trim()} onClick={()=>void act('set_manifest')}>确认文件方案</button>}
-      <div style={actions}>{pending && <button className="ops-button" type="button" disabled={!note.trim() || item.suggested_scope === 'replan_subgraph' || !manifest.originals.length} onClick={() => void act('authorize')}>授权返工</button>}
+      <div style={actions}>{pending && <button className="ops-button" type="button" disabled={item.allowance?.left===0 || !note.trim() || item.suggested_scope === 'replan_subgraph' || !manifest.originals.length} onClick={() => void act('authorize')}>授权返工</button>}
         {review && <><button className="ops-button" type="button" disabled={!canAccept || !note.trim()} onClick={() => void act('accept')}>通过验收</button><button className="ops-button" type="button" disabled={!note.trim()} onClick={() => void act('request_changes')}>要求修改</button></>}
         {!escalated && <button className="ops-button" type="button" disabled={!note.trim()} onClick={() => void act('escalate')}>升级处理</button>}{mayDecline && <button className="ops-button" type="button" disabled={!note.trim()} onClick={() => void act('reject')}>不批准返工</button>}
         <button className="ops-button" type="button" disabled={!note.trim()} onClick={()=>setTerminationConfirm(true)}>终止本次运行</button></div>
       {terminationConfirm && <div role="group" aria-label="确认终止运行"><p>此操作终止整个当前运行，并保留全部成果及未确认副作用。确定继续？</p><button className="ops-button" type="button" disabled={!note.trim()} onClick={()=>void act('reject_final')}>确认终止运行</button><button className="ops-button" type="button" onClick={()=>setTerminationConfirm(false)}>继续审核</button></div>}
       {escalated && <p>此反馈等待人工处理。未启动返工可不批准；已执行的返工保留依赖保护，可明确终止当前运行。</p>}
-      {plannerEnabled && pending && <button className="ops-button" type="button" onClick={() => void planAction()}>请主脑提出局部方案</button>}
+      {plannerEnabled && pending && item.allowance?.left!==0 && <button className="ops-button" type="button" onClick={() => void planAction()}>请主脑提出局部方案</button>}
       {plan && <section>
         <h4>主脑候选方案</h4><p>{plan.proposal.reason}</p>
         <ul>{plan.proposal.changes.map(c => <li key={c.node_id}>{c.node_id}：{c.instruction}</li>)}</ul>
@@ -283,7 +292,7 @@ function ReworkCard({ api, item, commands, plannerEnabled, onChanged, initialTar
           <li key={e.from + '/' + e.to}>{e.from} 完成后执行 {e.to}</li>)}</ul></div>}
         {Boolean(plan.proposal.insert_steps?.length) && <section aria-label="候选新增步骤"><h4>新增步骤（授权后执行）</h4><ul>{plan.proposal.insert_steps?.map(step => <li key={step.node_id}>{step.node_id} · 插入 {step.before_node_id} 之前 · 来源角色：{step.before_node_id}<p>{step.instruction}</p></li>)}</ul></section>}
         <details><summary>查看方案版本记录</summary><code style={hash}>{plan.plan_hash}</code></details>
-        <button className="ops-button" type="button" disabled={plan.revision !== item.revision} onClick={() => void planAction(true)}>授权此方案</button>
+        <button className="ops-button" type="button" disabled={item.allowance?.left===0 || plan.revision !== item.revision} onClick={() => void planAction(true)}>授权此方案</button>
       </section>}
     </fieldset>}
     {notice && <p role="status">{notice}</p>}
@@ -356,6 +365,7 @@ function ReworkRequestForm({ api, commands, runId, onChanged, plannerEnabled, ru
   return <details open={Boolean(initialTarget)}><summary>审核成果或提出修改</summary><fieldset disabled={busy || Boolean(unknownOperation)} style={{ border: 0, padding: 0 }}>
     <label style={field}>来源节点<select className="ops-field" value={nodeId} onChange={e => { setNodeId(e.target.value); setArtifactId('') }}><option value="">选择节点</option>{nodes.map(n => <option key={n.node_run_id} value={n.node_run_id}>{n.title || n.node_id} · 第 {n.attempt} 次 · {nodeExecutionLabel(n)}</option>)}</select></label>
     <label style={field}>成果版本<select className="ops-field" value={artifactId} onChange={e => setArtifactId(e.target.value)}><option value="">选择成果</option>{artifacts.filter(a => a.source_node_run_id === nodeId).map((a, index) => <option key={a.artifact_id} value={a.artifact_id}>{artifactVersionLabel(a, index)}</option>)}</select></label>
+    {artifact && <RepairImpact key={artifactContentKey(artifact)} api={api} version={{run:runId,target:nodeId,file:artifact.artifact_id,hash:artifact.sha256}}/>}
     {artifact && <ArtifactContent api={api} artifact={artifact} onAcquired={setAcquired} autoPreview={Boolean(initialTarget?.artifact_id)} />}
     {artifact && acquired?.mode==='download' && <label><input type="checkbox" checked={acknowledged} onChange={event=>setAcknowledged(event.target.checked)}/>我已核对下载的这一版</label>}
     {initialTarget?.artifact_id && artifacts.length>0 && !artifact && <p role="status">指定的成果版本已变化，请刷新任务后重新打开。</p>}
@@ -376,7 +386,7 @@ function ReworkRequestForm({ api, commands, runId, onChanged, plannerEnabled, ru
     <label style={field}>保留要求（每行一条）<textarea className="ops-field" value={preserve} onChange={e => setPreserve(e.target.value)} rows={2} /></label>
     <label style={field}>修改方式<select className="ops-field" value={scope} onChange={e => setScope(e.target.value as ReworkScope)}><option value="targeted_revision">针对性修改</option><option value="rerun_node">重新执行当前节点</option><option value="replan_subgraph">提交局部重规划需求</option></select></label>
     <button className="ops-button" type="button" disabled={!canWrite || runEnded || !artifact || !node || node.status !== 'done' || !reason.trim() || !expected.trim()} onClick={() => void submit('request')}>要求修改</button>
-    <p>{runEnded ? '本次运行已经结束，不能再提交修改意见。已交付的文件仍可在结果里打开；需要改稿时请新建一项任务并附上这份成果。' : '意见提交后等待授权，旧成果与执行记录保留。'}</p>
+    <p>{runEnded ? '本次运行已经结束，不能再提交修改意见。已交付的文件仍可在结果里打开；需要改稿时请新建一项任务并附上这份成果。' : scope==='targeted_revision'?'提交后，符合条件的首轮针对性修改会立即执行。涉及已执行的下游或追加返工时需另行审批。':'提交后等待单独授权，旧成果与执行记录保留。'}</p>
   </fieldset>{notice && <p role="status">{notice}</p>}{unknownOperation && <button className="ops-button" type="button" onClick={async () => { try { const { data } = await commands.getOperation(unknownOperation); setNotice(`回执状态：${receiptStatus(data.status)}`); if (data.status === 'applied') { setUnknownOperation(undefined); onChanged() } } catch (e) { setNotice(errorText(e)) } }}>查询原操作回执</button>}</details>
 }
 export function LineComparison({ before, after }: { before: string; after: string }) {

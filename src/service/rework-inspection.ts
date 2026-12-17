@@ -1,3 +1,4 @@
+import { measureRepair, recordRepair } from './rework-observation.ts'
 import { z } from 'zod'
 import { canonicalJson, sha256Hex } from '../core/canonical.ts'
 import { OrchError } from '../core/errors.ts'
@@ -82,7 +83,8 @@ export function createReworkInspectionHost(db: Db, secret: string, rework: Rewor
       if (inFlight.has(target)||inFlight.size>=2) throw new OrchError('COMMAND_BUSY','主脑正在检查成果，请稍后查看结果')
       inFlight.add(target)
       try {
-        const parsed = inspectionOutput.safeParse(await callBoundedPlanner(planner,state,body.run_id))
+        const observed=await measureRepair(body.run_id,body.operation_id,()=>callBoundedPlanner(planner,state,body.run_id))
+        const parsed = inspectionOutput.safeParse(observed.value)
         if (!parsed.success) throw new OrchError('PAYLOAD_SCHEMA_INVALID','主脑检查意见不符合检查契约')
         const opinion = parsed.data
         return withTx(db,tx=>runIdempotentCommand(tx,receipt,()=>{
@@ -103,6 +105,8 @@ export function createReworkInspectionHost(db: Db, secret: string, rework: Rewor
             result.inspection_id,result.run_id,result.node_run_id,result.artifact_id,result.artifact_hash,result.reviewer_actor,
             result.criteria,result.verdict,result.summary,result.request_id,result.snapshot_hash,result.created_at,
           ])
+          recordRepair(tx,secret,body.run_id,body.target_node_run_id,{kind:'inspection',id:result.inspection_id,
+            verdict:result.verdict,escalation:request?.status==='needs_human_approval'||request?.status==='proposed'},observed.meter)
           appendEvent(tx,{type:'rework.inspected',runId:body.run_id,nodeRunId:body.target_node_run_id,payload:{inspection_id:result.inspection_id,
             verdict:result.verdict,request_id:result.request_id,artifact_id:result.artifact_id,artifact_hash:result.artifact_hash,actor:result.reviewer_actor}})
           return result

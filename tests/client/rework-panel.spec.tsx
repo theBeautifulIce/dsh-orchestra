@@ -540,3 +540,41 @@ it('主按钮定位A后逐份验收：已验A不自动替换，剩余B可明确�
     expect(card().textContent).toContain('本轮已核对 2 / 2 份')
   } finally {view.unmount()}
 })
+
+it('keeps one active issue, protects edits, fetches a bounded impact page and rejects stale detail',async()=>{
+  const {client,posts}=clientFor()
+  const items=[1,2].map((i)=>({...request,request_id:'rq'+i,reason:'问题'+i,status:'proposed',file_name:'报告'+i+'.md',
+    preserve_requirements_json:'["保留原始数据"]',allowance:{used:1,limit:3,left:2}}))
+  const details:string[]=[]
+  const get=client.get
+  client.get=async <T,>(path:string,q?:Record<string,string|number|undefined>)=>{
+    if(path==='/v1/rework')return {as_of_seq:10,data:{items,page_info:{page:1,pages:1,total:2,open:2,all:2}} as T}
+    if(path==='/v1/rework/get'){
+      details.push(String(q?.request_id))
+      return {as_of_seq:10,data:{item:{request:items[0],attempts:[],reviews:[]}} as T}
+    }
+    if(path==='/v1/run-trace')return {as_of_seq:10,data:{run_id:'r1',selected:'old',current:'old',topology:true,
+      items:[{run_id:'r1',node_run_id:'old'}],step:12,section:'impact',page:1,counts:{impact:1},
+      links:[{step:15,actor:'主编',title:'合稿',status:'started',evidence:'consumed',file:{artifact_id:'v1',run_id:'r1',sha256:oldHash}}]} as T}
+    return get<T>(path,q)
+  }
+  const view=await renderPanel(<ReworkPanel api={createResourcesApi(client)} commands={createReworkApi(client)}/>)
+  try{
+    await view.flush()
+    expect(details).toEqual(['rq1'])
+    const find=(s:string)=>view.findAll('button').find(el=>el.textContent===s)!
+    await view.click(find('查看影响范围'));await view.flush()
+    expect(view.text()).toContain('已绑定所选版本')
+    expect(view.text()).toContain('保留原始数据')
+    await fill(view.findAll('textarea')[0]!,'限定修订')
+    await view.click(view.findAll('.repair-index button')[1]!)
+    await view.click(find('继续编辑'))
+    expect((view.findAll('textarea')[0] as HTMLTextAreaElement).value).toBe('限定修订')
+    await view.click(view.findAll('.repair-index button')[1]!)
+    await view.click(find('放弃修改并切换'));await view.flush()
+    expect(view.text()).toContain('返工版本已变化')
+    expect(view.findAll('.repair-detail article')).toHaveLength(1)
+    expect(find('授权返工').closest('fieldset[disabled]')).toBeTruthy()
+    expect(posts).toEqual([])
+  }finally{view.unmount()}
+})

@@ -1,3 +1,4 @@
+import { reworkBrowse } from './rework-register.ts'
 import { draftReferenceSchema } from './task-plan-drafts.ts'
 import { intParam, stringParam, nodeListParams } from './http-query-params.ts'
 // HTTP 入口：只监听 127.0.0.1；/health 免认证，其余路径都要 x-orchestra-secret（规格 12.5 行 1091）
@@ -483,8 +484,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
     }
 
     if (req.method === 'GET' && deps.rework && url.pathname === '/v1/rework') {
-      const { items, as_of_seq } = deps.rework.list(human().id, stringParam(url, 'run_id'))
-      sendJson(res, 200, okEnvelope(as_of_seq, { items }))
+      const { as_of_seq, ...page } = deps.rework.list(human().id, stringParam(url, 'run_id'), reworkBrowse(url))
+      sendJson(res, 200, okEnvelope(as_of_seq, page))
       return
     }
     if (req.method === 'GET' && deps.rework && url.pathname === '/v1/rework/get') {

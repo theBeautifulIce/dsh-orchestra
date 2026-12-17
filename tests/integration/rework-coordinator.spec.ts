@@ -259,3 +259,55 @@ it('expired unstarted feedback can be declined, while executed escalation requir
     expect(db.raw.prepare("SELECT COUNT(*) AS n FROM events WHERE type='rework.run_termination_requested'").get()).toMatchObject({n:1})
   } finally {db.raw.close()}
 })
+
+it('pages the entire authorized issue list, locates a deep record and rejects unrelated owners',()=>{
+  const {db,host}=setup()
+  try{
+    const row=host.request(input('rerun_node'),OWNER,NOW)
+    withTx(db,tx=>{
+      for(let i=1;i<=1012;i++)tx.run(`INSERT INTO rework_requests
+        (request_id,run_id,requester_actor,owner_actor,target_node_run_id,target_attempt,source_artifact_id,source_artifact_hash,
+        reason,expected_result,preserve_requirements_json,suggested_scope,status,evidence_ids_json,expires_at,created_at,updated_at)
+        SELECT ?,run_id,requester_actor,owner_actor,target_node_run_id,target_attempt,source_artifact_id,source_artifact_hash,
+        ?,expected_result,preserve_requirements_json,suggested_scope,'declined',evidence_ids_json,expires_at,created_at,updated_at
+        FROM rework_requests WHERE request_id=?`,['zz'+String(i).padStart(4,'0'),'第 '+i+' 版',row.request_id])
+    })
+    const first=host.list(OWNER,'run',{page:1})
+    expect(first.items).toHaveLength(6)
+    expect(first).toMatchObject({page_info:{page:1,pages:169,total:1013,open:1}})
+    expect(host.list(OWNER,'run',{page:1,pending:true})).toMatchObject({items:[{request_id:row.request_id}]})
+    expect(host.list(OWNER,'run',{page:1,locate:row.request_id})).toMatchObject({page_info:{page:169}})
+    expect(host.list(OWNER,'run',{page:1,query:'第 987 版'}).items.map(i=>i.request_id)).toEqual(['zz0987'])
+    expect(host.list('human:other','run',{page:1,locate:row.request_id})).toMatchObject({items:[],page_info:{total:0,all:0}})
+  }finally{db.raw.close()}
+})
+
+it('a fresh request cannot reuse first-round authority or refill the allowance after three accepted revisions',()=>{
+  const {db,host}=setup()
+  try{
+    let id='a1',version='v1',hash=sha256Hex('old report')
+    for(let i=1;i<=4;i++){
+      const revision=Number(db.raw.prepare('SELECT revision FROM node_runs WHERE node_run_id=?').get(id)?.revision)
+      let row=host.request({...input(),expected_revision:revision,target_node_run_id:id,source_artifact_id:version,source_artifact_hash:hash},OWNER,NOW)
+      if(i>1){
+        expect(row.status).toBe('needs_human_approval')
+        const command={operation_id:uuidv7(),request_id:row.request_id,expected_revision:row.revision,action:'authorize' as const,note:'用户批准此版本'}
+        if(i===4){
+          expect(()=>host.review(command,OWNER,LATER)).toThrow(/预算/)
+          expect(host.list(OWNER,'run',{page:1,pending:true}).items[0]).toMatchObject({allowance:{used:3,left:0}})
+          break
+        }
+        row=host.review(command,OWNER,LATER)
+        expect(host.review(command,OWNER,LATER)).toEqual(row)
+      }
+      id=row.new_node_run_id!
+      version='v'+(i+1)
+      hash=complete(db,row,version)
+      host.recover(LATER)
+      const pending=host.get(row.request_id,OWNER).item.request
+      host.review({operation_id:uuidv7(),request_id:pending.request_id,expected_revision:pending.revision,action:'accept',
+        artifact_id:version,artifact_hash:hash,note:'核对完成'},OWNER,LATER)
+    }
+    expect(db.raw.prepare('SELECT count(*) AS n FROM rework_attempts').get()).toMatchObject({n:3})
+  }finally{db.raw.close()}
+})

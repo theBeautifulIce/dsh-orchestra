@@ -1,3 +1,5 @@
+import { measureRepair, recordRepair } from './rework-observation.ts'
+import { repairAllowance } from './rework-budget.ts'
 import { z } from 'zod'
 import { canonicalJson, sha256Hex } from '../core/canonical.ts'
 import { OrchError } from '../core/errors.ts'
@@ -63,7 +65,7 @@ function snapshot(tx: ReadTx, requestId: string, actor: string, revision: number
     ...(fixedRoster && fixedRoster.parallelCount > 1 && { parallel_agents: fixedRoster.parallelCount }),
     ...(fixedRoster && fixedRoster.parallelCount > 1 && { optional_groups: pinned.nodes.filter(n => n.type === 'parallel' && n.parallel?.join !== 'all').map(n => n.node_id) }),
     expected_result: request.expected_result, preserve: JSON.parse(request.preserve_requirements_json) as string[],
-    budget: request.budget_remaining, target: target.node_id, allowed, nodes, edges, reviewer, pinned_node_ids: pinned.nodes.map(n => n.node_id) }
+    budget: repairAllowance(tx,request.run_id,request.target_node_run_id,request.budget_remaining).left, target: target.node_id, allowed, nodes, edges, reviewer, pinned_node_ids: pinned.nodes.map(n => n.node_id) }
 }
 function approvedEdges(proposal: Proposal, state: ReturnType<typeof snapshot>) {
   if (state.fixed_agent_roster && proposal.insert_steps.length) throw new OrchError('FORBIDDEN', '原任务限定了参与代理，返工只能使用现有角色。')
@@ -173,7 +175,8 @@ export function createReworkPlanningHost(db: Db, secret: string, planner?: Rewor
         }))
         const existing = db.raw.prepare('SELECT * FROM rework_local_plans WHERE request_id=? AND revision=?').get(body.request_id, body.expected_revision) as PlanRow | undefined
         const unchanged = existing?.snapshot_json === canonicalJson(state)
-        const proposal = unchanged ? view(existing).proposal : validatePlan(await callBoundedPlanner(planner, state,runId), state)
+        const observed=unchanged ? null : await measureRepair(runId,body.operation_id,()=>callBoundedPlanner(planner,state,runId))
+        const proposal = unchanged ? view(existing).proposal : validatePlan(observed?.value,state)
         return withTx(db, tx => runIdempotentCommand(tx, receipt, () => {
           const current = snapshot(tx, body.request_id, actor, body.expected_revision, new Date().toISOString(), secret, humanOnly)
           const snapshotJson = canonicalJson(state)
@@ -187,7 +190,11 @@ export function createReworkPlanningHost(db: Db, secret: string, planner?: Rewor
           tx.run(`INSERT OR IGNORE INTO rework_local_plans(request_id,revision,plan_hash,proposal_json,snapshot_json,created_at)
             VALUES(?,?,?,?,?,?)`, [body.request_id, body.expected_revision, hash, canonicalJson(proposal), snapshotJson, now])
           const saved = tx.get<PlanRow>('SELECT * FROM rework_local_plans WHERE request_id=? AND revision=?', [body.request_id, body.expected_revision])!
-          appendEvent(tx, { type: 'rework.plan_proposed', runId: loadReworkRequest(tx, body.request_id).run_id,
+          if(observed){
+            const request=loadReworkRequest(tx,body.request_id)
+            recordRepair(tx,secret,request.run_id,request.target_node_run_id,{kind:'repair',id:body.request_id,plan_hash:saved.plan_hash},observed.meter)
+          }
+          appendEvent(tx, { type: 'rework.plan_proposed', runId,
             payload: { request_id: body.request_id, plan_hash: saved.plan_hash, actor } })
           return view(saved)
         }).result)
@@ -210,6 +217,7 @@ export function createReworkPlanningHost(db: Db, secret: string, planner?: Rewor
           tx.run('INSERT INTO rework_plan_edges(request_id,plan_hash,run_id,from_node_id,to_node_id) VALUES(?,?,?,?,?)',
             [request.request_id, saved.plan_hash, request.run_id, edge.from, edge.to])
         }
+        recordRepair(tx,secret,request.run_id,request.target_node_run_id,{kind:'repair',id:request.request_id,plan_hash:saved.plan_hash,approved:true})
         appendEvent(tx, { type: 'rework.plan_approved', runId: request.run_id, payload: { actor, request_id: request.request_id, plan_hash: saved.plan_hash } })
         return request
       }).result)

@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { taskDetailRead } from '../api/task-detail-read.ts'
 import type { ResourcesApi } from '../api/resources.ts'
 import type { NodeRunView, RunSummary, TaskSummary, RunArtifact, DecisionView } from '../api/types.ts'
-import type { ReworkItem } from '../api/rework.ts'
+import { RepairRegister } from './rework-register.tsx'
 import { ArtifactContent } from './artifact-content.tsx'
 import { nodeExecutionLabel, nodeExecutionPhase } from './task-node-status.ts'
 import { operatorReason, operatorStatus } from '../../core/operator-language.ts'
@@ -17,7 +17,7 @@ import { TaskRunSteps, formatTaskDate, runDuration } from './task-run-steps.tsx'
 
 type Tab='步骤'|'成果'|'待办与返工'|'技术信息'|'协作'|'便条'
 const TABS:Tab[]=['步骤','成果','待办与返工','技术信息','协作','便条']
-type Data={key?:string;run?:RunSummary;nodes?:NodeRunView[];artifacts?:RunArtifact[];decisions?:DecisionView[];rework?:ReworkItem[];next?:string|null;error?:string}
+type Data={key?:string;run?:RunSummary;nodes?:NodeRunView[];artifacts?:RunArtifact[];decisions?:DecisionView[];next?:string|null;error?:string}
 /** One task, one detail surface. The graph stays above this component. The detail
  * reads only its selected tab and never mounts the legacy task picker or another graph. */
 type Props={api:ResourcesApi;task:TaskSummary;reloadVersion:number;onManage?:(button:HTMLButtonElement,runId?:string)=>void;initialRunId?:string;initialNodeRunId?:string;originLabel?:string;readOnly?:boolean;initialTab?:Tab}
@@ -59,7 +59,11 @@ function FlowInlineDetailContent({api,task,reloadVersion,onManage,initialRunId,i
    if(live)setVerified(run)
    if(tab==='步骤'){const r=await taskDetailRead('步骤',signal=>api.listNodes(runId,50,cursor,undefined,signal),abort.signal);if(r.data.items.some(n=>n.run_id!==runId)){identityVerified=false;throw Error('步骤归属不匹配')};return {run,nodes:r.data.items,next:r.data.next_cursor??null}}
    if(tab==='成果'){const r=await taskDetailRead('成果',signal=>api.listRunArtifacts(runId,{cursor},signal),abort.signal);if(r.data.items.some(a=>a.run_id!==runId)){identityVerified=false;throw Error('成果归属不匹配')};return {run,artifacts:r.data.items,next:r.data.next_cursor??null}}
-   if(tab==='待办与返工'){const [d,r]=await taskDetailRead('待办与返工',signal=>Promise.all([api.listDecisions({run_id:runId,inbox:'human',limit:50,cursor},signal),api.listRework(runId,signal)]),abort.signal);if(d.data.items.some(item=>item.run_id!==runId)||r.data.items.some(item=>item.run_id!==runId)){identityVerified=false;throw Error('待办或返工归属不匹配')};return {run,decisions:d.data.items,rework:r.data.items,next:d.data.next_cursor??null}}
+   if(tab==='待办与返工'){
+     const d=await taskDetailRead('待办与返工',signal=>api.listDecisions({run_id:runId,inbox:'human',limit:6,cursor},signal),abort.signal)
+     if(d.data.items.some(item=>item.run_id!==runId)){identityVerified=false;throw Error('待办归属不匹配')}
+     return {run,decisions:d.data.items,next:d.data.next_cursor??null}
+   }
    return {run}
   };void get().then(value=>{if(live)setData({...value,key:detailKey})}).catch(e=>{if(live){if(!identityVerified)setVerified(undefined);setData({key:detailKey,error:e instanceof Error?e.message:'详情读取失败'})}}).finally(()=>{if(live)setLoading(false)});return()=>{live=false;abort.abort()}
  },[api,task.task_id,runId,tab,refreshVersion,retry,cursor])
@@ -108,10 +112,8 @@ function FlowInlineDetailContent({api,task,reloadVersion,onManage,initialRunId,i
      <span>{describeDecision(d).summary}</span><strong className="flow-inline-result-status">{operatorStatus(d.status)}</strong>
      {d.resolution_unavailable_reason&&<small className="flow-inline-result-note">{d.resolution_unavailable_reason}</small>}
     </div>)}
-    {data.rework?.map(r=><div className="flow-inline-check" data-orchestra-motion="row" key={r.request_id}>
-     <span>{r.reason}</span><strong className="flow-inline-result-status">{operatorStatus(r.status)}</strong><small className="flow-inline-result-note">第 {r.round_no} 轮</small>
-    </div>)}
-    {!data.decisions?.length&&!data.rework?.length&&<p className="flow-monitor-muted">没有待办或返工记录。</p>}
+    {!data.decisions?.length&&<p className="flow-monitor-muted">没有待处理的审批。</p>}
+    {run&&<RepairRegister key={runId} api={api} runId={run.run_id} reload={refreshVersion} compact/>}
    </div>}
    {tab==='协作'&&<RunCoordination client={api.reader} runId={runId} reloadVersion={refreshVersion} readOnly/>}
    {tab==='便条'&&<RunNotes client={api.reader} runId={runId} reloadVersion={refreshVersion} readOnly/>}
