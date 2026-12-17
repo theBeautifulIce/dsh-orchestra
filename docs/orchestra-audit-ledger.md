@@ -589,3 +589,10 @@ G1–G5 签署依赖的专项从 `01b3571` 开始。候选范围、默认联检�
 | --- | --- | --- | --- | --- | --- | --- |
 | [第 1 轮](audits/S6-draft-independent-audit-round1.md) | `658b0aac` | 待复验 | 0 | 0 | 3 | 独立岗位冲突、预览和切换文件夹后选择丢失 |
 | [第 2 轮](audits/S6-draft-independent-audit-round2.md) | `30710f6d` | 通过 | 0 | 0 | 0 | 合并校验、恢复上下文、离开确认及撤销 |
+
+### 审批路径与本机跟进 FLOW
+
+| 轮次 | 候选 | 结论 | P0 | P1 | P2 | 复核要点 |
+| --- | --- | --- | --- | --- | --- | --- |
+| [第 1 轮](audits/S6-flow-independent-audit-round1.md) | `d5deb22d` | 未通过 | 0 | 0 | 4 | 连续转交、晚件、首次落点与跨窗口提示 |
+| [第 2 轮](audits/S6-flow-independent-audit-round2.md) | `9ab1f813` | 通过 | 0 | 0 | 0 | 实际发放、取消、最新决定、定位和双窗口一致 |
