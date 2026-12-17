@@ -298,12 +298,16 @@ it('rechecks the selected run after refresh until its project sources are fixed,
     expect(view.findAll('button').some(item => item.textContent === '返回任务')).toBe(false)
     expect(view.text()).toContain('派发思考深度 · high')
     expect(service.calls.filter(({ path }) => path === '/v1/runs/get')).toHaveLength(1)
+    await view.click(view.findAll('button').find(item => item.textContent === '证据')!)
+    expect(view.text()).toContain('本次运行暂无项目资料记录')
+    await view.click(view.findAll('button').find(item => item.textContent === '步骤')!)
     pinned = true
     await view.rerender(screen(1))
     await view.flush()
     expect(view.text()).toContain('实际请求思考深度 · medium')
     const project = view.findAll('summary').find((node) => node.textContent?.startsWith('本次派单的项目资料'))!
     expect(project.textContent).toBe('本次派单的项目资料 · 已读取 1 项')
+    expect(view.text()).not.toContain('本次运行暂无项目资料记录')
     expect(project.closest('details')?.open).toBe(false)
     await view.click(project)
     const disclosure = view.findAll('summary').find((node) => node.textContent === '查看项目资料记录明细')!

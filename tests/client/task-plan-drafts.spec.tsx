@@ -120,8 +120,10 @@ it('shows persisted execution constraints and original wording before a saved dr
   const saved = {
     ...draft('constrained', '只规划复核任务'), contract_version: 2,
     brief: { goal: '只规划复核任务', requirements: [], requirements_contract: {
-      version: 1, start_policy: 'plan_only', sources: [{ message_id: 'source', text: '只给计划；不修改原表；结果发在聊天里。' }],
+      version: 1, start_policy: 'plan_only', sources: [{ message_id: 'source', text: '只给计划；不修改原表；结果发在聊天里。不读写工作区文件。' }],
       constraints: [
+        { id: 'read', kind: 'no_workspace_read', source_message_id: 'source', quote: '不读写工作区文件' },
+        { id: 'write', kind: 'no_workspace_files', source_message_id: 'source', quote: '不读写工作区文件' },
         { id: 'input', kind: 'preserve_input', source_message_id: 'source', quote: '不修改原表', target: '原表' },
         { id: 'chat', kind: 'chat_only', source_message_id: 'source', quote: '结果发在聊天里' },
       ],
@@ -144,6 +146,10 @@ it('shows persisted execution constraints and original wording before a saved dr
     expect(constraints.textContent).toContain('本次只生成计划，后续执行需另行确认。')
     expect(constraints.textContent).toContain('保持输入材料不变：原表')
     expect(constraints.textContent).toContain('原始要求：不修改原表')
+    expect(constraints.textContent?.split('原始要求：不读写工作区文件')).toHaveLength(2)
+    expect(constraints.textContent).toContain('不读取工作区文件')
+    expect(constraints.textContent).toContain('不创建或修改工作区文件')
+    expect(view.text()).toContain('不读取工作区文件，包括 ORCHESTRA.md')
     expect(constraints.textContent).toContain('在本次聊天中交付正文')
     const start = view.findAll('button').find(button => button.textContent === '确认后启动任务')!
     expect(start).toHaveProperty('disabled', true)

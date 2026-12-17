@@ -1,3 +1,4 @@
+import { taskAccess } from './task-access.ts'
 import { exactTextExpression } from './exact-text-result.ts'
 import { requiresPanelLaunch } from './source-instructions.ts'
 import { isSourceBoundPlanning, type SourceBoundProtocol } from './source-bound-planning.ts'
@@ -60,12 +61,19 @@ function proposedConditionFields(plan: ReviewPlan, risk: ReviewPlan['proposal'][
  * stays JSON-encoded (not an executable shell string). No model-generated summary. */
 // One sentence can bind several restrictions. Group only identical text
 // from the same source for display, leaving every binding in the plan.
-function constraintQuotes(brief: ReviewPlan['brief']) {
-  const quotes = new Map<string, string>()
-  for (const { source_message_id, quote } of brief.requirements_contract?.constraints ?? []) {
-    quotes.set(JSON.stringify([source_message_id, quote]), quote)
+export function groupConstraintQuotes<T extends { source_message_id?: string; quote: string }>(constraints: readonly T[]) {
+  const groups = new Map<string, [T, ...T[]]>()
+  for (const constraint of constraints) {
+    const key = JSON.stringify([constraint.source_message_id, constraint.quote])
+    const group = groups.get(key)
+    if (group) group.push(constraint)
+    else groups.set(key, [constraint])
   }
-  return [...quotes.values()]
+  return [...groups.values()]
+}
+
+function constraintQuotes(brief: ReviewPlan['brief']) {
+  return groupConstraintQuotes(brief.requirements_contract?.constraints ?? []).map(([first]) => first.quote)
 }
 
 export function buildPlanApprovalReview(plan:ReviewPlan): ReviewSection[] {
@@ -90,6 +98,9 @@ export function buildPlanApprovalReview(plan:ReviewPlan): ReviewSection[] {
     scope.push(field('计划声明工具',tools.length?tools.join('、'):'未列出；不代表额外授权'))
   }
   for (const quote of constraintQuotes(brief)) scope.push(field('用户限制', quote))
+  if (taskAccess(brief.requirements_contract).noWorkspaceRead) {
+    scope.push(field('项目资料', '本次不读取工作区文件，包括 ORCHESTRA.md。如需引用项目说明，请在确认前提供必要内容。'))
+  }
   for(const ref of brief.requirements_contract?.workflow_references??[]) scope.push(field('文字流程引用（非选择）',`${ref.name}${ref.version?' · v'+ref.version:''}；原文：${ref.quote}`))
   if(brief.requirements_contract?.workflow_references?.length) scope.push(field('请核对实际流程',`${proposal.workflow_id} · v${proposal.workflow_version}；文字引用不是已解析的固定版本。如需不同固定版本，请重新选择，不能将本次审批视为对其他版本的批准。`))
   if(requiresPanelLaunch(brief.requirements_contract))scope.push(field('启动方式','原请求仅规划；执行须另行确认。'))

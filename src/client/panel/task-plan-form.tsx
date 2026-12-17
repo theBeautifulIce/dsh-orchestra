@@ -3,7 +3,7 @@ import { TeamPlanContext, selectedTeam, type PlanGuard } from './team-plan-conte
 import { PlanAssignment } from './plan-assignment.tsx'
 import { CURRENT_SOURCE_BOUND_PLANNING, isSourceBoundPlanning } from '../../core/source-bound-planning.ts'
 import { safeOrcFields, safeOrcIssueCodes, safePlanningTimeout, planningTimeoutText } from '../../core/diagnostic-fields.ts'
-import { buildPlanApprovalReview, reviewText } from '../../core/plan-approval-review.ts'
+import { buildPlanApprovalReview, groupConstraintQuotes, reviewText } from '../../core/plan-approval-review.ts'
 import { operatorPlanQualityIssue } from '../../core/plan-quality-language.ts'
 import { PlanMaterialPanel, PlanMaterialList } from './plan-material-panel.tsx'
 import { PlanningProgressPanel } from './planning-progress.tsx'
@@ -76,9 +76,9 @@ function Brief({ plan }: { plan: TaskPlanView }) {
       <p style={descriptionStyle}>{brief.requirements_contract.start_policy === 'plan_only'
         ? '本次只生成计划，后续执行需另行确认。' : '按已确认的执行条件开始任务。'}</p>
       {brief.requirements_contract.constraints.length > 0 && <ul style={listStyle}>
-        {brief.requirements_contract.constraints.map(constraint => <li key={constraint.id}>
-          {requirementLabel(constraint)}
-          <p style={descriptionStyle}>原始要求：{constraint.quote}</p>
+        {groupConstraintQuotes(brief.requirements_contract.constraints).map(group => <li key={group[0].id}>
+          {group.map(constraint => <div key={constraint.id}>{requirementLabel(constraint)}</div>)}
+          <p style={descriptionStyle}>原始要求：{group[0].quote}</p>
         </li>)}
       </ul>}
     </section>}

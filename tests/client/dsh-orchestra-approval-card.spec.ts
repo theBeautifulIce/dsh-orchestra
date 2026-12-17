@@ -71,5 +71,6 @@ it('同一句原文同时禁止读写时只展示一次，保留所有独立条�
   })
   expect(text.split('用户限制：不读写工作区文件')).toHaveLength(2)
   expect(text).toContain('用户限制：不外发')
+  expect(text).toContain('不读取工作区文件，包括 ORCHESTRA.md')
   expect(constraints.map(item => item.kind)).toEqual(['no_workspace_read', 'no_workspace_files', 'no_external_send'])
 })
