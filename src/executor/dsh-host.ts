@@ -193,10 +193,10 @@ export function createDshExecutor(options: ExecutionCatalogOptions & {
     ],
   })
   // The runtime hook sees the assembled request. Session identity confines this
-  // observation to a resident role attempt; normal chat and other tasks are ignored.
+  // observation to a resident execution attempt; normal chat and other tasks are ignored.
   const stopInputMetering = options.context.on?.('llm/stream', (request, next) => {
     const child = request.sessionId ? children.get(request.sessionId) : undefined
-    if (!closing && child?.fixedRole && !child.retiring && child.sent) {
+    if (!closing && child?.sent && !child.retiring) {
       try {
         if (typeof request.purpose === 'string' && request.purpose) {
           child.auxiliaryUsage ??= []
@@ -1050,7 +1050,7 @@ export function createDshExecutor(options: ExecutionCatalogOptions & {
     return { model_ref: child.route.ref, provider: child.route.provider, model: child.route.model, observed_request_headers: requests.length,
       ...(!requests.length ? { execution_started: false as const } : {}),
       ...(child.auxiliaryUsage?.length ? { auxiliary_request_count: child.auxiliaryUsage.length } : {}),
-      metering: readDshAttemptMetering(events, Boolean(options.context.get?.('compaction')), incomplete, child.fixedRole ? meteringContext(child) : undefined),
+      metering: readDshAttemptMetering(events, Boolean(options.context.get?.('compaction')), incomplete, meteringContext(child)),
       ...(!requests.length && child.route.reasoningEffort !== undefined ? { reasoning_effort: child.route.reasoningEffort }
         : observedEffort !== undefined && (latestEffort !== undefined || child.route.reasoningEffort !== undefined)
         ? { reasoning_effort: observedEffort } : {}) }

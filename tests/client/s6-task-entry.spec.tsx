@@ -216,6 +216,7 @@ it.each([
   const submissions: unknown[] = []
   const service = createFakeService(({ path }) => {
     if (path === '/v1/task-plans/capability') return { ok: true, data: { enabled: true } }
+    if (path === '/v1/task-plans/drafts') return { ok: true, data: { ...page([]), total: 0 } }
     if (path === '/v1/task-plans') return submissions.length === 1 ? first.promise : second.promise
     throw new Error(path)
   })
@@ -232,9 +233,9 @@ it.each([
     const [goal, criteria] = view.container.querySelectorAll<HTMLTextAreaElement>('textarea')
     await change(goal!, '汇总本周项目')
     await change(criteria!, '列出缺项\n整理成复核清单')
-    const form = view.container.querySelector('form')!
+    const form = goal!.closest('form')!
     const submit = form.querySelector<HTMLButtonElement>('button[type="submit"]')!
-    const status = view.container.querySelector('details [role="status"]')!
+    const status = form.parentElement!.querySelector('[role="status"]')!
 
     await act(async () => {
       form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
@@ -308,6 +309,13 @@ it.each(['collapse', 'leave tasks'])('cancels an outstanding planning POST on %s
       await view.flush()
     } else {
       await view.click(button('设置'))
+      expect(signals[0]?.aborted).toBe(false)
+      expect(view.text()).toContain('离开当前任务计划？')
+      await view.click(button('继续编辑'))
+      expect(signals[0]?.aborted).toBe(false)
+      expect(view.container.querySelector('textarea')!.value).toBe('用户输入')
+      await view.click(button('设置'))
+      await view.click(button('放弃并离开'))
     }
     expect(signals[0]?.aborted).toBe(true)
     if (action !== 'collapse') await view.click(button('任务'))

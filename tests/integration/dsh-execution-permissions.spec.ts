@@ -236,6 +236,27 @@ it('全权限执行继承真实读取能力，并保留来源撤权、节点只�
   } finally { await f.host.close() }
 })
 
+it('普通工作流和固定角色共用逐次用量，只记录当前子会话的数值', async () => {
+  const f = fixture('full')
+  try {
+    const spawned = await f.start()
+    const message = { content: [{ type: 'text', text: '不应进入计量的样本文字' }] }
+    f.sessionEvent('assistant/message', { turn: 1, step: 1, usage: { totalTokens: 9999 }, message }, 'other-session')
+    f.sessionEvent('assistant/message', { turn: 1, step: 1, usage: { inputTokens: 21, outputTokens: 10, totalTokens: 31 }, message })
+    f.sessionEvent('assistant/message', { turn: 1, step: 2, usage: { inputTokens: 22, outputTokens: 10, totalTokens: 32 }, message })
+    f.finish()
+    await f.host.bridge.whenIdle({ executorAgentId: spawned.agentId, timeoutMs: 1000 })
+    const page = await f.host.bridge.fetchPage({ executorAgentId: spawned.agentId, attempt: 1, fromSeq: 0, pageSize: 10 })
+    const receipt = page.events.at(-1)?.payload
+    expect(receipt).toMatchObject({ model_use: { metering: { details: {
+      call_count: 2, tokens: { total_tokens: 63 }, calls: [
+        { step: 1, tokens: { total_tokens: 31 } }, { step: 2, tokens: { total_tokens: 32 } },
+      ],
+    } } } })
+    expect(JSON.stringify(receipt)).not.toContain('不应进入计量的样本文字')
+  } finally { await f.host.close() }
+})
+
 it('来源工作区撤权或来源Agent被重建后，原生预审、guard与审批后的派发都拒绝旧授权', async () => {
   for (const revoke of ['revokeSource', 'replaceSource'] as const) {
     const f = fixture('user')
