@@ -154,3 +154,75 @@ it('offers withdraw, not acceptance, when a hold has no artifact yet', async () 
     expect(posts[0]).toMatchObject({ path: '/v1/rework/hold', body: { run_id: 'run-fixture', action: 'withdraw',hold_id:'shown-hold',expected_revision:3 } })
   } finally { view.unmount() }
 })
+
+it.each(['before', 'after'] as const)('仅真正发出且结果不明的审核才查询回执（%s）', async when => {
+  const workspaceId = 'original'
+  const sessionId = 'first'
+  const scope: DshDeliveryReview = { sessionId, workspaceId, reviews: [{
+    title: '交接稿', step: '复核', criteria: ['核对图注'], runId: 'run', nodeRunId: 'attempt', nodeRevision: 5,
+    hold: { hold_id: 'hold', expected_revision: 3 }, otherArtifacts: false, preview: '预览',
+    artifact: { run_id: 'run', artifact_id: 'file', sha256: 'a'.repeat(64), file_name: 'sample.md',
+      created_at: '2026-11-21T01:00:00Z', retain_until: null, expired: false },
+  }] }
+  let selected = sessionId
+  const subscribers = new Set<() => void>()
+  const sessions = { list: {
+    getSnapshot: () => ({ byId: { [selected]: { id: selected, retainedBy: { mainView: 1 } } } }),
+    subscribe: (f: () => void) => { subscribers.add(f); return () => { subscribers.delete(f) } },
+  } }
+  const workspaces = { list: {
+    getSnapshot: () => ({ items: [{ workspaceId, sessionIds: [sessionId, 'second'] }], archivedSessionIds: [] }),
+    subscribe: () => () => {},
+  } }
+  const posts: string[] = []
+  const lookups: string[] = []
+  vi.stubGlobal('fetch', async (input: string, init: RequestInit) => {
+    const path = new URL(new URL(input, 'dsh-app://app').searchParams.get('path')!, 'http://test')
+    if (init.method === 'POST') {
+      posts.push(JSON.parse(String(init.body)).operation_id)
+      if (when === 'after') throw new DOMException('response lost', 'AbortError')
+    } else if (path.pathname === '/v1/operations/get') {
+      lookups.push(path.searchParams.get('operation_id')!)
+    }
+    const data = { status: lookups.length === 1 ? 'pending' : 'applied' }
+    return Response.json({ ok: true, schema_version: 1, as_of_seq: 1, data })
+  })
+  const view = await renderPanel(<DshDeliveryReviewCard scope={scope} sources={{ sessions, workspaces }} />)
+  const button = (text: string) => view.findAll('button').find(el => el.textContent === text) as HTMLButtonElement
+  try {
+    if (when === 'before') {
+      const pending = deferred<string>()
+      const body = vi.spyOn(Request.prototype, 'text').mockImplementationOnce(() => pending.promise)
+      try {
+        await view.click(button('通过验收'))
+        expect(body).toHaveBeenCalledOnce()
+        await act(async () => {
+          for (selected of ['second', sessionId]) for (const notify of subscribers) notify()
+          pending.resolve('{}')
+        })
+        await view.flush()
+      } finally {
+        body.mockRestore()
+      }
+      expect(posts).toEqual([])
+      expect(lookups).toEqual([])
+      expect(view.text()).toContain('操作未发送')
+      expect(button('核对提交回执')).toBeUndefined()
+      expect(button('通过验收').disabled).toBe(false)
+      await view.click(button('通过验收'))
+      expect(view.text()).toContain('已经通过此版本')
+    } else {
+      await view.click(button('通过验收'))
+      expect(button('通过验收').disabled).toBe(true)
+      expect(lookups).toEqual([posts[0]])
+      await view.click(button('核对提交回执'))
+      expect(lookups).toEqual([posts[0], posts[0]])
+      expect(view.text()).toContain('操作已生效')
+    }
+    expect(posts).toHaveLength(1)
+    expect(posts[0]).toBeTruthy()
+  } finally {
+    view.unmount()
+    vi.unstubAllGlobals()
+  }
+})

@@ -1,7 +1,7 @@
 import { usePanelSourceKey } from './panel/source-key.ts'
 import { resourceKey } from './panel/resource-picker.tsx'
 import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import type { FetchLike } from './api/client.ts'
+import { SourceChangedBeforeSend, type FetchLike } from './api/client.ts'
 import { DshTaskCenter } from './dsh-task-center.tsx'
 import { localPanelBase } from './dsh-task-center-api.ts'
 export { localPanelBase } from './dsh-task-center-api.ts'
@@ -84,7 +84,10 @@ function createLocalFetcher(
     let revoked = false
     const check = () => { if (!isCurrent()) revoked = true }
     const requireCurrent = () => {
-      if (revoked || signal.aborted || !isCurrent()) throw new DOMException('DSH workspace selection changed', 'AbortError')
+      signal.throwIfAborted()
+      if (!revoked && isCurrent()) return
+      if (isCommand) throw new SourceChangedBeforeSend()
+      throw new DOMException('DSH workspace selection changed', 'AbortError')
     }
     requireCurrent()
     let body: string | undefined

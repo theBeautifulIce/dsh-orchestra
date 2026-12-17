@@ -22,6 +22,13 @@ export class ApiError extends Error {
   }
 }
 
+// 只有在调用宿主前已确认来源失效的本地传输才能给出此结论。
+export class SourceChangedBeforeSend extends ApiError {
+  constructor() {
+    super('SOURCE_CHANGED_BEFORE_SEND', '来源会话已变化，操作未发送。请核对当前会话后重新提交。', false)
+  }
+}
+
 export type ApiResult<T> = { data: T; as_of_seq: number }
 export type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
 
@@ -85,6 +92,7 @@ export function createApiClient(baseUrl: string, fetcher: FetchLike = globalThis
     let response: Response
     try { response = await fetcher(urlFor(path, query), init) } catch (error) {
       init.signal?.throwIfAborted()
+      if (error instanceof SourceChangedBeforeSend) throw error
       const timedOut = error instanceof DOMException && (error.name === 'AbortError' || error.name === 'TimeoutError')
       const commandOutcomeUnknown = init.method === 'POST'
       const code = timedOut ? 'OPERATION_TIMEOUT' : commandOutcomeUnknown ? 'OPERATION_OUTCOME_UNKNOWN' : 'SERVICE_UNAVAILABLE'
