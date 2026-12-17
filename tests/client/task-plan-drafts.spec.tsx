@@ -161,7 +161,17 @@ it('guides old team drafts to replan and guards unsaved edits through navigation
   const button=(s:string)=>view.findAll('button').find(b=>b.textContent===s)!
   try {
     await view.flush()
+    const goal = view.findAll('textarea')[0]!
+    await act(async()=>{
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(goal,'新发布包')
+      goal.dispatchEvent(new Event('input',{bubbles:true}))
+    })
     await view.click(button('旧计划'))
+    expect(view.text()).toContain('改为打开「旧计划」')
+    await view.click(button('继续编辑'))
+    expect((goal as HTMLTextAreaElement).value).toBe('新发布包')
+    await view.click(button('旧计划'))
+    await view.click(button('放弃输入并打开'))
     expect(view.text()).toContain('旧版计划需重新规划')
     expect(view.text()).not.toContain('选择团队与分工')
     expect(button('确认后启动任务')).toBeUndefined()

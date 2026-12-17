@@ -139,7 +139,7 @@ function TaskPlanFormBody({api,commands,onStarted,onOpenRun,workflowRequest,onCl
   const applied = plan?.brief.assignment_stamp?.team
   const legacy = !!plan && !plan.launch && plan.proposal.planning_protocol !== CURRENT_SOURCE_BOUND_PLANNING &&
     (!!team || isSourceBoundPlanning(plan.proposal.planning_protocol))
-  const [leaving, setLeaving] = useState<{go():void; keep?():void}>()
+  const [leaving, setLeaving] = useState<{go():void; keep?():void; draftTitle?:string}>()
   const confirmLeave = useRef<HTMLDialogElement>(null)
   const pendingTeam = team && (team.id !== applied?.id || team.revision !== applied.revision)
   const [draftReadFailed, setDraftReadFailed] = useState(false)
@@ -213,6 +213,15 @@ function TaskPlanFormBody({api,commands,onStarted,onOpenRun,workflowRequest,onCl
   }, [api, open, capability, draftRetry, draftPage])
 
   function resume(draft: TaskPlanView) {
+    if (busyRef.current !== null) return
+    if (dirty) {
+      setLeaving({draftTitle:draft.proposal.title,go:()=>openDraft(draft)})
+      return
+    }
+    openDraft(draft)
+  }
+
+  function openDraft(draft: TaskPlanView) {
     if (busyRef.current !== null) return
     setEditingDraft(null)
     setGoal(draft.brief.goal)
@@ -300,11 +309,11 @@ function TaskPlanFormBody({api,commands,onStarted,onOpenRun,workflowRequest,onCl
   return <>
     {leaving && <dialog ref={confirmLeave} aria-labelledby="leave-team-plan" onCancel={keepEditing}
       style={{maxWidth:'min(380px,90vw)',background:COLOR.surface,color:'inherit',border:'1px solid currentColor'}}>
-      <h3 id="leave-team-plan">离开当前任务计划？</h3>
+      <h3 id="leave-team-plan">{leaving.draftTitle ? '改为打开「'+leaving.draftTitle+'」？' : '离开当前任务计划？'}</h3>
       <p>尚未保存的输入和分工选择将丢失。已提交的操作可能仍在处理，可在原会话核对。</p>
       <div style={{display:'flex',flexWrap:'wrap',gap:12}}>
         <button className="ops-button" type="button" onClick={keepEditing}>继续编辑</button>
-        <button className="ops-button" type="button" onClick={()=>{setLeaving(undefined);leaving.go()}}>放弃并离开</button>
+        <button className="ops-button" type="button" onClick={()=>{setLeaving(undefined);leaving.go()}}>{leaving.draftTitle?'放弃输入并打开':'放弃并离开'}</button>
       </div>
     </dialog>}
     <PlanningProgressPanel api={api} disabled={busy !== null} onResume={value=>{
