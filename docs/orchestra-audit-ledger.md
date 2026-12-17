@@ -529,3 +529,11 @@ G1–G5 签署依赖的专项从 `01b3571` 开始。候选范围、默认联检�
 | --- | --- | --- | --- | --- | --- | --- |
 | [第 1 轮](audits/S6-run-usage-independent-audit-round1.md) | `4e907802` | 有条件通过 | 0 | 0 | 4 | 未派发误计、位置丢失、切组竞态、调用排序无次数 |
 | [第 2 轮](audits/S6-run-usage-independent-audit-round2.md) | `51f647ba` | 通过 | 0 | 0 | 0 | 原路径独立复验，154 项回归通过。主脑独立用量和全量验收另计 |
+
+### 2026-12-17 · 步骤追溯与事件日志 OBSERVE
+
+| 轮次 | 候选 | 结论 | P0 | P1 | P2 | 复核要点 |
+| --- | --- | --- | --- | --- | --- | --- |
+| [第 1 轮](audits/S6-trace-independent-audit-round1.md) | `a9cebd55` | 未通过 | 0 | 1 | 2 | 任务中心未登记，连续跳转丢位置，日志未直达步骤 |
+| [第 2 轮](audits/S6-trace-independent-audit-round2.md) | `a928cf2f` | 有条件通过 | 0 | 0 | 1 | 109 项回归及独立实点通过，快照文案需区分实际接收 |
+| [第 3 轮](audits/S6-trace-independent-audit-round3.md) | `c351b25e` | 通过 | 0 | 0 | 0 | 修正四处输入版本措辞，6 项回归，独立复核通过 |
