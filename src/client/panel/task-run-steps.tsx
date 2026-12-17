@@ -78,6 +78,9 @@ export function TaskRunSteps({ nodes: provided, api, reloadVersion, doc, run, in
   const [selectedId, setSelectedId] = useState<string>(()=>nodes.find(n=>n.node_run_id===initialNodeRunId)?.node_id??'')
   const attention = steps.filter(({ attempt }) => needsAttention(attempt))
   const active = steps.filter(({ attempt }) => nodeExecutionPhase(attempt).tone === 'active')
+  const starting = active.filter(({attempt})=>attempt?.status==='leased'||attempt?.status==='dispatched').length
+  const running = active.filter(({attempt})=>attempt?.status==='started'||attempt?.status==='verifying').length
+  const stopping = active.length-starting-running
   const waiting = steps.filter(({ attempt }) => attempt?.execution_state === 'waiting_capacity' || attempt?.execution_state === 'waiting_dependencies')
   const selected = steps.find((step) => step.nodeId === (selectedNode?.node_id ?? selectedId)) ?? attention[0] ?? active[0] ?? waiting[0] ?? steps[0]
   const done = focused?.completed ?? steps.filter((step) => step.attempt?.status === 'done').length
@@ -121,7 +124,9 @@ export function TaskRunSteps({ nodes: provided, api, reloadVersion, doc, run, in
       <ul className="task-step-totals" aria-label="步骤状态概况">
         {focused && total > steps.length && <li>当前组</li>}
         {attention.length > 0 && <li data-tone="blocked">{attention.length} 步需关注</li>}
-        {active.length > 0 && <li data-tone="active">{active.length} 步执行中</li>}
+        {running>0 && <li data-tone="active">{running} 步执行中</li>}
+        {starting>0 && <li>{starting} 步派发中</li>}
+        {stopping>0 && <li>{stopping} 步停止中</li>}
         {waiting.length > 0 && <li>{waiting.length} 步等待</li>}
         {parallel > 1 && <li>同层最多 {parallel} 步</li>}
       </ul>}

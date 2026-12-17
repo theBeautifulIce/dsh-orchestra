@@ -22,7 +22,7 @@ export function WorkQueue({work,open,busy,onShow,jump}:{
       {lane==='capacity'&&<p>已进入调度队列，取得执行名额后仍需核对权限。按步骤顺序列出。</p>}
       {!items.length && <p role="status">该组步骤已更新，当前没有{workLanes[lane]}的步骤。</p>}
       <div className="rt-line rt-jobs">
-        {items.map(item=><button className="rt-job" type="button" key={item.id} disabled={busy} onClick={()=>jump(item.id)}>
+        {items.map(item=><button className="rt-job" data-job={item.id} type="button" key={item.id} disabled={busy} onClick={()=>jump(item.id)}>
           <span>第 {item.step} 步</span><b>{item.title}</b><strong>{item.actor}</strong>
           <span>{item.status==='verifying'?'核验中':workLanes[lane]} ›</span>
         </button>)}

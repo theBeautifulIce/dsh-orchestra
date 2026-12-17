@@ -38,6 +38,8 @@ export function nodeExecutionPhase(node: NodeStatus | null): { label: string; to
   if (Object.hasOwn(QUEUE_PHASES, state)) return QUEUE_PHASES[state]!
   if (state === 'done') return { label: '已完成', tone: 'done' }
   if (BLOCKED_NODE_STATES.has(state)) return { label: '待处理', tone: 'blocked' }
+  if (state==='leased'||state==='dispatched') return {label:'派发中',tone:'active'}
+  if (state==='stopping'||state==='timing_out') return {label:'停止中',tone:'active'}
   if (ACTIVE_NODE_STATES.has(state)) return { label: state === 'verifying' ? '核验中' : '进行中', tone: 'active' }
   if (UNVERIFIED.has(state)) return { label: '待核实', tone: 'blocked' }
   if (FAILED.has(state)) return { label: '未成功', tone: 'failed' }

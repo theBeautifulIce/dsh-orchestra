@@ -12,7 +12,7 @@ import { traceStyles } from './trace-styles.ts'
 type Trace = RunTrace<NodeRunView>
 type Local = Omit<TraceQuery, 'run_id'>
 type Hit = { query: string; match: number; matches: number }
-type Bookmark = { here: Local; hit?: Hit }
+type Bookmark = { here: Local; hit?: Hit; job?:string }
 type Location = Bookmark & { origin?: Bookmark }
 type Position = Location & { recovery?: Location }
 type Result = { api: ResourcesApi; runId: string; taskId: string; data?: Trace; error?: string }
@@ -66,9 +66,12 @@ export function useRunTrace(api?: ResourcesApi, run?: RunSummary, reload = 0, in
   useEffect(() => {
     if (busy || !moveFocus.current || !view) return
     moveFocus.current = false
-    const target = (view.data && nav.current?.closest('.task-run-steps')?.querySelector<HTMLElement>('.task-step-head')) ?? nav.current
+    const root=nav.current?.closest('.task-run-steps')
+    const job=position.job && view.data?.work ? Array.from(root?.querySelectorAll<HTMLElement>('[data-job]')??[])
+      .find(el=>el.dataset.job===position.job) : undefined
+    const target = job ?? (view.data && root?.querySelector<HTMLElement>('.task-step-head')) ?? nav.current
     target?.focus({ preventScroll: true })
-    target?.scrollIntoView?.({ block: 'nearest' })
+    target?.scrollIntoView?.({ block: job?'center':'nearest' })
   }, [busy, view])
   const navigate = (next: Position) => {
     moveFocus.current = true
@@ -80,13 +83,16 @@ export function useRunTrace(api?: ResourcesApi, run?: RunSummary, reload = 0, in
   const jump = (node_run_id: string) => navigate({
     here: { node_run_id }, origin: position.origin ?? bookmark, recovery,
   })
+  const pickWork = (node_run_id:string) => navigate({
+    here:{node_run_id},origin:bookmark && {...bookmark,job:node_run_id},recovery,
+  })
   const show = (section: TraceSection, page = 1) => {
     if (data) setPosition({ ...position, hit, recovery, here: { node_run_id: data.selected, section, page, ...queue } })
   }
   const showWork = (lane?:TraceQuery['lane'],work_page=1) => {
     if(bookmark)setPosition({...position,hit,recovery,here:{...bookmark.here,lane,work_page:lane?work_page:undefined}})
   }
-  return { data, showWork, error: view?.error, busy, nav, hit, position, jump, move, show, navigate, retry: () => setRetry(n => n + 1) }
+  return { data, pickWork, showWork, error: view?.error, busy, nav, hit, position, jump, move, show, navigate, retry: () => setRetry(n => n + 1) }
 }
 type Controller = ReturnType<typeof useRunTrace>
 
@@ -106,7 +112,7 @@ export function TraceNavigation({ trace }: { trace: Controller }) {
   return <>
     <style>{traceStyles}</style>
     {data?.digest&&<ReturnSummary key={data.digest.scope} digest={data.digest} busy={busy} jump={trace.jump} refresh={trace.retry}/>}
-    {data?.work&&<WorkQueue work={data.work} open={!!position.here.lane} busy={busy} onShow={trace.showWork} jump={trace.jump}/>}
+    {data?.work&&<WorkQueue work={data.work} open={!!position.here.lane} busy={busy} onShow={trace.showWork} jump={trace.pickWork}/>}
     <div className="rt-line rt-nav" tabIndex={-1} ref={trace.nav}>
     <input aria-label="定位步骤" type="search" value={term} maxLength={100} placeholder="步骤号、标题或角色"
       onChange={e => setTerm(e.target.value)} onKeyDown={e => {

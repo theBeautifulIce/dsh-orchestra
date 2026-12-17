@@ -184,6 +184,8 @@ it('shows a fixed owner, follows a waiting step and restores the exact queue pag
   try{
     const go=async(name:string)=>{await v.click(button(v,name));await v.flush()}
     await v.flush()
+    await go('查看队列')
+    await go('稿件 987')
     await go('等待名额')
     await go('下一页')
     expect(v.findAll('.rt-jobs strong')[0]?.textContent).toBe('内容编辑')
@@ -191,6 +193,16 @@ it('shows a fixed owner, follows a waiting step and restores the exact queue pag
     expect(v.findAll('.task-step-head')[0]?.textContent).toContain('执行 nr995')
     await go('返回来源步骤')
     expect(v.findAll('.rt-jobs b')[0]?.textContent).toBe('稿件 995')
+    expect(document.activeElement).toBe(v.findAll('.rt-job')[0])
     expect(v.findAll('.task-step-head')[0]?.textContent).toContain('执行 nr987')
+  }finally{v.unmount()}
+})
+
+it('reports the same active and dispatching counts in the current group',async()=>{
+  const nodes=['started','dispatched','leased'].map((status,i)=>nodeRunView({node_id:'n'+i,node_run_id:'nr'+i,status,execution_state:status}))
+  const v=await renderPanel(<TaskRunSteps nodes={nodes}/>)
+  try{
+    expect(v.text()).toContain('1 步执行中')
+    expect(v.text()).toContain('2 步派发中')
   }finally{v.unmount()}
 })

@@ -145,13 +145,18 @@ it('真实执行入口保留在跑步骤时限，在排队节点开跑时读取�
       nodes: nodeIds.map((node_id) => ({ node_id, type: 'agent', tools: { allow: ['ro.echo'], deny: [] } })),
     })
     bindRunVersion(db, catalog, 1, 'run')
-    const run = (nodeId: string) => request(service.endpoint, '/v1/node-runs/run', {
-      nodeRunId: nodeId, nodeId, attempt: 1, now, ownerEpoch: db.epoch,
+    const run = (nodeId: string, attempt = 1) => request(service.endpoint, '/v1/node-runs/run', {
+      nodeRunId: nodeId, nodeId, attempt, now, ownerEpoch: db.epoch,
       leaseTtlMs: 60_000, leaseRenewIntervalMs: 5_000, tools: [{ command: 'ro.echo', args: [], cwd: '.', timeoutMs: 5000 }],
     })
     const first = run('first')
     await expect.poll(() => started).toBe(1)
     expect(timers.mock.calls.filter(([, timeout]) => timeout === defaults.action_timeout_ms)).toHaveLength(1)
+    for (const attempt of [2,3]) {
+      const stale=await run('second',attempt)
+      expect(stale.ok).toBe(false)
+      expect(scheduler.isWaiting?.('second')).toBe(false)
+    }
     const second = run('second')
     await expect.poll(() => scheduler.isWaiting?.('second')).toBe(true)
     const action_timeout_ms = 109_456

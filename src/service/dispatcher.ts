@@ -177,19 +177,27 @@ function selectReadyNodes(deps: DispatchDeps, p: DispatchParams, submitted?: Rea
 async function dispatchProgressively(deps: DispatchDeps, p: DispatchParams, initial: DispatchSelection, progress: DispatchProgress) {
   const submitted = new Set<string>()
   const inFlight = new Set<string>()
+  const heldRoles = new Map<string,DispatchOutcome>()
   const outcomes: DispatchOutcome[] = []
   let failure: { error: unknown } | undefined
   let completion = Promise.withResolvers<void>()
   const wake = () => completion.resolve()
 
   // A pump tick also picks up transitions performed outside these execution promises, such as a wait waking.
-  progress.ticks.addEventListener('tick', wake)
+  const tick = () => {
+    // A role wait released its slot. A completion alone must not trigger a
+    // tight retry loop. Re-read readiness and permissions on a later tick.
+    for (const id of heldRoles.keys()) if (!inFlight.has(id)) submitted.delete(id)
+    wake()
+  }
+  progress.ticks.addEventListener('tick', tick)
   progress.signal.addEventListener('abort', wake, { once: true })
   try {
     let selection: DispatchSelection | undefined = initial
     let request = p
     for (;;) {
       for (const outcome of selection?.settled ?? []) {
+        heldRoles.delete(outcome.node_run_id)
         outcomes.push(outcome)
         submitted.add(outcome.node_run_id)
       }
@@ -199,7 +207,10 @@ async function dispatchProgressively(deps: DispatchDeps, p: DispatchParams, init
           inFlight.add(row.node_run_id)
           let queueFull = false
           void dispatchWithParallelProgress(deps, request, row, true).then(
-            (outcome) => { outcomes.push(outcome) },
+            ({ retryRole, ...outcome }) => {
+              if (retryRole) heldRoles.set(row.node_run_id,outcome)
+              else { heldRoles.delete(row.node_run_id); outcomes.push(outcome) }
+            },
             (error: unknown) => {
               queueFull = error instanceof ExecutionQueueFullError
               if (!queueFull) failure ??= { error }
@@ -235,11 +246,11 @@ async function dispatchProgressively(deps: DispatchDeps, p: DispatchParams, init
       }
     }
   } finally {
-    progress.ticks.removeEventListener('tick', wake)
+    progress.ticks.removeEventListener('tick', tick)
     progress.signal.removeEventListener('abort', wake)
   }
   if (failure) throw failure.error
-  return outcomes
+  return outcomes.concat([...heldRoles.values()])
 }
 
 export async function dispatchRun(deps: DispatchDeps, p: DispatchParams, progress?: DispatchProgress): Promise<DispatchOutcome[]> {
@@ -265,7 +276,7 @@ export async function dispatchRun(deps: DispatchDeps, p: DispatchParams, progres
   return outcomes
 }
 
-async function dispatchWithParallelProgress(deps: DispatchDeps, p: DispatchParams, row: DispatchCandidate, retryOnQueueFull = false): Promise<DispatchOutcome> {
+async function dispatchWithParallelProgress(deps: DispatchDeps, p: DispatchParams, row: DispatchCandidate, retryOnQueueFull = false): Promise<DispatchOutcome & {retryRole?:true}> {
   const start=performance.now()
   const link={run:p.runId,node:row.node_run_id}
   recordLocalSample(deps.db,{...link,kind:'dispatch',reason:'started'})
@@ -297,7 +308,7 @@ async function dispatchOne(
   p: DispatchParams,
   row: DispatchCandidate,
   retryOnQueueFull = false,
-): Promise<DispatchOutcome> {
+): Promise<DispatchOutcome & {retryRole?:true}> {
   // 取消与派发可能并发：选行之后、真正执行之前再查一次取消位，
   // 避免已取消的 run 因为节点还留在 queued 又被执行一次。
   const run = deps.db.raw.prepare('SELECT r.cancel_requested_at,t.operator_paused_at FROM runs r JOIN tasks t USING(task_id) WHERE r.run_id = ?').get(p.runId) as
@@ -378,7 +389,7 @@ async function dispatchOne(
     }
   } catch (err) {
     if(err instanceof ExecutionAlreadySubmittedError)return {node_run_id:row.node_run_id,node_id:row.node_id,status:'waiting',reason:'attempt_reserved'}
-    if(err instanceof OrchError && err.details.reason==='fixed_role_wait')return {node_run_id:row.node_run_id,node_id:row.node_id,status:'waiting',reason:err.message}
+    if(err instanceof OrchError && err.details.reason==='fixed_role_wait')return {node_run_id:row.node_run_id,node_id:row.node_id,status:'waiting',reason:err.message,...(retryOnQueueFull&&{retryRole:true as const})}
     if (err instanceof OrchError && err.details.reason === 'operator_paused')
       return {node_run_id:row.node_run_id,node_id:row.node_id,status:'skipped',reason:'operator_paused'}
     if (retryOnQueueFull && err instanceof ExecutionQueueFullError) throw err

@@ -1,3 +1,4 @@
+import { OrchError } from '../../src/core/errors.ts'
 // 执行调度器单测：配置里的 concurrency 与 human_slots 真正限制同时执行的任务数（评审 P1）
 import { setImmediate } from 'node:timers/promises'
 import { describe, expect, it } from 'vitest'
@@ -10,7 +11,7 @@ import { definitionHashOf, WorkflowCatalog } from '../../src/service/workflows.t
 import {
   createExecutionScheduler,
   createExecutionSchedulerFromConfig,
-  createExecutionSchedulerPool,
+  createExecutionSchedulerPool, ExecutionAlreadySubmittedError,
   DEFAULT_EXECUTION_CONCURRENCY,
   DEFAULT_HUMAN_SLOTS,
   DEFAULT_MAX_WAITING,
@@ -481,4 +482,42 @@ it('reserves one attempt per source even across queue saturation, execution, can
   await expect(a.run(()=>{throw Error('body failed')},entry)).rejects.toThrow('body failed')
   expect(await a.run(()=>7,entry)).toBe(7)
   await pool.close()
+})
+
+it.each(['role','duplicate','pause'])('only a future tick retries a released role while a sibling is busy (%s)',async mode=>{
+  const db=openDb(':memory:'),scheduler=createExecutionScheduler({concurrency:2})
+  applySteps(db,loadSteps(defaultMigrationsDir()))
+  const now='2026-12-17T01:00:00.000Z',catalog=new WorkflowCatalog('S6')
+  const nodes={long:{tools:[]},short:{tools:[]}}
+  const definition={workflow_id:'batch',workflow_version:'1',nodes:Object.keys(nodes).map(node_id=>({node_id,type:'agent' as const}))}
+  catalog.load(definition)
+  db.raw.prepare("INSERT INTO tasks(task_id,title,status,created_at,updated_at) VALUES('t','batch','running',?,?)").run(now,now)
+  db.raw.prepare("INSERT INTO runs(run_id,task_id,workflow_id,workflow_version,workflow_definition_hash,status,created_at,updated_at) VALUES('r','t','batch',1,?,'running',?,?)").run(definitionHashOf(definition),now,now)
+  const insert=db.raw.prepare("INSERT INTO node_runs(node_run_id,run_id,node_id,seq,node_type,status,side_effect_policy,created_at,updated_at) VALUES(?,'r',?,?,'agent','queued','pure',?,?)")
+  for(const [i,id] of Object.keys(nodes).entries())insert.run(id,id,i+1,now,now)
+  const runtime={db,catalog,secret:'test',phase:'S6' as const,clock:new SystemClock('test')}
+  const hold=Promise.withResolvers<void>(),ticks=new EventTarget(),abort=new AbortController()
+  let calls=0,ready=false
+  const dispatch=dispatchRun({...runtime,runtime,executeNode:async({nodeRunId:id})=>scheduler.run(async()=>{
+    if(id==='long')await hold.promise
+    else{
+      calls++
+      if(mode==='duplicate')throw new ExecutionAlreadySubmittedError()
+      if(!ready)throw new OrchError('RESOLUTION_NOT_AVAILABLE','角色暂不可用',{reason:'fixed_role_wait'})
+    }
+    db.raw.prepare("UPDATE node_runs SET status='done' WHERE node_run_id=?").run(id)
+    return {node_run_id:id,final_status:'done',evidence:null,agent_id:id}
+  },submitted('r',id))},{runId:'r',nodes,now},{signal:abort.signal,ticks,now:()=>now,resolve:async()=>nodes})
+  try{
+    await setImmediate()
+    expect(calls).toBe(1)
+    expect(scheduler.stats()).toMatchObject({inFlight:1,waiting:0})
+    if(mode==='pause')db.raw.prepare("UPDATE runs SET status='paused' WHERE run_id='r'").run()
+    ready=true
+    for(let i=0;i<5;i++){ticks.dispatchEvent(new Event('tick'));await setImmediate()}
+    expect(calls).toBe(mode==='role'?2:1)
+    hold.resolve()
+    const outcomes=await dispatch
+    expect(outcomes.filter(o=>o.node_id==='short').map(o=>o.status)).toEqual([mode==='role'?'done':'waiting'])
+  }finally{abort.abort();hold.resolve();await dispatch;await scheduler.close();db.raw.close()}
 })

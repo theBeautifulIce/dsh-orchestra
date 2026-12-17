@@ -924,12 +924,13 @@ export function createOrchestra(opts: OrchestraOptions & { db?: Db }, proof?: sy
       if (!opts.executor) {
         throw new OrchError('EVIDENCE_SOURCE_UNAVAILABLE', '执行器没有装配，不能跑节点', { nodeRunId: b.nodeRunId })
       }
-      const original=db.raw.prepare('SELECT run_id,action_generation FROM node_runs WHERE node_run_id=? AND attempt=?').get(b.nodeRunId,b.attempt) as {run_id:string;action_generation:number}|undefined
+      const original=db.raw.prepare('SELECT run_id,action_generation FROM node_runs WHERE node_run_id=? AND attempt=? AND status=\'queued\'').get(b.nodeRunId,b.attempt) as {run_id:string;action_generation:number}|undefined
+      if (!original) throw new OrchError('STALE_GENERATION','此次执行已变化或已离开队列')
       let out:RunNodeResult
       try { out = await executeScheduled({
         nodeRunId: b.nodeRunId,
         nodeId: b.nodeId,
-        attempt: b.attempt, queuedGeneration:original?.action_generation,
+        attempt: b.attempt, queuedGeneration:original.action_generation,
         input: b.input ?? {},
         outputSchema: b.outputSchema ?? {},
         tools: b.tools,
@@ -940,13 +941,10 @@ export function createOrchestra(opts: OrchestraOptions & { db?: Db }, proof?: sy
         ...executionLimits,
       }) } catch(error) {
         if(isLocalExecutionDenial(error)) {
-          const row=original
-          if(row){
-            const settlement=settleLocalExecutionDenial({db,secret:opts.secret},{runId:row.run_id,nodes:{},now:b.now},
-              {node_run_id:b.nodeRunId,attempt:b.attempt,action_generation:row.action_generation},error)
-            if(settlement.kind==='storage_error')throw settlement.error
-            if(settlement.kind==='applied')inTx(db,tx=>{closeRun(tx,opts.secret,row.run_id,b.now)})
-          }
+          const settlement=settleLocalExecutionDenial({db,secret:opts.secret},{runId:original.run_id,nodes:{},now:b.now},
+            {node_run_id:b.nodeRunId,attempt:b.attempt,action_generation:original.action_generation},error)
+          if(settlement.kind==='storage_error')throw settlement.error
+          if(settlement.kind==='applied')inTx(db,tx=>{closeRun(tx,opts.secret,original.run_id,b.now)})
         }
         throw error
       }
