@@ -557,7 +557,7 @@ function RunDetails({ api, focusModel, initialNodeRunId, run, task, tab, reloadV
       {!failed && nodes && tab === '证据' && <EvidenceList api={api} nodes={nodes} reloadVersion={reloadVersion} onOpenDecision={onOpenDecision} />}
       {run.project_context ? <RunProjectContext context={run.project_context} />
         : tab === '证据' && <p className="task-drawer-card" style={mutedStyle}>
-          本次运行暂无项目资料记录。可在任务简报中核对工作区读取限制。
+          本次运行暂无项目资料记录。如任务附有简报，可在简报中核对工作区读取限制。
         </p>}
       {tab === '证据' && !failed && nodes && run.total > nodes.length && (nodeCursor
         ? <button type="button" className="task-quiet-button" disabled={readingMore} onClick={() => {

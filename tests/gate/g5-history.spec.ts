@@ -59,8 +59,8 @@ it('同树复制或仅保存标签不能替代固定 G5 的祖先关系', () => 
   })
 })
 
-it('G6 范围从实际 G5 祖先计算，且候选、证据、独审和批准必须独立有序', () => {
-  for (const anchor of [G5_SIGNED_COMMIT, G5_REWRITTEN_COMMIT]) {
+it.each([G5_SIGNED_COMMIT, G5_REWRITTEN_COMMIT])(
+  'G6 范围从实际 G5 祖先 %s 计算，且候选、证据、独审和批准必须独立有序', (anchor) => {
     withHistory(anchor, (root) => {
       const tree = text(root, 'rev-parse', 'HEAD^{tree}')
       const C = addCommit(root, tree, anchor)
@@ -75,8 +75,8 @@ it('G6 范围从实际 G5 祖先计算，且候选、证据、独审和批准必
       expect(() => g6CommitRange(root, C, A, E, tip)).toThrow(/依次提交的独立事实/)
       expect(() => g6CommitRange(root, C, E, E, tip)).toThrow(/依次提交的独立事实/)
     })
-  }
-})
+  },
+)
 
 it('缺少原 G5 对象时不能把改写提交当作已验证的签门快照', () => {
   withHistory(G5_REWRITTEN_COMMIT, (root) => {
