@@ -537,3 +537,12 @@ G1–G5 签署依赖的专项从 `01b3571` 开始。候选范围、默认联检�
 | [第 1 轮](audits/S6-trace-independent-audit-round1.md) | `a9cebd55` | 未通过 | 0 | 1 | 2 | 任务中心未登记，连续跳转丢位置，日志未直达步骤 |
 | [第 2 轮](audits/S6-trace-independent-audit-round2.md) | `a928cf2f` | 有条件通过 | 0 | 0 | 1 | 109 项回归及独立实点通过，快照文案需区分实际接收 |
 | [第 3 轮](audits/S6-trace-independent-audit-round3.md) | `c351b25e` | 通过 | 0 | 0 | 0 | 修正四处输入版本措辞，6 项回归，独立复核通过 |
+
+### 2026-12-17 · 团队分工与材料 ASSIGN
+
+| 轮次 | 候选 | 结论 | P0 | P1 | P2 | 复核要点 |
+| --- | --- | --- | --- | --- | --- | --- |
+| [第 1 轮](audits/S6-assignment-independent-audit-round1.md) | `b85cbdf7` | 未通过 | 0 | 2 | 2 | 材料顺序影响授权，团队版本丢失，旧草稿提示与未保存输入 |
+| [第 2 轮](audits/S6-assignment-independent-audit-round2.md) | `53e27d1b` | 有条件通过 | 0 | 0 | 1 | 原问题复验通过。同页切换草稿需确认 |
+| [第 3 轮](audits/S6-assignment-independent-audit-round3.md) | `d3c2c3d0` | 有条件通过 | 0 | 0 | 1 | 点击前已有输入受保护。在途新增输入可被覆盖 |
+| [第 4 轮](audits/S6-assignment-independent-audit-round4.md) | `4dd6b3a1` | 通过 | 0 | 0 | 0 | 按取回时的最新状态判断。原反例复验通过 |
