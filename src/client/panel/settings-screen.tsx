@@ -7,6 +7,7 @@ const bundledVersion = typeof __ORCHESTRA_VERSION__ === 'string' ? __ORCHESTRA_V
 export type SettingsScreenProps = {
   /** 服务是否可达：由宿主探测 /health 得到；没探到就显示未知。 */
   serviceConnected?: boolean
+  connectionPending?: boolean
   /** 服务与面板协议版本是否一致：宿主探测得到；没探到就显示未知。 */
   protocolMismatch?: boolean
   /** 数据快照是否可能已过期：宿主从事件流状态推得。 */
@@ -47,13 +48,14 @@ export function SettingsScreen(props: SettingsScreenProps) {
 }
 
 export function buildRows(props: SettingsScreenProps): SettingRow[] {
-  const unconfirmed = props.serviceConnected === false || props.protocolMismatch === true
+  const pending = props.connectionPending && props.serviceConnected === undefined
+  const unconfirmed = pending || props.serviceConnected === false || props.protocolMismatch === true
   const stale = unconfirmed || props.snapshotStale === true || props.streamStatus === 'stale'
   return [
     {
       key: 'service',
       label: '服务连接',
-      value: props.serviceConnected === undefined ? UNKNOWN : props.serviceConnected ? '已连接' : '未连接',
+      value: pending ? '正在连接' : props.serviceConnected === undefined ? UNKNOWN : props.serviceConnected ? '已连接' : '未连接',
       tone: props.serviceConnected === undefined ? 'plain' : props.serviceConnected ? 'ok' : 'bad',
     },
     {
@@ -65,14 +67,14 @@ export function buildRows(props: SettingsScreenProps): SettingRow[] {
     {
       key: 'snapshot',
       label: '数据快照',
-      value: stale ? '可能已过期' : snapshotValue(props),
-      tone: stale || props.streamStatus === 'polling' ? 'warn' : props.streamStatus === undefined ? 'plain' : 'ok',
+      value: pending ? '待确认' : stale ? '可能已过期' : snapshotValue(props),
+      tone: pending ? 'plain' : stale || props.streamStatus === 'polling' ? 'warn' : props.streamStatus === undefined ? 'plain' : 'ok',
     },
     {
       key: 'stream',
       label: '实时事件流',
       value: unconfirmed ? '连接待核实' : streamValue(props.streamStatus),
-      tone: unconfirmed ? 'warn' : props.streamStatus === undefined ? 'plain' : props.streamStatus === 'live' ? 'ok' : 'warn',
+      tone: pending ? 'plain' : unconfirmed ? 'warn' : props.streamStatus === undefined ? 'plain' : props.streamStatus === 'live' ? 'ok' : 'warn',
     },
     {
       key: 'phase',

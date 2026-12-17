@@ -295,6 +295,49 @@ describe('S5-J 视觉硬门槛', () => {
     } finally { view.unmount() }
   })
 
+  it('首次探测期间显示正在连接，重试成功后迟到的失败不能改写状态', async () => {
+    let reply!: (value: FakeReply) => void
+    const first = new Promise<FakeReply>(resolve => { reply = resolve })
+    let probes = 0
+    const service = createFakeService(({ path }) => {
+      if (path === '/health' && ++probes === 1) return first
+      return { ok: true, data: { phase: 'S6', items: [] } }
+    })
+    const view = await renderPanel(<PanelHost baseUrl="http://panel.test" fetcher={service.fetcher} initialRoute="settings" />)
+    const values = () => view.findAll('dd').map(row => row.textContent)
+    try {
+      expect(values().slice(0, 5)).toEqual(['正在连接', '未知', '待确认', '连接待核实', '未知'])
+      expect(view.text()).not.toContain('服务未连接')
+      expect(view.findAll('.ops-connection-notice')).toHaveLength(0)
+      await view.click(view.findAll('button').find(button => button.textContent === '重新检测')!)
+      expect(values().slice(0, 2)).toEqual(['已连接', '与服务一致'])
+      reply({ ok: false, error: { code: 'SERVICE_UNAVAILABLE', message: '旧探测超时', retryable: true } })
+      await view.flush()
+      expect(values().slice(0, 2)).toEqual(['已连接', '与服务一致'])
+      expect(values()[4]).toBe('S6')
+    } finally { view.unmount() }
+  })
+
+  it('服务地址切换后，上一来源的连接和能力不冒充本次检测结果', async () => {
+    let reply!: (value: FakeReply) => void
+    const waiting = new Promise<FakeReply>(resolve => { reply = resolve })
+    const first = createFakeService(() => ({ ok: true, data: { phase: 'S5', memory_enabled: true, items: [] } }))
+    const next = createFakeService(({ path }) => path === '/health' ? waiting : { ok: true, data: { items: [] } })
+    const view = await renderPanel(<PanelHost baseUrl="http://first.test" fetcher={first.fetcher} initialRoute="settings" />)
+    const values = () => view.findAll('dd').map(row => row.textContent)
+    try {
+      expect(values()[4]).toBe('S5')
+      await view.rerender(<PanelHost baseUrl="http://next.test" fetcher={next.fetcher} initialRoute="settings" />)
+      expect(values().slice(0, 2)).toEqual(['正在连接', '未知'])
+      expect(values()[4]).toBe('未知')
+      expect(view.text()).not.toContain('宿主已启用记忆整理')
+      reply({ ok: false, error: { code: 'SERVICE_UNAVAILABLE', message: '服务不可达', retryable: true } })
+      await view.flush()
+      expect(values().slice(0, 2)).toEqual(['未连接', '未知'])
+      expect(view.findAll('.ops-connection-notice')).toHaveLength(1)
+    } finally { view.unmount() }
+  })
+
   it('健康检查失败时协议为未知，重新检测成功后才显示一致', async () => {
     let reachable = false
     const service = createFakeService(({ path }) => {

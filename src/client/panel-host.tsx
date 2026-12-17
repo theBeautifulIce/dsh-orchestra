@@ -79,17 +79,18 @@ export function PanelHost(props: PanelHostProps): ReactElement {
     requestInitRef.current = props.requestInit
   }, [props.requestInit])
 
-  const [status, setStatus] = useState<PanelHostStatus>({})
+  const [observation, setObservation] = useState<PanelHostStatus & { client: ApiClient }>()
+  const status: PanelHostStatus = observation?.client === client ? observation : {}
   const probeGeneration = useRef(0)
 
-  // 真实状态只有一个来源：探测 /health。连不上的项一律留空，设置屏显示「未知」。
+  // 新来源必须等自己的 /health 回执。失败重试仍保留同一来源的设置表单。
   const probe = useCallback(async (): Promise<boolean> => {
     const generation = ++probeGeneration.current
     try {
       const result = await client.get<{ ok?: boolean; phase?: string; epoch?: number; memory_enabled?: boolean; memory_proposal_only?: boolean; model_routing_enabled?: boolean; planning_timeouts_enabled?: boolean; execution_capacity_enabled?: boolean; workflow_concurrency_enabled?: boolean; native_command_settings_enabled?: boolean; native_execution_permissions_enabled?: boolean; model_escalation_enabled?: boolean; collaboration_enabled?: boolean; rework_enabled?: boolean; rework_planner_enabled?: boolean; run_notes_enabled?: boolean; run_stop_enabled?: boolean; task_triggers_enabled?: boolean }>('/health')
       if (generation !== probeGeneration.current) return false
-      setStatus((previous) => ({
-        ...previous,
+      setObservation({
+        client,
         serviceConnected: true,
         protocolMismatch: false,
         phase: typeof result.data.phase === 'string' ? result.data.phase : undefined,
@@ -108,13 +109,14 @@ export function PanelHost(props: PanelHostProps): ReactElement {
         reworkEnabled: result.data.rework_enabled === true,
         taskTriggersEnabled: result.data.task_triggers_enabled === true,
         reworkPlannerEnabled: result.data.rework_planner_enabled === true,
-      }))
+      })
       return true
     } catch (error) {
       if (generation !== probeGeneration.current) return false
       const mismatch = error instanceof ApiError && error.code === 'PROTOCOL_VERSION_MISMATCH'
-      setStatus((previous) => ({
-        ...previous,
+      setObservation(previous => ({
+        ...(previous?.client === client ? previous : {}),
+        client,
         serviceConnected: mismatch,
         phase: undefined,
         protocolMismatch: mismatch ? true : undefined,
@@ -124,6 +126,7 @@ export function PanelHost(props: PanelHostProps): ReactElement {
   }, [client])
 
   useEffect(() => {
+    setObservation(undefined)
     void probe()
     return () => { probeGeneration.current += 1 }
   }, [probe])
@@ -144,7 +147,7 @@ export function PanelHost(props: PanelHostProps): ReactElement {
 
   return <PanelApp
     client={client}
-    serviceConnected={status.serviceConnected ?? false}
+    serviceConnected={status.serviceConnected}
     protocolMismatch={status.protocolMismatch}
     initialRoute={props.initialRoute}
     initialWorkflowId={props.initialWorkflowId}

@@ -222,13 +222,14 @@ it.runIf(Boolean(installed && tarball && sha))('实装 tarball 的服务、迁�
     ])
     const view = await renderPanel(createElement(components.find(({ slot }) => slot.name === 'main')!.component))
     try {
+      const statusField = (label: string) => Array.from(view.container.querySelectorAll('dt'))
+        .find(field => field.textContent === label)?.nextElementSibling?.textContent
+      // 内嵌字体的编码也包含 S6，只有状态栏的回执能证明握手已经完成。
       await expect.poll(async () => {
         await view.flush()
-        return view.text()
-      }, { timeout: 4000 }).toContain('S6')
+        return statusField('当前阶段')
+      }, { timeout: 4000 }).toBe('S6')
       expect(view.text()).toContain('设置')
-      const statusField=(label:string)=>Array.from(view.container.querySelectorAll('dt'))
-        .find(field=>field.textContent===label)?.nextElementSibling?.textContent
       expect(statusField('服务连接')).toBe('已连接')
       expect(statusField('协议版本')).toBe('与服务一致')
     } finally { view.unmount() }

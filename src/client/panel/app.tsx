@@ -42,7 +42,8 @@ import { isGlobalTaskView, type GlobalTaskView } from '../../core/local-task-cen
 
 export type PanelAppProps = {
   client: ApiClient
-  serviceConnected: boolean
+  /** 首次探测未完成时不可写，也不能判定服务断连。 */
+  serviceConnected: boolean | undefined
   protocolMismatch?: boolean
   snapshotStale?: boolean
   memoryEnabled?: boolean
@@ -79,12 +80,20 @@ export type PanelAppProps = {
   additionalScreens?: Partial<Record<Exclude<PanelRoute, 'tasks'>, ReactNode>>
 }
 
+function memoryCapabilityText(connected: boolean | undefined, enabled: boolean | undefined) {
+  if (connected === undefined) return '正在确认记忆整理状态…'
+  if (!connected) return '服务未连接，记忆整理状态待确认。'
+  if (enabled === undefined) return '宿主尚未报告记忆整理状态。'
+  return enabled ? '宿主已启用记忆整理。' : '当前宿主未启用记忆整理。'
+}
+
 export function PanelApp(props: PanelAppProps) {
   const [streamStatus, setStreamStatus] = useState<StreamStatus>()
   const [resyncRequest, setResyncRequest] = useState<number | null>(null)
   const writesEnabled = useRef(false)
   const snapshotStale = props.snapshotStale || streamStatus === 'stale' || resyncRequest !== null
-  writesEnabled.current = props.serviceConnected && !props.protocolMismatch && !snapshotStale
+  const connectionPending = props.serviceConnected === undefined
+  writesEnabled.current = props.serviceConnected === true && !props.protocolMismatch && !snapshotStale
   const client = useMemo<ApiClient>(() => ({
     get: (...args) => props.client.get(...args),
     async post<T>(path: string, payload: unknown, signal?: AbortSignal) {
@@ -295,7 +304,7 @@ export function PanelApp(props: PanelAppProps) {
       </div></header>
       <div className="ops-settings-section">{props.nativeExecutionPermissionsEnabled
         ? <ExecutionPermissionSettings client={client} reloadVersion={settingsReloadVersion} writable={writesEnabled.current} />
-        : <p role="status">{props.serviceConnected ? '当前来源未开放执行权限设置。' : '暂时无法确认执行权限，请检查来源会话连接。'}</p>}
+        : <p role="status">{connectionPending ? '正在确认执行权限设置…' : props.serviceConnected ? '当前来源未开放执行权限设置。' : '暂时无法确认执行权限，请检查来源会话连接。'}</p>}
       </div>
     </section>
   } else if (route === 'settings') {
@@ -313,12 +322,13 @@ export function PanelApp(props: PanelAppProps) {
       {props.workflowConcurrencyEnabled && <WorkflowConcurrencySettings client={client} reloadVersion={settingsReloadVersion} onSnapshot={onSnapshot} />}
       <DisplayPreferenceSettings />
       {props.additionalScreens?.settings
-      ?? <SettingsScreen serviceConnected={props.serviceConnected} protocolMismatch={props.protocolMismatch} snapshotStale={snapshotStale} streamStatus={streamStatus}
+      ?? <SettingsScreen serviceConnected={props.serviceConnected} connectionPending={connectionPending}
+        protocolMismatch={props.protocolMismatch} snapshotStale={snapshotStale} streamStatus={streamStatus}
         phase={props.servicePhase} panelVersion={props.panelVersion} onRefresh={refreshSettings} />}
       <section className="ops-surface" aria-labelledby="memory-capability-title">
         <header className="ops-surface-head"><h2 id="memory-capability-title" className="ops-settings-anchor" tabIndex={-1}>任务记忆</h2></header>
         <div className="ops-inset">
-          <p>{!props.serviceConnected ? '服务未连接，记忆整理状态待确认。' : props.memoryEnabled === true ? '宿主已启用记忆整理。' : props.memoryEnabled === false ? '当前宿主未启用记忆整理。' : '宿主尚未报告记忆整理状态。'}</p>
+          <p>{memoryCapabilityText(props.serviceConnected, props.memoryEnabled)}</p>
           <p>{props.memoryProposalOnly ? '当前工作区开放记忆提议。你可以从成功任务的「结果」整理经验，在记忆页查看建议和来源。' : '在成功任务的「结果」中发起整理。你在审批中心确认条目后，可到记忆页查看实际写入的内容和来源。'}</p>
           <button type="button" className="ops-button" onClick={() => navigate('memory')}>查看记忆与写入结果</button>
         </div>
@@ -339,7 +349,8 @@ export function PanelApp(props: PanelAppProps) {
     activeRoute={route}
     navigationHidden={props.focusOnly}
     onNavigate={navigate}
-    serviceConnected={props.serviceConnected}
+    serviceConnected={props.serviceConnected === true}
+    connectionPending={connectionPending}
     protocolMismatch={props.protocolMismatch}
     snapshotStale={snapshotStale}
     streamStatus={streamStatus}

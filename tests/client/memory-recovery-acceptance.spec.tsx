@@ -76,7 +76,8 @@ it.skipIf(!context)('Q-63 drives the real memory recovery panel for the same par
     const recoveryCopy = '已写入 1 条，未写入 1 条。'
     const waitingCopy = await waitForPanel(view, () => {
       const text = view.container.querySelector('[aria-labelledby="memory-q3-title"]')?.textContent
-      expect(text).toContain('写到一半，等你确认')
+      expect(text).toContain('部分写入，待核实')
+      expect(text).not.toContain('写到一半，等你确认')
       availableButton(view, inspectLabel)
       return text
     })
