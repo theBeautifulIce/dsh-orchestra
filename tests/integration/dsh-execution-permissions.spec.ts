@@ -1,7 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { ToolExecution, ToolExecutionResult, PreToolDecision } from '@deepseek-ai/dsh-tools'
 import { rmSync } from 'node:fs'
-import { expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createDshExecutor } from '../../src/executor/dsh-host.ts'
 import { dshCapabilitySnapshot, nativeToolConstraint } from '../../src/executor/dsh-execution-capabilities.ts'
 import { PUBLIC_READ_TOOL } from '../../src/executor/public-read.ts'
@@ -25,7 +25,7 @@ type Around = (exec: ToolExecution, next: () => Promise<ToolExecutionResult>) =>
 function fixture(mode: ExecutionPermissionMode, review: unknown = { decision: 'allow', effect: 'read', reason: '任务要求读取公开资讯。' },
   requirementsContract?: RequirementsContract, rework?: Options['rework'],
   publicationTargets?: NonNullable<Options['publicationTargets']>,
-  reviewOptions?: Pick<Options, 'resolveNativeReviewModel' | 'onNativeReview' | 'onToolScope'>, role?:BoundRole) {
+  reviewOptions?: Pick<Options, 'resolveNativeReviewModel' | 'onNativeReview' | 'onToolScope' | 'loadModelCatalog' | 'isCurrentRoleAttempt'> & Partial<Pick<Options, 'models'>>, role?:BoundRole) {
   const route = { provider: 'p', model: 'm' }
   const live = new Map<string, unknown>()
   const presetWrites: string[] = []
@@ -815,6 +815,64 @@ it('禁止工作区读取时派发不发现目录技能，普通任务仍可用�
   } finally {
     await Promise.all([restricted.host.close(), normal.host.close()])
   }
+})
+
+describe('固定角色冷启动', () => {
+  const role = { ...defaultRole, name: '内容编辑', role_id: 'r', version: 1, project: 'p',
+    digest: 'a'.repeat(64), task_id: 't', run_id: 'run', model: 'p/m' }
+  const models = { profiles: [{ provider: 'p', model: 'm', ref: 'p/m', capacity: 'routine' as const }] }
+  function cold(loadModelCatalog: NonNullable<Options['loadModelCatalog']>, isCurrentRoleAttempt?: Options['isCurrentRoleAttempt']) {
+    const f = fixture('inherit', undefined, undefined, undefined, undefined, { models: [], loadModelCatalog, isCurrentRoleAttempt }, role)
+    const admit = (signal?: AbortSignal) => f.host.roleExecution!({
+      role, node_run_id: 'node', attempt: 2, action_generation: 3,
+    }, [], signal)
+    return { ...f, admit }
+  }
+
+  it('不打开设置即可恢复，并发准入共享读取，命中后不重复读取', async () => {
+    const load = vi.fn(async () => models)
+    const f = cold(load)
+    try {
+      await Promise.all([f.admit(), f.admit()])
+      await f.admit()
+      expect(load).toHaveBeenCalledTimes(1)
+    } finally { await f.host.close() }
+  })
+
+  it('读取失败或缺少指定模型均保持等待，恢复后只接受原模型', async () => {
+    const load = vi.fn(async () => models).mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ profiles: [{ ...models.profiles[0]!, ref: 'p/other', model: 'other' }] })
+    const f = cold(load)
+    try {
+      await expect(f.admit()).rejects.toMatchObject({ details: { reason: 'fixed_role_wait' } })
+      await expect(f.admit()).rejects.toThrow('角色默认模型当前不可用')
+      await f.admit()
+      expect(load).toHaveBeenCalledTimes(3)
+    } finally { await f.host.close() }
+  })
+
+  it('读取期间撤销来源授权，停止准入', async () => {
+    const f = cold(async () => { f.revokeSource(); return models })
+    try {
+      await expect(f.admit()).rejects.toThrow('角色来源会话或执行尝试已变更')
+    } finally { await f.host.close() }
+  })
+
+  it('读取期间执行代次失效，禁止旧尝试继续', async () => {
+    let current = true
+    const f = cold(async () => { current = false; return models }, () => current)
+    try {
+      await expect(f.admit()).rejects.toThrow('角色来源会话或执行尝试已变更')
+    } finally { await f.host.close() }
+  })
+
+  it('单次取消不放行该次执行，也不打断共享读取', async () => {
+    const cancel = new AbortController()
+    const f = cold(async () => { cancel.abort(new Error('cancelled')); return models })
+    try {
+      await Promise.all([expect(f.admit(cancel.signal)).rejects.toThrow('cancelled'), f.admit()])
+    } finally { await f.host.close() }
+  })
 })
 
 it('禁止工作区读取时，固定角色的 AI HOT 派发前检查也不能扫描原目录技能', async () => {

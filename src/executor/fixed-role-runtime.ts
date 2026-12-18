@@ -32,6 +32,21 @@ export function roleCapabilities(ctx:Context,parent:Agent,role:BoundRole){
 export { genericRoleTool } from '../core/role-eligibility.ts'
 export function roleWait(message:string):never{throw new OrchError('RESOLUTION_NOT_AVAILABLE',message,{reason:'fixed_role_wait'})}
 
+export async function readRoleSource<T>(
+  read: (signal: AbortSignal) => Promise<T>, unavailable: string, cancel?: AbortSignal,
+): Promise<T> {
+  const deadline = AbortSignal.timeout(5000)
+  const signal = cancel ? AbortSignal.any([cancel, deadline]) : deadline
+  try {
+    const result = await read(signal)
+    signal.throwIfAborted()
+    return result
+  } catch {
+    cancel?.throwIfAborted()
+    roleWait(unavailable)
+  }
+}
+
 /** An optional entry tolerates absence. It never supplies a grant. Fixed
  * workflow commands and the dedicated skill-backed reader remain mandatory. */
 export function optionalTool(role: Pick<BoundRole,'optional_tools'|'optional_mcp'>,

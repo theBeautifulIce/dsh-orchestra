@@ -29,7 +29,7 @@ import { decideNativeReview, NATIVE_REVIEW_TIMEOUT_MS, NATIVE_REVIEW_REASON_LABE
 import { taskAccess } from '../core/task-access.ts'
 import { canonicalJson, sha256Hex } from '../core/canonical.ts'
 import { roleIneligibility } from '../core/role-eligibility.ts'
-import { genericRoleTool, installedRoleRuntime, roleCapabilities, roleToolsReady, peerRoleGrants, roleWait, type RoleJob } from './fixed-role-runtime.ts'
+import { genericRoleTool, installedRoleRuntime, roleCapabilities, roleToolsReady, peerRoleGrants, readRoleSource, roleWait, type RoleJob } from './fixed-role-runtime.ts'
 import { createRoleCallReviewer } from './fixed-role-review.ts'
 import { roleMemoryReader, registerMemoryDelegation, readOriginMemory } from './fixed-role-memory.ts'
 import { readRoleDelivery, roleReportGuide } from '../core/fixed-role-report.ts'
@@ -306,12 +306,16 @@ export function createDshExecutor(options: ExecutionCatalogOptions & {
     })
   }
 
-  function readyRole(job:RoleJob,commands:readonly string[]){
+  function roleSource(job: RoleJob) {
     const parent=options.parentForNode(job.node_run_id)
     if(!parent||!options.executionPermissionMode?.())roleWait('角色需要原项目已授权的 DSH 会话')
     try{requireLiveParent(options.context,parent)}catch{roleWait('等待原项目执行会话恢复')}
     const role=options.nativeToolPolicyForNode?.(job.node_run_id)?.role
     if(!role||role.digest!==job.role.digest)roleWait('角色版本或原项目授权待核验')
+    return { parent, role }
+  }
+  function readyRole(job: RoleJob, commands: readonly string[]) {
+    const { parent, role } = roleSource(job)
     const granted=roleCapabilities(options.context,parent,role)
     if(role.model&&!catalog.hasRoute(role.model))roleWait('角色默认模型当前不可用：'+role.model)
     const localSkills=role.endpoint==='local'&&!options.pairedAttempt
@@ -327,18 +331,6 @@ export function createDshExecutor(options: ExecutionCatalogOptions & {
     }
     if(role.endpoint==='independent'&&!options.pairedAttempt&&!installedRoleRuntime(options.context)?.acquire)roleWait('独立 DSH 执行端尚未连接')
     return {parent,granted}
-  }
-  async function readRoleSource<T>(read:(signal:AbortSignal)=>Promise<T>,unavailable:string,cancel?:AbortSignal):Promise<T>{
-    const deadline=AbortSignal.timeout(5000)
-    const signal=cancel?AbortSignal.any([cancel,deadline]):deadline
-    try{
-      const result=await read(signal)
-      signal.throwIfAborted()
-      return result
-    }catch{
-      cancel?.throwIfAborted()
-      roleWait(unavailable)
-    }
   }
   async function selectedRoleSkills(job:RoleJob,commands:readonly string[],noWorkspaceRead:boolean,cancel?:AbortSignal){
     const {parent,granted}=readyRole(job,commands)
@@ -1305,6 +1297,16 @@ export function createDshExecutor(options: ExecutionCatalogOptions & {
   const modelRouting = catalog.routing()
   return {
     async roleExecution(job: RoleJob, commands: readonly string[], signal?: AbortSignal) {
+      signal?.throwIfAborted()
+      // On restart the host catalog is lazy. Never require a settings read to resume a pinned role.
+      if (job.role.model && !catalog.hasRoute(job.role.model) && modelRouting.refresh) {
+        const { parent } = roleSource(job)
+        await readRoleSource(modelRouting.refresh, '等待 DSH 模型目录恢复', signal)
+        signal?.throwIfAborted()
+        if (options.parentForNode(job.node_run_id) !== parent || options.isCurrentRoleAttempt?.(job) === false) {
+          roleWait('角色来源会话或执行尝试已变更')
+        }
+      }
       const { parent } = readyRole(job, commands)
       if (job.role.endpoint === 'local' && job.role.skills.length) {
         const access=taskAccess(options.nativeToolPolicyForNode?.(job.node_run_id)?.requirementsContract)
