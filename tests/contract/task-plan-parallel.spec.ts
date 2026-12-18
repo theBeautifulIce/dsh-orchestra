@@ -96,8 +96,13 @@ it.each(['完成', '纯成果', '固定会话正文', '合流有工具权限但�
             }, undefined, secret)
             expect(() => send(0, '本步骤无权提交')).toThrow()
             expect(() => send(10, '   ')).toThrow()
-            callDshRework(db, service.rework!, binding, { action: 'publish', operation_id: uuidv7(),
-              file_name: '会话正文-11.md', text: '同名无关文件' }, undefined, secret)
+            const fileName = '会话正文-11.md'
+            expect(() => callDshRework(db, service.rework!, binding, { action: 'publish', operation_id: uuidv7(),
+              file_name: fileName, text: '同名无关文件' }, undefined, secret)).toThrow(/publish_text_result.*deliverable_index.*10/)
+            // Older hosts could store a namesake file. It still cannot count as the chat delivery.
+            const artifactId = 'out_' + sha256Hex(JSON.stringify([binding.node_run_id, fileName]))
+            registerRunArtifact(db, { artifactId, runId: node.run_id, nodeRunId: binding.node_run_id,
+              fileName, bytes: Buffer.from('同名无关文件') })
             const states = () => withTx(db, tx => evaluateRunAcceptance(tx, node.run_id, new Date().toISOString()).results
               .filter((r) => r.kind === 'chat/text_result').map((r) => r.outcome))
             expect(states()).toEqual(['passed','unverifiable','unverifiable'])
