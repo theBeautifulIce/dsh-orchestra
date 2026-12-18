@@ -349,6 +349,48 @@ it('普通文件不能与本步骤生成的会话正文使用同一文件名',as
   expect(plan.quality.checks.find(check=>check.check==='deliverables')?.issues.join('\n')).toMatch(/会话正文.*另取名称/)
 })
 
+it('会话正文返工不能误用普通文件登记，拒绝后仍可按原编号提交和回放', async () => {
+  const { planCommands, db } = await boot(async () => {
+    const candidate = valid()
+    candidate.steps[1]!.tools = []
+    candidate.deliverables = [{ title: '图注', node_id: 'verify', goal_ids: ['goal', 'R1'], acceptance: { kind: 'chat/text_result' } }]
+    return candidate
+  })
+  const plan = await planCommands.proposeTaskPlan('核对项目交付', ['保留系统证据'])
+  const { run_id } = await planCommands.confirmTaskPlan(plan.plan_id, plan.content_hash)
+  const secret = 'planning-contract-secret', at = new Date().toISOString()
+  const host = createReworkHost(db, secret)
+  const start = (id: string) => withTx(db, tx => {
+    tx.run("UPDATE node_runs SET status='started',side_effect_policy='pure',lease_id='text-test',lease_expires_at=? WHERE node_run_id=?",
+      [new Date(Date.now()+60_000).toISOString(), id])
+    const row = loadNodeRun(tx, id)
+    return { node_run_id: id, attempt: row.attempt, action_generation: row.action_generation }
+  })
+  const nodeId = String(db.raw.prepare("SELECT node_run_id FROM node_runs WHERE run_id=? AND node_id='verify'").get(run_id)!.node_run_id)
+  const publish = (binding: ReturnType<typeof start>, text: string) => {
+    const body = { operation_id: uuidv7(), file_name: '会话正文-1.md', text }
+    const call = (input: unknown) => callDshRework(db, host, binding, input, at, secret)
+    expect(() => call({ ...body, action: 'publish' })).toThrow(/publish_text_result.*deliverable_index.*0/)
+    expect(db.raw.prepare('SELECT 1 FROM artifact_contents WHERE node_run_id=?').get(binding.node_run_id)).toBeUndefined()
+    const corrected = { ...body, action: 'publish_text_result', deliverable_index: 0 }
+    const receipt = call(corrected) as { artifact_id: string; sha256: string }
+    expect(receipt.artifact_id).toMatch(/^chat_/)
+    expect(call(corrected)).toEqual(receipt)
+    return receipt
+  }
+  const original = publish(start(nodeId), '原始说明内容')
+  withTx(db, tx => tx.run("UPDATE node_runs SET status='done' WHERE node_run_id=?", [nodeId]))
+  const request = host.request({ operation_id: uuidv7(), run_id, target_node_run_id: nodeId,
+    expected_revision: withTx(db, tx => loadNodeRun(tx,nodeId)).revision, source_artifact_id: original.artifact_id,
+    source_artifact_hash: original.sha256, reason: '图注过长', expected_result: '只保留一行' }, 'service:'+sha256Hex(secret).slice(0,8), at)
+  const current = start(request.new_node_run_id!)
+  expect(readPublicationTargets(db, current)).toBeNull()
+  const revised = publish(current, '一行简短图注')
+  expect(revised.artifact_id).not.toBe(original.artifact_id)
+  const proof = withTx(db, tx => verifyArtifactCompletion(tx, secret, { ...loadNodeRun(tx,current.node_run_id), status: 'verifying' }, at))
+  expect(proof?.proof.artifacts).toMatchObject([{ artifact_id: revised.artifact_id, sha256: revised.sha256 }])
+})
+
 it('多文件返工复制保留的文件和会话正文，并为新尝试生成可验证的纯成果完成证据',async()=>{
   const {planCommands,db}=await boot(async()=>{
     const candidate=valid()

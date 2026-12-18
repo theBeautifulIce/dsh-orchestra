@@ -22,7 +22,7 @@ import { recordArtifactPublication } from './artifact-completion.ts'
 import { approvedArtifactRequirements, readApprovedTaskPlanForRun } from './task-planning.ts'
 import { withReadTx } from './queries/read-tx.ts'
 import { exactTextExpression, checkExactTextResult } from '../core/exact-text-result.ts'
-import { textTarget } from './text-result.ts'
+import { textResultFileName, textTarget } from './text-result.ts'
 
 const key = z.string().min(1).max(256)
 const hash = z.string().regex(/^[a-f0-9]{64}$/)
@@ -64,6 +64,13 @@ function bindPublication(tx: Tx, binding: ReworkBinding, runId: string, nodeId: 
       throw new OrchError('FORBIDDEN', '研发回执、补丁和测试日志只能由宿主研发工具登记')
     }
     const plan = readApprovedTaskPlanForRun(tx, runId)
+    // A rework attempt can accept extra files, but the approved chat slot still needs its own signed receipt.
+    const textIndex = plan?.proposal.deliverables.findIndex((item, index) =>
+      item.node_id === nodeId && item.acceptance.kind === 'chat/text_result' && textResultFileName(index) === data.file_name)
+    if (textIndex !== undefined && textIndex >= 0) {
+      throw new OrchError('CONFIRMATION_MISMATCH',
+        '这是本步骤的会话正文，尚未登记。请用 publish_text_result 提交原文，deliverable_index 为 ' + textIndex + '。')
+    }
     const managed = plan?.proposal.deliverables.some(d=>d.node_id===nodeId&&d.acceptance.kind==='artifact'&&d.acceptance.development!==undefined)
     if(managed&&!plan?.proposal.deliverables.some(d=>d.node_id===nodeId&&d.acceptance.kind==='artifact'&&!d.acceptance.development&&d.acceptance.file_name===data.file_name)){
       throw new OrchError('FORBIDDEN','研发节点仅可发布已确认的额外普通交付文件；宿主回执无需重复登记')
