@@ -187,6 +187,8 @@ export function TeamWorkbench({ mode, leaveGuard, navigate, onPlan, supervision,
       const { data } = await writer.post<TeamReceipt>('/v1/local-roles', review, signal)
       signal.throwIfAborted()
       reset()
+      if(data.operation==='create'||(data.operation==='remove'&&listScope.id===data.team_id))
+        changeList({filter:'',status:'',limit:10})
       setNotice(receiptText(data, draft.team.name))
       setView(undefined)
       await load(signal)

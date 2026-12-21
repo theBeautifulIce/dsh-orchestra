@@ -222,6 +222,7 @@ it('prepares editable teams from both entries without model calls, implicit reus
   const { panel, click, inputs, requests } = await setup()
   await click('角色管理')
   await click('团队管理')
+  await type(panel.container.querySelector<HTMLInputElement>('[aria-label="筛选团队"]')!, '另一组')
   await click('＋ 新建团队')
   await type(inputs()[0]!, '交付一队')
   await type(inputs()[1]!, '保留测试目标')
@@ -234,6 +235,8 @@ it('prepares editable teams from both entries without model calls, implicit reus
   await click('核对团队　→')
   expect(requests.filter(c => c.action !== 'team-list')).toEqual([])
   await click('确认创建')
+  expect(panel.container.querySelector<HTMLInputElement>('[aria-label="筛选团队"]')!.value).toBe('')
+  expect(panel.findAll('.tm-entry')[0]?.textContent).toContain('交付一队')
   const first = requests.find(c => c.action === 'team-save')
   expect(first?.definition.members.map(m => [m.name,m.independent])).toEqual([
     ['产品经理',false],['架构师',false],['开发工程师',false],['测试工程师',true],['交付经理',false],
