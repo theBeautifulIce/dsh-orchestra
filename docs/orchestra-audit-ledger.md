@@ -815,3 +815,10 @@ G1–G5 签署依赖的专项从 `01b3571` 开始。候选范围、默认联检�
 | 轮次 | 候选 | 结论 | P0 | P1 | P2 |
 | --- | --- | --- | --- | --- | --- |
 | [第 1 轮](audits/S6-globalask-independent-audit-round1.md) | 2f3155f1 | 通过 | 0 | 0 | 0 |
+
+### TEAMSTART · 任务列表选择团队与目录返回
+
+| 轮次 | 候选 | 结论 | P0 | P1 | P2 |
+| --- | --- | --- | --- | --- | --- |
+| [第 1 轮](audits/S6-teamstart-independent-audit-round1.md) | 88948ce3 | 通过 | 0 | 0 | 1 |
+| [第 2 轮](audits/S6-teamstart-independent-audit-round2.md) | 7ce8ca9a | 通过 | 0 | 0 | 0 |
