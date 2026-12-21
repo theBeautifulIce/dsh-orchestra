@@ -782,3 +782,9 @@ G1–G5 签署依赖的专项从 `01b3571` 开始。候选范围、默认联检�
 | --- | --- | --- | --- | --- | --- |
 | [第 1 轮](audits/S6-landing-independent-audit-round1.md) | 57eb065f | 未通过 | 0 | 1 | 0 |
 | [第 2 轮](audits/S6-landing-independent-audit-round2.md) | 4ba9d306 | 通过 | 0 | 0 | 0 |
+
+### GRAPHREAL · 真实运行长标题与多分支交接
+
+| 轮次 | 候选 | 结论 | P0 | P1 | P2 |
+| --- | --- | --- | --- | --- | --- |
+| [第 1 轮](audits/S6-graphreal-independent-audit-round1.md) | 5b6ed4aa | 通过 | 0 | 0 | 1 |
