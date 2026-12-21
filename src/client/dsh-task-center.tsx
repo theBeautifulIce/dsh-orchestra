@@ -127,7 +127,8 @@ export function DshTaskCenter({landing='tasks',sourceFetcher,resourceSources=[],
  },[])
  const [taskLane,setTaskLane]=useState<'attention'>()
  const [filterOpen,setFilterOpen]=useState(false)
- const [directory,setDirectory]=useState<'roles'|'teams'|'mind'>()
+ const [directory,setDirectory]=useState<'roles'|'teams'|'mind'|'pick-team'>()
+ const pickTeamButton=useRef<HTMLButtonElement>(null)
  const [startAssistant,setStartAssistant]=useState(false)
  const [member,selectMember]=useState<string>()
  const [teamFilter,filterTeams]=useState<import('./panel/team-records.tsx').TeamFilter>()
@@ -235,7 +236,7 @@ export function DshTaskCenter({landing='tasks',sourceFetcher,resourceSources=[],
  function decisionTarget(row:GlobalDecisionRow):Target {
   return {origin:row.origin,taskId:row.task_id,runId:row.run_id,decisionId:row.decision_id}
  }
- const backLabel = resourceRoute==='workflows'?'返回运行记录':directory==='mind'?'返回主脑':directory==='teams'?'返回团队管理':showRoles?'返回角色管理':route === 'results' ? '返回结果管理' : route === 'overview' ? '返回总览' : route === 'decisions' ? '返回审批中心' : route === 'effects' ? '返回操作核验' : taskLane ? '返回待处理任务' : '返回全部任务'
+ const backLabel = resourceRoute==='workflows'?'返回运行记录':directory==='mind'?'返回主脑':directory==='pick-team'?'返回团队选择':directory==='teams'?'返回团队管理':showRoles?'返回角色管理':route === 'results' ? '返回结果管理' : route === 'overview' ? '返回总览' : route === 'decisions' ? '返回审批中心' : route === 'effects' ? '返回操作核验' : taskLane ? '返回待处理任务' : '返回全部任务'
  function openSource(next: PanelRoute) {
    dismissReceipt()
    if(next==='collaboration'){
@@ -304,7 +305,7 @@ export function DshTaskCenter({landing='tasks',sourceFetcher,resourceSources=[],
      </TeamPlanContext.Provider>:<p role="status">{resourceSources.length?'请选择本次使用的工作区与会话。':'请先在 DSH 打开工作区会话，原团队不会改变。'}</p>}
    </div>
  }
- if(directory&&!readTarget&&!manage&&!(sourceRoute&&sourceRoute.fetcher===sourceFetcher))return <PanelShell rolesEnabled collaborationEnabled activeRoute={directory==='mind'?'mind':'roles'} onNavigate={navigate} serviceConnected={confirmedIndex}>
+ if(directory&&!readTarget&&!manage&&!(sourceRoute&&sourceRoute.fetcher===sourceFetcher))return <PanelShell sectionConnectionStatus rolesEnabled collaborationEnabled activeRoute={directory==='mind'?'mind':directory==='pick-team'?'tasks':'roles'} onNavigate={navigate} serviceConnected={confirmedIndex}>
    {directory==='roles'?<RoleManager startAssistant={startAssistant} leaveGuard={roleLeave} initialRole={member} onDrafts={(id,name)=>{
      selectMember(id);setStartAssistant(false);setChosenSource(resourceSources.find(s=>s.active)?.id??'')
      setTeamPlan({mode:'role-drafts',id,name})
@@ -314,7 +315,12 @@ export function DshTaskCenter({landing='tasks',sourceFetcher,resourceSources=[],
    }} openTask={(origin,taskId,runId)=>{
      const go=()=>read({origin,taskId,runId})
      if(roleLeave.current)roleLeave.current(go);else go()
-   }}/>:<TeamWorkbench key={directory} mode={directory} leaveGuard={roleLeave} initialFilter={teamFilter}
+   }}/>:<TeamWorkbench key={directory} mode={directory==='pick-team'?'teams':directory} leaveGuard={roleLeave} initialFilter={teamFilter}
+      backToTasks={directory==='pick-team'?()=>{
+        setDirectory(undefined)
+        filterTeams(undefined)
+        requestAnimationFrame(()=>pickTeamButton.current?.focus())
+      }:undefined}
       openRun={({origin,taskId,runId},scope)=>{filterTeams(scope);read({origin,taskId,runId})}}
       onRole={(id,scope)=>{selectMember(id);filterTeams(scope);setDirectory('roles')}}
       navigate={next=>{selectMember(undefined);filterTeams(undefined);setDirectory(next)}}
@@ -341,12 +347,12 @@ export function DshTaskCenter({landing='tasks',sourceFetcher,resourceSources=[],
  </PanelShell>
  if(resourceRoute==='workflows'&&!readTarget&&!manage)return <GlobalWorkflows resume={catalogBookmark} onNavigate={navigate}
    sources={resourceSources} clientCommands={clientCommands} onOpenRun={(origin,taskId,runId,bookmark)=>{saveCatalog(bookmark);read({origin,taskId,runId})}}/>
- if(resourceRoute==='settings'&&!sourceFetcher)return <PanelShell rolesEnabled collaborationEnabled activeRoute="settings" onNavigate={navigate} serviceConnected={confirmedIndex}>
+ if(resourceRoute==='settings'&&!sourceFetcher)return <PanelShell sectionConnectionStatus rolesEnabled collaborationEnabled activeRoute="settings" onNavigate={navigate} serviceConnected={confirmedIndex}>
    <section className="ops-page ops-settings-page"><header className="ops-page-header"><div><h1>设置</h1>
      <p className="ops-meta">打开工作区会话后可配置该会话的模型和执行方式。</p>
    </div></header><div className="ops-settings-section"><PluginUpdates/><DisplayPreferenceSettings/>{archiveLink}</div></section>
  </PanelShell>
- if(resourceRoute==='collaboration'||((resourceRoute==='memory'||resourceRoute==='activity')&&!sourceFetcher))return <PanelShell rolesEnabled collaborationEnabled activeRoute={resourceRoute} onNavigate={navigate} serviceConnected={confirmedIndex} streamStatus="polling">
+ if(resourceRoute==='collaboration'||((resourceRoute==='memory'||resourceRoute==='activity')&&!sourceFetcher))return <PanelShell sectionConnectionStatus rolesEnabled collaborationEnabled activeRoute={resourceRoute} onNavigate={navigate} serviceConnected={confirmedIndex} streamStatus="polling">
    <section className="ops-page ops-resource-page">{resourceRoute==='collaboration'?(resourceSource?null:<><h1>协作核验</h1><p>选择一个来源会话，查看核验请求或建立协作范围。不同来源的步骤不能合并。</p></>):<h1>{resourceRoute==='memory'?'记忆管理':'事件日志'}</h1>}
      {resourceRoute==='activity'&&<Supervision label="全局交接审批记录"/>}
      <ResourcePicker sources={resourceSources} selected={resourceSource} onChange={id=>leavePlan(roleLeave,()=>setChosenSource(id))} />
@@ -374,7 +380,13 @@ export function DshTaskCenter({landing='tasks',sourceFetcher,resourceSources=[],
    {engineNotice && <p role="status">{engineNotice}</p>}
    {coverageNotice}
  </GlobalOverview>:<div onFocusCapture={()=>{startMind.current=false}} onPointerDownCapture={()=>{startMind.current=false}} className={'local-center task-list'+(route==='decisions'?' approval-center':'')}>
- <header className="local-center-header"><div><p className="local-center-eyebrow">ORCHESTRA · 全局工作台</p><h1 data-orchestra-motion="title">{route==='results'?'结果管理':route==='tasks'?'我的任务':route==='effects'?'操作核验':'统一审批中心'}</h1><p>{route==='results'?'按工作区查找交付文件、查看正文或下载原件。':route==='decisions'?'按审批人和工具分配记录追溯每一次决定。':route==='effects'?'核对各工作区尚未确认的外部操作。每项按原任务的授权和证据办理。':'在任意会话通过 /orc 交办，在这里统一查看全部获授权工作区的任务与审批。'}</p></div>{sourceFetcher&&<button className="center-action" type="button" onClick={()=>openSource('tasks')}>补充交办 / 新建任务 / 来源工具</button>}</header>
+ <header className="local-center-header"><div><p className="local-center-eyebrow">ORCHESTRA · 全局工作台</p><h1 data-orchestra-motion="title">{route==='results'?'结果管理':route==='tasks'?'我的任务':route==='effects'?'操作核验':'统一审批中心'}</h1><p>{route==='results'?'按工作区查找交付文件、查看正文或下载原件。':route==='decisions'?'按审批人和工具分配记录追溯每一次决定。':route==='effects'?'核对各工作区尚未确认的外部操作。每项按原任务的授权和证据办理。':'在任意会话通过 /orc 交办，在这里统一查看全部获授权工作区的任务与审批。'}</p></div>
+   {route==='tasks'&&<button type="button" ref={pickTeamButton} className="center-action" onClick={()=>{
+     dismissReceipt()
+     filterTeams(undefined)
+     setDirectory('pick-team')
+   }}>选择团队新建任务</button>}
+   {sourceFetcher&&<button className="center-action" type="button" onClick={()=>openSource('tasks')}>补充交办 / 新建任务 / 来源工具</button>}</header>
  {route==='decisions'&&managementAvailable&&<div><Supervision label="交接审批与上报"/></div>}
  {route==='results'&&<RecordTabs values={resultTabs} current={resultTab} onChange={changeRecordTab}/>}
  {route==='decisions'&&<RecordTabs values={approvalTabs} current={approvalTab} onChange={changeRecordTab}/>}

@@ -41,6 +41,7 @@ type Commit = Extract<TeamCommand, { action: 'team-save' | 'team-remove' }>
 type Props = {
   mode: 'mind' | 'teams'
   leaveGuard: RoleLeaveGuard
+  backToTasks?: () => void
   onPlan?: (entry: TeamEntry, mode?:'team-drafts') => void
   openRun?:(item:import('../../core/role-team.ts').TeamRun,scope:TeamFilter)=>void
   onRole?:(role:string,scope:TeamFilter)=>void; initialFilter?:TeamFilter
@@ -50,7 +51,7 @@ type Props = {
 const targetOf = (entry?: TeamEntry) => entry ? { team_id: entry.id, base: entry.revision } : null
 const example = '创建一个开发交付团队，包含产品经理、架构师、开发工程师、测试工程师和交付经理。由测试工程师独立复核，明确每个角色的交付物。'
 
-export function TeamWorkbench({ mode, leaveGuard, navigate, onPlan, supervision, initialFilter, onRole, openRun }: Props) {
+export function TeamWorkbench({ mode, backToTasks, leaveGuard, navigate, onPlan, supervision, initialFilter, onRole, openRun }: Props) {
   const mind = mode === 'mind'
   const client = useMemo(() => centerClient(), [])
   const writer = useMemo(() => createApiClient(localPanelBase, createCenterFetcher('role-manager')), [])
@@ -220,7 +221,7 @@ export function TeamWorkbench({ mode, leaveGuard, navigate, onPlan, supervision,
   const newCount = draft?.team.members.filter(m => m.kind === 'new').length ?? 0
   const jump = (route: Parameters<Props['navigate']>[0]) => leaveGuard.current?.(() => navigate(route))
   const title = roleLog ? '角色建议记录' : history ? '团队变更记录' : review ? removing ? '确认删除团队' : '核对团队' :
-    draft ? draft.original ? '调整团队' : '新建团队' : mind ? '主脑' : '团队管理'
+    draft ? draft.original ? '调整团队' : '新建团队' : mind ? '主脑' : backToTasks ? '选择执行团队' : '团队管理'
 
   return <section ref={top} className="tm-page" aria-label={title}>
     <style>{TEAM_CSS}</style>
@@ -229,7 +230,8 @@ export function TeamWorkbench({ mode, leaveGuard, navigate, onPlan, supervision,
         {draft.proposal ? '主脑方案 · 待核对' : '手动配置'}{draft.original && ' · ' + draft.original.definition.name + ' v' + draft.original.revision}
       </small>}</div>
       {!draft && !history && <div className="tm-actions">
-        <button disabled={!!busy} onClick={() => jump(mind ? 'teams' : 'roles')}>{mind ? '团队管理' : '返回角色管理'}</button>
+        {backToTasks ? <button disabled={!!busy && !request.current?.directoryRead} onClick={()=>leaveGuard.current?.(backToTasks)}>返回任务列表</button>
+          : <button disabled={!!busy} onClick={() => jump(mind ? 'teams' : 'roles')}>{mind ? '团队管理' : '返回角色管理'}</button>}
         {!mind && <button disabled={!!busy} onClick={() => jump('mind')}>主脑组队</button>}
         <button disabled={!view || !!busy || dirty} onClick={() => records()}>团队变更记录</button>
         {mind&&<button disabled={!view||!!busy||dirty} onClick={()=>proposals()}>角色建议记录</button>}
@@ -239,6 +241,7 @@ export function TeamWorkbench({ mode, leaveGuard, navigate, onPlan, supervision,
       </div>}
       {history && <button disabled={!!busy} onClick={reset}>返回{mind ? '主脑' : '团队管理'}</button>}
     </header>
+    {backToTasks && !draft && !history && <p>选择「用此团队新建任务」，或先新建团队。分工保存到任务草稿，确认后才会启动。</p>}
     {exit && <div role="alert" className="tm-alert tm-row">离开将丢弃未保存的内容
       <div className="tm-actions"><button autoFocus onClick={() => { exit.keep?.(); setExit(undefined) }}>继续编辑</button>
         <button onClick={() => { setExit(undefined); exit.go() }}>放弃并离开</button></div>

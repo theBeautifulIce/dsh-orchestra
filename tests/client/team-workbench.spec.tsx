@@ -76,6 +76,51 @@ async function setup() {
   return { panel, ask, click, inputs, requests, loseResponse: () => { drop = true } }
 }
 
+it('切换到独立目录不会把暂停读取的任务列表报为断线，实际失败仍有提示', async () => {
+  const late = deferred<Response>()
+  let offline = false
+  vi.stubGlobal('fetch', async (input: RequestInfo|URL, init?: RequestInit) => {
+    const query = new URL(String(input),'http://localhost').searchParams
+    const path = new URL(query.get('path')!, 'http://orchestra.invalid').pathname
+    if (path === '/v1/local-task-center') return late.promise
+    if (path !== '/v1/local-roles' || offline) throw Error('offline')
+    return ok(init?.method === 'POST'
+      ? { roles: [], teams: [] }
+      : { projects: [], roles: [], evidenceTasks: [], proposals: [] })
+  })
+  const view = await renderPanel(<DshTaskCenter/>)
+  clean.push(view.unmount)
+  const click = async (label:string) => { await view.click(button(view,label)); await view.flush() }
+  await click('角色管理')
+  await click('团队管理')
+  expect(view.container.textContent).toContain('团队目录')
+  expect(view.container.textContent).not.toContain('服务未连接')
+  expect(view.findAll('.ops-connection-notice')).toHaveLength(0)
+  offline = true
+  await click('刷新目录')
+  expect(view.findAll('.tm-alert[role="alert"]')).toHaveLength(1)
+  await click('任务')
+  await act(async () => late.reject(Error('offline')))
+  await view.flush()
+  expect(view.container.textContent).toContain('服务未连接')
+  expect(view.findAll('.ops-connection-notice')).toHaveLength(1)
+})
+
+it('从任务选团队或创建，放弃编辑后可回到原任务搜索',async()=>{
+  const {panel,click,requests}=await setup()
+  const search='[aria-label="搜索全部任务"]'
+  await type(panel.findAll(search)[0]!, '保留筛选')
+  await click('选择团队新建任务')
+  expect(panel.container.textContent).toContain('选择执行团队')
+  await click('＋ 新建团队')
+  await click('开发交付 · 5 岗')
+  await click('取消编辑')
+  await click('放弃并离开')
+  await click('返回任务列表')
+  expect((panel.findAll(search)[0] as HTMLInputElement).value).toBe('保留筛选')
+  expect(requests.every(request=>request.action==='team-list')).toBe(true)
+})
+
 it('continues one proposal, edits duties, recovers a lost reply and opens the same version through both entries', async () => {
   const { panel, ask, click, inputs, requests, loseResponse } = await setup()
   await click('主脑')

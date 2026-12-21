@@ -40,6 +40,8 @@ export type PanelShellProps = {
   embeddedResource?: boolean
   onNavigate: (route: PanelRoute) => void
   serviceConnected: boolean
+  /** Independent directories and resource pickers report their own reads. This only changes visible status. */
+  sectionConnectionStatus?: boolean
   connectionPending?: boolean
   protocolMismatch?: boolean
   snapshotStale?: boolean
@@ -184,13 +186,13 @@ export function PanelShell(props: PanelShellProps) {
             </div>
             <div className="ops-shell-header-actions">
               <PanelStyleSwitch value={preferences.panelStyle} persistent={persistent} />
-              <span role="status" className="ops-connection-state"
+              {!props.sectionConnectionStatus && <span role="status" className="ops-connection-state"
                 data-tone={pending ? 'info' : !props.serviceConnected || isStale ? 'warning' : props.streamStatus === 'polling' ? 'info' : 'success'}>
                 <span className="ops-state-dot" aria-hidden="true" />{stateLabel}
-              </span>
+              </span>}
             </div>
           </header>
-          {!pending && (!props.serviceConnected || isStale) && <div role="status" className="ops-connection-notice" data-orchestra-motion="notice">
+          {!props.sectionConnectionStatus && !pending && (!props.serviceConnected || isStale) && <div role="status" className="ops-connection-notice" data-orchestra-motion="notice">
             {COPY.staleNotice}。刷新成功后可继续写入。
           </div>}
           <main id="panel-content" ref={content} tabIndex={0}>
