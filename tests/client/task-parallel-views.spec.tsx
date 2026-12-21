@@ -130,7 +130,7 @@ it('shows ten-way fan-out in the global projection, then the exact pinned graph 
     expect(view.container.querySelector('[data-flow-task="other"]')?.textContent).toContain('另一任务的当前步骤')
     expect(service.calls.filter(({ path }) => ['/v1/node-runs', '/v1/runs/get', '/v1/workflows/versions/get'].includes(path))).toEqual([])
     // Expand one task, not a second task picker or duplicate graph. Preserve the fan-out above.
-    const expand = [...mainFlow.querySelectorAll('button')].find(node => node.textContent === '查看完整流程')!
+    const expand = [...mainFlow.querySelectorAll('button')].find(node => node.textContent === '展开详情')!
     await view.click(expand)
     await view.flush()
     const detail = mainFlow.querySelector('[aria-label="单任务流程详情"]')!

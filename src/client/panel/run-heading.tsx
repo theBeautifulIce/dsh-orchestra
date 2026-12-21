@@ -41,7 +41,7 @@ export function RunHeading({task,run,api,inspect,onOpenDecision,handle,model}:{
       {action && handle && action.kind!=='progress' && <button type="button" className="ors-primary" onClick={e=>handle(e.currentTarget)}>{action.label}</button>}
       {current&&run.status==='running'&&<TaskSupervision task={task.task_id} run={run.run_id}/>}
       <RunReview api={api} current={current} taskId={task.task_id} runId={run.run_id} model={model} inspect={inspect}/>
-      <RunMapButton api={api} label="执行流程 · 全图" taskId={task.task_id} runId={run.run_id}
+      <RunMapButton api={api} taskId={task.task_id} runId={run.run_id}
         onOpenDecision={onOpenDecision} inspect={inspect}/>
     </div>
   </section>

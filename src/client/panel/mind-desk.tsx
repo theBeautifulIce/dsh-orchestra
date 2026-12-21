@@ -171,7 +171,7 @@ export function MindDesk({client,view,setView,open,record,apiFor,manageable,sett
               {a&&a.kind!=='progress'&&manageable(page,row.origin)&&<button className="tm-primary" onClick={()=>visit(row,true)}>{a.label}</button>}
               {t.current_run_id&&<button aria-expanded={expanded} onClick={()=>setView({...view,expanded:expanded?undefined:runKey})}>
                 {expanded?'收起主脑记录':'主脑记录'}</button>}
-              {t.current_run_id&&<RunMapButton label="依赖全图" api={apiFor(row.origin.ledger_id)} taskId={row.task_id}
+              {t.current_run_id&&<RunMapButton api={apiFor(row.origin.ledger_id)} taskId={row.task_id}
                 runId={t.current_run_id} inspect={id=>visit(row,false,id)}/>}
               <button data-desk-id={globalTaskKey(row)} onClick={()=>visit(row,false)}>查看任务　→</button>
             </div>

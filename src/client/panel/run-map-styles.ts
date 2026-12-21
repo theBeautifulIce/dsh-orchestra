@@ -26,7 +26,7 @@ dialog.orc-map[open]{display:flex;flex-direction:column;gap:12px}
 .orc-map .om-node{position:absolute;display:grid;justify-items:center;background:transparent;border:0;padding:0;width:82px;gap:3px;line-height:1.2}
 .om-node b{display:grid;place-items:center;width:46px;height:27px;border:1px solid #858586;font:700 ${FONT_PX.diagram}px system-ui;color:#171719;background:#fff}
 .om-node span{font-size:13px;max-width:78px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:#fafaf8e8}
-.om-node em{position:absolute;top:48px;max-width:78px;font:600 12px/1.25 system-ui;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:#fafaf8;color:#52525a}
+.om-node em{position:absolute;top:48px;max-width:78px;font:600 ${FONT_PX.helper}px/1.25 system-ui;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:#fafaf8;color:#52525a}
 .om-node[aria-pressed=true] em{color:#151516}
 .om-node[data-done=true] b{background:#212124;color:white;border-color:#212124}
 .orc-map .om-rework[aria-pressed=true]{background:#202023;color:white;border-bottom:3px solid #ffeb00}
@@ -42,7 +42,7 @@ dialog.orc-map[open]{display:flex;flex-direction:column;gap:12px}
 .om-links button span,.om-links button strong{min-width:0;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 .om-links button strong{max-width:10em}
 .om-links footer{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:4px}
-.om-links footer button{font-size:17px;line-height:1;padding:3px 12px}
+.om-links footer button{font-size:${FONT_PX.section}px;line-height:1;padding:3px 12px}
 @media(max-width:1020px){.om-links button strong{max-width:5em}}
 .om-detail .om-inspect{display:grid;gap:4px;width:100%;color:white;background:#202022;border:none;border-bottom:4px solid #ffeb00;padding:10px 16px}
 .om-inspect strong{font-size:16px}

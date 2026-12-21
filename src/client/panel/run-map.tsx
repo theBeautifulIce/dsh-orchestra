@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ResourcesApi } from '../api/resources.ts'
 import type { RunMap } from '../../core/run-trace.ts'
 import { operatorStatus } from '../../core/operator-language.ts'
-import { arrangeRun, mapMatches, wasReworked, type DiagramNode, type RunLayout } from './run-map-layout.ts'
+import { arrangeRun, stepName, mapMatches, wasReworked, type DiagramNode, type RunLayout } from './run-map-layout.ts'
 import { mapStyles } from './run-map-styles.ts'
 
 type Props = {
@@ -31,7 +31,7 @@ export function RunMapButton(props:Props) {
   }
   return <>
     <button type="button" className="task-quiet-button" ref={trigger} aria-haspopup="dialog"
-      onClick={()=>setOpen(true)}>{props.label??'全图'}</button>
+      onClick={()=>setOpen(true)}>{props.label??'依赖全图'}</button>
     {open && <MapDialog {...props} position={position}
       remember={position=>save({api:props.api,task:props.taskId,run:props.runId,position})} key={JSON.stringify([props.taskId,props.runId])} close={close}/>}
   </>
@@ -97,11 +97,6 @@ function DecisionRecord({api,taskId,runId,onOpenDecision,id}:{id:string}&Decisio
   return <div role="status" className="om-route">{record?.summary??'正在核对决定…'}
     {record?.ids.map((key,i)=>onOpenDecision && <button key={key} type="button" onClick={()=>onOpenDecision(key)}>查看待处理审批 {i+1}</button>)}
   </div>
-}
-
-function stepName({title,actor}:RunMap['steps'][number]){
-  const name=actor&&title.startsWith(actor+' · ')?title.slice(actor.length+3).trim():title
-  return name||title
 }
 
 function Neighbors({title,ids,graph,select,compact}:{title:string;ids:number[];graph:RunLayout;select:(id:number)=>void;compact:boolean}){

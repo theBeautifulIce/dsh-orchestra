@@ -108,7 +108,7 @@ export function DeskReceipts({client,apiFor,lane,query,label,select,position,cha
       {selected&&<>
         <div className="tm-row"><button ref={detail} onClick={()=>change({order,page})}>‹ 返回处理记录</button>
           {chosen?.task.current_run_id&&<RunMapButton api={apiFor(chosen.origin.ledger_id)} taskId={chosen.task_id} runId={chosen.task.current_run_id}
-            label="完整依赖全图" inspect={id=>select(chosen,id)}/>}</div>
+            inspect={id=>select(chosen,id)}/>}</div>
         {!chosen?.task.current_run_id?<p role="alert">原任务或运行已不在当前范围。</p>:<>
           <h3>{chosen.task.title} · {label(chosen)}</h3>
           <RunUsageChart journalOpen api={apiFor(chosen.origin.ledger_id)} taskId={chosen.task_id} runId={chosen.task.current_run_id} reload={revision}/>

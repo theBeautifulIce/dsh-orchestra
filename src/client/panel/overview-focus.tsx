@@ -72,7 +72,7 @@ export function FocusRun(props:Props){
   return <div className="overview-focus">
     <style>{styles}</style>
     <div className="of-tools">
-      <RunMapButton label="执行流程 · 全图" taskId={task.task_id} runId={runId} api={api} inspect={inspect}/>
+      <RunMapButton taskId={task.task_id} runId={runId} api={api} inspect={inspect}/>
       <button type="button" aria-expanded={tab==='brain'} onClick={()=>setTab(tab==='brain'?undefined:'brain')}>主脑记录</button>
       <button type="button" aria-expanded={tab==='history'} onClick={()=>setTab(tab==='history'?undefined:'history')}>运行历史</button>
       {focus.length>3&&<small>还有 {focus.length-3} 步待查看</small>}

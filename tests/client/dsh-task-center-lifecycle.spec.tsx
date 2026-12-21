@@ -173,7 +173,7 @@ it('global center opens before source stores and preserves filters, page and tas
     expect(calls.at(-1)?.get('query')).toBe('保留筛选')
     expect(calls.at(-1)?.get('cursor')).toBe('page-2')
     await view.click(view.findAll('button').find(button=>button.textContent==='流程')!)
-    await view.click(view.container.querySelector('button[aria-label="查看完整流程"]')!)
+    await view.click(view.container.querySelector('button[aria-label="展开详情"]')!)
     await view.flush()
     await view.click(view.findAll('button').find(button => button.textContent === '技术信息')!)
     const detail = view.container.querySelector('[aria-label="单任务流程详情"]')!
@@ -328,7 +328,7 @@ it('从流程中选择第二笔审批后仅打开该来源和运行的第二笔�
     await view.flush()
     expect(view.text()).toContain('我的任务')
     await view.click(view.findAll('button').find(b=>b.textContent==='流程')!)
-    await view.click(view.container.querySelector('button[aria-label="查看完整流程"]')!)
+    await view.click(view.container.querySelector('button[aria-label="展开详情"]')!)
     await view.flush()
     await view.click(view.findAll('button').find(b=>b.textContent==='待办与返工')!)
     await view.flush()

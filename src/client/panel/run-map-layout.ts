@@ -55,3 +55,8 @@ export function mapMatches(nodes: DiagramNode[], query: string) {
         .some(s=>s.toLowerCase().includes(q)))
   })
 }
+
+export function stepName({title,actor}:{title:string;actor?:string|null}){
+  const name=actor&&title.startsWith(actor+' · ')?title.slice(actor.length+3).trim():title
+  return name||title
+}

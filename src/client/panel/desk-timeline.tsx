@@ -73,7 +73,7 @@ export function DeskTimeline({data,apiFor,label,view,change,close,visit}:Props){
           <div className="tm-actions">
             <button type="button" data-journal={key} onClick={()=>open(a.node_run_id)}>{a.node_run_id?'定位关联步骤':'查看该次运行'}</button>
             <RunMapButton api={apiFor(row.origin.ledger_id)} taskId={row.task_id} runId={run} selected={a.node_run_id}
-              label="完整依赖全图" inspect={id=>open(id)}/>
+              inspect={id=>open(id)}/>
           </div>
         </article>
       })}

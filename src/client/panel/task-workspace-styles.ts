@@ -116,7 +116,7 @@ ${TASK_DETAIL_CONTROLS_CSS}
 .flow-monitor-detail-link { font:inherit; font-size:${FONT_PX.helper}px; background:transparent; border:0; color:${COLOR.link}; padding:2px 0; min-height:28px; white-space:nowrap; flex:none; cursor:pointer; }
 .flow-monitor-detail-link:hover { text-decoration:underline; }
 .flow-monitor .task-quiet-button { min-height:30px; padding:3px 8px; font-size:${FONT_PX.helper}px; }
-.flow-monitor-task-body { padding:10px 12px; display:grid; gap:6px; min-width:0; }
+.flow-monitor-task-body { padding:10px 12px; display:grid; grid-template-columns:minmax(0,1fr); gap:6px; min-width:0; }
 .flow-monitor-flow-head { display:flex; align-items:center; justify-content:space-between; gap:8px; min-width:0; }
 .flow-monitor-flow-head:empty { display:none; }
 .flow-monitor-meta { flex:none; white-space:nowrap; font-size:${FONT_PX.helper}px; color:${COLOR.inkMuted}; }
