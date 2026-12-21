@@ -284,7 +284,9 @@ function PanelContents(props: PanelAppProps) {
     screen = <OverviewScreen api={api} reloadVersion={reloadVersion} onSnapshot={onSnapshot} onNavigate={navigate} onSelectTask={openTask} />
   } else if (route === 'tasks') {
     screen = <div className="task-workspace">
-      <TaskListScreen initialLane={initialTaskLane} planGuard={planGuard} reworkEnabled={props.reworkEnabled} collaborationEnabled={props.collaborationEnabled}
+      <TaskListScreen queueDecision={id=><DecisionInbox key={id} decisionId={id} scopeLabel={props.scopeLabel}
+        rework={rework} reworkPlannerEnabled={props.reworkPlannerEnabled} api={api} commands={decisionCommands}
+        reloadVersion={reloadVersion} onSnapshot={onSnapshot}/>} initialLane={initialTaskLane} planGuard={planGuard} reworkEnabled={props.reworkEnabled} collaborationEnabled={props.collaborationEnabled}
         workflowLaunchRequiresPlan={props.workflowLaunchRequiresPlan} scopeLabel={props.scopeLabel} api={api} commands={taskCommands} selectedTaskId={taskId}
         triggerManager={!writableTriggers ? undefined :
           <TaskTriggerManager api={api} commands={writableTriggers} onChanged={() => setReloadVersion((version) => version + 1)} />} onSelectTask={openTask}

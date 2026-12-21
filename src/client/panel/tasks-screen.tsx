@@ -28,6 +28,7 @@ const ATTENTION_LABEL: Record<string, string> = {
 const EFFECT_LABEL: Record<string, string> = { pure: '只读步骤', compensable: '可能需要补偿', irreversible: '涉及不可逆操作' }
 
 export type TaskListScreenProps = {
+  queueDecision?:(id:string)=>ReactNode
   initialLane?: TaskLane
   planGuard?:PlanGuard
   api: ResourcesApi
@@ -91,7 +92,7 @@ class TaskBoardScroll extends Component<{ children: ReactNode }> {
   }
 }
 
-export function TaskListScreen({ api, initialLane, planGuard, onSelectTask, selectedTaskId, reloadVersion = 0, onSnapshot, commands, triggerManager, reworkEnabled, collaborationEnabled, workflowLaunchRequiresPlan, scopeLabel = '当前连接' }: TaskListScreenProps) {
+export function TaskListScreen({ queueDecision, api, initialLane, planGuard, onSelectTask, selectedTaskId, reloadVersion = 0, onSnapshot, commands, triggerManager, reworkEnabled, collaborationEnabled, workflowLaunchRequiresPlan, scopeLabel = '当前连接' }: TaskListScreenProps) {
   const guard=usePlanGuard(planGuard)
   const [search, setSearch] = useState('')
   const [view, setView] = useState(() => readDisplayPreferences().preferences.taskView)
@@ -130,7 +131,6 @@ export function TaskListScreen({ api, initialLane, planGuard, onSelectTask, sele
     let current = true
     async function readWindow() {
       setLoading(true)
-      setError(false)
       const all = new Map<string,TaskSummary>()
       const seen = new Set<string>()
       let cursor: string | undefined
@@ -149,6 +149,7 @@ export function TaskListScreen({ api, initialLane, planGuard, onSelectTask, sele
         seen.add(cursor)
       }
       if (!current) return
+      setError(false)
       setItems([...all.values()])
       setLaneCounts(counts)
       setNextCursor(cursor ?? null)
@@ -303,7 +304,7 @@ export function TaskListScreen({ api, initialLane, planGuard, onSelectTask, sele
     {items.length > 0 && flowMode && <TaskFlowOverview api={api} tasks={items} actions={quick} onOpenTask={onSelectTask}
       reloadVersion={reload} reworkEnabled={reworkEnabled} refreshing={loading} failed={error} hasMore={Boolean(nextCursor)} laneCounts={laneCounts} scopeLabel={scopeLabel} />}
     {items.length > 0 && !filter.archived && view === 'queue' &&
-      <WorkQueue tasks={items} identify={task=>task.task_id} readOnly={()=>error}
+      <WorkQueue tasks={items} identify={task=>task.task_id} stale={error} decision={queueDecision} guard={go=>leavePlan(guard,go)}
         inspect={(task,button,action)=>onSelectTask(task.task_id,button,action.run_id??undefined,error?undefined:action)}>
         <TaskFlowView actions={quick} reworkEnabled={reworkEnabled} api={api} tasks={items} onOpenTask={onSelectTask} reloadVersion={reload} queue />
       </WorkQueue>}

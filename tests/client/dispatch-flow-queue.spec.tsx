@@ -220,3 +220,26 @@ it('人工待办按真实来源和审批定位，切换无写入，不与运行�
     expect(seen).toEqual(['two'])
   }finally{view.unmount()}
 })
+
+it('来源队列保留第二笔审批，关闭回到同项，刷新失败不开放过期待办',async()=>{
+  const tasks=['d1','d2'].map(id=>taskSummary({task_id:id,current_run_id:'run-'+id,
+    next_action:{kind:'decision',decision_id:id,run_id:'run-'+id,label:'查看审批'}}))
+  let guards=0
+  const render=(stale:boolean)=><WorkQueue tasks={tasks} identify={t=>t.task_id}
+    decision={id=><p>指定审批 {id}</p>} guard={go=>{guards++;go()}} stale={stale}
+    inspect={()=>{throw Error('不应改到普通详情')}}><div/></WorkQueue>
+  const view=await renderPanel(render(false))
+  const button=(text:string)=>view.findAll('button').find(b=>b.textContent===text)!
+  try{
+    await view.click(button('下一项'))
+    await view.click(button('查看审批'))
+    expect(view.text()).toContain('指定审批 d2')
+    expect(guards).toBe(1)
+    await view.click(button('返回人工待办'))
+    expect(view.text()).toContain('第 2 / 2 项')
+    expect(document.activeElement).toBe(button('查看审批'))
+    await view.rerender(render(true))
+    expect(button('查看审批').hasAttribute('disabled')).toBe(true)
+    expect(view.text()).toContain('待办刷新失败')
+  }finally{view.unmount()}
+})
