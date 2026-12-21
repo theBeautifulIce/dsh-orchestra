@@ -1,5 +1,6 @@
+import { FONT_PX } from './tokens.ts'
 export const packageStyles=`
-dialog.pk-reader{width:min(1120px,96vw);height:min(820px,90dvh);max-width:98vw;max-height:94dvh;box-sizing:border-box;color:#1c1d21;background:#fff;border:none;margin:auto;padding:0 18px 18px;font:14px/1.55 system-ui,sans-serif;overflow:auto;overflow-wrap:anywhere}
+dialog.pk-reader{width:min(1120px,96vw);height:min(820px,90dvh);max-width:98vw;max-height:94dvh;box-sizing:border-box;color:#1c1d21;background:#fff;border:none;margin:auto;padding:0 18px 18px;font:${FONT_PX.body}px/1.55 system-ui,sans-serif;overflow:auto;overflow-wrap:anywhere}
 .pk-reader[open]{display:flex;flex-direction:column;gap:12px}.pk-reader::backdrop{background:#10101480}
 .pk-reader *{min-width:0;box-sizing:border-box}
 .pk-reader :is(button,input[type=search]){padding:7px 12px;border:1px solid #d2d3d6;background:white;color:#202126;cursor:pointer;font:inherit;max-width:100%}

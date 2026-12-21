@@ -52,7 +52,7 @@ export function readDisplayPreferences(): PreferenceState {
 
 function save(preferences: DisplayPreferences) {
   try {
-    window.localStorage.setItem(DISPLAY_PREFERENCES_KEY, JSON.stringify(preferences))
+    window.localStorage.setItem(DISPLAY_PREFERENCES_KEY, JSON.stringify({ ...preferences, density: preferences.density === defaults.density ? undefined : preferences.density }))
     pendingLocalChange = false
   } catch {
     pendingLocalChange = true

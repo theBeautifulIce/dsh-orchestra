@@ -5,6 +5,11 @@ import type { OpenActivityTask } from './activity-explorer.tsx'
 import { activityTitle } from './activity-title.ts'
 import { EventDetails } from './execution-history.tsx'
 
+function issueTitle(type:string){
+  const title=activityTitle(type)
+  return title==='其他活动记录'?title+' · '+type:title
+}
+
 const labels = { decision:'审批', step:'执行步骤', event:'独立事件', rework:'返工', collaboration:'协作' }
 export function ActivityIssues({items, info, selected, select, stepsOnly, open, related, context, approve}: {
   items: ActivityItem[]; info: ActivityPage; selected?: number; select:(seq:number)=>void
@@ -39,7 +44,7 @@ export function ActivityIssues({items, info, selected, select, stepsOnly, open, 
             if (reader.current && list.current && reader.current.offsetTop<list.current.offsetTop)
               reader.current.focus()
           }}>
-          <strong>{activityTitle(entry.type)}</strong><b>{row.pending?'待审批':labels[row.kind]}</b>
+          <strong>{issueTitle(entry.type)}</strong><b>{row.pending?'待审批':labels[row.kind]}</b>
           <span>{entry.task_title??(entry.run_id?'运行记录':'系统记录')}</span><small>{row.total} 条</small>
         </button>
       </li>
@@ -51,7 +56,7 @@ export function ActivityIssues({items, info, selected, select, stepsOnly, open, 
         <button type="button" disabled={index===items.length-1} onClick={()=>move(index+1)}>下一项</button>
       </div>
       <div aria-live="polite">
-        <h2>{activityTitle(item.type)}</h2>
+        <h2>{issueTitle(item.type)}</h2>
         <p>{item.task_title ?? (run?'运行记录':'系统记录')}</p>
         <p>匹配 {group.total} 条 · {group.first!==item.seq&&<>最早 E{group.first} · </>}最新 E{item.seq}</p>
         <time dateTime={item.occurred_at}>{new Date(item.occurred_at).toLocaleString('zh-CN',{hour12:false})}</time>

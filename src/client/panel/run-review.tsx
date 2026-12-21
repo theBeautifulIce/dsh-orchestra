@@ -1,3 +1,4 @@
+import { FONT_PX } from './tokens.ts'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { operatorStatus } from '../../core/operator-language.ts'
 import type { ResourcesApi } from '../api/resources.ts'
@@ -117,7 +118,7 @@ function Models({ api, taskId, runId, current, model, go }:Props & { go:(id:stri
 const styles=`
 dialog.orc-review{box-sizing:border-box;padding:0 20px 20px;margin:auto;border:0;overflow:auto;overscroll-behavior:contain;
  width:min(96vw,1080px);max-width:98vw;max-height:92dvh;background:var(--orchestra-surface,#fff);
- color:var(--orchestra-ink,#18181b);font:14px/1.55 system-ui,sans-serif;overflow-wrap:anywhere}
+ color:var(--orchestra-ink,#18181b);font:${FONT_PX.body}px/1.55 system-ui,sans-serif;overflow-wrap:anywhere}
 .orc-review::backdrop{background:#10101470;backdrop-filter:blur(3px)}
 .orc-review .orr-head,.orc-review .orr-tools,.orc-review .orr-item{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
 .orc-review .orr-head{position:sticky;top:0;z-index:3;background:#1d1d20;color:white;margin:0 -20px 14px;padding:10px 20px}
