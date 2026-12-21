@@ -95,9 +95,11 @@ export const usageStyles = `
   .run-usage .ru-options button{min-width:44px}
   .run-usage .ru-pages{gap:4px}
 }
-@container run-usage (max-width:370px){
+@container run-usage (max-width:500px){
   .run-usage .ru-pages{display:grid;width:100%;grid-template-columns:34px minmax(45px,64px) auto minmax(40px,1fr) 34px}
-  .run-usage .ru-pages>span:first-child{grid-column:1/-1}
+  .run-usage .ru-pages>span:first-child{grid-column:1/4}
+  .run-usage .ru-pages select{grid-column:4/-1;width:100%;padding-inline:4px}
+  .run-usage .ru-pages button{white-space:nowrap;padding-inline:3px}
   .run-usage .ru-pages input{width:100%;padding-inline:3px}
 }
 `
