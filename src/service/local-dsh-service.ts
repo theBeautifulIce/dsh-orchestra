@@ -413,7 +413,7 @@ export async function openLocalProfileService(host:LocalHost,options:LocalOption
           await adapter.resources.ensureCommands()
         }catch{/* unavailable source is settled by the recovery path, not substituted */}}
       },
-      phase:'S6',tools:{registry,runner},scheduler,preferNamedPipe:true,taskTriggersWritable:false,
+      phase:'S6',collaboration:true,tools:{registry,runner},scheduler,preferNamedPipe:true,taskTriggersWritable:false,
       localExecutionResources:resolve,localSourceResources:resolve,
       assertLocalProfileHttpSource(scope){requireAdapter(scope)},
       resolveHttpHuman(req){

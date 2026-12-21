@@ -617,7 +617,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
       return
     }
     if (req.method === 'GET' && url.pathname === '/v1/collaboration/scopes' && deps.collaboration) {
-      const { as_of_seq, items } = deps.collaboration.listScopes(actor)
+      const { as_of_seq, items } = deps.collaboration.listScopes(actor,localSourceScope)
       sendJson(res, 200, okEnvelope(as_of_seq, { items }))
       return
     }

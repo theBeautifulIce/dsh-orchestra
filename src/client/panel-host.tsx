@@ -27,6 +27,7 @@ export type PanelHostProps = {
   initialLocation?: PanelReceiptLocation
   initialTaskId?: string
   initialTaskAction?: import('./api/types.ts').TaskNextAction
+  embeddedResource?: boolean
   focusOnly?: boolean
   onExitFocus?: () => void
   /** 宿主要求从已发布流程启动前先确认任务计划。 */
@@ -158,6 +159,7 @@ function BoundSource(props: PanelHostProps): ReactElement {
     initialLocation={props.initialLocation}
     initialTaskId={props.initialTaskId}
     initialTaskAction={props.initialTaskAction}
+    embeddedResource={props.embeddedResource}
     focusOnly={props.focusOnly}
     onExitFocus={props.onExitFocus}
     workflowLaunchRequiresPlan={props.workflowLaunchRequiresPlan}

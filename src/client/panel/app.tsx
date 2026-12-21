@@ -67,10 +67,11 @@ export type PanelAppProps = {
   initialRoute?: PanelRoute
   initialWorkflowId?: string
   leaveGuard?: PlanGuard
-  onGlobalNavigate?: (route: GlobalTaskView|'roles'|'mind'|'workflows', lane?: 'attention') => void
+  onGlobalNavigate?: (route: GlobalTaskView|'roles'|'mind'|'workflows'|'collaboration', lane?: 'attention') => void
   initialLocation?: PanelReceiptLocation
   initialTaskId?: string
   initialTaskAction?: TaskDetailScreenProps['initialAction']
+  embeddedResource?: boolean
   focusOnly?: boolean
   onExitFocus?: () => void
   workflowLaunchRequiresPlan?: boolean
@@ -264,7 +265,7 @@ function PanelContents(props: PanelAppProps) {
   ]
 
   function navigate(next: PanelRoute, lane?: 'attention') {
-    if (props.onGlobalNavigate && (isGlobalTaskView(next)||next==='mind'||next==='roles'||next==='workflows')) {
+    if (props.onGlobalNavigate && (isGlobalTaskView(next)||next==='mind'||next==='roles'||next==='workflows'||next==='collaboration')) {
       const open = () => lane ? props.onGlobalNavigate?.(next, lane) : props.onGlobalNavigate?.(next)
       if (props.leaveGuard) open()
       else leavePlan(planGuard, open)
@@ -305,9 +306,12 @@ function PanelContents(props: PanelAppProps) {
   } else if (route === 'activity') {
     screen = <ActivityScreen decision={id=><DecisionInbox key={id} decisionId={id} scopeLabel={props.scopeLabel}
       rework={rework} reworkPlannerEnabled={props.reworkPlannerEnabled} api={api} commands={decisionCommands} reloadVersion={reloadVersion} onSnapshot={onSnapshot}/>} onOpen={openTask} api={api} reloadVersion={reloadVersion} onSnapshot={onSnapshot} />
-  } else if (route === 'collaboration' && props.collaborationEnabled) {
-    screen = <CollaborationScreen client={client} reloadVersion={reloadVersion} onSnapshot={onSnapshot}
-      onOpenRun={(task, run) => { setTaskAction(undefined); setTaskId(task); setTaskRunId(run) }} />
+  } else if (route === 'collaboration' && !props.collaborationEnabled) {
+    screen=<section className="ops-page"><h1>协作核验</h1><p role="status">{connectionPending?'正在核对会话能力…':
+      props.serviceConnected?'当前会话未启用协作核验，请选择其他支持核验的来源。':'无法确认协作核验能力，请检查来源会话的连接。'}</p></section>
+  } else if (route === 'collaboration') {
+    screen = <SettingsDrafts guard={planGuard} name="协作核验"><CollaborationScreen client={client} reloadVersion={reloadVersion} onSnapshot={onSnapshot}
+      onOpenRun={(task, run) => { taskTrigger.current=document.activeElement as HTMLElement;setTaskAction(undefined); setTaskId(task); setTaskRunId(run) }} /></SettingsDrafts>
   } else if (route === 'memory') {
     screen = props.additionalScreens?.memory
       ?? <MemoryPanel api={api} commands={taskCommands} recovery={memoryRecovery} connectionIssue={connectionIssue}
@@ -363,6 +367,7 @@ function PanelContents(props: PanelAppProps) {
 
   return <PanelShell rolesEnabled={!!props.onGlobalNavigate}
     activeRoute={route}
+    embeddedResource={props.embeddedResource}
     navigationHidden={props.focusOnly}
     onNavigate={navigate}
     serviceConnected={props.serviceConnected === true}
@@ -370,12 +375,12 @@ function PanelContents(props: PanelAppProps) {
     protocolMismatch={props.protocolMismatch}
     snapshotStale={snapshotStale}
     streamStatus={streamStatus}
-    collaborationEnabled={props.collaborationEnabled}
+    collaborationEnabled={props.collaborationEnabled || !!props.onGlobalNavigate}
     settingsSections={settingsSections}
   >{props.focusOnly && route === 'tasks' ? null : screen}
     {taskId && <TaskDetailScreen rework={rework} modelEscalation={modelEscalation} reworkPlannerEnabled={props.reworkPlannerEnabled} key={taskId + ':' + (taskRunId ?? '')} api={api} taskId={taskId} initialRunId={taskRunId} initialAction={taskAction} onBack={() => {
       setTaskId(null)
-      if(props.focusOnly && route !== 'activity'){props.onExitFocus?.();return}
+      if(props.focusOnly && route !== 'activity' && route!=='collaboration'){props.onExitFocus?.();return}
       taskTrigger.current?.focus({ preventScroll: true })
     }} taskCommands={taskCommands} triggerCommands={writableTriggers} onArchiveChanged={() => setReloadVersion((version) => version + 1)}
       onOpenDecision={openDecision}

@@ -368,3 +368,26 @@ it.each(['switch', 'store', 'unmount', 'batched', 'rename'] as const)(
     }
   },
 )
+
+it.each([true,false])('global verification uses the selected session capability (%s)',async enabled=>{
+  const sessions={list:store<SessionSnapshot>({byId:{'session-test':selectedRow}})}
+  const workspaces={list:store(initialWorkspaces)}
+  const reads:string[]=[]
+  vi.stubGlobal('fetch',async(input:RequestInfo|URL)=>{
+    const url=new URL(String(input),'http://localhost')
+    const path=url.searchParams.get('path')??''
+    if(path.startsWith('/v1/collaboration/'))reads.push(url.searchParams.get('sessionId')!)
+    const data=url.searchParams.get('scope')==='task-center'
+      ?{items:[],workspaces:[],decisions:[],lane_counts:{},total:0,pending_decisions:0,ledger_count:1,unavailable_ledgers:0,captured_at:'2026-12-19T15:00:00Z'}
+      :path==='/health'?{ok:true,phase:'S6',collaboration_enabled:enabled}:page([])
+    return Response.json({ok:true,schema_version:1,as_of_seq:0,data})
+  })
+  const view=await renderPanel(<DshLocalPanel sessions={sessions} workspaces={workspaces}/>)
+  try{
+    await view.click(view.findAll('button').find(b=>b.textContent==='协作核验')!)
+    await view.flush()
+    expect(view.text()).toContain(enabled?'还没有协作范围':'当前会话未启用协作核验')
+    expect(view.findAll('.ops-shell-header')).toHaveLength(1)
+    expect(reads).toEqual(enabled?['session-test']:[])
+  }finally{view.unmount();vi.unstubAllGlobals()}
+})

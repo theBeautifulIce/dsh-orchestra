@@ -1,3 +1,4 @@
+import { scopeSources } from './collaboration-source.ts'
 import { OrchError } from '../core/errors.ts'
 import { makeTx, type Db, type Tx } from '../infra/sqlite/driver.ts'
 import { isProfileLedger } from './local-profile-authority.ts'
@@ -10,7 +11,7 @@ import { assertProfileOperationAccess } from './local-profile-operations.ts'
  * active source independently of persisted ownership on every invocation. */
 export type LocalProfileHttpGateway = { db:Db; assertCurrent:(scope:string)=>void }
 const denied=()=>new OrchError('FORBIDDEN','当前任务来源未获准执行此操作')
-type Target = 'task'|'plan'|'run'|'node'|'artifact'|'decision'|'attestation'|'evidence'|'rework'|'verification'|'material'|'workflow'|'operation'
+type Target = 'task'|'plan'|'run'|'node'|'artifact'|'decision'|'attestation'|'evidence'|'rework'|'verification'|'verificationScope'|'verificationAction'|'material'|'workflow'|'operation'
 const lookup:Record<Exclude<Target,'workflow'|'operation'>,string>={
   task:'SELECT source_scope FROM local_task_sources WHERE task_id=?',
   plan:'SELECT source_scope FROM local_plan_sources WHERE plan_id=?',
@@ -21,6 +22,8 @@ const lookup:Record<Exclude<Target,'workflow'|'operation'>,string>={
   attestation:'SELECT t.source_scope FROM attestations a JOIN runs r USING(run_id) JOIN local_task_sources t USING(task_id) WHERE a.attestation_id=?',
   evidence:'SELECT t.source_scope FROM tool_executions e JOIN node_runs n USING(node_run_id) JOIN runs r USING(run_id) JOIN local_task_sources t USING(task_id) WHERE e.execution_id=?',
   rework:'SELECT t.source_scope FROM rework_requests q JOIN runs r USING(run_id) JOIN local_task_sources t USING(task_id) WHERE q.request_id=?',
+  verificationScope:'SELECT source_scope FROM ('+scopeSources+') WHERE scope_id=?',
+  verificationAction:'SELECT s.source_scope FROM collaboration_requests q JOIN ('+scopeSources+') s USING(scope_id) WHERE q.request_id=?',
   verification:'SELECT t.source_scope FROM collaboration_requests q JOIN node_runs n ON n.node_run_id=q.target_node_run_id JOIN runs r USING(run_id) JOIN local_task_sources t USING(task_id) WHERE q.request_id=?',
   material:'SELECT p.source_scope FROM plan_materials m JOIN local_plan_sources p ON p.plan_id=m.draft WHERE m.id=?',
 }
@@ -33,6 +36,11 @@ const S=(...query:Ref[]):Rule=>({query,scopedQuery:true})
 // server never makes it available to a shared profile. Lists in this map must
 // already apply a scoped predicate before pagination, not after the response.
 const rules:Readonly<Record<string,Rule>>={
+ 'GET /v1/collaboration/scopes':S(),
+ 'GET /v1/collaboration/scopes/get':Q(['scope_id','verificationScope']),
+ 'POST /v1/collaboration/scopes':{arrays:[['node_run_ids','node']]},
+ 'POST /v1/collaboration/review':R(['request_id','verificationAction']),
+ 'POST /v1/collaboration/reassign':R(['request_id','verificationAction'],['target_node_run_id','node']),
  'GET /v1/tasks':S(), 'GET /v1/workspace/overview':S(),
  'GET /v1/tasks/get':Q(['task_id','task']), 'POST /v1/tasks/archive':R(['task_id','task']),
  'GET /v1/tasks/recovery-preview':Q(['task_id','task'],['run_id','run']),

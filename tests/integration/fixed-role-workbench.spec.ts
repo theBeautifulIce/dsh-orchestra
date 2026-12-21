@@ -1,3 +1,5 @@
+import { authorizeLocalProfileHttp } from '../../src/service/local-profile-http.ts'
+import { createCollaborationHost } from '../../src/service/collaboration.ts'
 import { createHash } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir, userInfo } from 'node:os'
@@ -803,4 +805,80 @@ for(const changed of [false,true]) it('undo across repaired over-limit history s
   if(changed)expect(undo).toThrow('已被再次修改')
   else expect(undo()).toBe(5)
  }finally{await f.close()}
+})
+
+it('keeps verification within one live origin for the profile owner even with historic mixed membership',async()=>{
+  const f=await setup()
+  try{
+    const gateway={db:f.db,assertCurrent:(source:string)=>{if(source!==f.alpha&&source!==f.beta)throw Error()}}
+    const host=createCollaborationHost(f.db,deriveLedgerSecret(master,f.authority.identity))
+    const can=(source:string,method:string,path:string,body?:object)=>authorizeLocalProfileHttp(gateway,source,method,
+      new URL('http://localhost/v1/collaboration/'+path),body)
+    withTx(f.db,tx=>{
+      for(const [source,name] of [[f.alpha,'a'],[f.alpha,'b'],[f.beta,'c']] as const)
+        originalTask(tx,source,name,[{node:'n',role:uuidv7(),status:'started'}],'running')
+    })
+    const base={operation_id:uuidv7(),node_run_ids:['a-run-n','b-run-n'],title:'两份稿件核验',ttl_minutes:60}
+    const mixed={...base,node_run_ids:['a-run-n','c-run-n']}
+    expect(()=>can(f.alpha,'POST','scopes',mixed)).toThrow()
+    expect(()=>host.createScope(mixed,operator,now)).toThrow()
+    expect(f.db.raw.prepare('SELECT count(*) n FROM collaboration_scopes').get()).toEqual({n:0})
+    expect(can(f.alpha,'POST','scopes',base)).toBe(f.alpha)
+    const first=host.createScope(base,operator,now)
+    expect(host.createScope(base,operator,now)).toEqual(first)
+    expect(host.listScopes(operator).items).toHaveLength(0)
+    expect(host.listScopes(operator,f.alpha).items).toEqual([first])
+    expect(host.listScopes(operator,f.beta).items).toHaveLength(0)
+    const detail='scopes/get?scope_id='+first.scope_id
+    expect(can(f.alpha,'GET',detail)).toBe(f.alpha)
+    expect(()=>can(f.beta,'GET',detail)).toThrow()
+    expect(()=>can(f.alpha,'GET',detail+'&scope_id=other')).toThrow()
+    expect(()=>can(f.alpha,'POST','reassign',{target_node_run_id:'c-run-n',request_id:'missing'})).toThrow()
+    withTx(f.db,tx=>tx.run('INSERT INTO collaboration_members(scope_id,node_run_id) VALUES(?,?)',[first.scope_id,'c-run-n']))
+    expect(host.listScopes(operator,f.alpha).items).toHaveLength(0)
+    expect(()=>can(f.alpha,'GET',detail)).toThrow()
+    expect(()=>host.getScope(first.scope_id,operator,now)).toThrow()
+    const binding=f.db.raw.prepare("SELECT node_run_id,attempt,action_generation FROM node_runs WHERE node_run_id='a-run-n'").get()
+    expect(()=>host.listMemberships(binding as Parameters<typeof host.listMemberships>[0],now)).toThrow(/来源/)
+  }finally{await f.close()}
+})
+
+it('opens verification through the registered profile service, checks the source and reads back one scope',async()=>{
+  const f=await setup(),host=new Context()
+  let handler!: (req:Request)=>Promise<Response>
+  const agents=f.workspaces.map(w=>({session:{id:w.sessionIds[0],header:{cwd:w.path}},model:{current:()=>({provider:'fixture',model:'reviewer'})}}))
+  const find=(id:string)=>agents.find(a=>a.session.id===id)
+  host.provide('connection',{fetch:{register(route:{fetch:typeof handler}){handler=route.fetch}}})
+  host.provide('workspaceRegistry',f.registry)
+  host.provide('profileContext',{name:'desktop',dir:f.authority.profilePath})
+  host.provide('credentials',{modifyRecord:async()=>({kind:'grant',payload:master})})
+  host.provide('agents',{get:find});host.provide('tools',{})
+  host.provide('agentDefaultModel',{currentSelection:()=>({provider:'fixture',model:'reviewer'})})
+  host.provide('llm',{})
+  host.provide('sessionController',{resolveAgent:async(id:string)=>({agent:find(id)}),modelCatalog:async()=>({groups:[{id:'fixture',models:[{id:'reviewer'}]}]})})
+  const plugin=host.plugin(ctx=>installLocalDshHost(ctx,localDshHostConfig.parse({local:{enabled:true,dataDirectory:f.directory}}).local,serveDshOrchestra,true))
+  const call=(workspaceId:string,path:string,body?:object)=>handler(new Request('http://dsh.internal/api/orchestra.request?'+
+    new URLSearchParams({workspaceId,sessionId:workspaceId+'-session',path}),{
+    method:body?'POST':'GET',headers:{host:'localhost','x-orchestra-request':'1','content-type':'application/json'},
+    ...(body&&{body:JSON.stringify(body)}),
+  }))
+  try{
+    withTx(f.db,tx=>{
+      for(const [source,name] of [[f.alpha,'a'],[f.beta,'b']] as const)
+        originalTask(tx,source,name,['first','second'].map(node=>({node,role:uuidv7(),status:'started'})),'running')
+    })
+    await plugin.await();await expect.poll(()=>typeof handler).toBe('function')
+    expect(await (await call('alpha','/health')).json()).toMatchObject({ok:true,data:{collaboration_enabled:true}})
+    const path='/v1/collaboration/scopes'
+    const create={title:'复核发布说明',node_run_ids:['a-run-first','a-run-second'],ttl_minutes:60,operation_id:uuidv7()}
+    expect((await call('beta',path,create)).status).toBe(403)
+    const result=await (await call('alpha',path,create)).json()
+    expect(result).toMatchObject({ok:true,data:{title:create.title}})
+    expect(await (await call('alpha',path,create)).json()).toMatchObject({data:result.data})
+    expect(await (await call('alpha',path)).json()).toMatchObject({data:{items:[result.data]}})
+    expect(await (await call('beta',path)).json()).toMatchObject({data:{items:[]}})
+    const detail=path+'/get?scope_id='+result.data.scope_id
+    expect((await call('beta',detail)).status).toBe(403)
+    expect(await (await call('alpha',detail)).json()).toMatchObject({data:{members:[{taskTitle:'a'},{taskTitle:'a'}]}})
+  }finally{await plugin.dispose();await f.close()}
 })

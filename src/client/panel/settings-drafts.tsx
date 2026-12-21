@@ -6,7 +6,7 @@ type PendingExit = { go: () => void; keep?: () => void }
 type State = 'editing' | 'saving' | 'unconfirmed'
 const Changes = createContext<((label: string, state?: State) => void) | null>(null)
 
-export function SettingsDrafts({ guard, children }: { guard: PlanGuard; children: ReactNode }) {
+export function SettingsDrafts({ guard, children, name='设置' }: { guard: PlanGuard; children: ReactNode; name?:string }) {
   const [changes, setChanges] = useState(() => new Map<string, State>())
   const update = useCallback((label: string, state?: State) => {
     setChanges(previous => {
@@ -38,18 +38,18 @@ export function SettingsDrafts({ guard, children }: { guard: PlanGuard; children
     {children}
     {exit && <dialog ref={dialog} aria-labelledby="settings-exit-title" onCancel={stay}
       style={{ maxWidth:'min(420px,90vw)', background:COLOR.surface, color:'inherit', border:'1px solid currentColor' }}>
-      <h3 id="settings-exit-title">离开设置？</h3>
+      <h3 id="settings-exit-title">离开{name}？</h3>
       <div aria-live="polite">
         {changes.size === 0 && <p>当前没有未保存的修改。</p>}
-        {editing && <p>尚未保存的修改将丢失。请核对以下设置。</p>}
+        {editing && <p>尚未保存的修改将丢失。请核对以下{name}。</p>}
         {changes.size > 0 && <ul>{Array.from(changes, ([label, state]) => <li key={label}>{label} · {
           state === 'editing' ? '未保存' : state === 'saving' ? '正在提交' : '保存结果待核实'
         }</li>)}</ul>}
         {pending && <p>离开不会撤销提交。请返回原会话核对结果。</p>}
       </div>
       <div className="ops-actions">
-        <button type="button" className="ops-button ops-button--primary" onClick={stay}>{editing ? '继续编辑' : '留在设置'}</button>
-        <button type="button" className="ops-button" onClick={() => { setExit(undefined); exit.go() }}>{editing ? '放弃并离开' : '离开设置'}</button>
+        <button type="button" className="ops-button ops-button--primary" onClick={stay}>{editing ? '继续编辑' : '留在'+name}</button>
+        <button type="button" className="ops-button" onClick={() => { setExit(undefined); exit.go() }}>{editing ? '放弃并离开' : '离开'+name}</button>
       </div>
     </dialog>}
   </Changes.Provider>

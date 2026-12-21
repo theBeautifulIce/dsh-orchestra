@@ -142,7 +142,7 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
    if(tab==='results'||tab==='deliveries')setResultTab(tab);else setApprovalTab(tab)
  }
  const [sourceRoute,setSourceRoute]=useState<{route:PanelRoute; fetcher:FetchLike}>()
- const [resourceRoute,setResourceRoute]=useState<'memory'|'workflows'|'settings'|'activity'>(),[chosenSource,setChosenSource]=useState('')
+ const [resourceRoute,setResourceRoute]=useState<'memory'|'workflows'|'settings'|'activity'|'collaboration'>(),[chosenSource,setChosenSource]=useState('')
  const resourceSource=resourceSources.find(s=>s.id===chosenSource)
  const sourceLabel=resourceSources.find(s=>s.active)?.label ?? '当前选定会话'
  const receiptRequest=useRef<AbortController | null>(null)
@@ -230,6 +230,12 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
  const backLabel = resourceRoute==='workflows'?'返回运行记录':directory==='mind'?'返回主脑':directory==='teams'?'返回团队管理':showRoles?'返回角色管理':route === 'results' ? '返回结果管理' : route === 'overview' ? '返回总览' : route === 'decisions' ? '返回审批中心' : route === 'effects' ? '返回操作核验' : taskLane ? '返回待处理任务' : '返回全部任务'
  function openSource(next: PanelRoute) {
    dismissReceipt()
+   if(next==='collaboration'){
+     setSourceRoute(undefined)
+     setResourceRoute(next)
+     setChosenSource(resourceSources.find(s=>s.active)?.id??'')
+     return
+   }
    if (sourceFetcher) setSourceRoute({route:next, fetcher:sourceFetcher})
    else if(next==='memory'||next==='settings'||next==='activity'){setResourceRoute(next);setChosenSource('')}
    else setReceiptError('此来源工具需要活动会话；全局总览、任务及审批查询仍可使用。')
@@ -289,7 +295,7 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
      </TeamPlanContext.Provider>:<p role="status">{resourceSources.length?'请选择本次使用的工作区与会话。':'请先在 DSH 打开工作区会话，原团队不会改变。'}</p>}
    </div>
  }
- if(directory&&!readTarget&&!manage&&!(sourceRoute&&sourceRoute.fetcher===sourceFetcher))return <PanelShell rolesEnabled activeRoute={directory==='mind'?'mind':'roles'} onNavigate={navigate} serviceConnected={confirmedIndex}>
+ if(directory&&!readTarget&&!manage&&!(sourceRoute&&sourceRoute.fetcher===sourceFetcher))return <PanelShell rolesEnabled collaborationEnabled activeRoute={directory==='mind'?'mind':'roles'} onNavigate={navigate} serviceConnected={confirmedIndex}>
    {directory==='roles'?<RoleManager startAssistant={startAssistant} leaveGuard={roleLeave} initialRole={member} onTeams={id=>{
      if(id||!member)filterTeams(id?{filter:'',limit:10,status:'',id}:undefined)
      setStartAssistant(false);selectMember(undefined);setDirectory('teams')
@@ -323,18 +329,18 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
  </PanelShell>
  if(resourceRoute==='workflows'&&!readTarget&&!manage)return <GlobalWorkflows resume={catalogBookmark} onNavigate={navigate}
    sources={resourceSources} clientCommands={clientCommands} onOpenRun={(origin,taskId,runId,bookmark)=>{saveCatalog(bookmark);read({origin,taskId,runId})}}/>
- if(resourceRoute==='settings'&&!sourceFetcher)return <PanelShell rolesEnabled activeRoute="settings" onNavigate={navigate} serviceConnected={confirmedIndex}>
+ if(resourceRoute==='settings'&&!sourceFetcher)return <PanelShell rolesEnabled collaborationEnabled activeRoute="settings" onNavigate={navigate} serviceConnected={confirmedIndex}>
    <section className="ops-page ops-settings-page"><header className="ops-page-header"><div><h1>设置</h1>
      <p className="ops-meta">打开工作区会话后可配置该会话的模型和执行方式。</p>
    </div></header><div className="ops-settings-section"><PluginUpdates/><DisplayPreferenceSettings/>{archiveLink}</div></section>
  </PanelShell>
- if((resourceRoute==='memory'||resourceRoute==='activity')&&!sourceFetcher)return <PanelShell rolesEnabled activeRoute={resourceRoute} onNavigate={navigate} serviceConnected={confirmedIndex} streamStatus="polling">
-   <section className="ops-page ops-resource-page"><h1>{resourceRoute==='memory'?'记忆管理':'事件日志'}</h1>
+ if(resourceRoute==='collaboration'||((resourceRoute==='memory'||resourceRoute==='activity')&&!sourceFetcher))return <PanelShell rolesEnabled collaborationEnabled activeRoute={resourceRoute} onNavigate={navigate} serviceConnected={confirmedIndex} streamStatus="polling">
+   <section className="ops-page ops-resource-page">{resourceRoute==='collaboration'?(resourceSource?null:<><h1>协作核验</h1><p>选择一个来源会话，查看核验请求或建立协作范围。不同来源的步骤不能合并。</p></>):<h1>{resourceRoute==='memory'?'记忆管理':'事件日志'}</h1>}
      {resourceRoute==='activity'&&<Supervision label="全局交接审批记录"/>}
-     <ResourcePicker sources={resourceSources} selected={resourceSource} onChange={setChosenSource} />
+     <ResourcePicker sources={resourceSources} selected={resourceSource} onChange={id=>leavePlan(roleLeave,()=>setChosenSource(id))} />
      {!resourceSources.length&&<p>在 DSH 打开一个工作区会话后，即可查看该来源的记录。</p>}
      {resourceSource&&<PanelHost key={resourceRoute+resourceSource.id} baseUrl={localPanelBase} fetcher={resourceSource.fetcher} initialRoute={resourceRoute}
-       focusOnly onExitFocus={()=>setResourceRoute(undefined)} scopeLabel={resourceSource.label} workflowLaunchRequiresPlan clientCommands={clientCommands}/>}
+       focusOnly embeddedResource leaveGuard={roleLeave} onExitFocus={()=>setResourceRoute(undefined)} scopeLabel={resourceSource.label} workflowLaunchRequiresPlan clientCommands={clientCommands}/>}
    </section></PanelShell>
  if(manage)return <ManageTarget target={manage} backLabel={backLabel} onBack={back} onRead={()=>read(manage)} clientCommands={clientCommands}/>
  if(sourceRoute && sourceRoute.fetcher===sourceFetcher)return <div className="local-center-focus" data-orchestra-style={preferences.panelStyle} data-density={preferences.density}>
@@ -349,7 +355,7 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
      focusOnly={directory==='mind'} onGlobalNavigate={navigate} scopeLabel={sourceLabel} leaveGuard={roleLeave}
      workflowLaunchRequiresPlan clientCommands={clientCommands}/>
  </div>
- return <PanelShell rolesEnabled activeRoute={directory==='mind'?'mind':route} onNavigate={navigate} serviceConnected={confirmedIndex} snapshotStale={!!error || unreadableIndex} streamStatus="polling">
+ return <PanelShell rolesEnabled collaborationEnabled activeRoute={directory==='mind'?'mind':route} onNavigate={navigate} serviceConnected={confirmedIndex} snapshotStale={!!error || unreadableIndex} streamStatus="polling">
  <style>{TASK_WORKSPACE_CSS}</style><style>{css}</style>
  {showArchive?<LegacyArchive backLabel={backLabel} onClose={()=>{dismissReceipt();setShowArchive(false)}}/>:readTarget?<ReadTarget backLabel={backLabel} key={JSON.stringify([readTarget.origin.ledger_id,readTarget.taskId,readTarget.runId,readTarget.decisionId,readTarget.nodeRunId])} target={readTarget} onBack={()=>{dismissReceipt();setReadTarget(undefined)}} onManage={(runId,action)=>beginManage({...readTarget,runId:runId??readTarget.runId,action:action??readTarget.action})}/>:route==='overview'?<GlobalOverview resume={overviewMark} remember={mark=>{saveOverview(mark);setPage(EMPTY);setPending(true)}} apiFor={apiFor} page={page} error={error} pending={pending} hasSource={!!sourceFetcher} onRetry={()=>setRefreshNonce(n=>n+1)} onNavigate={navigateFromOverview} onOpen={open} originLabel={originLabel}>
    {receiptError && <p role="alert">{receiptError}</p>}

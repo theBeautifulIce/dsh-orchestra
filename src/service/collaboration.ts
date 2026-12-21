@@ -1,3 +1,5 @@
+import { checkScopeSource, scopeSources } from './collaboration-source.ts'
+import { isProfileLedger } from './local-profile-authority.ts'
 import { z } from 'zod'
 import { OrchError } from '../core/errors.ts'
 import { uuidv7 } from '../core/ids.ts'
@@ -6,7 +8,7 @@ import { appendEvent } from '../infra/db/ledger.ts'
 import { withTx, type Db, type Tx } from '../infra/sqlite/driver.ts'
 import { requestHashOf, runIdempotentCommand, UUID_V7_RE } from './commands/idempotency.ts'
 import { readStrongEvidence } from './queries/evidence.ts'
-import { readRunNodeDisplay } from './queries/nodes.ts'
+import { readNodeAssignees, readRunNodeDisplay } from './queries/nodes.ts'
 import { withReadTx, type ReadTx } from './queries/read-tx.ts'
 
 export type CollaborationBinding = { node_run_id: string; attempt: number; action_generation: number }
@@ -79,6 +81,7 @@ function boundNode(tx: ReadTx, binding: CollaborationBinding): ActiveNode {
 function loadScope(tx: ReadTx, scopeId: string, actor?: string): Scope {
   const scope = tx.get<Scope>('SELECT * FROM collaboration_scopes WHERE scope_id = ?', [scopeId])
   if (!scope || (actor !== undefined && scope.owner_actor !== actor)) throw new OrchError('NOT_FOUND', '协作范围不存在')
+  checkScopeSource(tx,scopeId)
   return scope
 }
 function loadFinding(tx: ReadTx, findingId: string): Finding {
@@ -167,7 +170,13 @@ export function createCollaborationHost(db: Db, secret: string) {
       }, () => {
         const scopeId = 'scope_' + uuidv7()
         const expiresAt = expiry(now, body.ttl_minutes)
+        const profile=isProfileLedger(tx)
         for (const member of nodeRunIds) {
+          if(profile&&!tx.get(`SELECT 1 FROM node_runs n JOIN runs r USING(run_id) JOIN tasks t USING(task_id)
+            WHERE n.node_run_id=? AND n.node_type='agent' AND n.replacement_node_run_id IS NULL
+            AND n.status IN ('queued','leased','dispatched','started','verifying') AND n.cancel_requested_at IS NULL
+            AND t.current_run_id=r.run_id AND r.status='running' AND r.cancel_requested_at IS NULL`,[member]))
+            throw new OrchError('FORBIDDEN','只能选择当前运行中未结束的智能体步骤，请刷新后重选。')
           if (!tx.get('SELECT 1 FROM node_runs WHERE node_run_id = ?', [member])) {
             throw new OrchError('NOT_FOUND', '授权执行主体不存在', { node_run_id: member })
           }
@@ -181,9 +190,12 @@ export function createCollaborationHost(db: Db, secret: string) {
         return loadScope(tx, scopeId)
       }).result)
     },
-    listScopes(actor: string) {
+    listScopes(actor: string, source?:string) {
       return withReadTx(db, ({ tx, as_of_seq }) => ({
-        items: tx.all<Scope>('SELECT * FROM collaboration_scopes WHERE owner_actor = ? ORDER BY created_at DESC,scope_id DESC LIMIT 100', [actor]),
+        items: isProfileLedger(tx)
+          ? tx.all<Scope>('SELECT c.* FROM collaboration_scopes c JOIN ('+scopeSources+') b USING(scope_id) '+
+            'WHERE c.owner_actor=? AND b.source_scope=? ORDER BY c.created_at DESC,c.scope_id DESC LIMIT 100',[actor,source??null])
+          : tx.all<Scope>('SELECT * FROM collaboration_scopes WHERE owner_actor = ? ORDER BY created_at DESC,scope_id DESC LIMIT 100', [actor]),
         as_of_seq,
       }))
     },
@@ -194,9 +206,14 @@ export function createCollaborationHost(db: Db, secret: string) {
         const memberStates: MemberState[] = members.map((member) => ({ ...member, ...readNode(tx, member.node_run_id)! }))
         const titlesByRun = new Map([...new Set(members.map((member) => member.run_id))]
           .map((runId) => [runId, readRunNodeDisplay(tx, runId).nodes]))
-        const participants = members.map((member) => {
+        const assignments=new Map([...titlesByRun.keys()].map(run=>[run,readNodeAssignees(tx,run)]))
+        const profile=isProfileLedger(tx)
+        const participants = members.map((member,index) => {
           const title = titlesByRun.get(member.run_id)?.get(member.node_id)?.title.trim()
-          return { ...member, ...(title ? { title } : {}) }
+          const who=profile?assignments.get(member.run_id)?.({...memberStates[index]!}):undefined
+          const taskTitle=profile?tx.get<{title:string}>('SELECT title FROM tasks WHERE task_id=?',[member.task_id])?.title:undefined
+          return { ...member, ...(title ? { title } : {}),...(taskTitle&&{taskTitle}),
+            ...(who?.kind==='role'&&{role:who.name}) }
         })
         const findings = tx.all<Finding>('SELECT ' + FINDING_FIELDS + ' FROM collaboration_findings WHERE scope_id = ? ORDER BY created_at DESC,finding_id DESC', [scopeId])
         const requests = tx.all<VerificationRow>(REQUEST_FIELDS + ' WHERE scope_id = ? ORDER BY created_at DESC,request_id DESC', [scopeId]).map(verificationView)
@@ -353,6 +370,7 @@ export function createCollaborationHost(db: Db, secret: string) {
           + 'WHERE m.node_run_id = ? AND s.expires_at > ? ORDER BY s.created_at DESC,s.scope_id DESC LIMIT 100',
           [node.node_run_id, now],
         )
+        for(const row of scopes)checkScopeSource(tx,row.scope_id)
         return { items: scopes.map((scope) => ({ ...scope, members: readMembers(tx, scope.scope_id) })), as_of_seq }
       })
     },
@@ -365,6 +383,7 @@ export function createCollaborationHost(db: Db, secret: string) {
           + "OR (target_attempt = ? AND target_generation = ?)) ORDER BY created_at,request_id LIMIT 100",
           [node.node_run_id, now, node.attempt, node.action_generation],
         ).map(verificationView)
+        for(const row of requests)checkScopeSource(tx,row.scope_id)
         return { items: requests.map((request) => ({ request, finding: loadFinding(tx, request.finding_id) })), as_of_seq }
       })
     },
@@ -374,6 +393,7 @@ export function createCollaborationHost(db: Db, secret: string) {
         const findings = tx.all<Finding>('SELECT ' + FINDING_FIELDS + ' FROM collaboration_findings '
           + 'WHERE source_node_run_id = ? AND source_attempt = ? AND source_generation = ? ORDER BY created_at DESC,finding_id DESC LIMIT 100',
         [node.node_run_id, node.attempt, node.action_generation])
+        for(const row of findings)checkScopeSource(tx,row.scope_id)
         return { items: findings.map((finding) => ({
           finding,
           requests: tx.all<VerificationRow>(REQUEST_FIELDS + ' WHERE finding_id = ? ORDER BY created_at,request_id', [finding.finding_id]).map(verificationView),
@@ -385,6 +405,7 @@ export function createCollaborationHost(db: Db, secret: string) {
       return withTx(db, (tx) => {
         const node = boundNode(tx, binding)
         const request = loadRequest(tx, body.request_id)
+        checkScopeSource(tx,request.scope_id)
         if (request.target_node_run_id !== node.node_run_id) throw new OrchError('FORBIDDEN', '当前执行主体与请求绑定的接收方不一致')
         if (request.status === 'withdrawn') throw new OrchError('RESOLUTION_NOT_AVAILABLE', '该核验请求已撤回')
         return runIdempotentCommand(tx, {

@@ -84,7 +84,7 @@ export function GlobalWorkflows({ resume, onNavigate, sources, clientCommands, o
 
   // The task index stops polling on this route. Only the catalog response
   // describes this read connection. The editor has its own PanelHost.
-  const render = (content: ReactNode) => <PanelShell rolesEnabled activeRoute="workflows" onNavigate={onNavigate}
+  const render = (content: ReactNode) => <PanelShell rolesEnabled collaborationEnabled activeRoute="workflows" onNavigate={onNavigate}
     serviceConnected={!!page} connectionPending={!page && !error}>{content}</PanelShell>
 
   // Write tools use only an explicitly opened, independently guarded host

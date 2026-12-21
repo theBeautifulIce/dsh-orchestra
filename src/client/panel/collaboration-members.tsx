@@ -20,6 +20,8 @@ export function CollaborationMembers({ client, selected, onChange, disabled }: {
   const [cursor, setCursor] = useState<string>()
   const [next, setNext] = useState<string | null>(null)
   const [run, setRun] = useState('')
+  const [pages,setPages]=useState<string[]>([])
+  const [more,setMore]=useState<string>()
   const [nodes, setNodes] = useState<NodeRunView[]>()
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
@@ -46,11 +48,16 @@ export function CollaborationMembers({ client, selected, onChange, disabled }: {
     if (!run) return
     let current = true
     setNodes(undefined)
-    void client.get<{ items: NodeRunView[] }>('/v1/node-runs', { run_id: run, limit: 200 }).then(({ data }) => {
-      if (current) setNodes(data.items.filter((item) => item.run_id === run))
+    setMore(undefined)
+    setError('')
+    void client.get<{ items: NodeRunView[];next_cursor?:string }>('/v1/node-runs', { run_id: run, limit: 12,cursor:pages.at(-1) }).then(({ data }) => {
+      if (!current)return
+      if(data.items.some(item=>item.run_id!==run))throw Error()
+      setNodes(data.items)
+      setMore(data.next_cursor||undefined)
     }).catch(() => { if (current) setError('步骤读取失败。') })
     return () => { current = false }
-  }, [client, run, retry])
+  }, [client, run, pages, retry])
 
   const remove = (id: string) => onChange(selected.filter((member) => member.id !== id))
   const eligible = nodes?.filter((item) => item.node_type === 'agent') ?? []
@@ -58,7 +65,7 @@ export function CollaborationMembers({ client, selected, onChange, disabled }: {
   return <fieldset disabled={disabled} className="ops-stack">
     <legend>哪些执行步骤可以相互核验？</legend>
     <label>任务运行 <select className="ops-field" value={run} onChange={(event) => {
-      setRun(event.target.value); setNodes(undefined); setError('')
+      setRun(event.target.value); setPages([]);setMore(undefined);setNodes(undefined); setError('')
     }}>
       <option value="">{loading ? '读取运行中…' : '选择任务的一次运行'}</option>
       {runs.map((item) => <option key={item.run_id} value={item.run_id}>
@@ -69,10 +76,15 @@ export function CollaborationMembers({ client, selected, onChange, disabled }: {
     {error && <p role="alert" data-orchestra-motion="notice">{error} <button className="ops-button" type="button" onClick={() => setRetry((value) => value + 1)}>重新读取</button></p>}
     {run && !nodes && !error && <p role="status">正在读取本次运行的步骤…</p>}
     {run && nodes && eligible.length === 0 && <p>本页没有可选的智能体步骤。</p>}
-    {run && nodes?.length === 200 && <p>当前列出前 200 条中的智能体步骤。后续步骤可通过下方的节点运行 ID 添加。</p>}
+    {run && (!!pages.length||more)&& <div className="ops-actions">
+      <button className="ops-button" type="button" disabled={!pages.length} onClick={()=>setPages(pages.slice(0,-1))}>上一页步骤</button>
+      <span>第 {pages.length+1} 页</span>
+      <button className="ops-button" type="button" disabled={!more} onClick={()=>more&&setPages([...pages,more])}>下一页步骤</button>
+    </div>}
     {run && eligible.map((item) => {
       const checked = selected.some((member) => member.id === item.node_run_id)
-      const name = names.get(item.node_run_id)!
+      const role=item.assignee?.kind==='role'?item.assignee.name:''
+      const name=names.get(item.node_run_id)!+(role?' · '+role:'')
       return <label key={item.node_run_id}><input type="checkbox" checked={checked} disabled={!checked && selected.length >= 16}
         onChange={() => checked ? remove(item.node_run_id) : onChange([...selected, {
           id: item.node_run_id, label: (runs.find((r) => r.run_id === run)?.task_title || run) + ' / ' + name + ' · 第 ' + item.attempt + ' 次',

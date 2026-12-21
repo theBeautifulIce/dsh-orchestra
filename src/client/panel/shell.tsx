@@ -37,6 +37,7 @@ type SettingsSection = { id: string; label: string }
 export type PanelShellProps = {
   activeRoute: PanelRoute
   navigationHidden?: boolean
+  embeddedResource?: boolean
   onNavigate: (route: PanelRoute) => void
   serviceConnected: boolean
   connectionPending?: boolean
@@ -126,6 +127,14 @@ export function PanelShell(props: PanelShellProps) {
     : isStale ? '数据可能已过期' : props.streamStatus === 'polling' ? '轮询更新' : props.streamStatus === 'live' ? '实时更新' : '服务已连接'
   const commandsEnabled = props.serviceConnected && !isStale && !pending
   const commandsUnavailableReason = pending || !props.serviceConnected ? stateLabel : COPY.staleNotice
+  if (props.embeddedResource) {
+    return <CommandsEnabledContext.Provider value={{ enabled: commandsEnabled, reason: commandsUnavailableReason }}>
+      <div ref={viewport} data-panel-route={props.activeRoute}>
+        <p role="status" className="ops-meta">来源会话 · {stateLabel}{!pending && !commandsEnabled && ' · '+COPY.staleNotice}</p>
+        {props.children}
+      </div>
+    </CommandsEnabledContext.Provider>
+  }
   return <CommandsEnabledContext.Provider value={{ enabled: commandsEnabled, reason: commandsUnavailableReason }}>
     <div ref={viewport} className="ops-panel-viewport" data-orchestra-style={preferences.panelStyle} data-density={preferences.density} style={appStyle}>
       <style>{PANEL_LAYOUT_CSS}</style>
