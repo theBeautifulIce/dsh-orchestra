@@ -788,3 +788,9 @@ G1–G5 签署依赖的专项从 `01b3571` 开始。候选范围、默认联检�
 | 轮次 | 候选 | 结论 | P0 | P1 | P2 |
 | --- | --- | --- | --- | --- | --- |
 | [第 1 轮](audits/S6-graphreal-independent-audit-round1.md) | 5b6ed4aa | 通过 | 0 | 0 | 1 |
+
+### MAPENTRY · 统一依赖全图入口与任务卡预览
+
+| 轮次 | 候选 | 结论 | P0 | P1 | P2 |
+| --- | --- | --- | --- | --- | --- |
+| [第 1 轮](audits/S6-mapentry-independent-audit-round1.md) | 2ef919c3 | 通过 | 0 | 0 | 0 |
