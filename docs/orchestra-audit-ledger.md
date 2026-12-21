@@ -803,3 +803,9 @@ G1–G5 签署依赖的专项从 `01b3571` 开始。候选范围、默认联检�
 | [第 2 轮](audits/S6-roledraft-independent-audit-round2.md) | 82fa827e | 通过 | 0 | 0 | 1 |
 | [第 3 轮](audits/S6-roledraft-independent-audit-round3.md) | 9ec959a1 | 通过 | 0 | 0 | 0 |
 | [第 4 轮](audits/S6-roledraft-independent-audit-round4.md) | 21e6780f | 通过 | 0 | 0 | 0 |
+
+### ROLELOG · 主脑角色建议记录
+
+| 轮次 | 候选 | 结论 | P0 | P1 | P2 |
+| --- | --- | --- | --- | --- | --- |
+| [第 1 轮](audits/S6-rolelog-independent-audit-round1.md) | 9c89a0a3 | 通过 | 0 | 0 | 0 |
