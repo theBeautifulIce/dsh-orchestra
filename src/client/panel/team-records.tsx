@@ -81,26 +81,34 @@ function Assignment({ entry }: { entry: TeamEntry }) {
   </div>
 }
 
+export type TeamFilter={filter:string;status:string;limit:number;id?:string}
 type ListProps = {
+  scope:TeamFilter; change:(next:TeamFilter)=>void; onRole?:(id:string)=>void
   view: TeamDirectory
   mind: boolean
   onPlan?: (entry: TeamEntry, mode?:'team-drafts') => void
   modify: (entry: TeamEntry, action: 'edit' | 'toggle' | 'remove' | 'ask') => void
 }
 
-export function TeamList({ view, mind, modify, onPlan }: ListProps) {
-  const [filter, setFilter] = useState('')
-  const [limit, setLimit] = useState(10)
-  const teams = view.teams.filter(({ definition: d }) =>
-    [d.name, d.goal, ...d.members.map(m => m.name)].some(s => s.includes(filter.trim())))
+export function TeamList({ view, mind, modify, onPlan,scope,change,onRole }: ListProps) {
+  const {filter,status,limit}=scope
+  const teams = view.teams.filter(({ id,definition: d }) =>
+    (!scope.id||scope.id===id)&&(!status||d.enabled===(status==='enabled'))&&
+    [d.name, d.goal, ...d.members.map(m => m.name)].some(s => s.toLowerCase().includes(filter.trim().toLowerCase())))
   const inactive = new Set(view.roles.filter(r => !r.enabled).map(r => r.id))
   return <>
     <div className="tm-row">
       <h2>团队目录 <small>{view.teams.length}</small></h2>
-      {view.teams.length > 5 && <input type="search" aria-label="筛选团队" value={filter}
-        placeholder="团队、目标或角色" onChange={e => { setFilter(e.target.value); setLimit(10) }}/>}
+      <div className="tm-actions">
+        {scope.id&&<button onClick={()=>change({filter:'',status:'',limit:10})}>查看所有团队</button>}
+        <input type="search" aria-label="筛选团队" value={filter} placeholder="团队、目标或角色"
+          onChange={e=>change({filter:e.target.value,status,limit:10})}/>
+        <select aria-label="团队状态" value={status} onChange={e=>change({filter,status:e.target.value,limit:10})}>
+          <option value="">全部状态</option><option value="enabled">已启用</option><option value="disabled">已停用</option>
+        </select>
+      </div>
     </div>
-    {!teams.length && <p>{filter ? '未找到匹配的团队' : '暂无团队。可以交给主脑拟定，也可以从零添加成员。'}</p>}
+    {!teams.length && <p>{scope.id?'原团队已变更或不可见':filter||status ? '未找到匹配的团队' : '暂无团队。可以交给主脑拟定，也可以从零添加成员。'}</p>}
     {teams.slice(0, limit).map(entry => {
       const { name, enabled, goal, members } = entry.definition
       const unavailable = members.filter(m => m.kind === 'existing' && inactive.has(m.role_id))
@@ -111,7 +119,7 @@ export function TeamList({ view, mind, modify, onPlan }: ListProps) {
           {unavailable.length > 0 && <p className="tm-warning">角色停用 · {unavailable.map(m => m.name).join('、')}</p>}
           <details><summary>查看分工 · {members.slice(0, 4).map(m => m.name).join('、')}{members.length > 4 && ' 等'}</summary>
             <p>团队编号　<code>{entry.id}</code></p>
-            <ol>{members.map((m, i) => <li key={i}><strong>{m.name}</strong>{m.independent && <em>独立复核</em>}　{m.duty}</li>)}</ol>
+            <ol>{members.map((m, i) => <li key={i}>{m.kind==='existing'&&onRole?<button className="tm-link" type="button" onClick={()=>onRole(m.role_id)}>{m.name}</button>:<strong>{m.name}</strong>}{m.independent && <em>独立复核</em>}　{m.duty}</li>)}</ol>
             {enabled && !unavailable.length && <Assignment key={entry.revision} entry={entry}/>}
           </details>
         </div>
@@ -127,7 +135,7 @@ export function TeamList({ view, mind, modify, onPlan }: ListProps) {
         </div>
       </article>
     })}
-    {teams.length > limit && <button onClick={() => setLimit(limit + 10)}>显示更多团队</button>}
+    {teams.length > limit && <button onClick={() => change({...scope,limit:limit+10})}>显示更多团队</button>}
   </>
 }
 

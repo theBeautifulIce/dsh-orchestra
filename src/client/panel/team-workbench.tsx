@@ -8,7 +8,7 @@ import { centerClient, createCenterFetcher, localPanelBase } from '../dsh-task-c
 import type { RoleLeaveGuard } from './role-manager.tsx'
 import { roleRead } from './role-reads.ts'
 import { TeamEditor } from './team-editor.tsx'
-import { TeamChanges, TeamList, TeamRecords, TeamVersion, receiptText } from './team-records.tsx'
+import { type TeamFilter, TeamChanges, TeamList, TeamRecords, TeamVersion, receiptText } from './team-records.tsx'
 import { TEAM_CSS } from './team-styles.ts'
 
 type Page = { history: TeamHistory[]; next: number | null }
@@ -37,19 +37,21 @@ type Props = {
   mode: 'mind' | 'teams'
   leaveGuard: RoleLeaveGuard
   onPlan?: (entry: TeamEntry, mode?:'team-drafts') => void
+  onRole?:(role:string,scope:TeamFilter)=>void; initialFilter?:TeamFilter
   supervision?: import('react').ReactNode
   navigate: (mode: Props['mode'] | 'roles') => void
 }
 const targetOf = (entry?: TeamEntry) => entry ? { team_id: entry.id, base: entry.revision } : null
 const example = '创建一个开发交付团队，包含产品经理、架构师、开发工程师、测试工程师和交付经理。由测试工程师独立复核，明确每个角色的交付物。'
 
-export function TeamWorkbench({ mode, leaveGuard, navigate, onPlan, supervision }: Props) {
+export function TeamWorkbench({ mode, leaveGuard, navigate, onPlan, supervision, initialFilter, onRole }: Props) {
   const mind = mode === 'mind'
   const client = useMemo(() => centerClient(), [])
   const writer = useMemo(() => createApiClient(localPanelBase, createCenterFetcher('role-manager')), [])
   const [view, setView] = useState<TeamDirectory>()
   const [history, setHistory] = useState<Page>()
   const [pages, setPages] = useState<number[]>([])
+  const [listScope,changeList]=useState<TeamFilter>(initialFilter??{filter:'',status:'',limit:10})
   const [selection, select] = useState('auto')
   const [text, setText] = useState('')
   const [draft, setDraft] = useState<Draft>()
@@ -289,7 +291,8 @@ export function TeamWorkbench({ mode, leaveGuard, navigate, onPlan, supervision 
             <button className="tm-primary" disabled={!!issue || !!text.trim()} onClick={() => preview(draft.team, draft.original)}>核对团队　→</button>
           </div>
         </section> : <section className="tm-block">
-          <TeamList view={view} mind={mind} onPlan={onPlan && ((entry,origin)=>leaveGuard.current?.(()=>onPlan(entry,origin)))} modify={(entry, action) => {
+          <TeamList view={view} mind={mind} scope={listScope} change={changeList}
+            onRole={onRole?(id)=>leaveGuard.current?.(()=>onRole(id,listScope)):undefined} onPlan={onPlan && ((entry,origin)=>leaveGuard.current?.(()=>onPlan(entry,origin)))} modify={(entry, action) => {
             if (text.trim() && action !== 'ask') leaveGuard.current?.(() => { setText(''); begin(entry, action) })
             else begin(entry, action)
           }}/>

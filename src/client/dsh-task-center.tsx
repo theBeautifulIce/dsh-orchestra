@@ -125,6 +125,8 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
  const [taskLane,setTaskLane]=useState<'attention'>()
  const [filterOpen,setFilterOpen]=useState(false)
  const [directory,setDirectory]=useState<'roles'|'teams'|'mind'>()
+ const [member,selectMember]=useState<string>()
+ const [teamFilter,filterTeams]=useState<import('./panel/team-records.tsx').TeamFilter>()
  const [mindView,setMindView]=useState<MindView>(firstMindView)
  const [teamPlan,setTeamPlan]=useState<TeamPlanHint>()
  const showRoles=!!directory
@@ -242,6 +244,7 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
    setFilterOpen(false)
    setReadTarget(undefined); setShowArchive(false);setResourceRoute(undefined);setManage(undefined)
    setTeamPlan(undefined)
+   selectMember(undefined);filterTeams(undefined)
    setDirectory(next==='roles'||next==='mind'?next:undefined)
    if(next==='workflows'){dismissReceipt();setSourceRoute(undefined);setResourceRoute(next);return}
    if(next==='roles'||next==='mind'){dismissReceipt();setSourceRoute(undefined);return}
@@ -285,10 +288,15 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
    </div>
  }
  if(directory&&!readTarget&&!manage&&!(sourceRoute&&sourceRoute.fetcher===sourceFetcher))return <PanelShell rolesEnabled activeRoute={directory==='mind'?'mind':'roles'} onNavigate={navigate} serviceConnected={confirmedIndex}>
-   {directory==='roles'?<RoleManager leaveGuard={roleLeave} onTeams={()=>setDirectory('teams')} openTask={(origin,taskId,runId)=>{
+   {directory==='roles'?<RoleManager leaveGuard={roleLeave} initialRole={member} onTeams={id=>{
+     if(id||!member)filterTeams(id?{filter:'',limit:10,status:'',id}:undefined)
+     selectMember(undefined);setDirectory('teams')
+   }} openTask={(origin,taskId,runId)=>{
      const go=()=>read({origin,taskId,runId})
      if(roleLeave.current)roleLeave.current(go);else go()
-   }}/>:<TeamWorkbench key={directory} mode={directory} leaveGuard={roleLeave} navigate={setDirectory}
+   }}/>:<TeamWorkbench key={directory} mode={directory} leaveGuard={roleLeave} initialFilter={directory==='teams'?teamFilter:undefined}
+      onRole={(id,scope)=>{selectMember(id);filterTeams(scope);setDirectory('roles')}}
+      navigate={next=>{selectMember(undefined);filterTeams(undefined);setDirectory(next)}}
       supervision={directory==='mind'&&<MindDesk client={client} view={mindView} setView={setMindView} apiFor={apiFor}
         drafts={()=>roleLeave.current?.(()=>{
           setMindView({...mindView,focus:'drafts'})

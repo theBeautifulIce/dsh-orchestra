@@ -25,10 +25,11 @@ const presets = [
   },
 ]
 
-export function TeamPresets({ team, apply }: { team: TeamDefinition; apply(next: TeamDefinition): void }) {
+export function TeamPresets({ team, apply, blank }: { blank:()=>void; team: TeamDefinition; apply(next: TeamDefinition): void }) {
   return <div className="tm-presets">
-    <div><b>从预设开始</b><p>填入岗位和职责，核对后保存。也可直接在下方添加角色。</p></div>
+    <div><b>选择建队方式</b><p>从零添加成员、复用角色库，或选择预设并逐岗核对。</p></div>
     <div className="tm-actions">
+      <button type="button" onClick={blank}>从零创建</button>
       {presets.map(p => <button key={p.name} type="button" onClick={() => apply({
         ...team, name: p.name + '团队', goal: p.goal,
         members: p.members.map(m => ({ ...m })),

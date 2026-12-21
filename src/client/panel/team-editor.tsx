@@ -31,7 +31,7 @@ export function TeamEditor({ view, team, change, allowPresets }: Props) {
     !members.some(m => m.kind === 'existing' && m.role_id === r.id))
   const choices = available.filter(r => r.name.includes(filter.trim()) || r.brief.includes(filter.trim()))
   return <div className="tm-form">
-    {allowPresets && !members.length && <TeamPresets team={team} apply={next => {
+    {allowPresets && !members.length && <TeamPresets team={team} blank={()=>name.current?.focus()} apply={next => {
       setFilter('')
       change(next, 'preset')
       name.current?.focus()

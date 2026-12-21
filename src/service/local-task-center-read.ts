@@ -1,6 +1,7 @@
 import { isTaskLaneFilter } from '../core/task-workspace.ts'
 import { readWorkflowCatalog, readWorkflowResource } from './local-workflow-catalog.ts'
 import { readRoleHistory } from './fixed-role-details.ts'
+import { teamDirectory } from './role-teams.ts'
 import { roleDirectory } from './fixed-roles.ts'
 import { roleMetrics } from './queries/role-metrics.ts'
 import { z } from 'zod'
@@ -147,7 +148,16 @@ export function createLocalTaskCenterRead(options: Options) {
               search:z.string().max(240).optional(),tier:z.enum(['R','SR','SSR','UR']).optional(),
               project:z.string().regex(/^[\da-f]{64}$/u).optional(),enabled:z.enum(['yes','no']).optional()}).safeParse(params)
             if(!p.success||!p.data.role&&p.data.offset)throw new OrchError('FORBIDDEN','角色目录查询无效')
-            return roleDirectory(ctx.tx,origins,registry.list(),true,p.data.role,p.data.offset,p.data)
+            const workspaces=registry.list()
+            const directory=roleDirectory(ctx.tx,origins,workspaces,true,p.data.role,p.data.offset,p.data)
+            if(!directory.roles.length)return directory
+            // Use the same pinned visibility as the team directory, never the unscoped membership table.
+            const refs=new Map(directory.roles.map(r=>[r.id,[] as {id:string;name:string;enabled:boolean;duty:string}[]]))
+            for(const {id,definition} of teamDirectory(ctx.tx,workspaces).teams){
+              for(const m of definition.members)if(m.kind==='existing')
+                refs.get(m.role_id)?.push({id,name:definition.name,enabled:definition.enabled,duty:m.duty})
+            }
+            return {...directory,roles:directory.roles.map(r=>({...r,team_refs:refs.get(r.id)}))}
           })
           check(request)
           return json(result)

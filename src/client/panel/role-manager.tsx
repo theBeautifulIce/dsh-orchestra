@@ -17,7 +17,7 @@ const tabs=[['settings','角色设定'],['history','履历与任务'],['suggesti
 const css=ROLE_OVERVIEW_CSS+ROLE_SETTINGS_CSS
 
 export type RoleLeaveGuard={current:((go:()=>void,keep?:()=>void)=>void)|undefined}
-export function RoleManager({openTask,leaveGuard,onTeams}:{onTeams?:()=>void;leaveGuard?:RoleLeaveGuard;openTask:(origin:TaskLedgerOrigin,task:string,run:string)=>void}){
+export function RoleManager({openTask,leaveGuard,onTeams,initialRole}:{initialRole?:string;onTeams?:(team?:string)=>void;leaveGuard?:RoleLeaveGuard;openTask:(origin:TaskLedgerOrigin,task:string,run:string)=>void}){
   const client=useMemo(()=>centerClient(),[]),writer=useMemo(()=>createApiClient(localPanelBase,createCenterFetcher('role-manager')),[])
   const [choices,setChoices]=useState<RoleOptions>()
   const [optionsError,setOptionsError]=useState('')
@@ -31,6 +31,7 @@ export function RoleManager({openTask,leaveGuard,onTeams}:{onTeams?:()=>void;lea
   const [showRequired,setShowRequired]=useState(false)
   const [tab,setTab]=useState<typeof tabs[number][0]>('settings')
   const [restricted,setRestricted]=useState(false)
+  const [pause,setPause]=useState<Entry>()
   const [deleteConfirm,setDeleteConfirm]=useState(false)
   const deleteButton=useRef<HTMLButtonElement>(null)
   const loadChoices=useCallback(async()=>{
@@ -58,13 +59,14 @@ export function RoleManager({openTask,leaveGuard,onTeams}:{onTeams?:()=>void;lea
   const latestFilter=useRef(emptyFilter)
   const [loading,setLoading]=useState(false)
   const root=useRef<HTMLElement>(null)
+  const directoryAction=useRef<'history'|'delete'|undefined>(undefined)
   const restoreFocus=useRef<string|undefined>(undefined)
   const [notice,setNotice]=useState('')
   const [discard,setDiscard]=useState(false)
   const delayed=useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const [history,setHistory]=useState<{items:Entry['tasks'];next:number|null}>({items:[],next:null}),[historyOffset,setHistoryOffset]=useState(0)
   const directoryRead=useRef<AbortController|undefined>(undefined)
-  const focus=useRef<string|undefined>(undefined),compact=useRef(false)
+  const focus=useRef<string|undefined>(undefined),compact=useRef(!!initialRole)
   const [proposalPage,setProposalPage]=useState(0)
   const seq=useRef(0),lock=useRef(false),editor=useRef(0)
   const refresh=useCallback(async(selected:string|null|undefined=focus.current,offset=0)=>{
@@ -81,6 +83,7 @@ export function RoleManager({openTask,leaveGuard,onTeams}:{onTeams?:()=>void;lea
     try {
       const res=await roleRead(()=>client.get<Directory>('/v1/local-roles',params,cancel.signal),client,cancel.signal)
       if(n!==seq.current)throw new DOMException('已切换角色','AbortError')
+      setPause(undefined)
       compact.current=!!res.data.compact
       setData(res.data);setProposalPage(offset);setError('')
       return res.data
@@ -88,9 +91,14 @@ export function RoleManager({openTask,leaveGuard,onTeams}:{onTeams?:()=>void;lea
   },[client])
   useEffect(()=>{
     let active=true
-    void refresh().catch(e=>{if(active)setError(String(e))})
+    void refresh(initialRole).then(latest=>{
+      if(!active||!initialRole)return
+      const target=latest.roles.find(r=>r.id===initialRole)
+      if(target)edit(target)
+      else setError('指定角色已变更或不可见')
+    }).catch(e=>{if(active)setError(String(e))})
     return ()=>{active=false;clearTimeout(delayed.current);seq.current++;directoryRead.current?.abort();choicesRead.current?.abort()}
-  },[refresh])
+  },[refresh,initialRole])
   function changeFilter(next:DirectoryFilter){
     const changedSearch=next.search!==latestFilter.current.search
     latestFilter.current=next;setFilter(next)
@@ -110,7 +118,10 @@ export function RoleManager({openTask,leaveGuard,onTeams}:{onTeams?:()=>void;lea
     if (!restoreFocus.current || id || busy || loading) return
     const previous=[...(root.current?.querySelectorAll<HTMLButtonElement>('[data-role-open]')??[])]
       .find(button=>button.dataset.roleOpen===restoreFocus.current)
-    const target=previous??root.current?.querySelector<HTMLButtonElement>('.role-primary')
+    const action=directoryAction.current
+    const exact=action&&previous?.closest('.role-summary')?.querySelector<HTMLButtonElement>(action==='history'?'.role-metrics-link':'.role-danger')
+    directoryAction.current=undefined
+    const target=exact??previous??root.current?.querySelector<HTMLButtonElement>('.role-primary')
     target?.focus({preventScroll:true})
     target?.scrollIntoView?.({block:'nearest'})
     restoreFocus.current=undefined
@@ -124,12 +135,13 @@ export function RoleManager({openTask,leaveGuard,onTeams}:{onTeams?:()=>void;lea
       .then(({data})=>{if(!cancel.signal.aborted)setHistory(data)}).catch(e=>{if(!cancel.signal.aborted)setError(String(e))})
     return ()=>cancel.abort()
   },[client,id,entry,filteredWorkspace,historyOffset,tab])
-  function edit(row?:Entry,nextTab:typeof tabs[number][0]='settings'){
+  function edit(row?:Entry,nextTab:typeof tabs[number][0]='settings',removing=false){
+    setPause(undefined)
     const generation=++editor.current;setNotice('');setDiscard(false);choicesRead.current?.abort()
     focus.current=row?.id??'new'
     if(row?.compact){
       void refresh(row.id).then(latest=>{if(generation!==editor.current)return;const full=latest.roles.find(r=>r.id===row.id)
-        if(!full||full.compact)throw Error('角色配置已变化，请刷新后重试');edit(full,nextTab)
+        if(!full||full.compact)throw Error('角色配置已变化，请刷新后重试');edit(full,nextTab,removing)
       }).catch(e=>{
         if(generation!==editor.current)return
         focus.current=undefined
@@ -137,7 +149,7 @@ export function RoleManager({openTask,leaveGuard,onTeams}:{onTeams?:()=>void;lea
       });return
     }
     setSection(row?'edit':'user');setShowRequired(false)
-    setHistoryOffset(0);setHistory({items:[],next:null});setTab(nextTab);setDeleteConfirm(false);setSource('')
+    setHistoryOffset(0);setHistory({items:[],next:null});setTab(nextTab);setDeleteConfirm(removing);setSource('')
     setRestricted(!!row?.definition.projects.length||!!row?.partial_membership)
     original.current=row?.definition??defaultRole
     editScope.current=row?.edit_scope
@@ -148,6 +160,7 @@ export function RoleManager({openTask,leaveGuard,onTeams}:{onTeams?:()=>void;lea
     editor.current++
     choicesRead.current?.abort()
     setDiscard(false);setNotice('')
+    setPause(undefined)
     restoreFocus.current=id
     focus.current=undefined
     setDraft(undefined);setId('');setDeleteConfirm(false);setSource('')
@@ -168,7 +181,9 @@ export function RoleManager({openTask,leaveGuard,onTeams}:{onTeams?:()=>void;lea
     }catch(e){setError(e instanceof Error?e.message:'操作失败')}
     finally{lock.current=false;setBusy(false)}
   }
-  function toggleRole(row:Entry){
+  function toggleRole(row:Entry,confirmed=false){
+    if(row.definition.enabled&&row.team_refs?.length&&!confirmed){setPause(row);return}
+    setPause(undefined)
     void submit({action:'set-enabled',role_id:row.id,base:row.version,enabled:!row.definition.enabled},(_,latest)=>{
       const updated=latest.roles.find(r=>r.id===row.id)
       if(id===row.id&&updated)syncEditedRole(updated)
@@ -238,9 +253,9 @@ export function RoleManager({openTask,leaveGuard,onTeams}:{onTeams?:()=>void;lea
   return <section ref={root} data-orchestra-role-workbench="" data-role-overview={!draft?'':undefined} data-role-detail={draft?'':undefined}>
     <style>{css}</style>
     {!draft?<header className="role-toolbar">
-      <div><h1>角色管理</h1>{data&&<p className="role-directory-count">已启用 <b>{data.enabled_count??data.roles.filter(row=>row.definition.enabled).length}</b> 位角色 · {data.projects.length} 个项目</p>}</div>
+      <div><h1>角色管理</h1><strong>角色库</strong>{data&&<p className="role-directory-count">已启用 <b>{data.enabled_count??data.roles.filter(row=>row.definition.enabled).length}</b> 位角色 · {data.projects.length} 个项目</p>}</div>
       <div className="role-actions">
-        {onTeams&&<button type="button" disabled={busy} onClick={onTeams}><RoleIcon name="folder"/>团队管理</button>}
+        {onTeams&&<button type="button" disabled={busy} onClick={()=>onTeams()}><RoleIcon name="folder"/>团队管理</button>}
         {data?.compact&&<button type="button" disabled={busy||loading} aria-pressed={focus.current==='new'} onClick={()=>{
           focus.current=focus.current==='new'?undefined:'new'
           setSource('');void refresh().catch(e=>setError(String(e)))
@@ -256,7 +271,7 @@ export function RoleManager({openTask,leaveGuard,onTeams}:{onTeams?:()=>void;lea
           <button type="button" className="role-danger" disabled={busy} onClick={()=>{const next=pendingLeave.current;pendingLeave.current=undefined;setDiscard(false);next?.go()}}>放弃修改并返回</button></div>
       </div>}
       <header className={'role-detail-header role-frame '+(entry?.grade??'R')}>
-        <div className="role-monogram" aria-hidden="true">{Array.from(draft.name)[0]?.toUpperCase()||<RoleIcon name="user"/>}</div>
+
         <div className="role-detail-title">
           <h1>{draft.name||'新增角色'}</h1>
           {entry&&<div className="role-detail-caption"><span className="role-status-pill" data-enabled={entry.definition.enabled}>
@@ -271,10 +286,12 @@ export function RoleManager({openTask,leaveGuard,onTeams}:{onTeams?:()=>void;lea
         </div>}
       </header>
       {entry&&deleteConfirm&&<div className="role-delete-confirm" role="group" aria-label="确认删除角色">
-        <p>删除「{entry.definition.name}」后，它会从角色列表移除，已有任务和执行记录仍可查看。</p>
+        {entry.team_refs?.length?<div><p>需先在以下团队中移除或替换「{entry.definition.name}」。</p>
+          {entry.team_refs.map(t=><p key={t.id}>{t.name} · {t.duty}　{onTeams&&<button type="button" disabled={busy} onClick={()=>confirmLeave(()=>onTeams(t.id))}>查看团队</button>}</p>)}
+        </div>:<p>删除「{entry.definition.name}」后，它会从角色列表移除，已有任务和执行记录仍可查看。</p>}
         <div className="role-actions">
           <button type="button" autoFocus disabled={busy} onClick={()=>{setDeleteConfirm(false);requestAnimationFrame(()=>deleteButton.current?.focus())}}>取消</button>
-          <button className="role-danger" type="button" disabled={statusLocked} onClick={()=>void submit({action:'delete',role_id:entry.id,base:entry.version})}>确认删除</button>
+          <button className="role-danger" type="button" disabled={statusLocked||!!entry.team_refs?.length} onClick={()=>void submit({action:'delete',role_id:entry.id,base:entry.version})}>确认删除</button>
         </div>
       </div>}
       {entry&&<nav className="role-detail-nav" aria-label="角色详情">
@@ -282,6 +299,12 @@ export function RoleManager({openTask,leaveGuard,onTeams}:{onTeams?:()=>void;lea
           onClick={()=>setTab(value)}>{text}</button>)}
       </nav>}
     </>}
+    {pause&&data?.roles.includes(pause)&&(!draft||entry===pause)&&<section className="role-delete-confirm" role="group" aria-label="停用影响">
+      <div><p>停用「{pause.definition.name}」后，以下团队将无法使用该角色接收新任务。</p>
+        {pause.team_refs?.map(t=><p key={t.id}>{t.name} · {t.duty}</p>)}</div>
+      <div className="role-actions"><button type="button" autoFocus onClick={()=>setPause(undefined)}>取消停用</button>
+        <button type="button" disabled={statusLocked||loading} onClick={()=>toggleRole(pause,true)}>确认停用</button></div>
+    </section>}
     {data?.unreadable&&<p role="alert">有角色记录未通过校验，已隔离。请核对账本备份。</p>}
     {entry?.needs_repair&&<p role="alert">历史配置超限，已暂停分派。请将适用项目和项目专属设置各减至 64 项以内后保存。</p>}
     {error&&<p role="alert">{error} <button onClick={()=>confirmLeave(()=>{
@@ -294,8 +317,8 @@ export function RoleManager({openTask,leaveGuard,onTeams}:{onTeams?:()=>void;lea
       }).catch(e=>setError(String(e)))
     })}>刷新</button></p>}
     {!data&&!error&&<p role="status">正在读取角色…</p>}
-    {!draft&&data&&(!data.compact||focus.current!=='new')&&<RoleOverview directory={data} filter={filter} onFilter={changeFilter}
-      onRole={role=>edit(role)} onToggle={toggleRole} busy={busy} loading={loading}/>}
+    {!draft&&data&&(!data.compact||focus.current!=='new')&&<RoleOverview directory={data} filter={filter} onFilter={changeFilter} onTeam={onTeams}
+      onRole={(role,action)=>{directoryAction.current=action;edit(role,action==='history'?'history':'settings',action==='delete')}} onToggle={toggleRole} busy={busy} loading={loading}/>}
     {draft&&settings&&tab==='settings'&&<form className="role-settings-form" noValidate onKeyDown={e=>{
       if(e.key==='Enter' && e.target instanceof HTMLInputElement && e.target.type==='search')e.preventDefault()
       if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'&&!e.nativeEvent.isComposing){
@@ -333,7 +356,7 @@ export function RoleManager({openTask,leaveGuard,onTeams}:{onTeams?:()=>void;lea
       </footer>
     </form>}
     {entry&&tab==='history'&&<section className="role-tab-page" aria-label="履历与任务">
-      <RoleMetrics key={entry.id} client={client} roleId={entry.id} projects={data?.projects??[]} initialProject={projectFilter} openTask={openTask}/>
+      <RoleMetrics initiallyOpen={directoryAction.current==='history'} key={entry.id} client={client} roleId={entry.id} projects={data?.projects??[]} initialProject={projectFilter} openTask={openTask}/>
       <div className="role-section">
         <h2>关联任务</h2>
         {entry.first_review_30d&&<p>30 天首验通过 {entry.first_review_30d.reviewed?entry.first_review_30d.passed+' / '+entry.first_review_30d.reviewed:'暂无可核验记录'}</p>}

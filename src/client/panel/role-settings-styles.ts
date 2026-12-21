@@ -3,7 +3,7 @@ import { FONT_PX, THEMED_COLOR as color } from './tokens.ts'
 export const ROLE_SETTINGS_CSS = `
 [data-role-detail] button.role-detail-back { padding:2px 0;margin:0 0 10px;background:transparent;border:none;color:var(--role-subtle);font-size:13px;min-height:28px }
 .role-detail-header { display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:15px 18px;margin-bottom:8px }
-.role-detail-header .role-monogram { font-size:21px;width:46px }
+
 .role-detail-title { flex:1 1 160px }
 .role-detail-title h1 { font-size:21px;line-height:1.35;letter-spacing:-.02em }
 .role-detail-caption { display:flex;align-items:center;gap:10px;margin-top:4px;font-size:12px;color:var(--role-subtle) }
@@ -130,7 +130,7 @@ form.role-settings-form { border:1px solid var(--role-border);border-radius:var(
 }
 @container roles (max-width:508px) {
  .role-detail-actions { flex:1 1 100% }
- .role-detail-header .role-monogram { width:40px }
+
  .role-savebar small,.role-savebar .role-fix-scope { order:-1;flex-basis:100% }
  .role-detail-nav { justify-content:space-between;gap:2px }
  [data-role-detail] .role-detail-nav button { font-size:13px }

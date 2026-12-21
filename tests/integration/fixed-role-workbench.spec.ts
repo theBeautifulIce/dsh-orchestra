@@ -615,6 +615,13 @@ it('runs the role conversation through the registered owner writer and pinned to
     expect(receipt).toMatchObject({ok:true,data:{revision:1,source:'assistant',operation:'create'}})
     expect((await (await post(save)).json()).data).toEqual(receipt.data)
     expect(f.view().roles).toHaveLength(2)
+    const inspect=await handler!(new Request('http://dsh.internal/api/orchestra.request?'+new URLSearchParams({
+      scope:'task-center',path:'/v1/local-roles',
+    }),{headers:{host:'localhost','x-orchestra-request':'1'}}))
+    const info=await inspect.json()
+    expect(info).toMatchObject({ok:true,data:{roles:expect.arrayContaining([
+      expect.objectContaining({id:role,team_refs:[expect.objectContaining({name:'开发交付团队',duty:'独立复核交付物'})]}),
+    ])}})
     expect((await (await post({action:'team-history'})).json()).data.history).toHaveLength(1)
     afterPrepare=()=>{credential='b'.repeat(64)}
     const streamsBefore=stream.mock.calls.length

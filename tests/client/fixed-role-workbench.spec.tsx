@@ -22,7 +22,7 @@ function control<T extends HTMLInputElement | HTMLSelectElement | HTMLTextAreaEl
   if (!element) throw new Error('找不到设置 ' + label)
   return element
 }
-function host(offPage=false) {
+function host(offPage=false,linked=false) {
   let definition: FixedRole = { ...defaultRole, name: '核验员', brief: '核验项目材料', tools: ['read'] }
   let version = 1, adopted = false, autoSuggest = false, removed = false
   const calls: { scope: string | null; ledger: string | null; path: string; method: string; source: boolean }[] = []
@@ -65,7 +65,7 @@ function host(offPage=false) {
     if (path === '/v1/local-roles') return ok({
       projects: [{ id: project, workspace_id: 'alpha', label: '项目甲' }, { id: 'b'.repeat(64), workspace_id: 'beta', label: '项目乙' }], evidenceTasks: [],
       roles: removed ? [] : [{
-        id: role, version, definition, first_review_30d:{passed:2,reviewed:3,unknown:1}, auto_suggest:autoSuggest, image: null, position: 50, art_revision: 0, completed: 5, grade: 'SR', active: 0, queued: 0,
+        id: role, version, definition, team_refs:linked?[{id:'a',name:'一队',duty:'独立复核',enabled:true},{id:'b',name:'二队',duty:'检查清单',enabled:false}]:[], first_review_30d:{passed:2,reviewed:3,unknown:1}, auto_suggest:autoSuggest, image: null, position: 50, art_revision: 0, completed: 5, grade: 'SR', active: 0, queued: 0,
         tasks: [{ role_id: role, origin, title: '第一次核验', task_id: 'task-a', run_id: 'run-a', accepted: 1 },
         ...Array.from({ length: 4 }, (_, i) => ({ role_id: role, origin: otherOrigin, title: '乙项目核验' + i, task_id: 'task-b' + i, run_id: 'run-b' + i, accepted: 1 }))]
       }],
@@ -439,4 +439,24 @@ it('keeps role drafts when navigating until explicitly discarded',async()=>{
  expect(v.text()).toContain('插件更新')
  expect(backend.writes).toHaveLength(0)
  }finally{v.unmount();vi.unstubAllGlobals()}
+})
+
+it('shows distinct responsibilities and protects shared roles before pausing or deleting',async()=>{
+  const backend=host(false,true),view=await renderPanel(<DshLocalPanel/>)
+  try{
+    const click=async(name:string)=>{await view.click(button(view,name));await view.flush()}
+    await click('角色管理')
+    await click('停用')
+    const panel=view.container.querySelector('[aria-label="停用影响"]')!
+    expect(panel.textContent).toContain('一队 · 独立复核')
+    expect(panel.textContent).toContain('二队 · 检查清单')
+    await click('取消停用')
+    await click('删除')
+    expect((button(view,'确认删除') as HTMLButtonElement).disabled).toBe(true)
+    expect(backend.writes).toHaveLength(0)
+    await click('取消')
+    await click('停用角色')
+    await click('确认停用')
+    expect(backend.writes).toEqual([{action:'set-enabled',role_id:role,base:1,enabled:false}])
+  }finally{view.unmount();vi.unstubAllGlobals()}
 })

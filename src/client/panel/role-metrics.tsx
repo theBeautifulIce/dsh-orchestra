@@ -106,10 +106,10 @@ function TaskDetails({ client, roleId, project, task, openTask }: { client: ApiC
 }
 
 /** Read metrics only when requested; list and drilldown are independently abortable. */
-export function RoleMetrics({ client, roleId, projects, initialProject = '', openTask }: {
-  client: ApiClient; roleId: string; projects: { id: string; label: string }[]; initialProject?: string; openTask: OpenTask
+export function RoleMetrics({ initiallyOpen=false, client, roleId, projects, initialProject = '', openTask }: {
+  initiallyOpen?:boolean; client: ApiClient; roleId: string; projects: { id: string; label: string }[]; initialProject?: string; openTask: OpenTask
 }) {
-  const [open, setOpen] = useState(false), [project, setProject] = useState(initialProject), [offset, setOffset] = useState(0), [revision, setRevision] = useState(0)
+  const [open, setOpen] = useState(initiallyOpen), [project, setProject] = useState(initialProject), [offset, setOffset] = useState(0), [revision, setRevision] = useState(0)
   const [expanded, setExpanded] = useState('')
   const [result, setResult] = useState<{ key: string; data?: RoleMetricsResponse; error?: string }>()
   const key = `${roleId}:${project}:${offset}:${revision}`
@@ -124,7 +124,7 @@ export function RoleMetrics({ client, roleId, projects, initialProject = '', ope
     return () => abort.abort()
   }, [client, open, roleId, project, offset, revision, key])
   function scope(value: string) { setProject(value); setOffset(0); setExpanded('') }
-  return <details className="role-metrics" onToggle={e => setOpen(e.currentTarget.open)}><summary>执行分析 · 耗时与 Token</summary><style>{metricStyles}</style>
+  return <details open={open} className="role-metrics" onToggle={e => setOpen(e.currentTarget.open)}><summary>执行分析 · 耗时与 Token</summary><style>{metricStyles}</style>
     {open && <><div className="role-metric-toolbar"><label>统计项目 <select value={project} onChange={e => scope(e.target.value)}><option value="">所有可访问项目</option>{projects.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label><button onClick={() => { setRevision(v => v + 1); setOffset(0); setExpanded('') }}>刷新统计</button></div>
       {error ? <p role="alert">{error}</p> : !data ? <p role="status">正在读取执行统计…</p> : <>
         <p>{data.summary.tasks} 项关联任务 · {data.summary.completed_tasks} 项完成 · {data.summary.attempts} 次执行 · {callsLabel(data.summary.calls, data.summary.calls_complete)}</p>
