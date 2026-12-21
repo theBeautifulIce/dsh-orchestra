@@ -348,6 +348,9 @@ it('解除关联先预填同版合格人选，换版角色须重选，预览和�
     if(path==='/v1/task-plans/capability')return {ok:true,data:{enabled:true}}
     if(path==='/v1/task-plans/drafts')return {ok:true,data:page([current])}
     if(path==='/v1/task-plans/assignment'){
+      if(actions.at(-1)?.action==='apply')return {ok:true,data:{kind:'applied',plan:{
+        ...current,plan_id:'independent',content_hash:'next',brief:original.brief,
+      }}}
       if(actions.at(-1)?.action==='options')return {ok:true,data:{...ref,kind:'options',teams:[],
         roles:steps.map((s,i)=>({id:'r'+i,name:s.role_binding.name,version:1+i})),
         steps:steps.map((s,i)=>({id:s.node_id,ordinal:i+1,fromTeam:true,title:s.description,current:s.role_binding.name,
@@ -384,5 +387,18 @@ it('解除关联先预填同版合格人选，换版角色须重选，预览和�
     await view.click(btn('取消调整'))
     expect(view.text()).toContain('审校组')
     expect(actions).toHaveLength(2)
+    await view.click(btn('选择团队与分工'))
+    await view.flush()
+    await view.click(btn('解除关联并沿用人选'))
+    await act(async()=>{pick(2).value='r1';pick(2).dispatchEvent(new Event('change',{bubbles:true}))})
+    await view.click(btn('预览变更'))
+    await view.flush()
+    await view.click(btn('应用到草稿'))
+    await view.flush()
+    expect(actions.map(a=>a.action)).toEqual(['options','preview','options','preview','apply'])
+    expect(actions[4]).toMatchObject({...actions[1],action:'apply',confirmed:true,preview_hash:'next'})
+    expect(actions[4]).not.toHaveProperty('team')
+    expect(view.text()).toContain('分工已保存为新草稿')
+    expect(btn('确认后启动任务').disabled).toBe(true)
   }finally{view.unmount()}
 })

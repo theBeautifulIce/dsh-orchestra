@@ -1095,3 +1095,45 @@ it('links a team only to its authorized approved run and preserves launch identi
     expect(list(2)).toMatchObject(expected)
   })
 })
+
+it('releases two draft references individually without starting either task or changing the selected role',async()=>{
+  const {teamDirectory,saveTeam}=await import('../../src/service/role-teams.ts')
+  const {localWorkflowWorkspace}=await import('../../src/service/local-workflow-directory.ts')
+  await fixture(async()=>ir,async f=>{
+    const {host,db,sourceScope}=f
+    const {apply,team,intent,role_id}=await assignmentFixture(f)
+    const remove=()=>withTx(db,tx=>{
+      const ws=localWorkflowWorkspace(tx,sourceScope)!
+      const projects=[{id:ws.workspace_id,path:ws.workspace_path}]
+      return saveTeam(tx,projects,{action:'team-remove',scope:teamDirectory(tx,projects).scope,request_id:uuidv7(),
+        confirmed:true,team_id:team.team_id,base:1},()=> 'manual')
+    })
+    const edit=(plan:{plan_id:string;content_hash:string},bind:boolean)=>{
+      const change={plan_id:plan.plan_id,content_hash:plan.content_hash,assignments:intent.assignments,
+        ...(bind&&{team:intent.team}),restrict:[]}
+      const preview=host.assignment({...change,action:'preview'},actor,now)
+      if(preview.kind!=='preview')throw Error('missing preview')
+      expect(remove).toThrow('关联草稿')
+      const request={...change,action:'apply' as const,preview_hash:preview.preview_hash,confirmed:true as const,operation_id:uuidv7()}
+      const saved=host.assignment(request,actor,now)
+      if(saved.kind!=='applied')throw Error('missing successor')
+      expect(host.assignment(request,actor,now)).toEqual(saved)
+      expect(saved.plan.proposal.steps[0]?.role_binding).toMatchObject({role_id,version:1})
+      expect(saved.plan.brief.assignment_stamp?.team?.id).toBe(bind?team.team_id:undefined)
+      return saved.plan
+    }
+    const first=host.assignment(apply,actor,now)
+    if(first.kind!=='applied')throw Error('missing first draft')
+    const second=edit((await host.propose(input,actor,now)).view,true)
+    const count=()=>host.listDrafts(actor,undefined,{team:team.team_id}).total
+    expect(count()).toBe(2)
+    const one=edit(first.plan,false)
+    expect(count()).toBe(1)
+    expect(remove).toThrow('关联草稿')
+    const two=edit(second,false)
+    expect(count()).toBe(0)
+    expect(remove()).toMatchObject({operation:'remove'})
+    expect(host.listDrafts(actor).items.map(d=>d.plan_id).sort()).toEqual([one.plan_id,two.plan_id].sort())
+    expect(db.raw.prepare('SELECT COUNT(*) n FROM runs').get()).toMatchObject({n:0})
+  })
+})
