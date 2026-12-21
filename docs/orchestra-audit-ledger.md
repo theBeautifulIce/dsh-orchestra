@@ -658,3 +658,11 @@ G1–G5 签署依赖的专项从 `01b3571` 开始。候选范围、默认联检�
 | [第 1 轮](audits/S6-return-independent-audit-round1.md) | f138c7f4 | 通过 | 0 | 0 | 1 |
 | [第 2 轮](audits/S6-return-independent-audit-round2.md) | e4285b4e | 通过 | 0 | 0 | 1 |
 | [第 3 轮](audits/S6-return-independent-audit-round3.md) | a92bf6c0 | 通过 | 0 | 0 | 0 |
+
+### OVERVIEW · 总览分工与历史定位
+
+| 轮次 | 候选 | 结论 | P0 | P1 | P2 |
+| --- | --- | --- | --- | --- | --- |
+| [第 1 轮](audits/S6-overview-independent-audit-round1.md) | 1d111c1a | 通过 | 0 | 0 | 1 |
+| [第 2 轮](audits/S6-overview-independent-audit-round2.md) | f0912072 | 未通过 | 0 | 0 | 1 |
+| [第 3 轮](audits/S6-overview-independent-audit-round3.md) | 8085178a | 通过 | 0 | 0 | 0 |
