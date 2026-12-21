@@ -3,6 +3,7 @@ import { act } from 'react'
 import { expect, it } from 'vitest'
 import { createApiClient } from '../../src/client/api/client.ts'
 import { createResourcesApi } from '../../src/client/api/resources.ts'
+import { WorkQueue } from '../../src/client/panel/work-queue.tsx'
 import { TaskFlowView } from '../../src/client/panel/task-flow-view.tsx'
 import { validatePublishLayer, WorkflowDocSchema } from '../../src/core/workflow-doc.ts'
 import { createFakeService, deferred, nodeRunView, renderPanel, runSummary, taskSummary, type FakeReply } from './harness.ts'
@@ -193,4 +194,29 @@ it('keeps the flow pinned to the selected run through mismatched and partial res
     expect(service.calls.filter(({ path }) => path === '/v1/workflows/versions/get').map(({ params }) =>
       [params.get('workflow_id'), params.get('version')])).toEqual([['wf1', '1'], ['wf2', '2']])
   } finally { view.unmount() }
+})
+
+it('人工待办按真实来源和审批定位，切换无写入，不与运行排队混合',async()=>{
+  const task=(id:string)=>taskSummary({task_id:'same',title:'同名任务',current_run_id:'r1',
+    next_action:{kind:'decision',decision_id:id,run_id:'r1',label:'查看审批'}})
+  const first=task('one'),second=task('two')
+  const seen:string[]=[]
+  const view=await renderPanel(<WorkQueue tasks={[first,second]} identify={t=>t===first?'a':'b'}
+    source={t=>t===first?'甲工作区':'乙工作区'} readOnly={t=>t===first}
+    inspect={(_,__,a)=>seen.push(a.decision_id!)}><div>正在等待执行位</div></WorkQueue>)
+  const click=(label:string)=>view.click(view.findAll('button').find(b=>b.textContent===label)!)
+  try{
+    expect(view.text()).toContain('当前只读')
+    expect(view.text()).not.toContain('正在等待执行位')
+    await click('下一项')
+    expect(seen).toEqual([])
+    expect(view.text()).not.toContain('当前只读')
+    await click('查看审批')
+    expect(seen).toEqual(['two'])
+    await click('执行排队')
+    expect(view.text()).toContain('正在等待执行位')
+    await click('人工待办 · 2')
+    expect(view.text()).toContain('第 2 / 2 项')
+    expect(seen).toEqual(['two'])
+  }finally{view.unmount()}
 })

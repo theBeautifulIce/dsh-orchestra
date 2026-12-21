@@ -48,7 +48,7 @@ function TaskRunQueue({ api, task, reloadVersion }: { api: ResourcesApi; task: T
   const { nodes, partial, loadMore, failed, refresh } = useRunStepSnapshot(api, task.current_run_id, reloadVersion)
   return <section className="task-flow-main" aria-label="任务队列">
     <header className="task-flow-run-head">
-      <h2>队列 · {task.title || '未命名任务'}</h2>
+      <h2>执行排队 · {task.title || '未命名任务'}</h2>
       <p>按所选任务的当前运行查看步骤。</p>
     </header>
     {failed ? <p role="alert" data-orchestra-motion="notice" className="task-flow-empty">队列读取失败。<button className="task-quiet-button" type="button" onClick={refresh}>重试</button></p>

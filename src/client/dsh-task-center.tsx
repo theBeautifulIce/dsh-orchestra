@@ -112,6 +112,7 @@ function ManageTarget({target,backLabel,onBack,onRead,clientCommands}:{target:Ta
 export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,clientCommands,receiptNavigation}:{sourceFetcher?:FetchLike;resourceSources?:ResourceSource[];initialLocation?:PanelReceiptLocation;clientCommands?:ClientCommandReservations;receiptNavigation?:import('./dsh-panel-navigation.ts').ReceiptNavigationControl}){
  const client=useMemo(()=>centerClient(),[]),api=useMemo(()=>createResourcesApi(client),[client]);const [page,setPage]=useState<GlobalTaskPage>(EMPTY),[query,setQuery]=useState(''),[search,setSearch]=useState(''),[workspace,setWorkspace]=useState(''),[archived,setArchived]=useState<boolean | 2>(false),[cursor,setCursor]=useState<string>(),[decisionCursor,setDecisionCursor]=useState<string>(),[route,setRoute]=useState<GlobalTaskView>('tasks'),[pending,setPending]=useState(true),[error,setError]=useState(''),[version,setVersion]=useState(0),[readTarget,setReadTarget]=useState<Target>(),[manage,setManage]=useState<Target>(),[receiptError,setReceiptError]=useState(''),[pageNotice,setPageNotice]=useState('')
  const [overviewMark,saveOverview]=useState<OverviewMark>()
+ const [queued,saveQueue]=useState<string>()
  const [reading,saveReading]=useState<{list:string;position:ReadingPosition}>()
  const [catalogBookmark,saveCatalog]=useState<CatalogBookmark>()
  const roleLeave=useRef<((go:()=>void,keep?:()=>void)=>void)|undefined>(undefined)
@@ -160,7 +161,7 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
  // Only the visible list owns the active cursor. Pause global scans while a
  // detail/management surface is open; resume the current list on return.
  useEffect(()=>{
-   if(!readTarget&&!manage&&page.captured_at){saveReading(undefined);saveOverview(undefined)}
+   if(!readTarget&&!manage&&page.captured_at){saveReading(undefined);saveOverview(undefined);saveQueue(undefined)}
  },[readTarget,manage,page])
  useEffect(()=>{if(hidden||resourceRoute||showRoles||manage||sourceRoute||readTarget||showArchive)return;let live=true;let timer:ReturnType<typeof setTimeout>|undefined;const abort=new AbortController()
   async function load(){setPending(true);let failed=false
@@ -235,6 +236,7 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
  }
  function navigateNow(next: PanelRoute, lane?: 'attention') {
    saveOverview(undefined)
+   saveQueue(undefined)
    saveCatalog(undefined)
    saveReading(undefined)
    setFilterOpen(false)
@@ -363,7 +365,7 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
         setPending(true)
       }
       read({origin:row.origin,taskId:row.task_id,runId:row.run_id,decisionId:row.decision_id,nodeRunId:row.node_run_id??undefined,result:route==='results'})
-    }}/>:<p role="status">当前服务未提供记录索引。</p>):route==='tasks'?<GlobalTaskViews lane={taskLane} api={api} page={page} archived={archived} refreshing={pending} version={version} apiFor={apiFor} label={originLabel} canManage={canManageRow} commandsFor={commandsFor} onChanged={message=>{setPageNotice(message);setRefreshNonce(n=>n+1)}} onOpen={open} onManage={(row,runId,action)=>canManageRow(row.origin)&&beginManage({origin:row.origin,taskId:row.task_id,runId,action})}/>:route==='effects'?<div className="local-center-approvals">
+    }}/>:<p role="status">当前服务未提供记录索引。</p>):route==='tasks'?<GlobalTaskViews queued={queued} remember={key=>{saveQueue(key);setPage(EMPTY);setPending(true)}} lane={taskLane} api={api} page={page} archived={archived} refreshing={pending} version={version} apiFor={apiFor} label={originLabel} canManage={canManageRow} commandsFor={commandsFor} onChanged={message=>{setPageNotice(message);setRefreshNonce(n=>n+1)}} onOpen={open} onManage={(row,runId,action)=>canManageRow(row.origin)&&beginManage({origin:row.origin,taskId:row.task_id,runId,action})}/>:route==='effects'?<div className="local-center-approvals">
    {page.effects?.map(row=><GlobalEffectCard key={JSON.stringify([row.origin.ledger_id,row.node_run_id])}
      row={row} label={originLabel(row.origin)} manageable={canManageRow(row.origin)}
      onRead={()=>read({origin:row.origin,taskId:row.task_id,runId:row.run_id})} onResolved={()=>{setRefreshNonce(n=>n+1)}} />)}

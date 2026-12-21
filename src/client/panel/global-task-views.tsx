@@ -1,3 +1,4 @@
+import { WorkQueue } from './work-queue.tsx'
 import { globalTaskKey, type GlobalTaskPage, type GlobalTaskRow, type TaskLedgerOrigin } from '../../core/local-task-center.ts'
 import { TASK_LANES } from '../../core/task-workspace.ts'
 import type { ResourcesApi } from '../api/resources.ts'
@@ -13,6 +14,7 @@ import { TaskFlowOverview } from './task-flow-overview.tsx'
 import { TaskFlowView } from './task-flow-view.tsx'
 
 type Props = {
+  queued?:string; remember?:(key:string)=>void
   lane?: 'attention'
   page:GlobalTaskPage; api:ResourcesApi; apiFor:(ledgerId:string)=>ResourcesApi
   archived:boolean | 2; refreshing:boolean; version:number
@@ -22,7 +24,7 @@ type Props = {
   onManage:(row:GlobalTaskRow,runId?:string,action?:TaskNextAction)=>void
 }
 
-export function GlobalTaskViews({page,lane,api,apiFor,archived,refreshing,version,label,canManage,onOpen,onManage,commandsFor,onChanged}:Props) {
+export function GlobalTaskViews({queued,remember,page,lane,api,apiFor,archived,refreshing,version,label,canManage,onOpen,onManage,commandsFor,onChanged}:Props) {
   const {preferences}=useDisplayPreferences()
   const rows=new Map(page.items.map(row=>[row.task,row]))
   const tasks=page.items.map(row=>row.task)
@@ -55,8 +57,11 @@ export function GlobalTaskViews({page,lane,api,apiFor,archived,refreshing,versio
         hasMore={!!page.next_cursor} laneCounts={page.lane_counts} scopeLabel={lane?'待处理任务':'全部获授权任务'}/>
       : view==='list' ? <TaskTable tasks={tasks} archived={Boolean(archived)} trash={archived===2} filedAt={task=>rowFor(task).filing?.changed_at} keyForTask={keyForTask} originLabel={originLabel}
         readOnly={readOnly} onSelect={open} actions={actions}/>
-      : view==='queue' ? <TaskFlowView queue api={api} tasks={tasks} reloadVersion={version} keyForTask={keyForTask}
+      : view==='queue' ? <WorkQueue resume={queued} remember={remember} tasks={tasks} identify={keyForTask} source={originLabel} readOnly={readOnly}
+        inspect={(task,button,action)=>open(task,button,action.run_id??undefined,action)}>
+        <TaskFlowView queue api={api} tasks={tasks} reloadVersion={version} keyForTask={keyForTask}
         apiForTask={apiForTask} originLabel={originLabel} actions={task=><><button type="button" className="task-quiet-button" onClick={()=>onOpen(rowFor(task),task.current_run_id??undefined)}>查看任务</button>{actions(task)}</>}/>
+        </WorkQueue>
       : <div className="task-board-scroll" role="region" aria-label="任务看板"><div className="task-board">
         {TASK_LANES.filter(item=>!lane||lane===item.id).map(({id,label})=>{
           const visible=page.items.filter(row=>row.task.lane===id)

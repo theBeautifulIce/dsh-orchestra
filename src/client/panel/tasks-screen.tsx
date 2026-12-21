@@ -1,3 +1,4 @@
+import { WorkQueue } from './work-queue.tsx'
 import { usePlanGuard, leavePlan, type PlanGuard } from './team-plan-context.ts'
 import { Component, createRef, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { ApiError } from '../api/client.ts'
@@ -302,7 +303,10 @@ export function TaskListScreen({ api, initialLane, planGuard, onSelectTask, sele
     {items.length > 0 && flowMode && <TaskFlowOverview api={api} tasks={items} actions={quick} onOpenTask={onSelectTask}
       reloadVersion={reload} reworkEnabled={reworkEnabled} refreshing={loading} failed={error} hasMore={Boolean(nextCursor)} laneCounts={laneCounts} scopeLabel={scopeLabel} />}
     {items.length > 0 && !filter.archived && view === 'queue' &&
-      <TaskFlowView actions={quick} reworkEnabled={reworkEnabled} api={api} tasks={items} onOpenTask={onSelectTask} reloadVersion={reload} queue />}
+      <WorkQueue tasks={items} identify={task=>task.task_id} readOnly={()=>error}
+        inspect={(task,button,action)=>onSelectTask(task.task_id,button,action.run_id??undefined,error?undefined:action)}>
+        <TaskFlowView actions={quick} reworkEnabled={reworkEnabled} api={api} tasks={items} onOpenTask={onSelectTask} reloadVersion={reload} queue />
+      </WorkQueue>}
     {nextCursor && !error && <div style={{ display: 'flex', justifyContent: 'center' }}>
       <button type="button" disabled={loading} onClick={() => {setCursorReset(false);setVisiblePages(n=>flowMode ? Math.max(n,Math.ceil(items.length/20))+1 : n+1)}} style={buttonStyle}>加载更多</button>
     </div>}
