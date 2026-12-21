@@ -10,7 +10,7 @@ import { usageStyles } from './run-usage-styles.ts'
 
 const missing = { measured: '未回传', queued: '未开始', pending: '待回传', unreported: '未回传', system: '无需调用', skipped: '未选中', cancelled: '已取消' }
 const fmt = (n: number | null) => n === null ? '未回传' : n.toLocaleString('zh-CN')
-type Props = { api: ResourcesApi; taskId: string; runId: string; reload: number }
+type Props = { compact?:boolean; api: ResourcesApi; taskId: string; runId: string; reload: number }
 type Selection = Pick<UsageQuery, 'detail' | 'attempt' | 'call_page' | 'operation'>
 
 function Track({ row, time, calls, peak }: { row: UsageRow; time?: boolean; calls?: boolean; peak: number }) {
@@ -83,13 +83,15 @@ function Pages({ size, value, count, change }: { size:number; value: number; cou
 }
 
 /** Mounted per selected run. Background refresh never cancels an interactive read. */
-export function RunUsageChart({ api, taskId, runId, reload }: Props) {
+export function RunUsageChart({ compact=false, api, taskId, runId, reload }: Props) {
   const [query, setQuery] = useState<UsageQuery>({ run_id: runId, group: 'steps', order: 'sequence', page: 1 })
   const [result, setResult] = useState<{ api: ResourcesApi; data?: RunUsage; error?: string; query: UsageQuery }>()
   const [loading, setLoading] = useState(true)
   const [version, setVersion] = useState(reload)
   const [highlight,mark]=useState<string>()
-  const [open, setOpen] = useState(true)
+  const [fullOpen,setFullOpen]=useState(true)
+  const [compactOpen,setCompactOpen]=useState(false)
+  const open=compact?compactOpen:fullOpen, setOpen=compact?setCompactOpen:setFullOpen
   const id = useId()
   const root = useRef<HTMLElement>(null)
   const roleOrigin = useRef<{ size:number; page: number; index: number; order: UsageQuery['order'] } | undefined>(undefined)

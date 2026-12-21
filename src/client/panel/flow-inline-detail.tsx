@@ -1,3 +1,5 @@
+import { PersonalNote } from './personal-note.tsx'
+import { RunHeading } from './run-heading.tsx'
 import { RunUsageChart } from './run-usage.tsx'
 import { useEffect, useRef, useState } from 'react'
 import { taskDetailRead } from '../api/task-detail-read.ts'
@@ -16,7 +18,7 @@ import { ExecutionHistory } from './execution-history.tsx'
 import { TaskRunSteps, formatTaskDate, runDuration } from './task-run-steps.tsx'
 
 type Tab='步骤'|'成果'|'待办与返工'|'技术信息'|'协作'|'便条'
-const TABS:Tab[]=['步骤','成果','待办与返工','技术信息','协作','便条']
+const TABS:Tab[]=['步骤','成果','待办与返工','协作','便条','技术信息']
 type Data={key?:string;run?:RunSummary;nodes?:NodeRunView[];artifacts?:RunArtifact[];decisions?:DecisionView[];next?:string|null;error?:string}
 /** One task, one detail surface. The graph stays above this component. The detail
  * reads only its selected tab and never mounts the legacy task picker or another graph. */
@@ -36,6 +38,7 @@ export function FlowInlineDetail(props:Props){
 function FlowInlineDetailContent({api,task,reloadVersion,onManage,initialRunId,initialNodeRunId,focusHandoff,originLabel,readOnly,initialTab='步骤'}:Props){
  const [tab,setTab]=useState<Tab>(initialTab),[runs,setRuns]=useState<RunSummary[]>([]),[runsNext,setRunsNext]=useState<string|null>(null),[runsError,setRunsError]=useState(false),[selectedRun,setRunId]=useState(initialRunId??''),[loadedData,setData]=useState<Data>({}),[loading,setLoading]=useState(true),[retry,setRetry]=useState(0),[paging,setPaging]=useState<{scope:string;cursor:string}>(),[artifactSelection,setArtifactSelection]=useState<{scope:string;id:string}>()
  const [runsLoading,setRunsLoading]=useState(true)
+ const [target,point]=useState<{run:string;id:string;epoch:number}>()
  const [stepView,setStepView]=useState<'map'|'table'>('map')
  const [verified,setVerified]=useState<RunSummary>()
  // A heartbeat must not invalidate the response to an in-flight detail read.
@@ -74,15 +77,18 @@ function FlowInlineDetailContent({api,task,reloadVersion,onManage,initialRunId,i
  const [loadingRuns,setLoadingRuns]=useState(false)
  async function moreRuns(){if(!runsNext||loadingRuns||runsLoading)return;const generation=runListGeneration.current;setLoadingRuns(true);try{const r=await taskDetailRead('历史运行',signal=>api.listRuns({task_id:task.task_id,limit:50,cursor:runsNext},signal));if(generation!==runListGeneration.current)return;setRuns(old=>[...new Map([...old,...r.data.items.filter(x=>x.task_id===task.task_id)].map(x=>[x.run_id,x])).values()]);setRunsNext(r.data.next_cursor??null)}catch{if(generation===runListGeneration.current)setRunsError(true)}finally{if(generation===runListGeneration.current)setLoadingRuns(false)}}
  return <section className="flow-inline" aria-label="单任务流程详情">
-  {run && !data.error && <RunUsageChart key={run.run_id} api={api} taskId={task.task_id} runId={run.run_id} reload={refreshVersion}/>}
+  {run && !data.error && <RunHeading api={api} task={task} run={run}
+    handle={onManage&&!readOnly ? button=>onManage(button,runId,task.next_action??undefined):undefined}
+    inspect={id=>{changeTab('步骤');setStepView('map');point(v=>({run:runId,id,epoch:(v?.epoch??0)+1}))}}/>}
   <div className="flow-inline-bar"><div className="flow-inline-tabs" role="group" aria-label="详情视图">{TABS.map(t=><button key={t} type="button" aria-pressed={tab===t} onClick={()=>changeTab(t)}>{t}</button>)}</div><div className="flow-inline-actions">{runId&&<label>运行 <select aria-label="选择运行" value={runId} onChange={e=>{if(e.target.value===runId)return;setRunId(e.target.value===task.current_run_id?'':e.target.value);setCursor(undefined);setData({});setSelectedArtifact(undefined)}}>{!runs.some(r=>r.run_id===runId)&&<option value={runId}>{runId===task.current_run_id?'当前运行':'已选历史运行'} · {runId.slice(-8)}</option>}{runs.map((r,i)=><option key={r.run_id} value={r.run_id}>{r.run_id===task.current_run_id?'当前运行':`历史运行 ${i+1}`} · {formatTaskDate(r.started_at??r.created_at)}</option>)}</select></label>}{selectedRun&&task.current_run_id&&<button type="button" onClick={()=>{setRunId('');setCursor(undefined);setData({});setSelectedArtifact(undefined)}}>跟随当前运行</button>}{runsNext&&<button type="button" disabled={loadingRuns||runsLoading} onClick={()=>void moreRuns()}>更多运行</button>}{onManage&&!readOnly&&<button type="button" className="flow-inline-manage" disabled={Boolean(runId&&!run)} onClick={e=>onManage(e.currentTarget,runId||undefined)}>办理任务</button>}</div></div>
   <div className="flow-inline-facts">{originLabel&&<span>{originLabel}</span>}{readOnly&&<span>当前仅可查看</span>}{run&&<><span>{operatorStatus(run.display_status||run.status)}</span>{duration&&<span>用时 {duration}</span>}<span>{run.workflow_version!=null?`固定版本 v${run.workflow_version}`:'固定版本未记录'}</span></>}{runsError&&<button type="button" onClick={()=>setRetry(n=>n+1)}>运行记录读取失败 · 重试</button>}</div>
+  {run && !data.error && <RunUsageChart compact={tab!=='步骤'} key={run.run_id} api={api} taskId={task.task_id} runId={run.run_id} reload={refreshVersion}/>}
   {loading&&loadedData.key===detailKey&&runId&&<small role="status" className="flow-monitor-muted">正在刷新详情…</small>}
   {(loadedData.key!==detailKey||(!runId&&runsLoading))?<p role="status" className="flow-monitor-muted">正在读取详情…</p>:data.error?<p role="alert" data-orchestra-motion="notice" className="flow-monitor-warning">{data.error} <button type="button" onClick={()=>setRetry(n=>n+1)}>重试</button></p>:!runId?<p className="flow-monitor-muted">{runsError?'运行记录未能确认。':'尚未创建运行。'}</p>:<>
    {tab==='步骤'&&<><div role="group" aria-label="步骤展示" className="flow-inline-tabs">
      <button type="button" aria-pressed={stepView==='map'} onClick={()=>setStepView('map')}>步骤图与时间线</button>
      <button type="button" aria-pressed={stepView==='table'} onClick={()=>setStepView('table')}>步骤表</button>
-   </div>{stepView==='map'?<TaskRunSteps api={api} handoffRequest={runId===initialRunId?focusRequest:undefined} reloadVersion={refreshVersion} key={runId} initialNodeRunId={runId===initialRunId?initialNodeRunId:undefined} nodes={data.nodes??[]} run={run} renderEvidence={node=>
+   </div>{stepView==='map'?<TaskRunSteps api={api} handoffRequest={runId===initialRunId?focusRequest:undefined} reloadVersion={refreshVersion} key={JSON.stringify([runId,target?.epoch])} initialNodeRunId={target?.run===runId?target.id:runId===initialRunId?initialNodeRunId:undefined} nodes={data.nodes??[]} run={run} renderEvidence={node=>
      <>{onManage&&!readOnly&&task.current_run_id===runId&&node.node_type==='agent'&&node.status==='queued'&&
        <button type="button" className="ops-button" onClick={e=>onManage(e.currentTarget,runId,{kind:'progress',run_id:runId,node_run_id:node.node_run_id,focus:'model',label:'调整本步骤模型'})}>调整本步骤模型</button>}
        <ExecutionHistory key={node.node_run_id} api={api} nodeId={node.node_run_id} reloadVersion={refreshVersion}/></>}/>:<div className="flow-inline-table">
@@ -113,12 +119,14 @@ function FlowInlineDetailContent({api,task,reloadVersion,onManage,initialRunId,i
    {tab==='待办与返工'&&<div className="flow-inline-results">
     {data.decisions?.map(d=><div className="flow-inline-check" data-orchestra-motion="row" key={d.decision_id}>
      <span>{describeDecision(d).summary}</span><strong className="flow-inline-result-status">{operatorStatus(d.status)}</strong>
+     {onManage&&!readOnly&&!d.resolution_unavailable_reason&&<button type="button" onClick={e=>onManage(e.currentTarget,runId,{kind:'decision',run_id:runId,decision_id:d.decision_id,label:'查看审批'})}>查看审批</button>}
      {d.resolution_unavailable_reason&&<small className="flow-inline-result-note">{d.resolution_unavailable_reason}</small>}
     </div>)}
     {!data.decisions?.length&&<p className="flow-monitor-muted">没有待处理的审批。</p>}
     {run&&<RepairRegister key={runId} api={api} runId={run.run_id} reload={refreshVersion} compact/>}
    </div>}
    {tab==='协作'&&<RunCoordination api={api} client={api.reader} runId={runId} reloadVersion={refreshVersion} readOnly/>}
+   {tab==='便条'&&run&&<PersonalNote api={api} runId={runId} taskId={task.task_id}/>}
    {tab==='便条'&&<RunNotes client={api.reader} runId={runId} reloadVersion={refreshVersion} readOnly/>}
    {tab==='技术信息'&&<><TaskEventTimeline api={api} scope={{runId}} reloadVersion={refreshVersion}/><details><summary>运行编号与固定流程</summary><dl className="flow-monitor-technical"><div><dt>任务编号</dt><dd>{task.task_id}</dd></div><div><dt>运行编号</dt><dd>{runId}</dd></div><div><dt>固定流程</dt><dd>{[task.flow?.run_id===runId?task.flow.workflow_name:undefined,run?.workflow_id,run?.workflow_version!=null?`v${run.workflow_version}`:null].filter(Boolean).join(' · ')||'未记录'}</dd></div><div><dt>启动时间</dt><dd>{run?.started_at?formatTaskDate(run.started_at):'未启动'}</dd></div></dl></details></>}
    {!(tab==='步骤'&&stepView==='map') && <>{data.next&&<button type="button" className="flow-inline-more" onClick={()=>{setCursor(data.next??undefined);setSelectedArtifact(undefined)}}>下一页</button>}{cursor&&<button type="button" className="flow-inline-more" onClick={()=>setCursor(undefined)}>返回第一页</button>}</>}

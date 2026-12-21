@@ -25,7 +25,7 @@ export function useRunTrace(api?: ResourcesApi, run?: RunSummary, reload = 0, in
   const [revision, setRevision] = useState(reload)
   const [retry, setRetry] = useState(0)
   const nav = useRef<HTMLDivElement>(null)
-  const moveFocus = useRef(false)
+  const moveFocus = useRef(Boolean(initial))
   const previous = useRef<{api:ResourcesApi;runId:string;taskId:string;scope:string}|undefined>(undefined)
   const runId = run?.run_id, taskId = run?.task_id
   const view = result?.api === api && result?.runId === runId && result?.taskId === taskId ? result : undefined
