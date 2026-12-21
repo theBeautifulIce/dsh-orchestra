@@ -127,10 +127,19 @@ export function TeamWorkbench({ mode, backToTasks, leaveGuard, navigate, onPlan,
     setNotice('')
     focus()
   }
+  function closeHistory() {
+    if (request.current) {
+      if (!request.current.directoryRead) return
+      request.current.ctrl.abort()
+      request.current = null
+      setBusy('')
+    }
+    reset()
+  }
   function refresh() {
     reset()
     setView(undefined)
-    void run('正在读取团队', load)
+    void run('正在读取团队', load, true)
   }
   function proposals(offset=0){
     void run('正在读取角色建议',async signal=>{
@@ -149,7 +158,7 @@ export function TeamWorkbench({ mode, backToTasks, leaveGuard, navigate, onPlan,
       setHistory(result.data)
       setPages(cursors)
       focus()
-    })
+    }, true)
   }
   function begin(entry?: TeamEntry, action: 'edit' | 'toggle' | 'remove' | 'ask' = 'edit') {
     setError('')
@@ -239,7 +248,7 @@ export function TeamWorkbench({ mode, backToTasks, leaveGuard, navigate, onPlan,
           onClick={()=>{prompt.current?.focus();prompt.current?.scrollIntoView?.({block:'center'})}}>团队指令 ↓</button>}
         <button className={mind ? '' : 'tm-primary'} disabled={!view || !!busy || dirty} onClick={() => begin()}>＋ 新建团队</button>
       </div>}
-      {history && <button disabled={!!busy} onClick={reset}>返回{mind ? '主脑' : '团队管理'}</button>}
+      {history && <button disabled={!!busy && !request.current?.directoryRead} onClick={closeHistory}>返回{mind ? '主脑' : '团队管理'}</button>}
     </header>
     {backToTasks && !draft && !history && <p>选择「用此团队新建任务」，或先新建团队。分工保存到任务草稿，确认后才会启动。</p>}
     {exit && <div role="alert" className="tm-alert tm-row">离开将丢弃未保存的内容
