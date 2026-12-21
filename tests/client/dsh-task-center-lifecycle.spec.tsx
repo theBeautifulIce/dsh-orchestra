@@ -64,6 +64,7 @@ it('快捷操作绑定当前账本，封存任务的删除需确认并能从回�
   vi.stubGlobal('fetch',vi.fn(async(input:RequestInfo|URL,init?:RequestInit)=>{
     const query=new URL(String(input),'http://localhost').searchParams
     const endpoint=new URL(query.get('path')!,'http://orchestra.invalid')
+    if(endpoint.pathname==='/v1/local-roles' && JSON.parse(String(init?.body)).action==='team-list')return response({teams:[],roles:[]})
     if(init?.method==='POST'){
       const body=JSON.parse(String(init.body))
       writes.push({scope:query.get('scope'),ledger:query.get('ledgerId'),path:endpoint.pathname,action:body.action??body.folder})
@@ -90,6 +91,10 @@ it('快捷操作绑定当前账本，封存任务的删除需确认并能从回�
   const group=(task:GlobalTaskRow)=>view.container.querySelector('[aria-label="'+task.task.title+'的快捷操作"]')!
   try {
     await view.flush()
+    expect(view.text()).toContain('任务监管')
+    await view.click(view.findAll('button').find(b=>b.textContent==='任务')!)
+    await view.flush()
+    expect(view.text()).toContain('我的任务')
     await view.click(button('列表',view.container.querySelector('[aria-label="任务视图"]')!))
     expect(button('删除',group(live)).disabled).toBe(true)
     await view.click(button('暂停',group(live)));await view.flush()
@@ -264,6 +269,7 @@ it('只有失败的当前任务可以确认重跑，继续和从头开始使用�
         {name:'核对资料',status:action==='restart'?'rerun':'reuse',reason:'已核验',id:'a',depends_on:[]},
         {name:'整理记录',status:'rerun',reason:'未完成',id:'b',depends_on:['a']}]})
     }
+    if(path==='/v1/local-roles' && JSON.parse(String(init?.body)).action==='team-list')return response({teams:[],roles:[]})
     if(init?.method==='POST'){
       requests.push({path,scope:query.get('scope'),ledger:query.get('ledgerId'),body:JSON.parse(String(init.body))})
       return response({})
@@ -275,7 +281,12 @@ it('只有失败的当前任务可以确认重跑，继续和从头开始使用�
   const test=await fixture(),view=test.view
   const button=(text:string)=>Array.from(view.container.querySelectorAll('button')).find(b=>b.textContent===text)!
   try{
-    await view.flush();await view.click(button('列表'))
+    await view.flush()
+    expect(view.text()).toContain('任务监管')
+    await view.click(view.findAll('button').find(b=>b.textContent==='任务')!)
+    await view.flush()
+    expect(view.text()).toContain('我的任务')
+    await view.click(button('列表'))
     await view.click(button('从头重跑'));await view.click(button('取消'))
     expect(requests).toHaveLength(0)
     await view.click(button('从失败步骤继续'));await view.flush();expect(view.container.querySelector('dialog')?.textContent).toContain('复用 1 步，重做 1 步');await view.click(button('确认继续'));await view.flush()
@@ -312,6 +323,10 @@ it('从流程中选择第二笔审批后仅打开该来源和运行的第二笔�
   const test=await fixture(),{view}=test
   try{
     await view.flush()
+    expect(view.text()).toContain('任务监管')
+    await view.click(view.findAll('button').find(b=>b.textContent==='任务')!)
+    await view.flush()
+    expect(view.text()).toContain('我的任务')
     await view.click(view.findAll('button').find(b=>b.textContent==='流程')!)
     await view.click(view.container.querySelector('button[aria-label="查看完整流程"]')!)
     await view.flush()

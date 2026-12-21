@@ -12,6 +12,7 @@ export const PANEL_STYLES = [
 export type TaskView = (typeof TASK_VIEWS)[number]['id']
 export type PanelStyle = (typeof PANEL_STYLES)[number]['id']
 type DisplayPreferences = Readonly<{
+  landing?: 'tasks' | 'overview'
   density: 'regular' | 'compact'
   taskView: TaskView
   eventPageSize: (typeof EVENT_PAGE_SIZES)[number]
@@ -29,6 +30,7 @@ function decode(stored: string | null): DisplayPreferences {
   try {
     const value = JSON.parse(stored ?? 'null')
     return {
+      ...(value?.landing==='tasks'||value?.landing==='overview'?{landing:value.landing}:{}),
       density: value?.density==='compact'?'compact':'regular',
       taskView: TASK_VIEWS.find(({ id }) => id === value?.taskView)?.id ?? defaults.taskView,
       eventPageSize: EVENT_PAGE_SIZES.find((size) =>

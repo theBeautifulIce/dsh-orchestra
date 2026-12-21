@@ -15,6 +15,15 @@ export function DisplayPreferenceSettings() {
       <p>偏好保存在当前浏览器，同一地址下的面板共用。界面样式立即生效；任务默认视图和事件每页条数在下次打开相应页面时生效。</p>
       {!persistent && <p role="status">浏览器存储不可用，本次更改仅保留在当前页面。</p>}
       <div style={fieldsStyle}>
+        <div style={fieldStyle}>
+          <span>桌面面板启动页</span>
+          <div className="ops-tabs" role="group" aria-label="桌面面板启动页">
+            {([['mind','主脑'],['tasks','任务'],['overview','总览']] as const).map(([id,label])=>
+              <button key={id} type="button" aria-pressed={(preferences.landing??'mind')===id}
+                onClick={()=>updateDisplayPreferences({landing:id==='mind'?undefined:id})}>{label}</button>)}
+          </div>
+          <small>下次打开生效。通知优先定位原任务。</small>
+        </div>
         <label style={fieldStyle}>任务默认视图
           <select className="ops-field" value={preferences.taskView} onChange={(event) => {
             const view = TASK_VIEWS.find(({ id }) => id === event.target.value)

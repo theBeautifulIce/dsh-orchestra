@@ -2,6 +2,7 @@ import { usePanelSourceKey } from './panel/source-key.ts'
 import { resourceKey } from './panel/resource-picker.tsx'
 import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { SourceChangedBeforeSend, type FetchLike } from './api/client.ts'
+import { readDisplayPreferences } from './panel/display-preferences.ts'
 import { DshTaskCenter } from './dsh-task-center.tsx'
 import { localPanelBase } from './dsh-task-center-api.ts'
 export { localPanelBase } from './dsh-task-center-api.ts'
@@ -204,6 +205,7 @@ function useResourceBindings(store: Store<WorkspaceList>, snapshot: WorkspaceLis
 export function DshLocalPanel({ sessions = noSessions, workspaces = noWorkspaces, clientCommands, initialLocation, receiptNavigation }: Partial<DshLocalPanelSources> & {
   clientCommands?: ClientCommandReservations; initialLocation?: PanelReceiptLocation; receiptNavigation?: import('./dsh-panel-navigation.ts').ReceiptNavigationControl
 }) {
+  const [landing]=useState<"mind"|"overview"|"tasks">(()=>readDisplayPreferences().preferences.landing??'mind')
   const sessionList = useSyncExternalStore(
     listener => sessions.list.subscribe(listener), () => sessions.list.getSnapshot(),
   )
@@ -223,5 +225,5 @@ export function DshLocalPanel({ sessions = noSessions, workspaces = noWorkspaces
 
   // Selection is only the context for creating work / source tools. Global task
   // visibility and identity never depend on which conversation is open.
-  return <DshTaskCenter sourceFetcher={fetcher} resourceSources={resourceSources} initialLocation={initialLocation} receiptNavigation={receiptNavigation} clientCommands={clientCommands} />
+  return <DshTaskCenter landing={landing} sourceFetcher={fetcher} resourceSources={resourceSources} initialLocation={initialLocation} receiptNavigation={receiptNavigation} clientCommands={clientCommands} />
 }

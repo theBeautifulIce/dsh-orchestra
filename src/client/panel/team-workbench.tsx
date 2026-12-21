@@ -94,6 +94,8 @@ export function TeamWorkbench({ mode, leaveGuard, navigate, onPlan, supervision,
   const load = useCallback(async (signal: AbortSignal) => {
     const result = await roleRead(() => writer.post<TeamDirectory>('/v1/local-roles', { action: 'team-list' }, signal), client, signal)
     signal.throwIfAborted()
+    if(!Array.isArray(result.data?.teams)||!Array.isArray(result.data.roles))
+      throw Error('团队目录暂不可用，请重新读取。')
     setView(result.data)
   }, [client, writer])
   useEffect(() => {

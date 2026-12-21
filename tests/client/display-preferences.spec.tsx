@@ -96,6 +96,11 @@ it('兼容旧值并同步外部存储变化，恢复显示默认值仅修改自�
   try {
     expect(values()).toEqual(['board', '10', 'classic'])
     const density=()=>view.container.querySelector('[aria-label="列表间距"] [aria-pressed="true"]')?.textContent
+    const landing=()=>view.container.querySelector('[aria-label="桌面面板启动页"] [aria-pressed=true]')?.textContent
+    expect(landing()).toBe('主脑')
+    await click(view,'总览')
+    expect(landing()).toBe('总览')
+    expect(JSON.parse(window.localStorage.getItem(DISPLAY_PREFERENCES_KEY)!)).toMatchObject({landing:'overview'})
     expect(density()).toBe('标准')
     await click(view,'紧凑')
     expect(density()).toBe('紧凑')

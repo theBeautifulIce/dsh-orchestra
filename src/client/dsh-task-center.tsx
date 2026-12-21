@@ -110,8 +110,10 @@ function ManageTarget({target,backLabel,onBack,onRead,clientCommands}:{target:Ta
  const fetcher=useMemo(()=>createCenterFetcher('task-manage',target.origin.ledger_id),[target.origin.ledger_id]);const location=focusLocation(target)
  return <div className="local-center-focus" data-orchestra-style={preferences.panelStyle} data-density={preferences.density}><style>{css}</style><style>{PANEL_THEME_CSS}</style><div className="local-center-back"><button type="button" onClick={onBack}>{backLabel}</button><button type="button" onClick={onRead}>查看只读记录</button><span>办理指定任务 · 原执行授权不变</span></div><ReviewSource.Provider value={target.origin.ledger_id}><PanelHost key={JSON.stringify([target.origin.ledger_id,target.taskId,target.runId,target.decisionId])} baseUrl={localPanelBase} fetcher={fetcher} initialLocation={location} initialTaskId={target.taskId} initialTaskAction={target.action} focusOnly onExitFocus={onBack} workflowLaunchRequiresPlan scopeLabel="任务所属账本" clientCommands={clientCommands}/></ReviewSource.Provider></div>
 }
-export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,clientCommands,receiptNavigation}:{sourceFetcher?:FetchLike;resourceSources?:ResourceSource[];initialLocation?:PanelReceiptLocation;clientCommands?:ClientCommandReservations;receiptNavigation?:import('./dsh-panel-navigation.ts').ReceiptNavigationControl}){
- const client=useMemo(()=>centerClient(),[]),api=useMemo(()=>createResourcesApi(client),[client]);const [page,setPage]=useState<GlobalTaskPage>(EMPTY),[query,setQuery]=useState(''),[search,setSearch]=useState(''),[workspace,setWorkspace]=useState(''),[archived,setArchived]=useState<boolean | 2>(false),[cursor,setCursor]=useState<string>(),[decisionCursor,setDecisionCursor]=useState<string>(),[route,setRoute]=useState<GlobalTaskView>('tasks'),[pending,setPending]=useState(true),[error,setError]=useState(''),[version,setVersion]=useState(0),[readTarget,setReadTarget]=useState<Target>(),[manage,setManage]=useState<Target>(),[receiptError,setReceiptError]=useState(''),[pageNotice,setPageNotice]=useState('')
+export function DshTaskCenter({landing='tasks',sourceFetcher,resourceSources=[],initialLocation,clientCommands,receiptNavigation}:{landing?:'mind'|'tasks'|'overview';sourceFetcher?:FetchLike;resourceSources?:ResourceSource[];initialLocation?:PanelReceiptLocation;clientCommands?:ClientCommandReservations;receiptNavigation?:import('./dsh-panel-navigation.ts').ReceiptNavigationControl}){
+ const { preferences }=useDisplayPreferences()
+ const startMind=useRef(!initialLocation&&landing==='mind')
+ const client=useMemo(()=>centerClient(),[]),api=useMemo(()=>createResourcesApi(client),[client]);const [page,setPage]=useState<GlobalTaskPage>(EMPTY),[query,setQuery]=useState(''),[search,setSearch]=useState(''),[workspace,setWorkspace]=useState(''),[archived,setArchived]=useState<boolean | 2>(false),[cursor,setCursor]=useState<string>(),[decisionCursor,setDecisionCursor]=useState<string>(),[route,setRoute]=useState<GlobalTaskView>(!initialLocation&&landing==='overview'?'overview':'tasks'),[pending,setPending]=useState(true),[error,setError]=useState(''),[version,setVersion]=useState(0),[readTarget,setReadTarget]=useState<Target>(),[manage,setManage]=useState<Target>(),[receiptError,setReceiptError]=useState(''),[pageNotice,setPageNotice]=useState('')
  const [overviewMark,saveOverview]=useState<OverviewMark>()
  const [queued,saveQueue]=useState<string>()
  const [reading,saveReading]=useState<{list:string;position:ReadingPosition}>()
@@ -147,7 +149,6 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
  const sourceLabel=resourceSources.find(s=>s.active)?.label ?? '当前选定会话'
  const receiptRequest=useRef<AbortController | null>(null)
  const [refreshNonce,setRefreshNonce]=useState(0),[showArchive,setShowArchive]=useState(false)
- const { preferences }=useDisplayPreferences()
  useEffect(()=>{setTeamPlan(undefined);setSourceRoute(undefined);setResourceRoute(old=>old==='workflows'?old:undefined);setChosenSource('')},[sourceFetcher])
  useEffect(()=>{setPage(old=>({...EMPTY,workspaces:old.workspaces}));setError('')},[search,workspace,archived,taskLane,cursor,decisionCursor,route])
  const apis=useRef(new Map<string,ReturnType<typeof createResourcesApi>>())
@@ -170,8 +171,14 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
  useEffect(()=>{if(hidden||resourceRoute||showRoles||manage||sourceRoute||readTarget||showArchive)return;let live=true;let timer:ReturnType<typeof setTimeout>|undefined;const abort=new AbortController()
   async function load(){setPending(true);let failed=false
    const params = route === 'overview' ? {view:route} : {view:route,projection:'view',records,lane:route==='tasks'?taskLane:undefined,query:search||undefined,workspace:workspace||undefined,archived:route==='tasks'&&archived?(archived===2?'2':'1'):undefined,cursor:route==='decisions'&&!records?undefined:cursor,decision_cursor:route==='decisions'&&!records?decisionCursor:undefined}
-   try{const r=await client.get<GlobalTaskPage>('/v1/local-task-center',params,abort.signal);if(live){setPage(r.data);setError('');setVersion(n=>n+1)}}
+   try{const r=await client.get<GlobalTaskPage>('/v1/local-task-center',params,abort.signal);if(live){
+     const startup=startMind.current
+     startMind.current=false
+     setPage(r.data);setError('');setVersion(n=>n+1)
+     if(startup&&hasReadableTaskIndex(r.data)&&r.data.engine_state==='active')setDirectory('mind')
+   }}
    catch(e){failed=true;if(live){
+     startMind.current=false
      const status=e instanceof ApiError?e.httpStatus??(e.details as {status?:number}|undefined)?.status:undefined
      const transient=e instanceof ApiError && e.retryable && (status===undefined||status===200||status>=500)
        && (e.code==='SERVICE_UNAVAILABLE'||e.code==='OPERATION_TIMEOUT')
@@ -182,6 +189,7 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
  },[client,search,workspace,archived,taskLane,cursor,decisionCursor,route,records,manage,sourceRoute,readTarget,refreshNonce,showArchive,showRoles,hidden,resourceRoute])
  useEffect(()=>{
    if(!initialLocation)return
+   startMind.current=false
    const abort=new AbortController()
    const follow=()=>{
    if(abort.signal.aborted)return
@@ -241,6 +249,7 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
    else setReceiptError('此来源工具需要活动会话；全局总览、任务及审批查询仍可使用。')
  }
  function navigate(next: PanelRoute, lane?: 'attention') {
+   startMind.current=false
    if(roleLeave.current && (teamPlan || next!==directory)){roleLeave.current(()=>navigateNow(next,lane));return}
    navigateNow(next,lane)
  }
@@ -361,7 +370,7 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
    {receiptError && <p role="alert">{receiptError}</p>}
    {engineNotice && <p role="status">{engineNotice}</p>}
    {coverageNotice}
- </GlobalOverview>:<div className={'local-center task-list'+(route==='decisions'?' approval-center':'')}>
+ </GlobalOverview>:<div onFocusCapture={()=>{startMind.current=false}} onPointerDownCapture={()=>{startMind.current=false}} className={'local-center task-list'+(route==='decisions'?' approval-center':'')}>
  <header className="local-center-header"><div><p className="local-center-eyebrow">ORCHESTRA · 全局工作台</p><h1 data-orchestra-motion="title">{route==='results'?'结果管理':route==='tasks'?'我的任务':route==='effects'?'操作核验':'统一审批中心'}</h1><p>{route==='results'?'按工作区查找交付文件、查看正文或下载原件。':route==='decisions'?'按审批人和工具分配记录追溯每一次决定。':route==='effects'?'核对各工作区尚未确认的外部操作。每项按原任务的授权和证据办理。':'在任意会话通过 /orc 交办，在这里统一查看全部获授权工作区的任务与审批。'}</p></div>{sourceFetcher&&<button className="center-action" type="button" onClick={()=>openSource('tasks')}>补充交办 / 新建任务 / 来源工具</button>}</header>
  {route==='decisions'&&managementAvailable&&<div><Supervision label="交接审批与上报"/></div>}
  {route==='results'&&<RecordTabs values={resultTabs} current={resultTab} onChange={changeRecordTab}/>}
