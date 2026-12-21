@@ -12,6 +12,7 @@ export const PANEL_STYLES = [
 export type TaskView = (typeof TASK_VIEWS)[number]['id']
 export type PanelStyle = (typeof PANEL_STYLES)[number]['id']
 type DisplayPreferences = Readonly<{
+  density: 'regular' | 'compact'
   taskView: TaskView
   eventPageSize: (typeof EVENT_PAGE_SIZES)[number]
   panelStyle: PanelStyle
@@ -19,7 +20,7 @@ type DisplayPreferences = Readonly<{
 type PreferenceState = { preferences: DisplayPreferences; persistent: boolean }
 
 export const DISPLAY_PREFERENCES_KEY = 'dsh-orchestra:display-preferences'
-const defaults: DisplayPreferences = { taskView: 'board', eventPageSize: 5, panelStyle: 'classic' }
+const defaults: DisplayPreferences = { density:'regular', taskView: 'board', eventPageSize: 5, panelStyle: 'classic' }
 const listeners = new Set<() => void>()
 let state: PreferenceState = { preferences: defaults, persistent: true }
 let pendingLocalChange = false
@@ -28,6 +29,7 @@ function decode(stored: string | null): DisplayPreferences {
   try {
     const value = JSON.parse(stored ?? 'null')
     return {
+      density: value?.density==='compact'?'compact':'regular',
       taskView: TASK_VIEWS.find(({ id }) => id === value?.taskView)?.id ?? defaults.taskView,
       eventPageSize: EVENT_PAGE_SIZES.find((size) =>
         size === value?.eventPageSize || String(size) === value?.eventPageSize) ?? defaults.eventPageSize,

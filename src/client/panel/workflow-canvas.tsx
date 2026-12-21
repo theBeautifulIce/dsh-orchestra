@@ -13,24 +13,26 @@ import { formatTaskDate, runDuration } from './task-run-steps.tsx'
 import { readCanvasDoc } from './workflow-canvas-nodes.tsx'
 import { WorkflowDependencyView } from './workflow-dependency-view.tsx'
 
+export type RunBookmark = { taskId:string; runId:string; cursor?:string }
 export type WorkflowCanvasProps = {
+  history?: RunBookmark | true
   api: ResourcesApi
   workflowId: string
   onBack: () => void
   onEdit?: () => void
-  onOpenRun?: (taskId: string, runId: string) => void
+  onOpenRun?: (taskId: string, runId: string, cursor?:string) => void
   reloadVersion?: number
   onSnapshot?: (asOfSeq: number) => void
   /** 给了命令客户端就把草稿编辑、保存、发布接到本屏；没给仍是只读检查页。 */
   commands?: WorkflowCommandsApi | null
 }
 
-export function WorkflowCanvas({ api, workflowId, onBack, onEdit, onOpenRun, reloadVersion = 0, onSnapshot, commands = null }: WorkflowCanvasProps) {
+export function WorkflowCanvas({ history, api, workflowId, onBack, onEdit, onOpenRun, reloadVersion = 0, onSnapshot, commands = null }: WorkflowCanvasProps) {
   const [workflow, setWorkflow] = useState<WorkflowView | null>(null)
   const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState(false)
   const [retry, setRetry] = useState(0)
-  const [view, setView] = useState<'design' | 'versions' | 'runs'>('design')
+  const [view, setView] = useState<'design' | 'versions' | 'runs'>(history?'runs':'design')
   const [confirmStatus, setConfirmStatus] = useState(false)
   const [statusBusy, setStatusBusy] = useState(false)
   const [statusProblem, setStatusProblem] = useState('')
@@ -41,6 +43,7 @@ export function WorkflowCanvas({ api, workflowId, onBack, onEdit, onOpenRun, rel
     setFailed(false)
     void api.getWorkflow(workflowId).then((result) => {
       if (!current) return
+      if(result.data.workflow.workflow_id!==workflowId)throw Error('流程来源不匹配')
       setWorkflow(result.data)
       onSnapshot?.(result.as_of_seq)
     }).catch(() => {
@@ -116,7 +119,7 @@ export function WorkflowCanvas({ api, workflowId, onBack, onEdit, onOpenRun, rel
         </div>
       </div>
       {view === 'runs' && <>
-        <WorkflowRuns api={api} workflowId={workflowId} reloadVersion={reloadVersion} onSnapshot={onSnapshot} onOpenRun={onOpenRun} />
+        <WorkflowRuns history={history} api={api} workflowId={workflowId} reloadVersion={reloadVersion} onSnapshot={onSnapshot} onOpenRun={onOpenRun} />
         {workflow.recent_tests && <section aria-labelledby="workflow-tests-title" className="ops-surface">
           <header className="ops-surface-head"><h2 id="workflow-tests-title">结构与模拟流转测试记录</h2></header>
           <div className="ops-inset">
@@ -207,19 +210,30 @@ function DefinitionPanel({ definition, canvasId = 'published-canvas' }: { defini
   </section>
 }
 
-function WorkflowRuns({ api, workflowId, reloadVersion, onSnapshot, onOpenRun }: Pick<WorkflowCanvasProps, 'api' | 'workflowId' | 'reloadVersion' | 'onSnapshot' | 'onOpenRun'>) {
+function WorkflowRuns({ history, api, workflowId, reloadVersion, onSnapshot, onOpenRun }: Pick<WorkflowCanvasProps, 'api' | 'workflowId' | 'reloadVersion' | 'onSnapshot' | 'history' | 'onOpenRun'>) {
   const [runs, setRuns] = useState<RunSummary[] | null>(null)
   const [failed, setFailed] = useState(false)
   const [retry, refresh] = useState(0)
-  const [cursor, setCursor] = useState<string>()
+  const restore = history && history!==true ? history : undefined
+  const anchor = useRef(restore)
+  const [cursor, setCursor] = useState(restore?.cursor)
+  const [olderPage, setOlderPage] = useState(!!restore?.cursor)
+  const pages = useRef(new Map<string,string|undefined>())
+  function latest() {
+    anchor.current=undefined
+    pages.current.clear()
+    setOlderPage(false)
+    setRuns(null)
+    setCursor(undefined)
+    refresh(value=>value+1)
+  }
   const [next, setNext] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const lastGeneration = useRef(reloadVersion)
   useEffect(() => {
     if (lastGeneration.current === reloadVersion) return
     lastGeneration.current = reloadVersion
-    setCursor(undefined)
-    refresh((value) => value + 1)
+    latest()
   }, [reloadVersion])
 
   useEffect(() => {
@@ -228,6 +242,7 @@ function WorkflowRuns({ api, workflowId, reloadVersion, onSnapshot, onOpenRun }:
     setLoading(true)
     void api.listRuns({ workflow_id: workflowId, limit: 30, cursor }).then(({ data, as_of_seq }) => {
       if (!current) return
+      for(const run of data.items)if(!pages.current.has(run.run_id))pages.current.set(run.run_id,cursor)
       setRuns((prior) => cursor ? [...prior ?? [], ...data.items.filter((run) => !prior?.some((item) => item.run_id === run.run_id))] : data.items)
       setNext(data.next_cursor ?? null)
       onSnapshot?.(as_of_seq)
@@ -236,15 +251,21 @@ function WorkflowRuns({ api, workflowId, reloadVersion, onSnapshot, onOpenRun }:
   }, [api, workflowId, onSnapshot, retry, cursor])
 
   return <section aria-label="历史运行" className="ops-surface">
-    <header className="ops-surface-head"><h2>历史运行</h2></header>
-    {failed && <div role="alert" data-orchestra-motion="notice" className="ops-empty">{COPY.queryFailed} <button type="button" className="ops-button" onClick={() => { setCursor(undefined); refresh((value) => value + 1) }}>{COPY.retry}</button></div>}
+    <header className="ops-surface-head"><h2>历史运行</h2>{olderPage&&<button type="button" className="ops-button" onClick={latest}>返回最新运行</button>}</header>
+    {failed && <div role="alert" data-orchestra-motion="notice" className="ops-empty">{COPY.queryFailed} <button type="button" className="ops-button" onClick={latest}>{COPY.retry}</button></div>}
     {!failed && !runs && <p role="status" className="ops-empty">正在读取运行记录…</p>}
     {!failed && runs?.length === 0 && <p className="ops-empty">此流程还没有运行记录。</p>}
     {runs && runs.length > 0 && <div className="ops-table-scroll"><table className="ops-table ops-table--wide">
       <thead><tr><th>任务</th><th>结果</th><th>版本</th><th>触发方式</th><th>开始时间</th><th>耗时</th></tr></thead>
       <tbody>{runs.map((run) => <tr key={run.run_id}>
         <td>{onOpenRun && run.task_id
-          ? <button type="button" className="ops-button ops-button--link" style={{ whiteSpace: 'normal', textAlign: 'left' }} onClick={() => onOpenRun(run.task_id, run.run_id)}>{run.task_title || '查看任务运行'}</button>
+          ? <button type="button" className="ops-button ops-button--link" style={{ whiteSpace: 'normal', textAlign: 'left' }} ref={button=>{
+              if(button&&anchor.current?.runId===run.run_id&&anchor.current.taskId===run.task_id){
+                anchor.current=undefined
+                button.focus()
+                button.scrollIntoView?.({block:'nearest'})
+              }
+            }} onClick={() => onOpenRun(run.task_id, run.run_id, pages.current.get(run.run_id))}>{run.task_title || '查看任务运行'}</button>
           : <strong>{run.task_title || '未命名任务'}</strong>}
           <details><summary>查看运行登记明细</summary><p>运行编号 <code>{run.run_id}</code> · 状态 <code>{run.status}</code></p></details></td>
         <td><span className="ops-status">{taskStatusView(run.status, run.display_status).label ?? COPY.oldPanel}</span></td>

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { catalogKey, type CatalogWorkflow, type WorkflowCatalogPage, type WorkflowKind } from '../../core/local-workflow-catalog.ts'
 import { ApiError } from '../api/client.ts'
 import { createResourcesApi } from '../api/resources.ts'
@@ -8,14 +8,24 @@ import { PanelHost } from '../panel-host.tsx'
 import { ResourcePicker, resourceKey, type ResourceSource } from './resource-picker.tsx'
 import { formatTaskDate } from './task-run-steps.tsx'
 import { PanelShell, type PanelRoute } from './shell.tsx'
-import { WorkflowCanvas } from './workflow-canvas.tsx'
+import { WorkflowCanvas, type RunBookmark } from './workflow-canvas.tsx'
 import { WorkflowStatusBadge } from './workflow-list.tsx'
 
+export type CatalogBookmark = {
+  scope:WorkflowKind; workspace:string; status:string; query:string; search:string; cursor?:string
+  key:string; history:RunBookmark
+}
+function bindingKey(row:CatalogWorkflow) {
+  const {workspace_id,session_id,read_only,source_state}=row.origin
+  return JSON.stringify([catalogKey(row),row.scope,workspace_id,session_id,!!read_only,source_state,row.readonly_publication])
+}
+
 type Props = {
+  resume?: CatalogBookmark
   onNavigate: (route: PanelRoute) => void
   sources: ResourceSource[]
   clientCommands?: ClientCommandReservations
-  onOpenRun: (origin: CatalogWorkflow['origin'], taskId: string, runId: string) => void
+  onOpenRun: (origin: CatalogWorkflow['origin'], taskId: string, runId: string, bookmark:CatalogBookmark) => void
 }
 type Editor = { sourceId: string; workflowId?: string }
 const labels = { reusable: '可复用', task_local: '任务专属' }
@@ -26,14 +36,18 @@ function sourceLabel(row: CatalogWorkflow, workspaces: WorkflowCatalogPage['work
     source_state === 'archived' ? '来源已归档' : source_state === 'unavailable' ? '来源已断开' : ''].filter(Boolean).join(' · ')
 }
 
-export function GlobalWorkflows({ onNavigate, sources, clientCommands, onOpenRun }: Props) {
+export function GlobalWorkflows({ resume, onNavigate, sources, clientCommands, onOpenRun }: Props) {
   const client = useMemo(() => centerClient(), [])
-  const [scope, setScope] = useState<WorkflowKind>('reusable')
-  const [search, setSearch] = useState(''), [query, setQuery] = useState('')
-  const [workspace, setWorkspace] = useState(''), [status, setStatus] = useState('')
-  const [cursor, setCursor] = useState<string>(), [version, setVersion] = useState(0)
+  const [scope, setScope] = useState<WorkflowKind>(resume?.scope??'reusable')
+  const [search, setSearch] = useState(resume?.search??''), [query, setQuery] = useState(resume?.query??'')
+  const [workspace, setWorkspace] = useState(resume?.workspace??''), [status, setStatus] = useState(resume?.status??'')
+  const [cursor, setCursor] = useState(resume?.cursor), [version, setVersion] = useState(0)
   const [page, setPage] = useState<WorkflowCatalogPage>()
   const [error, setError] = useState('')
+  const restore=useRef(resume)
+  const [notice,notify]=useState('')
+  const [history,showHistory]=useState<RunBookmark|true>()
+  const opener=useRef<string>()
   const [selected, setSelected] = useState<CatalogWorkflow>()
   const [editor, setEditor] = useState<Editor>()
   const source = sources.find(s => s.id === editor?.sourceId)
@@ -50,9 +64,18 @@ export function GlobalWorkflows({ onNavigate, sources, clientCommands, onOpenRun
       if (abort.signal.aborted) return
       if (!data?.counts || !Array.isArray(data.items) || !Array.isArray(data.workspaces)) throw Error('流程目录暂不可用，请检查插件版本。')
       setPage(data)
+      const saved=restore.current
+      if(saved){
+        restore.current=undefined
+        const match=data.items.find(item=>bindingKey(item)===saved.key)
+        if(match){setSelected(match);showHistory(saved.history)}
+        else notify('流程或来源权限已变化，已返回流程目录。')
+      }
     }).catch(cause => {
       if (abort.signal.aborted) return
+      restore.current=undefined
       if (cursor && cause instanceof ApiError && ['CURSOR_EXPIRED', 'CURSOR_FILTER_MISMATCH'].includes(cause.code)) {
+        notify('目录已更新，已返回第一页。')
         setCursor(undefined)
       } else setError(cause instanceof Error ? cause.message : '读取流程失败，请重试。')
     })
@@ -92,9 +115,12 @@ export function GlobalWorkflows({ onNavigate, sources, clientCommands, onOpenRun
       <div className="ops-actions">
         <span className="ops-meta">{labels[selected.scope]} · {sourceLabel(selected, workspaces)} · 运行记录仅含此来源</span>
       </div>
-      <WorkflowCanvas key={catalogKey(selected)} workflowId={workflow_id} api={api} onBack={() => setSelected(undefined)}
+      <WorkflowCanvas key={catalogKey(selected)} workflowId={workflow_id} api={api} history={history}
+        onBack={() => {opener.current=bindingKey(selected);setSelected(undefined);showHistory(undefined)}}
         onEdit={binding ? () => setEditor({ sourceId: binding.id, workflowId: workflow_id }) : undefined}
-        onOpenRun={(task, run) => onOpenRun(origin, task, run)} />
+        onOpenRun={(task, run, at) => onOpenRun(origin, task, run, {
+          scope,workspace,status,query,search,cursor,key:bindingKey(selected),history:{taskId:task,runId:run,cursor:at}
+        })} />
     </section>)
   }
   const empty = page?.unavailable_ledgers ? '已读取的来源中没有匹配流程。'
@@ -103,10 +129,11 @@ export function GlobalWorkflows({ onNavigate, sources, clientCommands, onOpenRun
   return render(<section className="ops-page ops-resource-page" aria-labelledby="catalog-title">
     <header className="ops-page-header">
       <div><h1 id="catalog-title" data-orchestra-motion="title">Workflow 管理</h1>
-        <p className="ops-meta">汇总已授权工作区的流程。切换聊天不会改变列表。</p></div>
+        <p className="ops-meta">查看流程定义与版本。要查实际分工、依赖和返工，请从运行记录进入任务全图。</p></div>
       <button type="button" className="ops-button ops-button--primary"
         onClick={() => setEditor({ sourceId: sources.find(s => s.active)?.id ?? '' })}>新建或编辑</button>
     </header>
+    {notice&&<p role="status">{notice}</p>}
     <div className="ops-tabs" role="group" aria-label="流程类型">
       {(['reusable', 'task_local'] as const).map(kind => <button key={kind} type="button" aria-pressed={scope === kind}
         onClick={() => { setScope(kind); reset() }}>{labels[kind]}{page && ' (' + page.counts[kind] + ')'}</button>)}
@@ -140,7 +167,12 @@ export function GlobalWorkflows({ onNavigate, sources, clientCommands, onOpenRun
               <td>{row.current_version === null ? '未发布' : 'v' + row.current_version}
                 {row.draft_revision !== null && <p className="ops-meta">草稿 · 修订 {row.draft_revision}</p>}</td>
               <td><time dateTime={row.updated_at}>{formatTaskDate(row.updated_at)}</time></td>
-              <td><button className="ops-button ops-button--link" type="button" onClick={() => setSelected(row)}>查看流程</button></td>
+              <td><div className="ops-actions">
+                <button className="ops-button ops-button--link" type="button" ref={button=>{
+                  if(button&&opener.current===bindingKey(row)){opener.current=undefined;button.focus()}
+                }} onClick={() => {showHistory(undefined);setSelected(row)}}>查看流程</button>
+                <button type="button" className="ops-button" onClick={()=>{showHistory(true);setSelected(row)}}>关联运行</button>
+              </div></td>
             </tr>)}</tbody>
           </table>
         </div>}

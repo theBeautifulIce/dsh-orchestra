@@ -3,7 +3,7 @@ import { act } from 'react'
 import { expect, it, vi } from 'vitest'
 import { DshLocalPanel } from '../../src/client/dsh-local-panel.tsx'
 import type { CatalogWorkflow, WorkflowCatalogPage } from '../../src/core/local-workflow-catalog.ts'
-import { deferred, renderPanel, workflowItem } from './harness.ts'
+import { deferred, renderPanel, workflowItem, runSummary, taskSummary } from './harness.ts'
 
 const origin = { ledger_id: 'a'.repeat(64), workspace_id: 'proj', session_id: 'old', source_state: 'archived' as const, read_only: true }
 const row: CatalogWorkflow = { origin, workflow_id: 'wf-1', name: '每周核对', scope: 'reusable', status: 'active',
@@ -36,7 +36,11 @@ it('opens a global catalog without a session and keeps its page and detail acros
       workflow: workflowItem({ workflow_id: privateRow.workflow_id, scope: privateRow.scope, name: '较早的记录' }), draft: null, current: null,
       validation: { errors: [], warnings: [] }, versions: [{ version: 1, published_at: row.updated_at, publish_note: '原版留存' }],
     })
-    if (target.pathname === '/v1/runs') return response({ items: [], next_cursor: null })
+    const history=runSummary({workflow_id:'wf-1',task_id:'t1',task_title:'第二页历史交付',run_id:'r1'})
+    if (target.pathname === '/v1/runs') return response(target.searchParams.has('cursor')||!target.searchParams.has('workflow_id')
+      ? {items:[history],next_cursor:null}:{items:[],next_cursor:'older'})
+    if (target.pathname === '/v1/tasks/get') return response(taskSummary({task_id:'t1',current_run_id:'r1'}))
+    if (target.pathname === '/v1/runs/get') return response(history)
     return response(empty)
   }))
   const v = await renderPanel(<DshLocalPanel />)
@@ -60,6 +64,12 @@ it('opens a global catalog without a session and keeps its page and detail acros
     await click('运行记录')
     expect(calls.at(-1)?.get('ledgerId')).toBe(origin.ledger_id)
     expect(calls.at(-1)?.get('path')).toContain('workflow_id=wf-1')
+    await click('加载更早的运行')
+    await click('第二页历史交付')
+    await click('返回运行记录')
+    expect(v.text()).toContain('返回最新运行')
+    expect(document.activeElement?.textContent).toBe('第二页历史交付')
+    expect(calls.at(-1)?.get('path')).toContain('cursor=older')
     await click('返回流程列表')
     expect(v.text()).toContain('较早的记录')
     expect(calls.every(p => p.get('scope') === 'task-center' && !p.has('sessionId') && !p.has('workspaceId'))).toBe(true)

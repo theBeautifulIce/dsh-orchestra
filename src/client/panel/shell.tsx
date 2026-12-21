@@ -111,7 +111,7 @@ export function PanelShell(props: PanelShellProps) {
   }
 
   if (props.protocolMismatch) {
-    return <div ref={viewport} className="ops-panel-viewport" data-orchestra-style={preferences.panelStyle} style={appStyle}>
+    return <div ref={viewport} className="ops-panel-viewport" data-orchestra-style={preferences.panelStyle} data-density={preferences.density} style={appStyle}>
       <style>{PANEL_LAYOUT_CSS}</style>
       <style>{PANEL_THEME_CSS}</style>
       <main role="alert" className="ops-panel-protocol-error">
@@ -127,7 +127,7 @@ export function PanelShell(props: PanelShellProps) {
   const commandsEnabled = props.serviceConnected && !isStale && !pending
   const commandsUnavailableReason = pending || !props.serviceConnected ? stateLabel : COPY.staleNotice
   return <CommandsEnabledContext.Provider value={{ enabled: commandsEnabled, reason: commandsUnavailableReason }}>
-    <div ref={viewport} className="ops-panel-viewport" data-orchestra-style={preferences.panelStyle} style={appStyle}>
+    <div ref={viewport} className="ops-panel-viewport" data-orchestra-style={preferences.panelStyle} data-density={preferences.density} style={appStyle}>
       <style>{PANEL_LAYOUT_CSS}</style>
       <style>{PANEL_THEME_CSS}</style>
       <button type="button" className="ops-skip-link" aria-controls="panel-content"

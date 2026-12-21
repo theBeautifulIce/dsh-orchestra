@@ -1,4 +1,4 @@
-import { GlobalWorkflows } from './panel/global-workflows.tsx'
+import { GlobalWorkflows, type CatalogBookmark } from './panel/global-workflows.tsx'
 import { leavePlan } from './panel/team-plan-context.ts'
 import { ResourcePicker, type ResourceSource } from './panel/resource-picker.tsx'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -29,7 +29,7 @@ import { TASK_CENTER_CSS } from './panel/task-center-layout.ts'
 import { useDisplayPreferences } from './panel/display-preferences.ts'
 import { PANEL_THEME_CSS } from './panel/panel-theme.ts'
 import { ApprovalRegister } from './panel/approval-register.tsx'
-import { RecordTabs, RecordList, resultTabs, approvalTabs, type ApprovalTab } from './panel/operator-records.tsx'
+import { RecordTabs, RecordList, type ReadingPosition, resultTabs, approvalTabs, type ApprovalTab } from './panel/operator-records.tsx'
 import { DecisionInbox } from './panel/decision-inbox.tsx'
 import { GlobalOverview } from './panel/global-overview.tsx'
 import { describeDecision } from '../core/decision-display.ts'
@@ -107,10 +107,12 @@ function GlobalEffectCard({ row, label, manageable, onRead, onResolved }: {
 function ManageTarget({target,backLabel,onBack,onRead,clientCommands}:{target:Target;backLabel:string;onBack:()=>void;onRead:()=>void;clientCommands?:ClientCommandReservations}){
  const { preferences }=useDisplayPreferences()
  const fetcher=useMemo(()=>createCenterFetcher('task-manage',target.origin.ledger_id),[target.origin.ledger_id]);const location=focusLocation(target)
- return <div className="local-center-focus" data-orchestra-style={preferences.panelStyle}><style>{css}</style><style>{PANEL_THEME_CSS}</style><div className="local-center-back"><button type="button" onClick={onBack}>{backLabel}</button><button type="button" onClick={onRead}>查看只读记录</button><span>办理指定任务 · 原执行授权不变</span></div><PanelHost key={JSON.stringify([target.origin.ledger_id,target.taskId,target.runId,target.decisionId])} baseUrl={localPanelBase} fetcher={fetcher} initialLocation={location} initialTaskId={target.taskId} initialTaskAction={target.action} focusOnly onExitFocus={onBack} workflowLaunchRequiresPlan scopeLabel="任务所属账本" clientCommands={clientCommands}/></div>
+ return <div className="local-center-focus" data-orchestra-style={preferences.panelStyle} data-density={preferences.density}><style>{css}</style><style>{PANEL_THEME_CSS}</style><div className="local-center-back"><button type="button" onClick={onBack}>{backLabel}</button><button type="button" onClick={onRead}>查看只读记录</button><span>办理指定任务 · 原执行授权不变</span></div><PanelHost key={JSON.stringify([target.origin.ledger_id,target.taskId,target.runId,target.decisionId])} baseUrl={localPanelBase} fetcher={fetcher} initialLocation={location} initialTaskId={target.taskId} initialTaskAction={target.action} focusOnly onExitFocus={onBack} workflowLaunchRequiresPlan scopeLabel="任务所属账本" clientCommands={clientCommands}/></div>
 }
 export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,clientCommands,receiptNavigation}:{sourceFetcher?:FetchLike;resourceSources?:ResourceSource[];initialLocation?:PanelReceiptLocation;clientCommands?:ClientCommandReservations;receiptNavigation?:import('./dsh-panel-navigation.ts').ReceiptNavigationControl}){
  const client=useMemo(()=>centerClient(),[]),api=useMemo(()=>createResourcesApi(client),[client]);const [page,setPage]=useState<GlobalTaskPage>(EMPTY),[query,setQuery]=useState(''),[search,setSearch]=useState(''),[workspace,setWorkspace]=useState(''),[archived,setArchived]=useState<boolean | 2>(false),[cursor,setCursor]=useState<string>(),[decisionCursor,setDecisionCursor]=useState<string>(),[route,setRoute]=useState<GlobalTaskView>('tasks'),[pending,setPending]=useState(true),[error,setError]=useState(''),[version,setVersion]=useState(0),[readTarget,setReadTarget]=useState<Target>(),[manage,setManage]=useState<Target>(),[receiptError,setReceiptError]=useState(''),[pageNotice,setPageNotice]=useState('')
+ const [reading,saveReading]=useState<{list:string;position:ReadingPosition}>()
+ const [catalogBookmark,saveCatalog]=useState<CatalogBookmark>()
  const roleLeave=useRef<((go:()=>void,keep?:()=>void)=>void)|undefined>(undefined)
  const [hidden,setHidden]=useState(false)
  useEffect(()=>{
@@ -127,6 +129,7 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
  const [approvalTab,setApprovalTab]=useState<ApprovalTab>('pending')
  const [resultTab,setResultTab]=useState<'results'|'deliveries'>('results')
  const records=route==='results'?resultTab:route==='decisions'&&approvalTab!=='pending'?approvalTab:undefined
+ const recordKey=JSON.stringify([records,search,workspace,cursor])
  function changeRecordTab(tab:ApprovalTab|'results'|'deliveries'){
    if(tab===(route==='results'?resultTab:approvalTab))return
    setPage(EMPTY);setPending(true);setCursor(undefined);setDecisionCursor(undefined);setPageNotice('')
@@ -155,6 +158,9 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
  }
  // Only the visible list owns the active cursor. Pause global scans while a
  // detail/management surface is open; resume the current list on return.
+ useEffect(()=>{
+   if(!readTarget&&!manage&&page.captured_at)saveReading(undefined)
+ },[readTarget,manage,page])
  useEffect(()=>{if(hidden||resourceRoute||showRoles||manage||sourceRoute||readTarget||showArchive)return;let live=true;let timer:ReturnType<typeof setTimeout>|undefined;const abort=new AbortController()
   async function load(){setPending(true);let failed=false
    const params = route === 'overview' ? {view:route} : {view:route,projection:'view',records,lane:route==='tasks'?taskLane:undefined,query:search||undefined,workspace:workspace||undefined,archived:route==='tasks'&&archived?(archived===2?'2':'1'):undefined,cursor:route==='decisions'&&!records?undefined:cursor,decision_cursor:route==='decisions'&&!records?decisionCursor:undefined}
@@ -215,7 +221,7 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
  function decisionTarget(row:GlobalDecisionRow):Target {
   return {origin:row.origin,taskId:row.task_id,runId:row.run_id,decisionId:row.decision_id}
  }
- const backLabel = resourceRoute==='workflows'?'返回流程目录':directory==='mind'?'返回主脑':showRoles?'返回角色管理':route === 'results' ? '返回结果管理' : route === 'overview' ? '返回总览' : route === 'decisions' ? '返回审批中心' : route === 'effects' ? '返回操作核验' : taskLane ? '返回待处理任务' : '返回全部任务'
+ const backLabel = resourceRoute==='workflows'?'返回运行记录':directory==='mind'?'返回主脑':showRoles?'返回角色管理':route === 'results' ? '返回结果管理' : route === 'overview' ? '返回总览' : route === 'decisions' ? '返回审批中心' : route === 'effects' ? '返回操作核验' : taskLane ? '返回待处理任务' : '返回全部任务'
  function openSource(next: PanelRoute) {
    dismissReceipt()
    if (sourceFetcher) setSourceRoute({route:next, fetcher:sourceFetcher})
@@ -227,6 +233,8 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
    navigateNow(next,lane)
  }
  function navigateNow(next: PanelRoute, lane?: 'attention') {
+   saveCatalog(undefined)
+   saveReading(undefined)
    setFilterOpen(false)
    setReadTarget(undefined); setShowArchive(false);setResourceRoute(undefined);setManage(undefined)
    setTeamPlan(undefined)
@@ -259,7 +267,7 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
  if(teamPlan&&directory&&!readTarget&&!manage){
    const fetcher=sourceFetcher??resourceSource?.fetcher
    const leave=(go:()=>void)=>{if(roleLeave.current)roleLeave.current(go);else go()}
-   return <div className="local-center-focus" data-orchestra-style={preferences.panelStyle}>
+   return <div className="local-center-focus" data-orchestra-style={preferences.panelStyle} data-density={preferences.density}>
      <style>{css}{PANEL_THEME_CSS}</style>
      <div className="local-center-back">
        <button type="button" onClick={()=>leave(()=>setTeamPlan(undefined))}>{directory==='mind'?'返回主脑':'返回团队目录'}</button>
@@ -297,8 +305,8 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
         })}/>}
       onPlan={(entry,mode)=>{setChosenSource('');setTeamPlan({mode,id:entry.id,revision:entry.revision,name:entry.definition.name})}}/>}
  </PanelShell>
- if(resourceRoute==='workflows'&&!readTarget&&!manage)return <GlobalWorkflows onNavigate={navigate}
-   sources={resourceSources} clientCommands={clientCommands} onOpenRun={(origin,taskId,runId)=>read({origin,taskId,runId})}/>
+ if(resourceRoute==='workflows'&&!readTarget&&!manage)return <GlobalWorkflows resume={catalogBookmark} onNavigate={navigate}
+   sources={resourceSources} clientCommands={clientCommands} onOpenRun={(origin,taskId,runId,bookmark)=>{saveCatalog(bookmark);read({origin,taskId,runId})}}/>
  if(resourceRoute==='settings'&&!sourceFetcher)return <PanelShell rolesEnabled activeRoute="settings" onNavigate={navigate} serviceConnected={confirmedIndex}>
    <section className="ops-page ops-settings-page"><header className="ops-page-header"><div><h1>设置</h1>
      <p className="ops-meta">打开工作区会话后可配置该会话的模型和执行方式。</p>
@@ -312,7 +320,7 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
        focusOnly onExitFocus={()=>setResourceRoute(undefined)} scopeLabel={resourceSource.label} workflowLaunchRequiresPlan clientCommands={clientCommands}/>}
    </section></PanelShell>
  if(manage)return <ManageTarget target={manage} backLabel={backLabel} onBack={back} onRead={()=>read(manage)} clientCommands={clientCommands}/>
- if(sourceRoute && sourceRoute.fetcher===sourceFetcher)return <div className="local-center-focus" data-orchestra-style={preferences.panelStyle}>
+ if(sourceRoute && sourceRoute.fetcher===sourceFetcher)return <div className="local-center-focus" data-orchestra-style={preferences.panelStyle} data-density={preferences.density}>
    <style>{css}</style><style>{PANEL_THEME_CSS}</style>
    <div className="local-center-back">
      <button type="button" onClick={()=>leavePlan(roleLeave,back)}>{backLabel}</button>
@@ -343,9 +351,17 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
   {engineNotice&&<span role="status">{engineNotice}</span>}
   {archiveAvailable&&<button className="center-action" type="button" onClick={()=>{dismissReceipt();setShowArchive(true)}}>查看历史迁移记录</button>}
  </div>}{pageNotice&&<p role="status">{pageNotice}</p>}{receiptError&&<p role="alert" data-orchestra-motion="notice">{receiptError}</p>}{error&&<p role="alert" data-orchestra-motion="notice">{error} · 本次索引未能确认，刷新后再办理。</p>}{coverageNotice}
- {pending&&!page.captured_at? <p role="status" data-orchestra-loading="true">正在读取任务索引…</p>:!hasReadableTaskIndex(page)?null:records?(page.records?<RecordList key={JSON.stringify([records,search,workspace,cursor])} kind={records} items={page.records}
-    identify={row=>JSON.stringify([row.origin.ledger_id,row.id])} origin={row=>originLabel(row.origin)} apiFor={row=>apiFor(row.origin.ledger_id)}
-    onOpen={row=>read({origin:row.origin,taskId:row.task_id,runId:row.run_id,decisionId:row.decision_id,nodeRunId:row.node_run_id??undefined,result:route==='results'})}/>:<p role="status">当前服务未提供记录索引。</p>):route==='tasks'?<GlobalTaskViews lane={taskLane} api={api} page={page} archived={archived} refreshing={pending} version={version} apiFor={apiFor} label={originLabel} canManage={canManageRow} commandsFor={commandsFor} onChanged={message=>{setPageNotice(message);setRefreshNonce(n=>n+1)}} onOpen={open} onManage={(row,runId,action)=>canManageRow(row.origin)&&beginManage({origin:row.origin,taskId:row.task_id,runId,action})}/>:route==='effects'?<div className="local-center-approvals">
+ {pending&&!page.captured_at? <p role="status" data-orchestra-loading="true">正在读取任务索引…</p>:!hasReadableTaskIndex(page)?null:records?(page.records?<RecordList key={recordKey} resume={reading?.list===recordKey?reading.position:undefined} kind={records} items={page.records}
+    identify={row=>JSON.stringify([row.origin.ledger_id,row.origin.workspace_id,row.origin.session_id,
+      row.origin.source_state,!!row.origin.read_only,row.id])} origin={row=>originLabel(row.origin)} apiFor={row=>apiFor(row.origin.ledger_id)}
+    onOpen={(row,_button,position)=>{
+      if(position){
+        saveReading({list:recordKey,position})
+        setPage(EMPTY)
+        setPending(true)
+      }
+      read({origin:row.origin,taskId:row.task_id,runId:row.run_id,decisionId:row.decision_id,nodeRunId:row.node_run_id??undefined,result:route==='results'})
+    }}/>:<p role="status">当前服务未提供记录索引。</p>):route==='tasks'?<GlobalTaskViews lane={taskLane} api={api} page={page} archived={archived} refreshing={pending} version={version} apiFor={apiFor} label={originLabel} canManage={canManageRow} commandsFor={commandsFor} onChanged={message=>{setPageNotice(message);setRefreshNonce(n=>n+1)}} onOpen={open} onManage={(row,runId,action)=>canManageRow(row.origin)&&beginManage({origin:row.origin,taskId:row.task_id,runId,action})}/>:route==='effects'?<div className="local-center-approvals">
    {page.effects?.map(row=><GlobalEffectCard key={JSON.stringify([row.origin.ledger_id,row.node_run_id])}
      row={row} label={originLabel(row.origin)} manageable={canManageRow(row.origin)}
      onRead={()=>read({origin:row.origin,taskId:row.task_id,runId:row.run_id})} onResolved={()=>{setRefreshNonce(n=>n+1)}} />)}

@@ -92,7 +92,7 @@ export function PluginUpdates() {
             自动更新正式版
           </label>
           {view.automatic&&view.nextCheckAt&&<span className="ops-meta">下次自动检查不早于 {new Date(view.nextCheckAt).toLocaleString('zh-CN',{hour12:false})}，网络失败也可手动重试。</span>}
-          <span className="ops-meta">开启后每天检查一次。新版校验通过后，等你退出 DSH 再备份和安装，不会自动重启。</span>
+          <span className="ops-meta">开启后每天检查一次。新版校验通过后，将在 DSH 退出后备份并安装，不会自动重启。</span>
         </div>}
       </> : !error && <span role="status">读取本机版本…</span>}
     </div>

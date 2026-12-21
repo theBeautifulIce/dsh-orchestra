@@ -105,6 +105,8 @@ const css=`
 .ops-run-coordination h3{font-size:${FONT_PX.section}px}
 .ops-run-coordination header p,.ops-run-coordination .coord-meta,.ops-run-coordination .coord-head span{color:${COLOR.inkMuted};font-size:${FONT_PX.helper}px;line-height:1.6}
 .ops-run-coordination .coord-head{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}
+[data-density=compact] .ops-run-coordination li{padding:8px;gap:5px}
+[data-density=compact] .ops-run-coordination ul{gap:4px}
 .ops-run-coordination ul{display:grid;gap:8px;list-style:none;padding:0;margin:0}
 .ops-run-coordination li,.ops-run-coordination .coord-empty{background:${COLOR.surface};border:1px solid ${COLOR.line};border-radius:8px;padding:12px;min-width:0;display:grid;gap:7px}
 .ops-run-coordination .coord-empty{background:${COLOR.sidebar};color:${COLOR.inkMuted}}

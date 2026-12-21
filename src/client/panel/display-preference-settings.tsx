@@ -31,6 +31,13 @@ export function DisplayPreferenceSettings() {
             {EVENT_PAGE_SIZES.map((size) => <option key={size} value={size}>{size} 条</option>)}
           </select>
         </label>
+        <div style={fieldStyle}>
+          <span>交接与成果列表间距</span>
+          <div className="ops-tabs" role="group" aria-label="列表间距">
+            <button type="button" aria-pressed={preferences.density==='regular'} onClick={()=>updateDisplayPreferences({density:'regular'})}>标准</button>
+            <button type="button" aria-pressed={preferences.density==='compact'} onClick={()=>updateDisplayPreferences({density:'compact'})}>紧凑</button>
+          </div>
+        </div>
         <label style={fieldStyle}>界面样式
           <select className="ops-field" value={preferences.panelStyle} onChange={(event) => {
             const style = PANEL_STYLES.find(({ id }) => id === event.target.value)
