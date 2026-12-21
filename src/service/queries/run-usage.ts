@@ -28,13 +28,16 @@ export function usageParams(url: URL): UsageQuery {
   const detail = stringParam(url, 'detail')
   const attempt = intParam(url, 'attempt', 0)
   const brain_page = intParam(url, 'brain_page', 1)
+  const operation = stringParam(url,'operation',16)
+  if(operation!==undefined && (!detail || (operation!=='execution'&&operation!=='compaction'&&operation!=='other'&&operation!=='tools')))
+    throw new OrchError('PAYLOAD_SCHEMA_INVALID','请选择当前执行的操作类型')
   const call_page = intParam(url, 'call_page', 1)
   if (!run_id || !Object.hasOwn(usageSort, order) || (group !== 'steps' && group !== 'roles')
     || [page, call_page, brain_page].some(v => v < 1 || !Number.isSafeInteger(v)) || !Number.isSafeInteger(attempt)
     || (group === 'roles' && (role || detail)) || (!detail && (attempt || call_page > 1))) {
     throw new OrchError('PAYLOAD_SCHEMA_INVALID', '用量查询范围或排序无效')
   }
-  return { ...(size && {size}), run_id, order: order as UsageQuery['order'], group, page, role, detail, attempt, call_page, brain_page }
+  return { ...(size && {size}), ...(operation && {operation}), run_id, order: order as UsageQuery['order'], group, page, role, detail, attempt, call_page, brain_page }
 }
 
 function sum(values: (number | null)[]) {
@@ -73,10 +76,22 @@ function executionDetail(id: string, attempts: Attempt[], query: UsageQuery): Ru
   const selected = attempts[index]
   if (!selected) return
   const { complete: _complete, incomplete: _incomplete, detail: _detail, calls, ...attempt } = selected
-  const call_page = Math.min(query.call_page ?? 1, Math.max(1, Math.ceil(calls.length / usageCallPage)))
+  const operation=query.operation
+  const filtered=calls.map((call,i)=>({call,index:i})).filter(({call})=>{
+    if(operation==='tools')return call.input_composition?.parts.some(p=>
+      (p.category==='tool_results'||p.category==='tool_schemas') && p.utf8_bytes>0)
+    return !operation || (call.kind??'execution')===operation
+  })
+  const call_page = Math.min(query.call_page ?? 1, Math.max(1, Math.ceil(filtered.length / usageCallPage)))
   const offset = (call_page - 1) * usageCallPage
-  return { id, attempt: { ...attempt, calls: calls.slice(offset, offset + usageCallPage) },
-    available_calls: calls.length, previous: attempts[index - 1]?.attempt, next: attempts[index + 1]?.attempt, call_page }
+  const page=filtered.slice(offset,offset+usageCallPage)
+  const first=Math.floor(index/usageCallPage)*usageCallPage
+  return { id, attempt: { ...attempt, calls: page.map(r=>r.call) },
+    ...(operation && {operation,indices:page.map(r=>r.index)}),
+    attempts:attempts.slice(first,first+usageCallPage).map(a=>({
+      attempt:a.attempt,status:a.status,elapsed_ms:a.elapsed_ms,total:a.tokens.total_tokens,
+    })),
+    available_calls: filtered.length, previous: attempts[index - 1]?.attempt, next: attempts[index + 1]?.attempt, call_page }
 }
 
 /** One authorized run, one SQLite snapshot. No browser-side fan-out or cross-run totals. */

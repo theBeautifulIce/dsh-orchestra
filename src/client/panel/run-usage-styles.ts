@@ -6,6 +6,11 @@ export const usageStyles = `
 .ru-summary i+i{background:var(--ru-time)}
 .ru-summary small{position:absolute;bottom:1px;font-size:11px}
 @container run-usage (max-width:920px){.run-usage .ru-summary{display:none}}
+.ru-summary i[data-unknown=true]{border-top:2px dotted var(--ru-sub)}
+.run-usage .ru-rail[data-peak=true] i{border-inline-end:6px solid #ffe100;box-sizing:border-box;box-shadow:inset -1px 0 var(--ru-ink)}
+.run-usage button.ru-row[data-marked=true]{background:var(--ru-soft);box-shadow:inset 5px 0 #ffe100}
+.run-usage .ru-attempts{display:grid;gap:4px;margin:8px 0}
+.ru-attempts button{text-align:left;white-space:normal}
 .run-usage {
   --ru-paper:var(--orchestra-surface,#fff);--ru-soft:var(--orchestra-sidebar,#f4f5f7);--ru-ink:var(--orchestra-ink,#17181b);
   --ru-line:var(--orchestra-line,#dedfe1);--ru-sub:var(--orchestra-inkMuted,#565d69);--ru-time:#375fcc;

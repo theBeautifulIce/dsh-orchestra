@@ -14,6 +14,7 @@ export type UsageQuery = {
   detail?: string
   attempt?: number
   call_page?: number
+  operation?: 'execution'|'compaction'|'other'|'tools'
   brain_page?: number
 }
 export const usagePageSize = 5
@@ -57,6 +58,9 @@ export type RunUsage = {
   detail?: {
     id: string
     attempt: RoleAttemptMetrics
+    operation?: UsageQuery['operation']
+    indices?: number[]
+    attempts?: (Pick<RoleAttemptMetrics,'attempt'|'status'|'elapsed_ms'> & {total:number|null})[]
     available_calls: number
     previous?: number
     next?: number

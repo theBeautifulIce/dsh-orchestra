@@ -11,14 +11,14 @@ import { usageStyles } from './run-usage-styles.ts'
 const missing = { measured: '未回传', queued: '未开始', pending: '待回传', unreported: '未回传', system: '无需调用', skipped: '未选中', cancelled: '已取消' }
 const fmt = (n: number | null) => n === null ? '未回传' : n.toLocaleString('zh-CN')
 type Props = { api: ResourcesApi; taskId: string; runId: string; reload: number }
-type Selection = Pick<UsageQuery, 'detail' | 'attempt' | 'call_page'>
+type Selection = Pick<UsageQuery, 'detail' | 'attempt' | 'call_page' | 'operation'>
 
 function Track({ row, time, calls, peak }: { row: UsageRow; time?: boolean; calls?: boolean; peak: number }) {
   const value = calls ? row.calls : time ? row.elapsed : row.tokens
   const partial = calls ? row.calls_partial : time ? row.elapsed_partial : row.token_partial
   return <span className={'ru-track' + (time ? ' ru-duration' : '')}>
     <span className="ru-unit">{calls ? '调用' : time ? '耗时' : 'Token'}</span>
-    <span className="ru-rail" aria-hidden="true">{value !== null && value > 0 && peak > 0 && <i style={{ width: value / peak * 100 + '%' }} />}</span>
+    <span className="ru-rail" aria-hidden="true" data-peak={value!==null&&value>0&&value===peak}>{value !== null && value > 0 && peak > 0 && <i style={{ width: value / peak * 100 + '%' }} />}</span>
     <span className="ru-value">{value === null ? <small>{missing[row.state]}</small> :
       <>{time ? <Time value={value}/> : fmt(value)}{calls && ' 次'}{partial && <small> · 部分</small>}</>}</span>
   </span>
@@ -28,7 +28,7 @@ function Execution({ row, detail, select }: { row: UsageRow; detail: RunUsage['d
   if (!detail) return <p>{row.attempts ? '执行记录已变化，请重新选择。' : missing[row.state]}</p>
   const { attempt: a, call_page, available_calls } = detail
   const pages = Math.ceil(available_calls / usageCallPage)
-  const change = (p: number) => select({ detail: row.id, attempt: a.attempt, call_page: p })
+  const change = (p: number) => select({ detail: row.id, attempt: a.attempt, call_page: p, operation:detail.operation })
   return <div className="ru-detail">
     <div className="ru-line"><strong>{row.title}</strong><span>{row.actor}</span>
       {row.attempts > 1 && <button type="button" disabled={!detail.previous} onClick={() => select({ detail: row.id, attempt: detail.previous })}>上次执行</button>}
@@ -39,7 +39,21 @@ function Execution({ row, detail, select }: { row: UsageRow; detail: RunUsage['d
     </div>
     {a.usage_state !== 'reported' && <p>{a.usage_state === 'partial' ? '仅统计已回传的用量。' : '本次执行尚无用量回执。'}</p>}
     <Tokens tokens={a.tokens}/>
-    {a.calls.map((call, i) => <ModelCall key={a.attempt + '/' + call.call_id} call={call} index={i + (call_page - 1) * usageCallPage}/>)}
+    {detail.attempts && detail.attempts.length>1 && <div className="ru-attempts" aria-label="逐次执行">
+      {detail.attempts.map(entry=><button type="button" key={entry.attempt} aria-pressed={entry.attempt===a.attempt}
+        onClick={()=>select({detail:row.id,attempt:entry.attempt})}>
+        <b>第 {entry.attempt} 次</b>　{operatorStatus(entry.status)}　{fmt(entry.total)} Token　<Time value={entry.elapsed_ms}/>
+      </button>)}
+    </div>}
+    <label>模型调用　<select aria-label="筛选调用" value={detail.operation??''}
+      onChange={e=>select({detail:row.id,attempt:a.attempt,operation:(e.target.value||undefined) as UsageQuery['operation']})}>
+      <option value="">全部操作</option><option value="execution">任务执行</option>
+      <option value="compaction">上下文压缩</option><option value="other">辅助调用</option>
+      <option value="tools">含工具定义或结果</option>
+    </select></label>
+    {detail.operation && !a.calls.length && <p>已记录的调用中没有匹配项。</p>}
+    {detail.operation==='tools' && <p>展开调用查看工具输入估算。估算不加入实际用量。</p>}
+    {a.calls.map((call, i) => <ModelCall key={a.attempt + '/' + call.call_id} call={call} index={detail.indices?.[i] ?? i + (call_page - 1) * usageCallPage}/>)}
     {a.omitted_calls > 0 && <p>另有 {a.omitted_calls} 次调用仅保留汇总。</p>}
     {pages > 1 && <div className="ru-line"><button type="button" disabled={call_page === 1} onClick={() => change(call_page - 1)}>上一组调用</button>
       {call_page} / {pages}<button type="button" disabled={call_page === pages} onClick={() => change(call_page + 1)}>下一组调用</button></div>}
@@ -57,6 +71,9 @@ function Pages({ size, value, count, change }: { size:number; value: number; cou
   }
   return <div className="ru-line ru-pages">
     <span>{(value - 1) * size + 1}–{Math.min(value * size, count)} / {count}</span>
+    <select aria-label="用量范围" value={value} onChange={e=>change(Number(e.target.value))}>
+      {Array.from({length:pages},(_,i)=><option key={i} value={i+1}>{i*size+1}–{Math.min(count,(i+1)*size)}</option>)}
+    </select>
     <button type="button" aria-label="用量上一页" disabled={value === 1} onClick={() => change(value - 1)}>‹</button>
     <input aria-label="用量页码" type="number" min={1} max={pages} value={input} onChange={e => setInput(e.target.value)}
       onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); submit() } }}/>
@@ -71,6 +88,7 @@ export function RunUsageChart({ api, taskId, runId, reload }: Props) {
   const [result, setResult] = useState<{ api: ResourcesApi; data?: RunUsage; error?: string; query: UsageQuery }>()
   const [loading, setLoading] = useState(true)
   const [version, setVersion] = useState(reload)
+  const [highlight,mark]=useState<string>()
   const [open, setOpen] = useState(true)
   const id = useId()
   const root = useRef<HTMLElement>(null)
@@ -97,6 +115,7 @@ export function RunUsageChart({ api, taskId, runId, reload }: Props) {
   useEffect(() => {
     if (!loading && !changing && focus.current) {
       const target = root.current?.querySelector<HTMLElement>(focus.current)
+      mark(target?.dataset.usageId)
       target?.focus({ preventScroll: true })
       target?.scrollIntoView?.({ block: 'nearest' })
       focus.current = null
@@ -118,6 +137,7 @@ export function RunUsageChart({ api, taskId, runId, reload }: Props) {
   },[query.detail,query.role])
   const base = { run_id: runId, size:query.size, brain_page:query.brain_page, order: query.order, group: query.group, role: query.role }
   const update = (next: UsageQuery, target?: string) => {
+    mark(undefined)
     focus.current = target ?? null
     setQuery(next)
   }
@@ -176,8 +196,8 @@ export function RunUsageChart({ api, taskId, runId, reload }: Props) {
           const title=row.title+' · '+fmt(row.tokens)+' Token · '+(row.elapsed===null?'耗时未回传':(row.elapsed/1000).toFixed(2)+' 秒')
           return <button key={i} type="button" title={title} aria-label={title} aria-current={data.page===page?'page':undefined}
             onClick={()=>update({...base,page},rowSelector(i%size))}>
-            <i style={{height:Math.max(1,28*(row.tokens??0)/Math.max(1,data.peak_tokens))}}/>
-            <i style={{height:Math.max(1,28*(row.elapsed??0)/Math.max(1,data.peak_elapsed))}}/>
+            <i data-unknown={row.tokens===null} style={{height:row.tokens?Math.max(2,28*row.tokens/Math.max(1,data.peak_tokens)):0}}/>
+            <i data-unknown={row.elapsed===null} style={{height:row.elapsed?Math.max(2,28*row.elapsed/Math.max(1,data.peak_elapsed)):0}}/>
             <small>{roles?i+1:row.sequence}</small>
           </button>
         })}
@@ -197,8 +217,9 @@ export function RunUsageChart({ api, taskId, runId, reload }: Props) {
         {data.items.map((row, index) => {
           const expanded = data.detail?.id === row.id
           return <Fragment key={row.id}>
-            <button type="button" data-usage-index={index} className={byCalls ? 'ru-row ru-calls' : 'ru-row'} aria-expanded={roles || !row.attempts ? undefined : expanded}
-              disabled={changing || (!roles && !row.attempts)} onClick={() => {
+            <button type="button" data-usage-index={index} data-usage-id={row.id} data-marked={highlight===row.id} className={byCalls ? 'ru-row ru-calls' : 'ru-row'} aria-expanded={roles || !row.attempts ? undefined : expanded}
+              disabled={changing} onClick={() => {
+                if(!roles&&!row.attempts){mark(row.id);return}
                 if (!roles) return select(expanded ? {} : { detail: row.id })
                 roleOrigin.current = { size, page: data.page, order: data.order, index }
                 update({ ...base, page: 1, group: 'steps', role: row.id }, '.ru-filter button')
@@ -212,6 +233,7 @@ export function RunUsageChart({ api, taskId, runId, reload }: Props) {
               <Track row={row} peak={data.peak_tokens}/><Track row={row} time peak={data.peak_elapsed}/>
               <span aria-hidden="true">{roles ? '›' : expanded ? '−' : row.attempts ? '+' : ''}</span>
             </button>
+            {!roles && !row.attempts && highlight===row.id && <p role="status">{missing[row.state]} · 暂无执行明细</p>}
             {expanded && <><style>{metricStyles}</style>
             <div className="ru-line ru-filter">
               {!row.token_partial && !data.total.token_partial && row.tokens!==null && data.total.tokens!==null && data.total.tokens>0 &&

@@ -60,6 +60,11 @@ it('reconciles distinct attempts, true zeros, missing receipts and parallel time
   const detail = api.runUsage(query('&detail=nr1&attempt=1')).data.detail
   expect(detail?.attempt.calls).toHaveLength(1)
   expect(detail?.attempt.tokens.total_tokens).toBe(11)
+  expect(detail?.attempts?.map(v=>v.attempt)).toEqual([1,2])
+  expect(api.runUsage(query('&detail=nr1&attempt=1&operation=tools')).data.detail?.attempt.calls).toHaveLength(0)
+  expect(api.runUsage(query('&detail=nr1&attempt=1&operation=execution')).data.detail?.indices).toEqual([0])
+  expect(()=>usageParams(query('&operation=execution'))).toThrow()
+  expect(()=>usageParams(query('&detail=nr1&operation=invalid'))).toThrow()
   expect(api.runUsage(query('&detail=nr6')).data.detail).toBeUndefined()
   expect(api.runUsage(query('&order=elapsed')).data.items.map(r => r.sequence)).toEqual([2,1,4,3,5])
   expect(api.runUsage(query('&order=tokens_asc')).data.items.map(r => r.sequence)).toEqual([4,2,1,3,5])
