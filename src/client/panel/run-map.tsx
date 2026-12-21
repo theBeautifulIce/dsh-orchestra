@@ -41,7 +41,7 @@ function MapDialog({api,taskId,runId,selected,close,onOpenDecision,position,reme
   const dialog = useRef<HTMLDialogElement>(null)
   const [request,refresh] = useState(0)
   const initial = useRef(position?.id??selected)
-  const [result,setResult] = useState<{api:ResourcesApi; graph?:RunLayout; map?:RunMap; first?:number}>()
+  const [result,setResult] = useState<{api:ResourcesApi; graph?:RunLayout; map?:RunMap; first?:number; original?:string}>()
   const current = result?.api===api ? result : undefined
   useLayoutEffect(()=>{
     const el=dialog.current!
@@ -52,14 +52,17 @@ function MapDialog({api,taskId,runId,selected,close,onOpenDecision,position,reme
     const controller=new AbortController()
     setResult(undefined)
     void (async()=>{
-      const {data}=await api.runTrace({run_id:runId,map:'full'},controller.signal)
+      const {data}=await api.runTrace({run_id:runId,map:'full',...(initial.current&&{node_run_id:initial.current})},controller.signal)
       if (controller.signal.aborted) return
       if (data.run_id!==runId || data.task_id!==taskId || !data.map || data.map.steps.length!==data.total)
         throw Error('wrong source')
       const graph=arrangeRun(data.map)
-      const first=graph.nodes.find(n=>n.data.id===initial.current)?.number ?? data.step
-      if(!graph.nodes[first-1]!) throw Error('unknown step')
-      setResult({api,graph,map:data.map,first})
+      const id=initial.current
+      const exact=id&&graph.nodes.find(n=>n.data.id===id)
+      const first=exact?exact.number:data.step
+      if(!graph.nodes[first-1]||id&&!exact&&(data.selected!==id||data.current!==graph.nodes[first-1]!.data.id))
+        throw Error('unknown step')
+      setResult({api,graph,map:data.map,first,original:exact?undefined:id})
     })().catch(()=>{if(!controller.signal.aborted)setResult({api})})
     return ()=>controller.abort()
   },[api,taskId,runId,request])
@@ -72,7 +75,7 @@ function MapDialog({api,taskId,runId,selected,close,onOpenDecision,position,reme
       <button type="button" aria-label="关闭全图" onClick={()=>close()}>×</button>
     </div>
     {!current?<p role="status">正在读取运行依赖…</p>:current.graph && current.map && current.first
-      ? <Diagram position={position?.id===current.graph.nodes[current.first-1]?.data.id?position:undefined} remember={remember} api={api} taskId={taskId} runId={runId} onOpenDecision={onOpenDecision && (id=>{close();onOpenDecision(id)})} graph={current.graph} map={current.map} first={current.first} detail={close}/>
+      ? <Diagram original={current.original} position={position?.id===current.graph.nodes[current.first-1]?.data.id?position:undefined} remember={remember} api={api} taskId={taskId} runId={runId} onOpenDecision={onOpenDecision && (id=>{close();onOpenDecision(id)})} graph={current.graph} map={current.map} first={current.first} detail={close}/>
       : <p role="alert">无法确认此运行的完整步骤。请刷新快照或关闭后查看步骤记录。</p>}
   </dialog>
 }
@@ -96,7 +99,7 @@ function DecisionRecord({api,taskId,runId,onOpenDecision,id}:{id:string}&Decisio
   </div>
 }
 
-function Diagram({graph,map,first,detail,position,remember,...source}:DecisionProps & Resume & {graph:RunLayout;map:RunMap;first:number;detail:(id:string)=>void}) {
+function Diagram({graph,map,first,original,detail,position,remember,...source}:DecisionProps & Resume & {graph:RunLayout;map:RunMap;first:number;original?:string;detail:(id:string)=>void}) {
   const [history,setHistory]=useState([first])
   const number=history[history.length-1]!
   const [q,search]=useState(position?.query??'')
@@ -174,6 +177,10 @@ function Diagram({graph,map,first,detail,position,remember,...source}:DecisionPr
       <span role="status">{hits.length?(hits.includes(active)?(hits.indexOf(active)+1)+' / ':'共 ')+hits.length:'无匹配'}</span>
       <button type="button" disabled={!hits.length} onClick={()=>cycle(hits,1)} aria-label="下一匹配">→</button>
     </div>
+    {original&&<div className="om-controls">
+      <span role="status">第 {first} 步已返工。全图显示该次运行的最新版本。</span>
+      <button type="button" onClick={()=>detail(original)}>查看原执行</button>
+    </div>}
     {map.partial && <b role="status">依赖记录不完整，仅画已确认的连线。</b>}
     <div className="om-controls">
       {!!revisions.length && <button className="om-rework" type="button" aria-pressed={restricted}

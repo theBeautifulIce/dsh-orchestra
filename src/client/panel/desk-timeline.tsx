@@ -68,7 +68,7 @@ export function DeskTimeline({data,apiFor,label,view,change,close,visit}:Props){
             <small>{new Date(a.at).toLocaleString('zh-CN',{hour12:false})} · {label(row)} · {row.task.current_run_id===run?'当前':'历史'}运行 {run}</small>
             <h3>{row.task.title} · {actionLabels[a.kind]}</h3>
             <p><b>{outcome(a)}</b>{a.step&&'　'+(a.number?'第 '+a.number+' 步 · ':'')+a.step}{a.actor&&' · '+a.actor}</p>
-            <p>{a.basis}</p>
+            <p>{a.tool&&<><b>工具 · {a.tool}</b>　</>}{a.basis}</p>
           </div>
           <div className="tm-actions">
             <button type="button" data-journal={key} onClick={()=>open(a.node_run_id)}>{a.node_run_id?'定位关联步骤':'查看该次运行'}</button>
