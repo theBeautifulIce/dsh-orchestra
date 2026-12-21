@@ -841,3 +841,9 @@ G1–G5 签署依赖的专项从 `01b3571` 开始。候选范围、默认联检�
 | --- | --- | --- | --- | --- | --- |
 | [第 1 轮](audits/S6-orcintake-independent-audit-round1.md) | 95028071 | 成功启动后可能仍显示未开始 | 0 | 1 | 0 |
 | [第 2 轮](audits/S6-orcintake-independent-audit-round2.md) | 53efcc20 | 通过 | 0 | 0 | 0 |
+
+### README · 双语入门、版本差异与协作示例
+
+| 轮次 | 候选 | 结论 | P0 | P1 | P2 |
+| --- | --- | --- | --- | --- | --- |
+| [第 1 轮](audits/S6-readme-independent-audit-round1.md) | 9cab5037 | 通过 | 0 | 0 | 0 |
