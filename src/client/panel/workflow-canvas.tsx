@@ -262,7 +262,9 @@ function WorkflowRuns({ history, api, workflowId, reloadVersion, onSnapshot, onO
     {failed && <div role="alert" data-orchestra-motion="notice" className="ops-empty">{COPY.queryFailed} <button type="button" className="ops-button" onClick={latest}>{COPY.retry}</button></div>}
     {missing && <p role="status" className="ops-inset">原运行已不在此页，请重新选择运行。</p>}
     {!failed && !runs && <p role="status" className="ops-empty">正在读取运行记录…</p>}
-    {!failed && runs?.length === 0 && <p className="ops-empty">此流程还没有运行记录。</p>}
+    {!failed && !missing && runs?.length === 0 && <p role="status" className="ops-empty">
+      {olderPage?'此页没有更早的运行。':'此流程还没有运行记录。'}
+    </p>}
     {runs && runs.length > 0 && <div className="ops-table-scroll"><table className="ops-table ops-table--wide">
       <thead><tr><th>任务</th><th>结果</th><th>版本</th><th>触发方式</th><th>开始时间</th><th>耗时</th></tr></thead>
       <tbody>{runs.map((run) => <tr key={run.run_id}>

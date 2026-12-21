@@ -76,6 +76,7 @@ it('opens a global catalog without a session and keeps its page and detail acros
     await click('返回运行记录')
     expect(v.text()).toContain('原运行已不在此页')
     expect(v.text()).not.toContain('第二页历史交付')
+    expect(v.text()).not.toContain('此流程还没有运行记录')
     await click('返回流程列表')
     expect(v.text()).toContain('较早的记录')
     expect(calls.every(p => p.get('scope') === 'task-center' && !p.has('sessionId') && !p.has('workspaceId'))).toBe(true)
