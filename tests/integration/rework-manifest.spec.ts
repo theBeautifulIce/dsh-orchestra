@@ -155,6 +155,12 @@ it('binds delivery acceptance to the displayed hold and the latest same-name ver
     expect(()=>review.change(command,OWNER,LATER)).toThrow(/留验身份/)
     const accepted=review.change({...command,hold_id:hold.hold_id,expected_revision:hold.revision},OWNER,LATER)
     expect(accepted.status).toBe('held')
+    const listed=review.list(OWNER,'r').items[0]!
+    expect(listed.current_attempt).toBe(true)
+    expect(listed.reviewed_files.filter(f=>f.accepted)).toEqual([
+      expect.objectContaining({artifact_id:'latest',sha256:command.sha256})])
+    expect(listed.reviewed_files.filter(f=>!f.accepted).map(f=>f.file_name)).toEqual(['data.csv','obsolete.txt'])
+    expect(listed.reviewed_files.some(f=>f.artifact_id==='original')).toBe(false)
     expect('pending' in accepted && accepted.pending).toEqual(['data.csv','obsolete.txt'])
     expect(()=>review.change({...command,operation_id:uuidv7(),hold_id:hold.hold_id,expected_revision:hold.revision},OWNER,LATER)).toThrow(/留验已更新/)
   } finally {db.raw.close()}

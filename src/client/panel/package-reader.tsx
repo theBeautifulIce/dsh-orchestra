@@ -1,11 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { FileReviewBridge, type FileReview } from './file-review.ts'
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ResourcesApi } from '../api/resources.ts'
 import type { RunArtifact } from '../api/types.ts'
 import { ArtifactContent, artifactContentKey, useArtifactRetention } from './artifact-content.tsx'
 import { edition, readPackage, type Book } from './package-index.ts'
 import { packageStyles } from './package-reader-styles.ts'
 
-type Props={ api:ResourcesApi; task:string; run:string; file?:Pick<RunArtifact,'artifact_id'|'sha256'> }
+type Props={ api:ResourcesApi; task:string; run:string; review?:FileReview; file?:Pick<RunArtifact,'artifact_id'|'sha256'> }
 type Bookmark={position:string;read:Set<string>}
 // In-memory only. No file content, no approval or acceptance state.
 const shelves=new WeakMap<ResourcesApi,Map<string,Bookmark>>()
@@ -26,7 +27,9 @@ export function PackageButton(props:Props){
   </>
 }
 
-function Reader({api,task,run,file,close}:Props&{close:()=>void}){
+function Reader({api,task,run,file,close,review}:Props&{close:()=>void}){
+  const bridge=useContext(FileReviewBridge)
+  const [message,report]=useState('')
   const key=JSON.stringify([task,run])
   const dialog=useRef<HTMLDialogElement>(null)
   const afterPick=useRef(false)
@@ -63,7 +66,7 @@ function Reader({api,task,run,file,close}:Props&{close:()=>void}){
     [a.title,a.file_name,a.sha256].some(s=>s?.toLowerCase().includes(query.trim().toLowerCase())||!query.trim()))
   const index=match.findIndex(a=>edition(a)===mark?.position)
   const current=match[index]
-  useLayoutEffect(()=>{setAcquired(undefined)},[current])
+  useLayoutEffect(()=>{setAcquired(undefined);report('')},[current])
   const available=useArtifactRetention(current)==='available'
   const start=Math.floor(Math.max(index,0)/6)*6
   useLayoutEffect(()=>{
@@ -87,8 +90,9 @@ function Reader({api,task,run,file,close}:Props&{close:()=>void}){
     afterPick.current=true
   }
   const checks=book?.run.delivery_checks?.items.filter(c=>current&&c.artifact_id===current.artifact_id&&c.sha256===current.sha256)??[]
-  return <dialog ref={dialog} className="pk-reader" aria-label="整包阅读" onCancel={e=>{e.preventDefault();close()}}
+  return <dialog ref={dialog} className="pk-reader" aria-label="整包阅读" onCancel={e=>{e.stopPropagation();e.preventDefault();close()}}
     onKeyDown={e=>{
+      if(e.key==='Escape'){e.stopPropagation();e.preventDefault();close();return}
       if(e.altKey||e.metaKey||e.ctrlKey||e.shiftKey||e.target instanceof HTMLInputElement||e.target instanceof HTMLSelectElement)return
       if(index>=0&&['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();pick(match[index+(e.key==='ArrowRight'?1:-1)])}
     }}>
@@ -132,6 +136,15 @@ function Reader({api,task,run,file,close}:Props&{close:()=>void}){
                 onAcquired={v=>{if(v.key===artifactContentKey(current))setAcquired(edition(current))}}/>
               <button type="button" disabled={!available||acquired!==edition(current)||mark?.read.has(edition(current))}
                 onClick={()=>pick(current,true)}>{mark?.read.has(edition(current))?'本窗口已核对':'标记本版已核对'}</button>
+              {(review||bridge)&&current.source_node_run_id&&book?.run.status==='running'&&<button type="button" disabled={!available}
+                onClick={()=>{
+                  const take=review??bridge?.current
+                  if(!take){report('办理入口尚未就绪，请刷新任务。');return}
+                  const error=take(current)
+                  if(error)report(error)
+                  else close()
+                }}>办理本版验收或返工</button>}
+              {message&&<p role="alert">{message}</p>}
             </>}
           </section>
         </div>}

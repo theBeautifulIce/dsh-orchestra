@@ -6,6 +6,7 @@ import { ApiError, createApiClient, type ApiClient } from '../../src/client/api/
 import { createReworkApi, type ReworkItem } from '../../src/client/api/rework.ts'
 import { createResourcesApi } from '../../src/client/api/resources.ts'
 import type { ArtifactContentView, RunArtifact } from '../../src/client/api/types.ts'
+import { fileDecision, FileReviewBridge, type FileReview } from '../../src/client/panel/file-review.ts'
 import { ReworkPanel, LineComparison } from '../../src/client/panel/rework-panel.tsx'
 import { PanelApp } from '../../src/client/panel/app.tsx'
 import { deferred, renderPanel, nodeRunView, runSummary, taskSummary, type PanelView } from './harness.ts'
@@ -621,5 +622,31 @@ it('retries detail and original reads together without any write or needing to n
     expect(view.text()).toContain('允许补齐数据')
     expect(view.text()).not.toContain('审核历史读取失败')
     expect(posts).toEqual([])
+  }finally{view.unmount()}
+})
+
+it('signs only the precise held edition and never transfers a signature to a new attempt',()=>{
+  const f=source.metadata
+  const hold={run_id:f.run_id,node_id:'n1',node_run_id:'old',hold_id:'h',status:'held' as const,revision:2,artifact_id:null,sha256:null,
+    reviewed_files:[{artifact_id:f.artifact_id,sha256:f.sha256,file_name:f.file_name!,accepted:true}]}
+  expect(fileDecision(hold,f)).toBe('signed')
+  expect(fileDecision(hold,updateSource.metadata)).toBe('outside')
+  expect(fileDecision({...hold,current_attempt:false},f)).toBe('outside')
+  expect(fileDecision(hold,{...f,run_id:'other'})).toBeUndefined()
+})
+
+it('does not overwrite an unfinished edit with another package version or write merely by opening',async()=>{
+  const a=version('A','old','A'),b=version('B','old','B')
+  const bridge:{current:FileReview|null}={current:null}
+  const fixture=versionsFixture({a,b,form:true})
+  const view=await renderPanel(<FileReviewBridge.Provider value={bridge}>{fixture.panel}</FileReviewBridge.Provider>)
+  try{
+    await act(async()=>{expect(bridge.current!(a.metadata)).toBeUndefined()})
+    const form=openDetails(view,'审核成果或提出修改')
+    await fill(form.querySelector('textarea')!,'保留这个意见')
+    expect(bridge.current!(b.metadata)).toContain('未提交')
+    expect(bridge.current!({...b.metadata,run_id:'other'})).toContain('刷新')
+    expect(form.querySelector('textarea')!.value).toBe('保留这个意见')
+    expect(fixture.posts).toEqual([])
   }finally{view.unmount()}
 })

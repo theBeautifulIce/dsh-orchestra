@@ -73,7 +73,7 @@ function ReviewDialog({target,node,close}:Props&{close:()=>void}){
     try{
       await client().post(path,{target,...pending.fields,operation_id:newOperationId(),confirm:true})
       if(!mounted.current)return
-      note('已记录 · '+pending.text.split(' · ').slice(0,2).join(' · '));move(1);filterBy('all');refresh(n=>n+1)
+      note('已记录 · '+pending.proof?pending.text:pending.text.split(' · ').slice(0,2).join(' · '));move(1);filterBy('all');refresh(n=>n+1)
     }catch{
       if(mounted.current){warn('无法确认提交结果。请刷新记录，核对是否已办理、授权到期或交接版本变化。');setData(undefined)}
     }finally{

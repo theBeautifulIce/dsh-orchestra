@@ -110,7 +110,13 @@ function FlowInlineDetailContent({api,task,reloadVersion,onManage,initialRunId,i
     {!data.nodes?.length&&<p className="flow-monitor-muted">没有步骤记录。</p>}
    </div>}</>}
    {tab==='成果'&&<div className="flow-inline-results">
-    {!!data.artifacts?.length&&<PackageButton api={api} task={task.task_id} run={runId}/>}
+    {!!data.artifacts?.length&&<PackageButton api={api} task={task.task_id} run={runId}
+      review={!readOnly&&onManage&&task.current_run_id===runId?file=>{
+        if(!manageButton.current||!file.source_node_run_id)return '无法确认办理入口，请重新打开任务。'
+        onManage(manageButton.current,runId,{kind:'review',label:'办理本版验收或返工',run_id:runId,
+          node_run_id:file.source_node_run_id,artifact_id:file.artifact_id,sha256:file.sha256})
+        return undefined
+      }:undefined}/>}
     {run?.delivery_checks?.items.map(c=><div className="flow-inline-check" data-orchestra-motion="row" key={c.result_id}>
      <span>{c.title??c.planned_title??c.file_name??(c.kind==='artifact'?'文件交付':c.kind==='tool_evidence'?'工具核验':'会话正文交付')}</span>
      <strong className="flow-inline-result-status">{c.outcome==='failed'?'验收未通过':operatorStatus(c.outcome)}</strong>

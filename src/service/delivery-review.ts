@@ -81,21 +81,22 @@ export function createDeliveryReviewHost(db: Db, secret: string, humanOnly = fal
         if (runId) requireReviewOperator(tx, secret, actor, runId, humanOnly)
         const rows = tx.all<{ run_id: string; node_id: string; node_run_id: string; status: string;
           artifact_id: string | null; sha256: string | null; updated_at: string
-          hold_id: string | null; revision: number; review_set_json: string | null; accepted_json: string | null }>(
+          same_attempt:number; hold_id: string | null; revision: number; review_set_json: string | null; accepted_json: string | null }>(
           `SELECT h.run_id,h.node_id,n.node_run_id,
           CASE WHEN n.node_run_id=h.node_run_id THEN h.status ELSE 'held' END AS status,
-          h.artifact_id,h.sha256,h.updated_at,h.hold_id,h.revision,h.review_set_json,h.accepted_json
+          n.node_run_id=h.node_run_id AS same_attempt,h.artifact_id,h.sha256,h.updated_at,h.hold_id,h.revision,h.review_set_json,h.accepted_json
           FROM delivery_review_holds h
           JOIN node_runs n ON n.run_id=h.run_id AND n.node_id=h.node_id AND n.replacement_node_run_id IS NULL
           WHERE h.owner_actor=? AND (? IS NULL OR h.run_id=?) ORDER BY h.updated_at DESC LIMIT 150`,
           [actor, runId ?? null, runId ?? null])
         // 带上读到的身份与剩余应审文件：旧页签据此提交，服务端据此拒绝过期结论（D04/D03）。
-        const items = rows.map(({ review_set_json: rawSet, accepted_json: rawAccepted, ...row }) => {
-          const files = readReviewSet(rawSet) ?? []
-          const accepted = readAccepted(rawAccepted)
+        const items = rows.map(({ same_attempt, review_set_json: rawSet, accepted_json: rawAccepted, ...row }) => {
+          const files = same_attempt ? readReviewSet(rawSet) ?? [] : []
+          const accepted = same_attempt ? readAccepted(rawAccepted) : []
           return {
-            ...row,
-            reviewed_files: files.map((item) => ({ artifact_id: item.artifact_id, sha256: item.sha256, file_name: item.file_name })),
+            ...row, current_attempt: Boolean(same_attempt),
+            reviewed_files: files.map((item) => ({ artifact_id: item.artifact_id, sha256: item.sha256, file_name: item.file_name,
+              accepted: accepted.some(done=>done.artifact_id===item.artifact_id&&done.sha256===item.sha256) })),
             pending: files.filter((item) => !accepted.some((done) =>
               done.artifact_id === item.artifact_id && done.sha256 === item.sha256)).map((item) => item.file_name ?? item.artifact_id),
           }

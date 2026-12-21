@@ -27,6 +27,7 @@ import { taskAutonomyLabel, taskCardStatus, taskOriginLabel, taskStatusView } fr
 import { TASK_INSPECTOR_CSS } from './task-workspace-styles.ts'
 import { TaskEventTimeline } from './task-event-timeline.tsx'
 import { ExecutionHistory } from './execution-history.tsx'
+import { FileReviewBridge, type FileReview } from './file-review.ts'
 import { PackageButton } from './package-reader.tsx'
 import { ArtifactContent } from './artifact-content.tsx'
 import { TaskPlanBrief } from './task-plan-form.tsx'
@@ -68,6 +69,7 @@ type RunTab = (typeof RUN_TABS)[number]
 export function TaskDetailScreen({
   api, taskId, initialRunId, initialAction, onBack, reloadVersion = 0, onSnapshot, rework, modelEscalation, reworkPlannerEnabled, taskCommands, triggerCommands, onArchiveChanged, onOpenMemory, onOpenDecision, notesClient, stopRun,
 }: TaskDetailScreenProps) {
+  const reviewFile=useRef<FileReview|null>(null)
   const actionRunId = initialAction?.run_id ?? initialRunId
   const actionIsReview = initialAction?.kind === 'review' || initialAction?.kind === 'rework'
   const [loaded, setLoaded] = useState<{ api: ResourcesApi; taskId: string; data: DetailData }>()
@@ -161,7 +163,7 @@ export function TaskDetailScreen({
       <div className="task-inspector-heading">
         <div><p className="task-inspector-kicker">{taskTab ? '任务' : '这次运行'}</p>
           <h2 id="task-detail-title" style={titleStyle}>{task?.title || '任务详情'}</h2></div>
-        <button ref={close} type="button" onClick={closeDetail} style={quietButtonStyle} aria-label="关闭任务详情">关闭</button>
+        <button ref={close} type="button" onClick={closeDetail} style={{...quietButtonStyle,flexShrink:0,whiteSpace:'nowrap'}} aria-label="关闭任务详情">关闭</button>
       </div>
       {task && <div className="task-inspector-badges">
         <span className="task-type-badge">{taskOriginLabel(headerRun ?? task)}</span>
@@ -192,7 +194,7 @@ export function TaskDetailScreen({
       {loading && !data && <p role="status" data-orchestra-loading="true" style={mutedStyle}>正在读取任务详情…</p>}
       {failed && <ReadError onRetry={() => setReload((n) => n + 1)} />}
       {!failed && detailFailed && <ReadError onRetry={() => setReload((n) => n + 1)} />}
-      {task && run && runTab !== '任务资料' && runTab !== '运行历史' && <>
+      {task && run && runTab !== '任务资料' && runTab !== '运行历史' && <FileReviewBridge.Provider value={rework&&runTab==='结果'&&task.current_run_id===run.run_id&&!detailFailed?reviewFile:null}>
         {!detailFailed && <RunHeading task={task} api={api} run={run} onOpenDecision={onOpenDecision}
           model={modelEscalation?id=>{setTab('步骤');point(v=>({task:taskId,api,run:run.run_id,id,model:true,epoch:(v?.epoch??0)+1}))}:undefined}
           inspect={id=>{setTab('步骤');point(v=>({task:taskId,api,run:run.run_id,id,epoch:(v?.epoch??0)+1}))}}
@@ -212,7 +214,9 @@ export function TaskDetailScreen({
           initialTarget={actionIsReview && actionRunId === run.run_id ? initialAction : undefined} /></div>}
         {runTab === '结果' && run.status === 'succeeded' && run.run_id === task.current_run_id && taskCommands && onOpenMemory
           && <StartMemory key={`memory:${run.run_id}`} runId={run.run_id} commands={taskCommands} onOpenMemory={onOpenMemory} />}
-      </>}
+        {runTab==='结果'&&run.status==='succeeded'&&task.current_run_id===run.run_id&&taskCommands&&
+          <ArchiveAction task={task} commands={taskCommands} onChange={onArchiveChanged}/>}
+      </FileReviewBridge.Provider>}
       {runTab === '任务资料' && data && <TaskInformation data={data} api={api} selectedRun={run} triggerCommands={triggerCommands}
         commands={taskCommands} reloadVersion={reloadVersion} onArchiveChanged={onArchiveChanged}
         reworkEnabled={Boolean(rework)} onOpenDecision={onOpenDecision} />}

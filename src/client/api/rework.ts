@@ -29,7 +29,8 @@ export type ReviewHold = { run_id: string; node_id: string; node_run_id: string;
   /** 读到的留验身份：提交时原样带回，服务端据此拒绝旧页签的结论（D04）。 */
   hold_id: string | null
   revision: number
-  reviewed_files?: Array<{ artifact_id: string; sha256: string; file_name: string | null }>
+  current_attempt?: boolean
+  reviewed_files?: Array<{ accepted?:boolean; artifact_id: string; sha256: string; file_name: string | null }>
   pending?: string[] }
 export type ReworkRequestInput = { run_id: string; target_node_run_id: string; source_artifact_id: string; source_artifact_hash: string; reason: string; expected_result: string; preserve_requirements: string[]; suggested_scope: ReworkScope; evidence_ids: string[]; expected_revision: number; file_manifest?: ReworkFileManifest }
 export type ReworkReviewInput = { request_id: string; expected_revision: number; action: 'authorize' | 'set_manifest' | 'reject' | 'reject_final' | 'accept' | 'request_changes' | 'escalate'; note: string; artifact_id?: string; artifact_hash?: string; file_manifest?: ReworkFileManifest }
