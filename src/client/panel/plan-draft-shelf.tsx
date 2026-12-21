@@ -101,7 +101,8 @@ export function PlanDraftShelf({api,refresh,team,role,selected,disabled,resume,b
 const shelfStyles=`
 .draft-shelf summary{font-weight:700;cursor:pointer;line-height:2}
 .draft-shelf form{margin:8px 0}
-.draft-shelf input{flex:1 1 140px;width:8rem}
+.draft-shelf input{flex:1 1 140px;min-width:0;width:8rem}
+@container plan-assign (max-width:280px){.draft-shelf form input{flex-basis:100%}}
 .draft-shelf ol{list-style:none;padding:0;margin:0}
 .draft-shelf li{padding:10px 0;border-top:1px solid var(--pa-line)}
 .draft-shelf li>div:first-child{flex:1 1 175px}

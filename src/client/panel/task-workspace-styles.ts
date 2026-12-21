@@ -13,7 +13,7 @@ const TASK_DETAIL_CONTROLS_CSS = `
 export const TASK_WORKSPACE_CSS = `
 ${TASK_DETAIL_CONTROLS_CSS}
 .task-workspace { min-width: 0; }
-.task-list { container-type: inline-size; container-name: task-list; display: grid; gap: 20px; min-width: 0; }
+.task-list { container-type: inline-size; container-name: task-list; display: grid; grid-template-columns: minmax(0,1fr); gap: 20px; min-width: 0; }
 .task-scope { margin: 0 0 5px; color: ${COLOR.inkMuted}; font-size: ${FONT_PX.menu}px; }
 .task-page-header { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 8px; }
 .task-launch-form { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; border: 1px solid ${COLOR.line}; border-radius: 12px; padding: 20px; }
@@ -89,8 +89,8 @@ ${TASK_DETAIL_CONTROLS_CSS}
 .task-table small { display: block; font-size: ${FONT_PX.helper}px; color: ${COLOR.inkMuted}; }
 .task-link { border: 0; padding: 0; color: ${COLOR.link}; background: transparent; font: inherit; font-weight: 650; cursor: pointer; text-align: left; }
 .task-page-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.task-plan-entry { display: grid; justify-items: start; min-width: 0; }
-.task-plan-entry > details[open] { width: min(100%, 720px); box-sizing: border-box; }
+.task-plan-entry { display: grid; grid-template-columns: minmax(0,1fr); justify-items: start; min-width: 0; }
+.task-plan-entry > details[open] { min-width:0; width: min(100%, 720px); box-sizing: border-box; }
 .task-plan-entry summary { cursor: pointer; }
 /* Quiet, dense monitor. Technical identifiers live in the expanded view. */
 .flow-monitor { display:grid; min-width:0; gap:0; }

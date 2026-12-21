@@ -406,7 +406,7 @@ function TaskPlanFormBody({api,commands,planGuard,onStarted,onOpenRun,workflowRe
 }
 
 const panelStyle = { padding: 20, border: `1px solid ${COLOR.line}`, borderRadius: 12, background: COLOR.surface, color: COLOR.ink }
-const contentStyle = { display: 'grid', gap: 8, marginTop: 5, fontSize: FONT_PX.body, minWidth: 0 }
+const contentStyle = { display: 'grid', gridTemplateColumns: 'minmax(0,1fr)', gap: 8, marginTop: 5, fontSize: FONT_PX.body, minWidth: 0 }
 const headingStyle = { fontSize: FONT_PX.section, margin: '4px 0' }
 const descriptionStyle = { margin: '4px 0', color: COLOR.inkMuted, overflowWrap: 'anywhere' as const }
 const detailStyle = { marginTop: 4, fontSize: FONT_PX.menu, color: COLOR.inkMuted }
