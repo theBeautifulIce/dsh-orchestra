@@ -768,3 +768,10 @@ G1–G5 签署依赖的专项从 `01b3571` 开始。候选范围、默认联检�
 | --- | --- | --- | --- | --- | --- |
 | [第 1 轮](audits/S6-watch-independent-audit-round1.md) | 3d32b102 | 未通过 | 0 | 0 | 2 |
 | [第 2 轮](audits/S6-watch-independent-audit-round2.md) | aa91c958 | 通过 | 0 | 0 | 0 |
+
+### TIMELINE · 跨任务与历史运行时间线
+
+| 轮次 | 候选 | 结论 | P0 | P1 | P2 |
+| --- | --- | --- | --- | --- | --- |
+| [第 1 轮](audits/S6-timeline-independent-audit-round1.md) | 4c53d9b5 | 通过 | 0 | 0 | 1 |
+| [第 2 轮](audits/S6-timeline-independent-audit-round2.md) | 44b5999a | 通过 | 0 | 0 | 0 |
