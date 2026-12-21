@@ -26,14 +26,16 @@ export function arrangeRun(map: RunMap) {
   const layers: typeof nodes[] = []
   for (const node of nodes) (layers[node.layer] ??= []).push(node)
   const rows = Math.max(...layers.map(layer=>layer.length))
-  const height = rows*49+42
+  const spacious=rows<=4
+  const pitch=spacious?76:49
+  const height = rows*pitch+66
   for (const layer of layers) {
     layer.forEach((n,i)=>{
       n.x = 42 + n.layer*84
-      n.y = height/2 + (i-(layer.length-1)/2)*49
+      n.y = height/2 + (i-(layer.length-1)/2)*pitch
     })
   }
-  return {nodes, layers, height, width: layers.length*84}
+  return {nodes, layers, height, spacious, width: layers.length*84}
 }
 export type RunLayout = ReturnType<typeof arrangeRun>
 export type DiagramNode = RunLayout['nodes'][number]

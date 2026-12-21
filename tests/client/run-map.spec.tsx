@@ -34,9 +34,11 @@ it('opens one map for the selected run, replaces adjacent steps, and rejects a f
   const original=Object.getOwnPropertyDescriptors(dialog)
   Object.assign(dialog,{showModal(this:HTMLDialogElement){this.setAttribute('open','')},close(this:HTMLDialogElement){this.removeAttribute('open')}})
   vi.stubGlobal('ResizeObserver',class {observe(){} disconnect(){}})
+  const snapshot=sample()
+  snapshot.steps[1]!.title='主编 · 核对'
   let task='t'
   const host=createFakeService(({params})=>({ok:true,data:{
-    task_id:task,run_id:params.get('run_id'),map:params.get('map')==='full'?sample():undefined,step:1,total:4,
+    task_id:task,run_id:params.get('run_id'),map:params.get('map')==='full'?snapshot:undefined,step:1,total:4,
   }}))
   const api=createResourcesApi(createApiClient('http://localhost',host.fetcher))
   const inspect=vi.fn()
@@ -46,6 +48,10 @@ it('opens one map for the selected run, replaces adjacent steps, and rejects a f
     await click('button')
     await view.flush()
     expect(view.text()).toContain('最长 3 步')
+    await click('.om-detail section:last-child button')
+    expect(view.findAll('.om-inspect')[0]!.textContent?.match(/主编/g)).toHaveLength(1)
+    expect(document.activeElement).toBe(view.findAll('.om-inspect')[0])
+    await click('.om-detail section:first-child button')
     for(let i=0;i<8;i++){
       await click('.om-detail section:last-child button')
       await click('.om-detail section:first-child button')

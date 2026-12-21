@@ -26,15 +26,24 @@ dialog.orc-map[open]{display:flex;flex-direction:column;gap:12px}
 .orc-map .om-node{position:absolute;display:grid;justify-items:center;background:transparent;border:0;padding:0;width:82px;gap:3px;line-height:1.2}
 .om-node b{display:grid;place-items:center;width:46px;height:27px;border:1px solid #858586;font:700 ${FONT_PX.diagram}px system-ui;color:#171719;background:#fff}
 .om-node span{font-size:13px;max-width:78px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:#fafaf8e8}
+.om-node em{position:absolute;top:48px;max-width:78px;font:600 12px/1.25 system-ui;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:#fafaf8;color:#52525a}
+.om-node[aria-pressed=true] em{color:#151516}
 .om-node[data-done=true] b{background:#212124;color:white;border-color:#212124}
 .orc-map .om-rework[aria-pressed=true]{background:#202023;color:white;border-bottom:3px solid #ffeb00}
 .om-node[data-match=true] b{box-shadow:0 -4px #ffce00}
 .om-node[data-linked=true] b{outline:2px solid #cb351c}
 .om-node[aria-pressed=true] b,.om-node:hover b{color:#171719;background:#ffeb00;border-color:#171719}
 .om-detail{display:grid;grid-template-columns:1fr minmax(220px,28%) 1fr;gap:18px}
-.om-detail section{min-width:0;overflow-wrap:anywhere;max-height:154px;overflow:auto}
+.om-detail section{min-width:0;overflow-wrap:anywhere;max-height:220px;overflow:auto}
 .om-detail section>div{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
 .om-detail button{text-align:left;white-space:normal}
+.om-detail .om-links>div{display:grid;grid-template-columns:minmax(0,1fr);gap:4px}
+.om-links>div button{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,max-content) auto;align-items:center;gap:8px;padding:4px 8px}
+.om-links button span,.om-links button strong{min-width:0;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.om-links button strong{max-width:10em}
+.om-links footer{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:4px}
+.om-links footer button{font-size:17px;line-height:1;padding:3px 12px}
+@media(max-width:1020px){.om-links button strong{max-width:5em}}
 .om-detail .om-inspect{display:grid;gap:4px;width:100%;color:white;background:#202022;border:none;border-bottom:4px solid #ffeb00;padding:10px 16px}
 .om-inspect strong{font-size:16px}
 .om-route{background:#f7f6f2;padding:6px 10px}
@@ -52,7 +61,9 @@ dialog.orc-map[open]{display:flex;flex-direction:column;gap:12px}
  .om-controls small{order:1;flex-basis:100%;font-size:12px}
  .om-detail{grid-template-columns:1fr 1fr;gap:6px}
  .om-detail section:nth-child(2){grid-row:1;grid-column:1/-1}
- .om-detail section{max-height:107px}
+ .om-detail section{max-height:184px}
+ .om-links>div button{grid-template-columns:auto minmax(0,1fr) auto;gap:1px 5px}
+ .om-links button strong{max-width:100%;grid-area:2/2;justify-self:start}
  .om-detail .om-inspect{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:6px;font-size:12px}
  .om-detail .om-inspect strong{font-size:13px}
  .orc-map button:not(.om-node){padding:5px 7px}

@@ -99,6 +99,32 @@ function DecisionRecord({api,taskId,runId,onOpenDecision,id}:{id:string}&Decisio
   </div>
 }
 
+function stepName({title,actor}:RunMap['steps'][number]){
+  const name=actor&&title.startsWith(actor+' · ')?title.slice(actor.length+3).trim():title
+  return name||title
+}
+
+function Neighbors({title,ids,graph,select,compact}:{title:string;ids:number[];graph:RunLayout;select:(id:number)=>void;compact:boolean}){
+  const [start,move]=useState(0)
+  const size=compact?2:4
+  const first=Math.floor(start/size)*size
+  return <section className="om-links" aria-label={title}>
+    <b>{title} · {ids.length}</b>
+    <div>{ids.slice(first,first+size).map(id=>{
+      const n=graph.nodes[id-1]!, number=String(id).padStart(2,'0')
+      const name=stepName(n.data)
+      return <button type="button" key={id} title={number+' '+name+' · '+n.data.actor} onClick={()=>select(id)}>
+        <span>{number}</span><span>{name}</span><strong>{n.data.actor}</strong> ›
+      </button>
+    })}</div>
+    {ids.length>size&&<footer>
+      <button type="button" aria-label={title+'上一组'} disabled={!first} onClick={()=>move(first-size)}>‹</button>
+      <span>{1+first/size} / {Math.ceil(ids.length/size)}</span>
+      <button type="button" aria-label={title+'下一组'} disabled={first+size>=ids.length} onClick={()=>move(first+size)}>›</button>
+    </footer>}
+  </section>
+}
+
 function Diagram({graph,map,first,original,detail,position,remember,...source}:DecisionProps & Resume & {graph:RunLayout;map:RunMap;first:number;original?:string;detail:(id:string)=>void}) {
   const [history,setHistory]=useState([first])
   const number=history[history.length-1]!
@@ -160,13 +186,14 @@ function Diagram({graph,map,first,original,detail,position,remember,...source}:D
   const anchor=active.x*ratio+left-offset.x
   const dock=Math.max(4,Math.min(size.w-198,anchor-48))
   const label=(n:DiagramNode)=>String(n.number).padStart(2,'0')
+  const selectedStep=useRef<HTMLButtonElement>(null)
+  function follow(id:number) {
+    select(id)
+    selectedStep.current?.focus({preventScroll:true})
+  }
   function adjacent(title:string,ids:number[]) {
-    return <section><b>{title} · {ids.length}</b>
-      <div>{ids.length?ids.map(id=>{
-        const n=nodes[id-1]!
-        return <button type="button" key={id} onClick={()=>select(id)}>{label(n)}　{n.data.title} <strong>{n.data.actor}</strong> ›</button>
-      }):<small>{map.partial?'未记录':title==='直接前置'?'起始步骤':'终点步骤'}</small>}</div>
-    </section>
+    return ids.length?<Neighbors key={title+number} graph={graph} title={title} ids={ids} select={follow} compact={size.w<700}/>:
+      <section><b>{title} · 0</b><div><small>{map.partial?'未记录':title==='直接前置'?'起始步骤':'终点步骤'}</small></div></section>
   }
   return <>
     <div className="om-tools">
@@ -230,7 +257,7 @@ function Diagram({graph,map,first,original,detail,position,remember,...source}:D
               const lane=10+((from+to)%5)*4
               const rail=y+t>height ? height-lane : lane
               const path=long
-                ? `M${x} ${y} h12 V${rail} H${z-12} V${t} H${z}`
+                ? `M${x} ${y} h19 V${rail} H${z-19} V${t} H${z}`
                 : `M${x} ${y} C${x+22} ${y}, ${z-22} ${t}, ${z} ${t}`
               return <path key={from+'-'+to} d={path+' m-5 -4 l5 4 -5 4'}
                 fill="none" stroke={hot?'#cb351c':'#b5b5b6'} strokeWidth={hot?2.5:1.3}
@@ -244,11 +271,13 @@ function Diagram({graph,map,first,original,detail,position,remember,...source}:D
         </div>}
         {nodes.map(n=>{
           if(n.x<startX||n.x>endX||n.y<startY||n.y>endY)return null
-          const d=n.data,name=label(n)+' '+d.title+' · '+d.actor+' · '+operatorStatus(d.status)+(wasReworked(n)?' · 有返工记录':'')
+          const d=n.data, prefix=d.revision?'返工 · ':d.reworked?'曾返工 · ':''
+          const name=label(n)+' '+stepName(d)+' · '+d.actor+' · '+operatorStatus(d.status)+(wasReworked(n)?' · 有返工记录':'')
           return <button type="button" key={n.number} className="om-node" aria-label={name} title={name}
             aria-pressed={n===active} data-match={restricted&&matched.has(n)} data-linked={nearby.has(n.number)} data-done={d.status==='done'}
             style={{left:n.x*ratio,top:n.y*ratio,transform:'translate(-50%,-50%) scale('+ratio+')'}}
-            onClick={()=>select(n.number)}><b>{label(n)}</b><span>{d.actor==='用户'?'用户':d.revision?'返工 · '+d.title:d.reworked?'曾返工 · '+d.title:d.title}</span></button>
+            onClick={()=>select(n.number)}><b>{label(n)}</b><span>{!graph.spacious&&d.actor==='用户'?'用户':prefix+stepName(d)}</span>
+            {graph.spacious&&<em>{d.actor}</em>}</button>
         })}
       </div>
     </div>
@@ -258,8 +287,8 @@ function Diagram({graph,map,first,original,detail,position,remember,...source}:D
     <div className="om-detail">
       {adjacent('直接前置',active.before)}
       <section aria-live="polite">
-        <button className="om-inspect" type="button" onClick={()=>inspectVersion(item.id)}>查看步骤详情 ↗
-          <strong>{label(active)} · {item.title}</strong>
+        <button ref={selectedStep} className="om-inspect" type="button" onClick={()=>inspectVersion(item.id)}>查看步骤详情 ↗
+          <strong>{label(active)} · {stepName(item)}</strong>
           {item.actor}　{operatorStatus(item.status)}{item.revision?' · 返工':item.reworked?' · 曾返工':''}{item.attempt>1?' · 第 '+item.attempt+' 次':''}</button>
         {item.priorId && <button type="button" onClick={()=>inspectVersion(item.priorId!)}>{item.revision?'查看上一版':'查看上次执行'}</button>}
         {history.length>1 && <button type="button" onClick={()=>{setHistory(h=>h.slice(0,-1));showEvidence(undefined)}}>← 上一步</button>}
