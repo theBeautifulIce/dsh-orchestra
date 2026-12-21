@@ -53,7 +53,7 @@ export function createResourcesApi(client: ApiClient) {
     getTaskPlanCapability: (): Promise<ApiResult<{ enabled: boolean }>> => client.get('/v1/task-plans/capability'),
     getTaskPlan: (plan_id: string): Promise<ApiResult<TaskPlanView>> => client.get('/v1/task-plans/get', { plan_id }),
     getTaskPlanForTask: (task_id: string, run_id?: string): Promise<ApiResult<TaskPlanView | null>> => client.get('/v1/task-plans/by-task', { task_id, ...(run_id !== undefined && { run_id }) }),
-    listPlanDrafts: (task_id?: string, cursor?: string, search?:{query?:string;team?:string;limit?:number}): Promise<ApiResult<{ items: TaskPlanView[]; total?:number; next_cursor?: string | null }>> =>
+    listPlanDrafts: (task_id?: string, cursor?: string, search?:{query?:string;team?:string;role?:string;limit?:number}): Promise<ApiResult<{ items: TaskPlanView[]; total?:number; next_cursor?: string | null }>> =>
       client.get('/v1/task-plans/drafts', compact({ task_id, cursor, ...search })),
     listTaskTriggers: (params: { task_id?: string } = {}): Promise<ApiResult<{ items: TaskTriggerView[] }>> =>
       client.get('/v1/task-triggers', compact(params)),

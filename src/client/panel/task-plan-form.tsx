@@ -315,14 +315,14 @@ function TaskPlanFormBody({api,commands,planGuard,onStarted,onOpenRun,workflowRe
     }
     setOpen(opened)
   }}>
-    <summary>{hint?.mode==='mind-drafts'?'调整任务草稿':hint?.mode==='team-drafts'?'团队草稿与任务规划':'用自然语言规划任务'}</summary>
+    <summary>{hint?.mode==='role-drafts'?'角色分工与任务草稿':hint?.mode==='mind-drafts'?'调整任务草稿':hint?.mode==='team-drafts'?'团队草稿与任务规划':'用自然语言规划任务'}</summary>
     <div style={contentStyle}>
       {pendingTeam && !legacy && (!plan || plan.quality.ready) && <p role="status" style={descriptionStyle}>已选「{team.name}」v{team.revision}。生成计划后，请在「选择团队与分工」指定执行角色。应用到草稿后才能启动。</p>}
       {workflowRequest && <button type="button" disabled={busy !== null} style={editStyle} onClick={onClearWorkflow}>
         不指定流程，从目标开始
       </button>}
       {capability==='enabled'&&open&&<PlanDraftShelf api={api} refresh={draftRetry} disabled={busy!==null}
-        team={hint?.mode==='team-drafts'?hint.id:undefined} selected={plan?.plan_id} resume={resume} browse={!!hint?.mode&&hint.mode!=='create'}/>}
+        role={hint?.mode==='role-drafts'?hint.id:undefined} team={hint?.mode==='team-drafts'?hint.id:undefined} selected={plan?.plan_id} resume={resume} browse={!!hint?.mode&&hint.mode!=='create'}/>}
       {capability === 'loading' && <p role="status" style={descriptionStyle}>检查主脑规划服务…</p>}
       {capability === 'unavailable' && <p role="status" style={descriptionStyle}>当前宿主尚未启用主脑规划。</p>}
       {capability === 'error' && <p role="alert" data-orchestra-motion="notice" style={descriptionStyle}>暂时无法获取主脑规划状态。</p>}

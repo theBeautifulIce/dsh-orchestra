@@ -1,7 +1,7 @@
 import { createContext, useContext, useRef } from 'react'
 
 /** A navigation hint. No roles, prompt, past files or execution grant crosses projects. */
-export type TeamPlanHint = ({ mode?:'create'|'team-drafts'; id:string; revision:number; name:string } | {mode:'mind-drafts'}) & {
+export type TeamPlanHint = ({ mode?:'create'|'team-drafts'; id:string; revision:number; name:string } | {mode:'mind-drafts'} | {mode:'role-drafts'; id:string; name:string}) & {
   leaveGuard?: { current: ((go:()=>void, keep?:()=>void)=>void) | undefined }
 }
 export const TeamPlanContext = createContext<TeamPlanHint | undefined>(undefined)

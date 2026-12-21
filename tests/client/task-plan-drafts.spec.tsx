@@ -402,3 +402,34 @@ it('解除关联先预填同版合格人选，换版角色须重选，预览和�
     expect(btn('确认后启动任务').disabled).toBe(true)
   }finally{view.unmount()}
 })
+
+it('finds exact assigned steps in the current source by role, without selecting a team or starting the plan',async()=>{
+  const {TeamPlanContext}=await import('../../src/client/panel/team-plan-context.ts')
+  const plan=draft('bound','核对发布清单')
+  const steps=['a','b','a'].map((role_id,i)=>({node_id:String(i),description:'检查',depends_on:[],tools:[],complexity:'routine',model_reason:'核对',role_binding:{role_id,version:1,name:'主编'}}))
+  const service=createFakeService(({path})=>{
+    if(path.endsWith('/capability'))return {ok:true,data:{enabled:true}}
+    if(path.endsWith('/drafts'))return {ok:true,data:page([{...plan,proposal:{...plan.proposal,planning_protocol:'source-bound-v2',steps}}])}
+    return {ok:true,data:page([])}
+  })
+  const methods:string[]=[]
+  const client=createApiClient('https://panel.test',async(url,init)=>{
+    methods.push(init?.method??'GET')
+    return service.fetcher(url,init)
+  })
+  const view=await renderPanel(<PanelShell activeRoute="tasks" serviceConnected onNavigate={()=>{}}>
+    <TeamPlanContext.Provider value={{mode:'role-drafts',id:'a',name:'主编'}}>
+      <TaskPlanForm api={createResourcesApi(client)} commands={createTaskCommands(client)}/>
+    </TeamPlanContext.Provider>
+  </PanelShell>)
+  try{
+    await view.flush()
+    const query=service.calls.find(c=>c.path.endsWith('/drafts'))!.params
+    expect(query.get('role')).toBe('a')
+    expect(query.has('team')).toBe(false)
+    expect(view.text()).toContain('负责步骤　1、3')
+    await view.click(view.findAll('button').find(b=>b.textContent==='核对发布清单')!)
+    expect(view.text()).toContain('选择团队与分工')
+    expect(new Set(methods)).toEqual(new Set(['GET']))
+  }finally{await view.unmount()}
+})

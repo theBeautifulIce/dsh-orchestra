@@ -3,7 +3,7 @@ import { PLAN_SELECT, type PlanRow } from '../task-plan-snapshot.ts'
 import { decodeCursor, encodeCursor, makeCursor } from './cursor.ts'
 import type { ReadTx } from './read-tx.ts'
 
-export type DraftPage = { cursor?:string; limit?:number; query?:string; team?:string }
+export type DraftPage = { cursor?:string; limit?:number; query?:string; team?:string; role?:string }
 const live = `NOT EXISTS (SELECT 1 FROM task_plan_draft_end e WHERE e.plan_id=p.plan_id)
   AND NOT EXISTS (SELECT 1 FROM start_run_operations o WHERE o.operation_id=p.launch_operation_id)`
 const pin = "json_extract(p.input_json,'$.assignment_stamp.team.id')=?"
@@ -18,7 +18,7 @@ export function readDraftPage(tx:ReadTx, as_of_seq:number, view:(row:PlanRow,tx:
   const limit = Math.min(Math.max(page.limit ?? 20, 1), 100)
   const query = page.query?.trim()
   const filter = { actor, taskId:taskId ?? null, limit, ...(sourceScope && {sourceScope}),
-    ...(query && {query}), ...(page.team && {team:page.team}) }
+    ...(query && {query}), ...(page.team && {team:page.team}), ...(page.role && {role:page.role}) }
   const cursor = page.cursor ? decodeCursor(page.cursor,'plan-drafts',filter) : undefined
   const where = ['p.created_by=?',live]
   const params:unknown[] = [actor]
@@ -28,6 +28,12 @@ export function readDraftPage(tx:ReadTx, as_of_seq:number, view:(row:PlanRow,tx:
   }
   if (taskId) { where.push('p.owner_task_id=?'); params.push(taskId) }
   if (page.team) { where.push(pin); params.push(page.team) }
+  // Only steps actually assigned in this draft count, including older pinned versions.
+  if (page.role) {
+    where.push(`EXISTS (SELECT 1 FROM json_each(p.proposal_json,'$.steps') step
+      WHERE json_extract(step.value,'$.role_binding.role_id')=?)`)
+    params.push(page.role)
+  }
   if (query) {
     where.push(`(instr(lower(json_extract(p.proposal_json,'$.title')),lower(?))>0
       OR instr(lower(json_extract(p.input_json,'$.assignment_stamp.team.name')),lower(?))>0)`)

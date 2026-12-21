@@ -6,7 +6,7 @@ import { assignmentStyles } from './plan-assignment-styles.ts'
 
 type ShelfPage = { items: TaskPlanView[]; next_cursor?: string|null; total?:number }
 type ShelfProps = {
-  api: ResourcesApi; refresh: number; team?:string; disabled:boolean; selected?:string
+  api: ResourcesApi; refresh: number; team?:string; role?:string; disabled:boolean; selected?:string
   resume(draft:TaskPlanView):void; browse:boolean
 }
 
@@ -26,7 +26,12 @@ export function DiscardDraft({draft,disabled,discard}:{disabled:boolean; draft:T
   </div>:<button ref={start} type="button" className="ops-button" disabled={disabled} onClick={()=>setConfirm(true)}>放弃这份计划</button>
 }
 
-export function PlanDraftShelf({api,refresh,team,selected,disabled,resume,browse}:ShelfProps) {
+function assignedSteps(draft:TaskPlanView,role:string){
+  const steps=draft.proposal.steps.flatMap((step,i)=>step.role_binding?.role_id===role?[i+1]:[])
+  return steps.length>6?steps.slice(0,5).join('、')+' 等 '+steps.length+' 步':steps.join('、')
+}
+
+export function PlanDraftShelf({api,refresh,team,role,selected,disabled,resume,browse}:ShelfProps) {
   const [input,setInput]=useState('')
   const [query,setQuery]=useState('')
   const [pages,setPages]=useState<string[]>([])
@@ -38,15 +43,19 @@ export function PlanDraftShelf({api,refresh,team,selected,disabled,resume,browse
   const focus=useRef(false)
   const cursor=pages.at(-1)
   useEffect(()=>{setOpen(!selected)},[selected])
-  useEffect(()=>{setPages([])},[refresh,team])
+  useEffect(()=>{setPages([])},[refresh,team,role])
   useEffect(()=>{
     let current=true
     setData(undefined);setError(false)
-    void api.listPlanDrafts(undefined,cursor,{limit:5,team,query:query||undefined})
-      .then(({data})=>{if(current)setData(data)})
+    void api.listPlanDrafts(undefined,cursor,{limit:5,team,role,query:query||undefined})
+      .then(({data})=>{
+        if(!current)return
+        if(role&&data.items.some(d=>!assignedSteps(d,role)))setError(true)
+        else setData(data)
+      })
       .catch(()=>{if(current)setError(true)})
     return ()=>{current=false}
-  },[api,cursor,team,query,refresh,retry])
+  },[api,cursor,team,role,query,refresh,retry])
   useEffect(()=>{
     if(focus.current&&(data||error)){heading.current?.focus();focus.current=false}
   },[data,error])
@@ -58,7 +67,8 @@ export function PlanDraftShelf({api,refresh,team,selected,disabled,resume,browse
   const total=data?.total??data?.items.length
   return <details open={open} className="plan-assign draft-shelf" onToggle={e=>setOpen(e.currentTarget.open)}>
     <style>{assignmentStyles}{shelfStyles}</style>
-    <summary ref={heading}>{team?'关联草稿':'未启动的计划'}{total!==undefined&&' · '+ total+' 份'}</summary>
+    <summary ref={heading}>{role?'使用该角色的草稿':team?'关联草稿':'未启动的计划'}{total!==undefined&&' · '+ total+' 份'}</summary>
+    {role&&<small>仅查当前来源会话。打开草稿后，在「选择团队与分工」中重新分配步骤。</small>}
     <form className="pa-line" onSubmit={e=>{e.preventDefault();filter(input)}}>
       <input type="search" value={input} aria-label="搜索计划草稿" placeholder="搜索标题或原团队" maxLength={120}
         onChange={e=>setInput(e.target.value)}/>
@@ -68,13 +78,14 @@ export function PlanDraftShelf({api,refresh,team,selected,disabled,resume,browse
     {query&&<small>当前搜索「{query}」</small>}
     {error?<p role="alert">未能读取计划。<button type="button" onClick={()=>filter(query)}>重新读取首页</button></p>:
       !data?<p role="status">正在读取未启动的计划…</p>:<>
-      {!data.items.length&&<p role="status">{query?'没有匹配的草稿。':'当前会话没有可继续的草稿。'}可切换来源会话查看。</p>}
+      {!data.items.length&&<p role="status">{query||role?'没有匹配的草稿。':'当前会话没有可继续的草稿。'}可切换来源会话查看。</p>}
       <ol>{data.items.map(d=>{
         const pin=d.brief.assignment_stamp?.team
         return <li key={d.plan_id} className="pa-line">
           <div><button className="draft-title" type="button" disabled={disabled} onClick={()=>resume(d)}>{d.proposal.title}</button>
             <small>{pin?pin.name+' · v'+pin.revision:'项目分工'}　{d.proposal.steps.length} 步　{d.team_notice?'分工待更新':d.quality.ready?'待核对':'待补充'}
               </small></div>
+          {role&&<small>负责步骤　{assignedSteps(d,role)}</small>}
           {d.created_at&&<time dateTime={d.created_at}>{new Date(d.created_at).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false})}</time>}
           {d.team_notice&&<small><b>{d.team_notice} · 请重新核对分工</b></small>}
         </li>

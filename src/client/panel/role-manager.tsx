@@ -17,7 +17,7 @@ const tabs=[['settings','角色设定'],['history','履历与任务'],['suggesti
 const css=ROLE_OVERVIEW_CSS+ROLE_SETTINGS_CSS
 
 export type RoleLeaveGuard={current:((go:()=>void,keep?:()=>void)=>void)|undefined}
-export function RoleManager({openTask,leaveGuard,onTeams,initialRole,startAssistant}:{startAssistant?:boolean;initialRole?:string;onTeams?:(team?:string)=>void;leaveGuard?:RoleLeaveGuard;openTask:(origin:TaskLedgerOrigin,task:string,run:string)=>void}){
+export function RoleManager({openTask,leaveGuard,onTeams,onDrafts,initialRole,startAssistant}:{startAssistant?:boolean;initialRole?:string;onDrafts?:(id:string,name:string)=>void;onTeams?:(team?:string)=>void;leaveGuard?:RoleLeaveGuard;openTask:(origin:TaskLedgerOrigin,task:string,run:string)=>void}){
   const client=useMemo(()=>centerClient(),[]),writer=useMemo(()=>createApiClient(localPanelBase,createCenterFetcher('role-manager')),[])
   const [choices,setChoices]=useState<RoleOptions>()
   const [optionsError,setOptionsError]=useState('')
@@ -181,8 +181,11 @@ export function RoleManager({openTask,leaveGuard,onTeams,initialRole,startAssist
     }catch(e){setError(e instanceof Error?e.message:'操作失败')}
     finally{lock.current=false;setBusy(false)}
   }
+  function draftLink(role:Entry,label:string){
+    if(onDrafts)return <button type="button" disabled={busy||loading} onClick={()=>confirmLeave(()=>onDrafts(role.id,role.definition.name))}>{label}</button>
+  }
   function toggleRole(row:Entry,confirmed=false){
-    if(row.definition.enabled&&row.team_refs?.length&&!confirmed){setPause(row);return}
+    if(row.definition.enabled&&(onDrafts||row.team_refs?.length)&&!confirmed){setPause(row);return}
     setPause(undefined)
     void submit({action:'set-enabled',role_id:row.id,base:row.version,enabled:!row.definition.enabled},(_,latest)=>{
       const updated=latest.roles.find(r=>r.id===row.id)
@@ -281,6 +284,7 @@ export function RoleManager({openTask,leaveGuard,onTeams,initialRole,startAssist
         </div>
         {entry&&<div className="role-detail-actions">
           <button type="button" disabled={statusLocked} onClick={()=>setAssistant({role:entry.id,project:project||null})}><RoleIcon name="suggest"/>让主脑配置</button>
+          {draftLink(entry,'关联草稿')}
           <button type="button" disabled={statusLocked} onClick={()=>toggleRole(entry)}>{entry.definition.enabled?'停用角色':'启用角色'}</button>
           <button ref={deleteButton} className="role-danger" type="button" disabled={statusLocked||deleteConfirm} onClick={()=>setDeleteConfirm(true)}>删除角色</button>
         </div>}
@@ -290,6 +294,7 @@ export function RoleManager({openTask,leaveGuard,onTeams,initialRole,startAssist
           {entry.team_refs.map(t=><p key={t.id}>{t.name} · {t.duty}　{onTeams&&<button type="button" disabled={busy} onClick={()=>confirmLeave(()=>onTeams(t.id))}>查看团队</button>}</p>)}
         </div>:<p>删除「{entry.definition.name}」后，它会从角色列表移除，已有任务和执行记录仍可查看。</p>}
         <div className="role-actions">
+          {draftLink(entry,'核对草稿分工')}
           <button type="button" autoFocus disabled={busy} onClick={()=>{setDeleteConfirm(false);requestAnimationFrame(()=>deleteButton.current?.focus())}}>取消</button>
           <button className="role-danger" type="button" disabled={statusLocked||!!entry.team_refs?.length} onClick={()=>void submit({action:'delete',role_id:entry.id,base:entry.version})}>确认删除</button>
         </div>
@@ -300,9 +305,10 @@ export function RoleManager({openTask,leaveGuard,onTeams,initialRole,startAssist
       </nav>}
     </>}
     {pause&&data?.roles.includes(pause)&&(!draft||entry===pause)&&<section className="role-delete-confirm" role="group" aria-label="停用影响">
-      <div><p>停用「{pause.definition.name}」后，以下团队将无法使用该角色接收新任务。</p>
+      <div><p>停用「{pause.definition.name}」后，该角色将不再接收新任务。已分配的草稿需重新核对。</p>
         {pause.team_refs?.map(t=><p key={t.id}>{t.name} · {t.duty}</p>)}</div>
       <div className="role-actions"><button type="button" autoFocus onClick={()=>setPause(undefined)}>取消停用</button>
+        {draftLink(pause,'核对草稿分工')}
         <button type="button" disabled={statusLocked||loading} onClick={()=>toggleRole(pause,true)}>确认停用</button></div>
     </section>}
     {data?.unreadable&&<p role="alert">有角色记录未通过校验，已隔离。请核对账本备份。</p>}

@@ -681,7 +681,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: ServerDep
     }
     if (req.method === 'GET' && url.pathname === '/v1/task-plans/drafts' && deps.planning) {
       const { items, total, next_cursor, as_of_seq } = deps.planning.listDrafts(actor, stringParam(url, 'task_id', 256) ?? undefined,
-        { cursor:stringParam(url,'cursor',4096),limit:intParam(url,'limit',20),query:stringParam(url,'query',120),team:stringParam(url,'team',64) })
+        { cursor:stringParam(url,'cursor',4096),limit:intParam(url,'limit',20),query:stringParam(url,'query',120),team:stringParam(url,'team',64),role:stringParam(url,'role',64) })
       sendJson(res, 200, okEnvelope(as_of_seq, { items, total, next_cursor }))
       return
     }

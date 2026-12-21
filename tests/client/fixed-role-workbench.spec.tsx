@@ -404,6 +404,10 @@ it('toggles reception from the directory and requires a second click before dele
     const toggle=view.container.querySelector<HTMLButtonElement>('[role=switch]')!
     expect(toggle.getAttribute('aria-checked')).toBe('true')
     await view.click(toggle);await view.flush()
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
+    expect(backend.writes).toHaveLength(0)
+    expect(view.text()).toContain('核对草稿分工')
+    await view.click(button(view,'确认停用'));await view.flush()
     expect(toggle.getAttribute('aria-checked')).toBe('false')
     expect(view.text()).toContain('已停用')
     expect(backend.writes).toEqual([{action:'set-enabled',role_id:role,base:1,enabled:false}])

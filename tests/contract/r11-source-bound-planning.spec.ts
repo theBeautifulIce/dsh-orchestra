@@ -1043,7 +1043,7 @@ it('finds five drafts at a time and guards team deletion until the last active r
   const {localWorkflowWorkspace}=await import('../../src/service/local-workflow-directory.ts')
   await fixture(async()=>ir,async f=>{
     const {host,db,sourceScope}=f
-    const {apply,team}=await assignmentFixture(f)
+    const {apply,team,role_id}=await assignmentFixture(f)
     const changed=host.assignment(apply,actor,now)
     if(changed.kind!=='applied')throw Error('missing draft')
     for(let i=0;i<5;i++)await host.propose(input,actor,now)
@@ -1055,6 +1055,10 @@ it('finds five drafts at a time and guards team deletion until the last active r
     expect(()=>host.listDrafts(actor,undefined,{limit:5,query:'余额',team:team.team_id,cursor})).toThrow()
     expect(host.listDrafts(actor,undefined,{team:team.team_id,query:'开发交付'}).items.map(r=>r.plan_id)).toEqual([changed.plan.plan_id])
     expect(host.listDrafts('other',undefined,{team:team.team_id}).total).toBe(0)
+    expect(host.listDrafts(actor,undefined,{role:role_id}).items.map(r=>r.plan_id)).toEqual([changed.plan.plan_id])
+    expect(host.listDrafts(actor,undefined,{role:uuidv7()}).total).toBe(0)
+    expect(host.listDrafts('other',undefined,{role:role_id}).total).toBe(0)
+    expect(()=>host.listDrafts(actor,undefined,{limit:5,query:'余额',role:role_id,cursor})).toThrow('过滤条件变了')
     const remove=()=>withTx(db,tx=>{
       const ws=localWorkflowWorkspace(tx,sourceScope)!
       const projects=[{id:ws.workspace_id,path:ws.workspace_path}]
@@ -1064,6 +1068,7 @@ it('finds five drafts at a time and guards team deletion until the last active r
     expect(remove).toThrow('关联草稿')
     host.discard({plan_id:changed.plan.plan_id,content_hash:changed.plan.content_hash},actor,now)
     expect(remove()).toMatchObject({operation:'remove'})
+    expect(host.listDrafts(actor,undefined,{role:role_id}).total).toBe(0)
     expect(host.listDrafts(actor).total).toBe(5)
   })
 })

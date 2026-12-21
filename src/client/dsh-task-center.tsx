@@ -294,8 +294,8 @@ export function DshTaskCenter({landing='tasks',sourceFetcher,resourceSources=[],
    return <div className="local-center-focus" data-orchestra-style={preferences.panelStyle} data-density={preferences.density}>
      <style>{css}{PANEL_THEME_CSS}</style>
      <div className="local-center-back">
-       <button type="button" onClick={()=>leave(()=>setTeamPlan(undefined))}>{directory==='mind'?'返回主脑':'返回团队目录'}</button>
-       <span>{teamPlan.mode==='mind-drafts'?'主脑 · 调整任务草稿':teamPlan.mode==='team-drafts'?teamPlan.name+' · 关联草稿':'用「'+teamPlan.name+'」新建任务'}</span>
+       <button type="button" onClick={()=>leave(()=>setTeamPlan(undefined))}>{directory==='mind'?'返回主脑':directory==='roles'?'返回角色详情':'返回团队目录'}</button>
+       <span>{teamPlan.mode==='mind-drafts'?'主脑 · 调整任务草稿':teamPlan.mode==='team-drafts'||teamPlan.mode==='role-drafts'?teamPlan.name+' · 关联草稿':'用「'+teamPlan.name+'」新建任务'}</span>
        {!sourceFetcher&&<ResourcePicker sources={resourceSources} selected={resourceSource} onChange={id=>leave(()=>setChosenSource(id))}/>}
      </div>
      {fetcher?<TeamPlanContext.Provider value={{...teamPlan,leaveGuard:roleLeave}}>
@@ -305,7 +305,10 @@ export function DshTaskCenter({landing='tasks',sourceFetcher,resourceSources=[],
    </div>
  }
  if(directory&&!readTarget&&!manage&&!(sourceRoute&&sourceRoute.fetcher===sourceFetcher))return <PanelShell rolesEnabled collaborationEnabled activeRoute={directory==='mind'?'mind':'roles'} onNavigate={navigate} serviceConnected={confirmedIndex}>
-   {directory==='roles'?<RoleManager startAssistant={startAssistant} leaveGuard={roleLeave} initialRole={member} onTeams={id=>{
+   {directory==='roles'?<RoleManager startAssistant={startAssistant} leaveGuard={roleLeave} initialRole={member} onDrafts={(id,name)=>{
+     selectMember(id);setStartAssistant(false);setChosenSource(resourceSources.find(s=>s.active)?.id??'')
+     setTeamPlan({mode:'role-drafts',id,name})
+   }} onTeams={id=>{
      if(id||!member)filterTeams(id?{filter:'',limit:10,status:'',id}:undefined)
      setStartAssistant(false);selectMember(undefined);setDirectory('teams')
    }} openTask={(origin,taskId,runId)=>{
