@@ -231,6 +231,38 @@ export function readNodeAssignees(tx:ReadTx,runId:string, onRole?: (node: string
   }
 }
 
+const selected = `WITH selected(id,attempt,generation) AS (
+    SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]'),json_extract(value,'$[2]') FROM json_each(?)
+  ) `
+
+function selectedModels(ctx:ReadCtx, keys:string) {
+  const models = new Map<string,NonNullable<NodeRunView['model_assignment']>>()
+  for (const row of ctx.tx.all<{id:string;payload:string}>(selected+`SELECT id,(
+    SELECT payload FROM node_run_events e WHERE e.node_run_id=s.id
+      AND e.type IN ('executor.model_selected','executor.model_confirmed','executor.model_rejected','executor.model_used')
+      AND CASE WHEN json_valid(payload) THEN json_extract(payload,'$.attempt')=s.attempt
+        AND json_extract(payload,'$.action_generation')=s.generation END ORDER BY seq DESC LIMIT 1
+    ) AS payload FROM selected s`,[keys])) {
+    const model = row.payload && modelAssignment(row)
+    if (model) models.set(row.id,model)
+  }
+  return models
+}
+
+export function traceModels(ctx:ReadCtx, page:{node_run_id:string;attempt:number;action_generation:number}[]) {
+  const result = new Map<string,string>()
+  for(let start=0;start<page.length;start+=100){
+    const keys = page.slice(start,start+100).map(n=>[n.node_run_id,n.attempt,n.action_generation])
+    for(const [id,m] of selectedModels(ctx,JSON.stringify(keys))){
+      const name = m.usage?.model ?? m.model ?? m.model_ref
+      const label = m.usage ? m.usage.execution_started===false?'选定未调用':'实际调用'
+        : m.state==='confirmed'?'宿主已确认':m.state==='rejected'?'宿主未确认':'拟用模型'
+      result.set(id,label+' · '+name.slice(0,160))
+    }
+  }
+  return result
+}
+
 // Use the authorized page from this snapshot as the driving table. Keep the indexed
 // last-event lookup per attempt/generation, without round trips for every step.
 function pageDetails(ctx: ReadCtx, page: NodeRow[]) {
@@ -239,17 +271,7 @@ function pageDetails(ctx: ReadCtx, page: NodeRow[]) {
   for (const row of page) byId.set(row.node_run_id,{decisions:[],executions:[]})
   if (!page.length) return byId
   const keys = JSON.stringify(page.map(row=>[row.node_run_id,Number(row.attempt??0),Number(row.action_generation)]))
-  const selected = `WITH selected(id,attempt,generation) AS (
-    SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]'),json_extract(value,'$[2]') FROM json_each(?)
-  ) `
-  for (const row of ctx.tx.all<{id:string;payload:string}>(selected+`SELECT id,(
-    SELECT payload FROM node_run_events e WHERE e.node_run_id=s.id
-      AND e.type IN ('executor.model_selected','executor.model_confirmed','executor.model_rejected','executor.model_used')
-      AND CASE WHEN json_valid(payload) THEN json_extract(payload,'$.attempt')=s.attempt
-        AND json_extract(payload,'$.action_generation')=s.generation END ORDER BY seq DESC LIMIT 1
-    ) AS payload FROM selected s`,[keys])) {
-    if (row.payload) byId.get(row.id)!.model=modelAssignment(row)
-  }
+  for (const [id,model] of selectedModels(ctx,keys)) byId.get(id)!.model=model
   for (const row of ctx.tx.all<{node_run_id:string;decision_id:string}>(selected+`
     SELECT d.node_run_id,d.decision_id FROM selected s CROSS JOIN decisions d
     WHERE d.node_run_id=s.id AND d.status IN ('pending','acknowledged','blocked_for_human')

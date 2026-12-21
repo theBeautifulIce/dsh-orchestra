@@ -3,6 +3,7 @@ export const traceSize = 10
 export const traceGroupSize = 6
 /** Ordered by the same logical step index as the trace. Edges are 1-based. */
 export type MapStep = Pick<TraceRef, 'id'|'title'|'actor'|'status'|'attempt'> & {
+  agent?: boolean; model?: string
   revision?: boolean
   transfer?: AssignmentTransfer
 }
@@ -12,7 +13,7 @@ export type RunMap = {
   partial: boolean
 }
 export type TraceQuery = {
-  map?: 'full'
+  map?: 'full' | 'models'
   run_id: string; node_run_id?: string; step?: number; query?: string; match?: number
   lane?: WorkLane; work_page?: number
   section?: TraceSection; page?: number; since?: string

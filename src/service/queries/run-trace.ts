@@ -9,7 +9,7 @@ import type { Db } from '../../infra/sqlite/driver.ts'
 import { intParam, stringParam } from '../http-query-params.ts'
 import { readRunBinding, pinnedRunTopology } from '../run-topology.ts'
 import { runtimeEdges } from '../rework-edges.ts'
-import { readNodeAssignees, readRunNodeDisplay, readTraceNodes, type NodeRunView } from './nodes.ts'
+import { traceModels, readNodeAssignees, readRunNodeDisplay, readTraceNodes, type NodeRunView } from './nodes.ts'
 import { handoffReceipts, pendingHandoffs, revisionHandoffs } from './handoff.ts'
 import { returnDigest, type TraceIdentity } from './return-digest.ts'
 import { withReadTx } from './read-tx.ts'
@@ -35,7 +35,7 @@ export function traceParams(url: URL): TraceQuery {
   if (!run_id || [step, page, match, work_page].some(n => n !== undefined && (!Number.isSafeInteger(n) || n < 1)) ||
     (section !== undefined && !Object.hasOwn(traceSections, section)) || [node_run_id, query, step].filter(Boolean).length > 1) throw invalid()
   const map = stringParam(url, 'map', 8)
-  if (map !== undefined && map !== 'full') throw invalid()
+  if (map !== undefined && map !== 'full' && map !== 'models') throw invalid()
   return { ...(map && { map }), run_id, node_run_id, step, query, match, lane:lane as WorkLane|undefined, work_page, since:stringParam(url,'since',96), section: section as TraceSection | undefined, page }
 }
 
@@ -217,7 +217,8 @@ export function readRunTrace(db: Db, q: TraceQuery, waiting?: (id: string) => bo
           active:binding?.status==='running'&&!binding.cancel_requested_at},check)
       }
     }
-    if (q.map === 'full') {
+    if (q.map === 'full' || q.map === 'models') {
+      const models = q.map==='models' ? traceModels(ctx,order.filter(n=>n.node_type==='agent')) : undefined
       if (edges.length > maxRefs) throw tooLarge()
       // Candidates only. A row is never evidence of a decision until its chain verifies.
       const candidates = new Set(tx.all<{node_run_id:string}>(`SELECT DISTINCT n.node_run_id
@@ -230,7 +231,7 @@ export function readRunTrace(db: Db, q: TraceQuery, waiting?: (id: string) => bo
         steps: order.map(n => {
           const { id, title, actor, status, attempt } = ref(n, 'dependency')
           const transfer = verify && candidates.has(id) ? transferFor(n, verify) : undefined
-          return { id, title, actor, status, attempt, ...(n.rework && {revision:true}), ...(transfer && {transfer}) }
+          return { id, title, actor, status, attempt, agent:n.node_type==='agent', ...(models?.has(id)&&{model:models.get(id)}), ...(n.rework && {revision:true}), ...(transfer && {transfer}) }
         }),
         edges: edges.flatMap<[number,number]>(edge => {
           const from = rank.get(edge.from), to = rank.get(edge.to)

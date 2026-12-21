@@ -76,7 +76,7 @@ export function TaskDetailScreen({
   const [failed, setFailed] = useState(false)
   const [followCurrent, setFollowCurrent] = useState(false)
   const [reload, setReload] = useState(0)
-  const [target,point]=useState<{run:string;task:string;api:ResourcesApi;id:string;epoch:number}>()
+  const [target,point]=useState<{run:string;task:string;api:ResourcesApi;id:string;epoch:number;model?:boolean}>()
   const [tab, setTab] = useState<RunTab | '任务资料' | '运行历史'>()
   const [visitedHistory, setVisitedHistory] = useState(false)
   const [reviewRunId, setReviewRunId] = useState<string | undefined>(actionIsReview ? actionRunId : undefined)
@@ -194,6 +194,7 @@ export function TaskDetailScreen({
       {!failed && detailFailed && <ReadError onRetry={() => setReload((n) => n + 1)} />}
       {task && run && runTab !== '任务资料' && runTab !== '运行历史' && <>
         {!detailFailed && <RunHeading task={task} api={api} run={run} onOpenDecision={onOpenDecision}
+          model={modelEscalation?id=>{setTab('步骤');point(v=>({task:taskId,api,run:run.run_id,id,model:true,epoch:(v?.epoch??0)+1}))}:undefined}
           inspect={id=>{setTab('步骤');point(v=>({task:taskId,api,run:run.run_id,id,epoch:(v?.epoch??0)+1}))}}
           handle={task.next_action?.kind==='decision'
             ? onOpenDecision&&task.next_action.decision_id ? ()=>onOpenDecision(task.next_action!.decision_id!) : undefined
@@ -204,7 +205,7 @@ export function TaskDetailScreen({
           ? <RunCoordination api={api} key={`coordination:${run.run_id}`} client={notesClient} runId={run.run_id} reloadVersion={reloadVersion} />
           : runTab === '便条' && notesClient
           ? <RunNotes key={`notes:${run.run_id}`} client={notesClient} runId={run.run_id} reloadVersion={reloadVersion} />
-          : <RunDetails focusModel={initialAction?.focus==='model'} initialNodeRunId={target?.api===api&&target.task===taskId&&target.run===run.run_id?target.id:initialAction?.kind === 'progress' && actionRunId === run.run_id ? initialAction.node_run_id ?? undefined : undefined} key={JSON.stringify([run.run_id,target?.epoch])} run={run} task={task} api={api} tab={runTab === '便条' || runTab === '协作' ? '步骤' : runTab} reworkEnabled={Boolean(rework)} modelEscalation={modelEscalation}
+          : <RunDetails focusModel={target?.api===api&&target.task===taskId&&target.run===run.run_id?target.model:initialAction?.focus==='model'} initialNodeRunId={target?.api===api&&target.task===taskId&&target.run===run.run_id?target.id:initialAction?.kind === 'progress' && actionRunId === run.run_id ? initialAction.node_run_id ?? undefined : undefined} key={JSON.stringify([run.run_id,target?.epoch])} run={run} task={task} api={api} tab={runTab === '便条' || runTab === '协作' ? '步骤' : runTab} reworkEnabled={Boolean(rework)} modelEscalation={modelEscalation}
           reloadVersion={reloadVersion} onSnapshot={onSnapshot} onOpenDecision={onOpenDecision}
           onOpenResult={() => { setReviewRunId(run.run_id); setTab('结果'); resetScroll() }} />}
         {rework && (reviewRunId === run.run_id || runTab === '结果') && <div hidden={runTab !== '结果'}><ReworkPanel key={run.run_id} api={api} commands={rework} runId={run.run_id} runStatus={run.status} plannerEnabled={reworkPlannerEnabled} reloadVersion={reloadVersion} onSnapshot={onSnapshot}

@@ -46,6 +46,7 @@ it('finds step 987 in a bounded window and keeps actual consumers separate from 
   const graph = readRunTrace(db,traceParams(address('&map=full'))).data.map!
   expect(graph.steps).toHaveLength(1120)
   expect(graph.steps[986]!.id).toBe('nr987')
+  expect(graph.steps[986]!.agent).toBe(true)
   expect(graph.edges).toEqual([[12,15],[15,16],[12,17]])
   const query = (q: string) => readRunTrace(db, traceParams(address(q))).data
   const head = query('')
@@ -325,4 +326,18 @@ it('groups the complete authorized snapshot before pagination and separates an e
   expect(()=>listEventHistory(db,{...opts,since:'bad'})).toThrow()
   const url=new URL('http://localhost/v1/activity?page=1&mode=issues&step=987&actor=用户')
   expect(JSON.stringify(localTaskRead(db,url,'test',TEST_SECRET))).toContain('nr987')
+}))
+
+it('lists only the matching dispatch generation without promoting a proposal to actual usage',()=>sample(db=>{
+  steps(db,2)
+  withTx(db,tx=>{
+    tx.run("UPDATE node_runs SET action_generation=2 WHERE node_run_id='nr2'")
+    const payload={attempt:1,model_ref:'primary',state:'selected',complexity:'routine',reason:'private-context'}
+    appendNodeRunEvent(tx,TEST_SECRET,'nr2','executor.model_selected',{...payload,action_generation:2})
+    appendNodeRunEvent(tx,TEST_SECRET,'nr2','executor.model_selected',{...payload,action_generation:1,model_ref:'obsolete'})
+  })
+  const result=readRunTrace(db,traceParams(address('&map=models'))).data.map!
+  expect(result.steps[1]?.model).toBe('拟用模型 · primary')
+  expect(JSON.stringify(result)).not.toMatch(/obsolete|private-context/)
+  expect(readRunTrace(db,traceParams(address('&map=full'))).data.map?.steps[1]?.model).toBeUndefined()
 }))

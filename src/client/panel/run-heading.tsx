@@ -2,12 +2,14 @@ import type { ResourcesApi } from '../api/resources.ts'
 import type { RunSummary, TaskSummary } from '../api/types.ts'
 import { operatorReason, operatorStatus } from '../../core/operator-language.ts'
 import { flowFocusTargets } from '../../core/task-flow-summary.ts'
+import { RunReview } from './run-review.tsx'
 import { RunMapButton } from './run-map.tsx'
 
-export function RunHeading({task,run,api,inspect,onOpenDecision,handle}:{
+export function RunHeading({task,run,api,inspect,onOpenDecision,handle,model}:{
   task: TaskSummary; run:RunSummary; api:ResourcesApi
   inspect:(node:string)=>void
   onOpenDecision?:(decision:string)=>void
+  model?:(id:string,trigger:HTMLButtonElement)=>void
   handle?:(button:HTMLButtonElement)=>void
 }) {
   const current=task.current_run_id===run.run_id
@@ -36,6 +38,7 @@ export function RunHeading({task,run,api,inspect,onOpenDecision,handle}:{
     <div className="ors-actions">
       {point && !focus.some(s=>s.node_run_id===point) && <button type="button" onClick={()=>inspect(point)}>定位当前步骤</button>}
       {action && handle && action.kind!=='progress' && <button type="button" className="ors-primary" onClick={e=>handle(e.currentTarget)}>{action.label}</button>}
+      <RunReview api={api} current={current} taskId={task.task_id} runId={run.run_id} model={model} inspect={inspect}/>
       <RunMapButton api={api} label="执行流程 · 全图" taskId={task.task_id} runId={run.run_id}
         onOpenDecision={onOpenDecision} inspect={inspect}/>
     </div>

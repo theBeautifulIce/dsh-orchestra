@@ -70,3 +70,58 @@ it('opens one map for the selected run, replaces adjacent steps, and rejects a f
     }
   }
 })
+
+it.each([true,false])('keeps the review bound to one run, with model handoff only on the current run (%s)',async current=>{
+  const dialog=HTMLDialogElement.prototype
+  const original=Object.getOwnPropertyDescriptors(dialog)
+  Object.assign(dialog,{showModal(this:HTMLDialogElement){this.setAttribute('open','')},close(this:HTMLDialogElement){this.removeAttribute('open')}})
+  const {RunReview}=await import('../../src/client/panel/run-review.tsx')
+  let foreign=false
+  const host=createFakeService(({params,path})=>{
+    const run=params.get('run_id')
+    const map=sample()
+    Object.assign(map.steps[1]!,{status:'queued',agent:true,model:'拟用模型 · 校对'})
+    Object.assign(map.steps[3]!,{status:'queued',agent:false})
+    if(path==='/v1/activity')return {ok:true,data:{
+      items:[{run_id:foreign?'other':run,task_id:'t',seq:12,type:'decision.created',node_run_id:'step3',event_id:'e',occurred_at:'2026-12-16T01:00:00Z'}],
+      page_info:{page:1,pages:1,through:12,count:1,counts:{all:1}},
+    }}
+    return {ok:true,data:{task_id:'t',run_id:foreign?'other':run,map,step:1,total:4}}
+  })
+  const api=createResourcesApi(createApiClient('http://localhost',host.fetcher))
+  const inspect=vi.fn(),model=vi.fn()
+  const view=await renderPanel(<RunReview api={api} taskId="t" runId="pinned" inspect={inspect} current={current} model={model}/>)
+  const click=async(label:string)=>{
+    await view.click(view.findAll('button').find(b=>b.textContent===label)!)
+    await view.flush()
+  }
+  try{
+    await click('回看过程')
+    await view.click(view.findAll('.ae-entry')[0]!)
+    await click('打开任务步骤')
+    expect(inspect).toHaveBeenCalledWith('step3')
+    await click('调整模型')
+    expect(view.text()).toContain('拟用模型 · 校对')
+    expect(view.findAll('button').filter(b=>b.textContent==='核对模型')).toHaveLength(current?1:0)
+    if(current){
+      await click('核对模型')
+      expect(model).toHaveBeenCalledWith('step1',expect.any(HTMLButtonElement))
+    } else await click('关闭')
+    expect(view.findAll('dialog')).toHaveLength(0)
+    foreign=true
+    await click('回看过程')
+    expect(view.text()).toContain('事件读取失败')
+    await click('关闭')
+    await click('调整模型')
+    expect(view.text()).toContain('无法确认此运行')
+    expect(view.findAll('.orr-item')).toHaveLength(0)
+    expect(host.calls.every(c=>c.params.get('run_id')==='pinned')).toBe(true)
+    expect(model).toHaveBeenCalledTimes(current?1:0)
+  } finally {
+    await view.unmount()
+    for (const key of ['showModal','close'] as const) {
+      if(original[key]) Object.defineProperty(dialog,key,original[key]!)
+      else Reflect.deleteProperty(dialog,key)
+    }
+  }
+})
