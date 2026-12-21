@@ -701,3 +701,9 @@ G1–G5 签署依赖的专项从 `01b3571` 开始。候选范围、默认联检�
 | --- | --- | --- | --- | --- | --- |
 | [第 1 轮](audits/S6-package-independent-audit-round1.md) | 3c421f36 | 未通过 | 0 | 0 | 1 |
 | [第 2 轮](audits/S6-package-independent-audit-round2.md) | 77171576 | 通过 | 0 | 0 | 0 |
+
+### CONSULT · 指定任务咨询
+
+| 轮次 | 候选 | 结论 | P0 | P1 | P2 |
+| --- | --- | --- | --- | --- | --- |
+| [第 1 轮](audits/S6-consult-independent-audit-round1.md) | 1cb9650f | 通过 | 0 | 0 | 0 |
