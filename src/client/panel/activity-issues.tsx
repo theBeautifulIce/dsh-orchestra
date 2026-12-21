@@ -58,9 +58,9 @@ export function ActivityIssues({items, info, selected, select, stepsOnly, open, 
       </div>
       <div className="ae-actions">
         {!!group.pending&&item.decision_id&&approve&&<button type="button" className="ae-primary"
-          onClick={e=>approve(item.decision_id!,e.currentTarget)}>查看审批</button>}
-        {open&&(!stepsOnly||run&&step)&&item.task_id&&<button type="button" onClick={e=>open(item.task_id!,e.currentTarget,run??undefined,
-          run&&step?{kind:'progress',label:'查看步骤',run_id:run,node_run_id:step}:undefined)}>
+          onClick={e=>{select(item.seq);approve(item.decision_id!,e.currentTarget)}}>查看审批</button>}
+        {open&&(!stepsOnly||run&&step)&&item.task_id&&<button type="button" onClick={e=>{select(item.seq);open(item.task_id!,e.currentTarget,run??undefined,
+          run&&step?{kind:'progress',label:'查看步骤',run_id:run,node_run_id:step}:undefined)}}>
           {run&&step?'查看执行步骤':'打开任务'}</button>}
         {group.kind!=='event'&&<button type="button" onClick={()=>related(item.seq)}>查看完整经过</button>}
         <button type="button" onClick={()=>context(item.seq)}>查看前后事件</button>

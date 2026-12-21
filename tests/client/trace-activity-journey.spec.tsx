@@ -278,3 +278,27 @@ it('reads six issues, checks live approval separately and returns to the verifie
     expect(button(v,'查看审批')).toBeUndefined()
   }finally{v.unmount()}
 })
+
+it('pins the default first issue before approval even if it leaves the page on refresh',async()=>{
+  let done=false
+  const svc=createFakeService(({params})=>{
+    const seq=done?7:99
+    return {ok:true,data:{
+      items:[{seq,type:'decision.created',decision_id:'d'+seq,task_id:'t1',run_id:'r1',occurred_at:'2026-12-20T12:00:00Z'}],
+      page_info:{page:1,pages:2,through:Number(params.get('through')||(done?105:101)),count:7,counts:{all:7},
+        mode:'issues',groups:{[seq]:{kind:'decision',pending:1,first:seq,total:1}}}
+    }}
+  })
+  const api=apiFor(svc)
+  const render=(version:number)=><ActivityExplorer api={api} grouped reloadVersion={version} onApprove={id=>{done=id==='d99'}}/>
+  const v=await renderPanel(render(0))
+  try{
+    await v.flush()
+    await v.click(button(v,'查看审批'))
+    await v.rerender(render(1))
+    await v.flush()
+    expect(svc.lastCall()?.params.get('through')).toBe('101')
+    expect(v.text()).toContain('原选记录不在当前页')
+    expect(button(v,'查看审批')).toBeUndefined()
+  }finally{v.unmount()}
+})
