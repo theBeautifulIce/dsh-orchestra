@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import type { ActivityItem, ResourcesApi } from '../api/resources.ts'
 import type { ExecutionEntry } from '../../service/queries/execution-history.ts'
 import { activityTitle } from './activity-title.ts'
-import { ActivityExplorer } from './activity-explorer.tsx'
+import { ActivityStepSearch } from './activity-step.tsx'
 import { EventDetails } from './execution-history.tsx'
 import { THEMED_COLOR as COLOR, FONT_PX } from './tokens.ts'
 import { readDisplayPreferences } from './display-preferences.ts'
@@ -159,7 +159,7 @@ function Timeline({ api, scope, reloadVersion }: Props) {
   }
   if (searching) return <section className="ops-surface" aria-label="查找事件" style={surface}>
     <div style={toolbar}><button type="button" className="ops-button" onClick={() => setSearching(false)}>‹ 返回事件时间线</button></div>
-    <ActivityExplorer api={api} taskId={taskId} runId={runId} reloadVersion={reloadVersion}/>
+    <ActivityStepSearch api={api} taskId={taskId} runId={runId} reloadVersion={reloadVersion}/>
   </section>
   return <section className="ops-surface" aria-labelledby={heading} style={surface}>
     <header style={header}>

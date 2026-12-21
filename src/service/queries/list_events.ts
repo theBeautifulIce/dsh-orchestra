@@ -1,4 +1,4 @@
-import type { ActivitySearch } from '../../core/activity-browse.ts'
+import type { ActivityPage, ActivitySearch } from '../../core/activity-browse.ts'
 import { browseEvents, browseFields } from './activity-browse.ts'
 import { profileQueryScope, profileEventPredicate } from '../local-query-scope.ts'
 // 事件分页：seq 升序、单页强一致、跨页不承诺同一快照；limit 上限 200（规格 8.3 行 637）
@@ -40,7 +40,12 @@ export function listEventHistory(db: Db, opts: ActivitySearch & { localSourceSco
       params.push(opts.taskId, opts.taskId)
     }
     if (opts.filter === 'attention') conditions.push(attention)
-    const info = opts.page === undefined ? undefined : browseEvents({ tx, as_of_seq }, opts, limit, attention, { conditions, params })
+    const info:ActivityPage|undefined = opts.page === undefined ? undefined : browseEvents({ tx, as_of_seq }, opts, limit, attention, { conditions, params })
+    const selected=info?.groups&&Object.keys(info.groups).map(Number)
+    if(selected){
+      conditions.push('seq IN (SELECT value FROM json_each(?))')
+      params.push(JSON.stringify(selected))
+    }
     const rows = tx.all<{
       seq: number; event_id: string; type: string; occurred_at: string
       run_id: string | null; node_run_id: string | null; decision_id: string | null
@@ -49,7 +54,11 @@ export function listEventHistory(db: Db, opts: ActivitySearch & { localSourceSco
       + (info ? browseFields + ', ' : '')
       + (opts.filter === undefined && !info ? '' : `CASE WHEN ${attention} THEN 1 ELSE 0 END AS attention, `)
       + 'CASE WHEN LENGTH(payload_redacted) <= 512000 THEN payload_redacted END AS payload_redacted FROM events WHERE '
-      + conditions.join(' AND ') + ' ORDER BY seq DESC LIMIT ? OFFSET ?', [...params, limit + 1, info ? (info.page - 1) * limit : 0])
+      + conditions.join(' AND ') + ' ORDER BY seq DESC LIMIT ? OFFSET ?', [...params, limit + 1, info && !selected ? (info.page - 1) * limit : 0])
+    if(info?.groups){
+      const groups=info.groups
+      rows.sort((a,b)=>groups[b.seq]!.pending-groups[a.seq]!.pending||b.seq-a.seq)
+    }
     const items = rows.slice(0, limit).map(({ payload_redacted, attention: flagged, ...row }) => {
       let displayPayload = payload_redacted
       if ((row.type.startsWith('executor.model_')||row.type==='executor.tool_scope') && row.node_run_id && row.run_id) {

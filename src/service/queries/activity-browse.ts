@@ -1,4 +1,6 @@
 import { activityKinds, type ActivitySearch, type ActivityPage, type ActivityKind } from '../../core/activity-browse.ts'
+import { groupPage, restrictToGroup } from './activity-groups.ts'
+import { applyActivityFilters } from './activity-filters.ts'
 import { OrchError } from '../../core/errors.ts'
 import { intParam, stringParam } from '../http-query-params.ts'
 import type { ReadCtx } from './read-tx.ts'
@@ -7,12 +9,18 @@ const invalid = () => new OrchError('PAYLOAD_SCHEMA_INVALID', '事件检索条�
 export function activityBrowseParams(url: URL): ActivitySearch {
   const p = url.searchParams
   if (!p.has('page')) {
-    if (['query','through','locate','category'].some(k => p.has(k))) throw invalid()
+    if (['query','through','locate','category','mode','related','since','until','step','actor'].some(k => p.has(k))) throw invalid()
     return {}
   }
   const category = stringParam(url, 'category', 24) ?? 'all'
   if (!Object.hasOwn(activityKinds, category)) throw invalid()
-  return { page: intParam(url, 'page', 1), query: stringParam(url, 'query', 100), category: category as ActivityKind,
+  if(p.has('mode')&&p.get('mode')!=='issues')throw invalid()
+  return {
+    ...(p.has('mode')&&{mode:'issues'}),
+    ...(p.has('related')&&{related:intParam(url,'related',0)}),
+    ...(p.has('step')&&{step:intParam(url,'step',0)}),
+    actor:stringParam(url,'actor',100),since:stringParam(url,'since',30),until:stringParam(url,'until',30),
+    page: intParam(url, 'page', 1), query: stringParam(url, 'query', 100), category: category as ActivityKind,
     ...(p.has('through') && { through: intParam(url, 'through', 0) }), ...(p.has('locate') && { locate: intParam(url, 'locate', 0) }) }
 }
 
@@ -46,7 +54,15 @@ export function browseEvents(ctx: ReadCtx, search: ActivitySearch, limit: number
   const ceiling = Math.min(ctx.as_of_seq, through)
   conditions.push('seq <= ?')
   params.push(ceiling)
-  if (q) {
+  if(search.mode!==undefined&&(search.mode!=='issues'||locate!==undefined||search.related!==undefined))throw invalid()
+  if(search.related!==undefined){
+    if(!Number.isSafeInteger(search.related)||search.related<1)throw invalid()
+    restrictToGroup(ctx,source,search.related)
+  }
+  const number=q&&/^\d+$/.test(q)?Number(q):undefined
+  if(number!==undefined&&search.step!==undefined&&search.step!==number)conditions.push('0')
+  applyActivityFilters(ctx,source,number===undefined?search:{...search,step:number})
+  if (q && number===undefined) {
     if (/^E[1-9]\d*$/i.test(q)) {
       const id = Number(q.slice(1))
       if (!Number.isSafeInteger(id)) throw invalid()
@@ -63,6 +79,11 @@ export function browseEvents(ctx: ReadCtx, search: ActivitySearch, limit: number
   const counts = ctx.tx.get<ActivityPage['counts']>(`SELECT ${select} FROM events WHERE ${conditions.join(' AND ')}`, params)!
   const count = counts[category]
   conditions.push('(' + tests[category] + ')')
+  if(search.mode==='issues'){
+    const result=groupPage(ctx,source,page,limit)
+    const groups=Object.fromEntries(result.selected.map(({latest,...summary})=>[latest,summary]))
+    return {mode:'issues',groups,count:result.count,page:result.page,pages:result.pages,through:ceiling,counts} satisfies ActivityPage
+  }
   const pages = Math.max(1, Math.ceil(count / limit))
   let pageNumber = Math.min(page, pages), located: boolean | undefined
   if (locate !== undefined) {

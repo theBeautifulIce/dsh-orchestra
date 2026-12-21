@@ -22,7 +22,28 @@ export const activityStyles = `
 .activity-explorer .ae-detail{background:var(--al-soft);box-shadow:inset 3px 0 var(--al-ink);padding:4px 16px 14px;max-height:min(48vh,430px);overflow:auto}
 .activity-explorer .ae-detail .ae-actions{margin-bottom:10px}
 .activity-explorer :is(input,button,summary,.ae-status):focus-visible{outline:2px solid var(--al-ink);outline-offset:-2px}
+.ae-mode,.ae-extra,.ae-filters span{color:var(--al-sub);font-size:13px}
+.ae-mode{margin:14px 0}.ae-mode button[aria-pressed=true]{border-color:var(--al-ink);font-weight:700;color:var(--al-ink);box-shadow:inset 0 -2px}
+.ae-extra{margin-top:12px}.ae-extra summary{cursor:pointer;width:fit-content}
+.ae-extra form{margin-top:10px}.ae-extra label{display:grid;gap:4px;max-width:100%;min-width:0}.ae-extra input{width:14em}.ae-extra [inputmode]{width:7em}.ae-extra button{align-self:end}
+.ae-pair{display:grid;grid-template-columns:minmax(260px,2fr) minmax(0,3fr);gap:14px;align-items:start}
+.ae-pair button.ae-choice{width:100%;display:grid;grid-template-columns:minmax(0,1fr) auto;text-align:left;padding:13px 16px;gap:5px 10px;border:0;border-radius:0;align-items:center}
+.ae-choice :is(strong,span){text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+.ae-choice :is(span,small,b),.ae-reader :is(time,p,.ae-actions>span){font-size:13px;color:var(--al-sub)}
+.ae-choice :is(small,b){text-align:right}.ae-choice:hover{background:var(--al-soft)}
+.ae-pair .ae-choice[aria-pressed=true]{background:#202126;box-shadow:inset 4px 0 #fff000}
+.ae-choice[aria-pressed=true] :is(span,small,strong,b){color:white}.ae-choice[aria-pressed=true] b{color:#fff000}
+.ae-pair .ae-choice[aria-pressed=true]:focus-visible{outline:2px solid #fff000;outline-offset:-3px}
+.ae-reader{background:var(--al-paper);padding:18px 22px;border:1px solid var(--al-line);min-width:0;max-height:min(65vh,600px);overflow:auto;box-sizing:border-box}
+.ae-reader h2{font-size:21px;margin:20px 0 4px}.ae-reader p{margin:6px 0}.ae-reader p:first-of-type{font-size:16px;color:var(--al-ink)}
+.ae-reader .ae-actions>span{margin-right:auto}.ae-reader .ae-actions{font-size:13px}.ae-reader>div[aria-live]+div{margin:18px 0}
+.activity-explorer :is(.ae-mode,.ae-filters) button[aria-pressed=true]{background:#202126!important;color:#fff!important;box-shadow:inset 0 -3px #ffdf00!important}
+.activity-explorer .ae-reader:focus-visible{outline:2px solid var(--al-ink);outline-offset:-2px}
+.activity-explorer :is(.ae-reader,.ae-choice,.ae-entry){scroll-margin-block:170px 12px}
 @container activity (max-width:730px){
+ .ae-pair{grid-template-columns:minmax(0,1fr)}.ae-reader{grid-row:1;padding:12px;max-height:58vh}
+ .ae-pair button.ae-choice{padding:10px}.ae-extra input{max-width:100%}
+
  .activity-explorer button.ae-entry{grid-template-columns:minmax(0,1fr) auto 14px;gap:5px 8px;padding:10px}
  .ae-entry .ae-id{grid-row:1}.ae-entry strong{grid-row:2;grid-column:1/3}.ae-subject{grid-row:3;grid-column:1/3}
  .ae-entry time{grid-row:1;grid-column:2}.ae-entry>span:last-child{grid-row:1/4;grid-column:3}

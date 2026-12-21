@@ -303,7 +303,8 @@ function PanelContents(props: PanelAppProps) {
   } else if (route === 'effects') {
     screen = <UnverifiedEffects api={api} client={client} reloadVersion={reloadVersion} onSnapshot={onSnapshot} onOpenDecision={openDecision} />
   } else if (route === 'activity') {
-    screen = <ActivityScreen onOpen={openTask} api={api} reloadVersion={reloadVersion} onSnapshot={onSnapshot} />
+    screen = <ActivityScreen decision={id=><DecisionInbox key={id} decisionId={id} scopeLabel={props.scopeLabel}
+      rework={rework} reworkPlannerEnabled={props.reworkPlannerEnabled} api={api} commands={decisionCommands} reloadVersion={reloadVersion} onSnapshot={onSnapshot}/>} onOpen={openTask} api={api} reloadVersion={reloadVersion} onSnapshot={onSnapshot} />
   } else if (route === 'collaboration' && props.collaborationEnabled) {
     screen = <CollaborationScreen client={client} reloadVersion={reloadVersion} onSnapshot={onSnapshot}
       onOpenRun={(task, run) => { setTaskAction(undefined); setTaskId(task); setTaskRunId(run) }} />

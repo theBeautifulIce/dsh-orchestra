@@ -1,17 +1,29 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useRef, type ReactNode } from 'react'
 import type { ActivityItem, ResourcesApi } from '../api/resources.ts'
 import { THEMED_COLOR as COLOR, FONT_PX } from './tokens.ts'
 import { ActivityExplorer, type OpenActivityTask } from './activity-explorer.tsx'
 import { activityTitle } from './activity-title.ts'
 export { activityTitle } from './activity-title.ts'
 
-type Props = { api: ResourcesApi; reloadVersion: number; onSnapshot: (seq: number) => void; onOpen?: OpenActivityTask }
-export function ActivityScreen(props: Props) {
+type Props = { api: ResourcesApi; reloadVersion: number; onSnapshot: (seq: number) => void; onOpen?: OpenActivityTask; decision?: (id:string)=>ReactNode }
+export function ActivityScreen({decision,...props}: Props) {
+  const [target,setTarget]=useState<{id:string;api:ResourcesApi;trigger:HTMLButtonElement}>()
+  const back=useRef<HTMLButtonElement>(null)
+  const active=target?.api===props.api&&decision?target:undefined
+  useEffect(()=>{
+    if(active)back.current?.focus()
+    else if(target)setTarget(undefined)
+  },[active,target])
   return <section aria-labelledby="activity-title" className="ops-page">
-    <header className="ops-page-header"><div><h1 data-orchestra-motion="title" id="activity-title">事件日志</h1>
+    {active&&<><button type="button" className="ops-button" ref={back} onClick={()=>{
+      setTarget(undefined)
+      requestAnimationFrame(()=>active.trigger.isConnected?active.trigger.focus():document.getElementById('activity-title')?.focus())
+    }}>‹ 返回日志事项</button>{decision?.(active.id)}</>}
+    <div hidden={!!active}>
+    <header className="ops-page-header"><div><h1 data-orchestra-motion="title" tabIndex={-1} id="activity-title">事件日志</h1>
       <p className="ops-meta">按任务或事件号追溯处理过程。「需关注」也包含已处理的历史事件。</p>
     </div></header>
-    <ActivityExplorer {...props}/>
+    <ActivityExplorer grouped {...props} onApprove={decision?(id,trigger)=>setTarget({id,trigger,api:props.api}):undefined}/></div>
   </section>
 }
 

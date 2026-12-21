@@ -243,3 +243,38 @@ it('keeps handoff follow-up local, scopes it to the signed version and removes i
     expect(localStorage.getItem(keys[0]!)).toBeNull()
   }finally{view.unmount();vi.unstubAllGlobals()}
 })
+
+it('reads six issues, checks live approval separately and returns to the verified event without picking its neighbour',async()=>{
+  let changed=false
+  const svc=createFakeService(({params})=>{
+    const issues=params.has('mode')
+    const seq=changed?34:87
+    return {ok:true,data:{
+      items:[{seq,type:'decision.created',event_id:'e'+seq,decision_id:'d1',run_id:'r1',task_id:'t1',occurred_at:'2026-12-20T12:00:00Z'}],
+      page_info:{page:1,pages:1,through:110,count:1,counts:{all:1},...(issues&&{mode:'issues',groups:{[seq]:{kind:'decision',pending:changed?0:1,first:23,total:2}}})}
+    }}
+  })
+  const api=apiFor(svc), approve=vi.fn()
+  const v=await renderPanel(<ActivityExplorer grouped api={api} reloadVersion={0} onApprove={approve}/>)
+  try{
+    await v.flush()
+    expect(svc.lastCall()?.params.get('limit')).toBe('6')
+    await v.click(button(v,'查看审批'))
+    expect(approve).toHaveBeenCalledWith('d1',expect.anything())
+    await v.click(button(v,'查看完整经过'))
+    await v.flush()
+    expect(svc.lastCall()?.params.get('related')).toBe('87')
+    expect(svc.lastCall()?.params.get('locate')).toBe('87')
+    expect(svc.lastCall()?.params.get('through')).toBe('110')
+    expect(svc.lastCall()?.params.get('limit')).toBe('7')
+    changed=true
+    await v.click(button(v,'返回检索结果'))
+    await v.flush()
+    expect(v.text()).toContain('原选记录不在当前页')
+    expect(button(v,'查看审批')).toBeUndefined()
+    expect(v.text()).not.toContain('E34')
+    await v.click(button(v,'浏览当前页'))
+    expect(v.text()).toContain('E34')
+    expect(button(v,'查看审批')).toBeUndefined()
+  }finally{v.unmount()}
+})
