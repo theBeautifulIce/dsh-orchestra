@@ -93,7 +93,7 @@ function Diagram({graph,map,first,detail,...source}:DecisionProps & {graph:RunLa
   const [history,setHistory]=useState([first])
   const number=history[history.length-1]!
   const [q,search]=useState('')
-  const [scale,zoom]=useState(0)
+  const [scale,zoom]=useState<number>()
   const [evidence,showEvidence]=useState<'basis'|'decision'>()
   const {nodes,width,height,layers}=graph
   const active=nodes[number-1]!, item=active.data
@@ -107,7 +107,7 @@ function Diagram({graph,map,first,detail,...source}:DecisionProps & {graph:RunLa
   const via=item.transfer?.via
   const laneHeight=via?56:0
   const fit=Math.min(1.3,(size.w-2)/width,(size.h-laneHeight-2)/height)
-  const ratio=scale||Math.max(.02, nodes.length>60||size.w<600?Math.max(1,fit):fit)
+  const ratio=scale===0 ? Math.max(.1,fit) : scale??(fit<.68||size.w<600?Math.max(1,fit):fit)
   const left=Math.max(0,(size.w-width*ratio)/2), top=laneHeight+Math.max(0,(size.h-laneHeight-height*ratio)/2)
   useLayoutEffect(()=>{
     const el=area.current!
@@ -166,7 +166,7 @@ function Diagram({graph,map,first,detail,...source}:DecisionProps & {graph:RunLa
       </select>}
       <small>黑色完成 · 黄色选中 · 红线直接依赖 · 虚线返工</small>
       <div className="om-zoom"><button type="button" disabled={ratio<=.55} onClick={()=>zoom(Math.max(.55,ratio-.2))} aria-label="缩小">−</button>
-      <button type="button" onClick={()=>{zoom(0);select(number)}}>适应画布</button>
+      <button type="button" onClick={()=>{zoom(scale===0?undefined:0);select(number)}}>{scale===0?'恢复阅读':'适应画布'}</button>
       <button type="button" disabled={ratio>=2} onClick={()=>zoom(Math.min(2,ratio+.2))} aria-label="放大">＋</button></div>
     </div>
     {transfers.length>0 && <div className="om-transfers" aria-label="已记录的审批转交">
