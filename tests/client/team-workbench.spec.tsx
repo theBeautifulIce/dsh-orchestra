@@ -56,6 +56,12 @@ async function setup() {
       if (drop && raw.action === 'team-save') { drop = false; throw Error('lost response') }
       return ok(data)
     }
+    if(path==='/v1/local-roles'&&new URL(query.get('path')!,'http://orchestra.invalid').searchParams.get('history')==='proposals'){
+      return ok({projects:[],proposal_next:null,proposals:[{
+        role_id:'role',role_name:'技术编辑',proposal_id:'revision',created_at:'2026-12-01T08:00:00Z',
+        task_title:'发布复核',changes:[{field:'brief',before:'原职责',after:'修订文稿',reason:'需要明确交付物',state:'accepted'}]
+      }]})
+    }
     if (path === '/v1/local-roles') return ok({ projects: [], roles: [], evidenceTasks: [], proposals: [] })
     throw Error('unexpected ' + path)
   })
@@ -98,7 +104,7 @@ it('continues one proposal, edits duties, recovers a lost reply and opens the sa
   await click('核对团队　→')
   await click('确认修改')
   await click('主脑')
-  await click('变更记录')
+  await click('团队变更记录')
   expect(panel.text()).toContain('v1 → v2')
   expect(panel.text()).toContain('职责调整 产品经理')
   expect(panel.text()).toContain('提交验收清单')
@@ -430,4 +436,18 @@ it.each([['核对通过','approved'],['退回补证','returned'],['撤回申请'
   expect(sent).toEqual([])
   await click('确认提交')
   expect(sent).toEqual([expect.objectContaining({target,action:'resolve',result,case_id:id,confirm:true})])
+})
+
+it('reads prior role decisions from the brain without carrying approval controls or making model calls',async()=>{
+  const {panel,click,requests}=await setup()
+  await click('主脑')
+  const before=requests.length
+  await click('角色建议记录')
+  expect(panel.text()).toContain('技术编辑 · 角色优化')
+  expect(panel.text()).toContain('已采纳 1')
+  expect(panel.text()).toContain('修订文稿')
+  expect(panel.text()).not.toContain('撤销采纳')
+  expect(requests).toHaveLength(before)
+  await click('返回主脑')
+  expect(panel.text()).toContain('任务监管')
 })

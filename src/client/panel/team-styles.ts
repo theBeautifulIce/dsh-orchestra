@@ -52,6 +52,8 @@ export const TEAM_CSS = `
 .tm-run-state {display:inline-block;color:var(--muted);font-size:14px}
 .tm-runs>.tm-actions {justify-content:end}
 @container team (max-width:450px) {
+.tm-page .tm-role-pages{display:grid;grid-template-columns:1fr auto 1fr;width:100%;gap:4px}
+.tm-page .tm-role-pages button{min-width:0;padding-inline:4px}
  .tm-runs {padding:12px 9px}
  .tm-runs>.tm-actions {justify-content:space-between;gap:4px;font-size:13px}
  .tm-page .tm-runs>.tm-actions button {padding-inline:5px!important;min-width:0!important;font-size:13px}

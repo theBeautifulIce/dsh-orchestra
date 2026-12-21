@@ -346,7 +346,7 @@ function firstReviewCounts(reviews: readonly RoleReview[], now: number) {
 }
 
 type DirectoryPage = {
-  start?:number; search?:string; project?:string; tier?:string; enabled?:'yes'|'no'
+  start?:number; search?:string; project?:string; tier?:string; enabled?:'yes'|'no'; history?:'proposals'
 }
 const pageSize = 12
 function completionTotals(tx:ReadTx,visible:string, ids:string[]) {
@@ -446,7 +446,7 @@ export function roleDirectory(tx:ReadTx,sources:Map<string,TaskLedgerOrigin>,wor
   }
   const histories=byRole(history), assignedRoles=byRole(assignments), reviewedRoles=byRole(reviews), counts=byRole(completedByRole)
   const now = Date.now()
-  const suggestions=summary&&!focus?[]:tx.all<{proposal_id:string;role_id:string|null;project:string|null;task_id:string;task_title:string|null;changes:string;created_at:string}>(
+  const suggestions=summary&&!focus&&!page.history?[]:tx.all<{proposal_id:string;role_id:string|null;project:string|null;task_id:string;task_title:string|null;changes:string;created_at:string}>(
     `SELECT p.proposal_id,p.role_id,p.project,p.task_id,t.title AS task_title,p.changes,p.created_at
     FROM fixed_role_proposals p
     LEFT JOIN fixed_roles owner ON owner.role_id=COALESCE(p.role_id,p.proposal_id)
@@ -483,6 +483,6 @@ export function roleDirectory(tx:ReadTx,sources:Map<string,TaskLedgerOrigin>,wor
       const visibleRole=stored?visibleDefinition(stored,projectKeys):defaultRole
       const current=fieldsOf(p.project?{...visibleRole,...effectiveRole(visibleRole,p.project)}:visibleRole)
       const changes=(JSON.parse(p.changes) as Change[]).filter(c=>!['projects','overrides'].includes(c.field)||[c.before,c.after].every(v=>!v||(Array.isArray(v)?v:Object.keys(v)).every(k=>projectKeys.has(k))))
-      return {...p,changes:changes.map(c=>({...c,current:current[c.field],conflict:c.state==='pending'&&canonicalJson(current[c.field])!==canonicalJson(c.before)}))}
+      return {...p,...(page.history&&stored&&{role_name:visibleRole.name}),changes:changes.map(c=>({...c,current:current[c.field],conflict:c.state==='pending'&&canonicalJson(current[c.field])!==canonicalJson(c.before)}))}
     })}
 }

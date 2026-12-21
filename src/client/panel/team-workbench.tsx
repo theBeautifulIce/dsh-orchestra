@@ -11,6 +11,11 @@ import { TeamEditor } from './team-editor.tsx'
 import { type TeamFilter, TeamChanges, TeamList, TeamRecords, TeamVersion, receiptText } from './team-records.tsx'
 import { TEAM_CSS } from './team-styles.ts'
 
+import { RoleProposalRecord } from './role-proposal-history.tsx'
+import { ROLE_SETTINGS_CSS } from './role-settings-styles.ts'
+import type { RoleDirectory } from './role-overview.tsx'
+
+type RoleLog = Pick<RoleDirectory,'projects'|'proposals'|'proposal_next'> & {offset:number}
 type Page = { history: TeamHistory[]; next: number | null }
 type Draft = {
   team: TeamDefinition; original?: TeamEntry; proposal?: string
@@ -50,7 +55,8 @@ export function TeamWorkbench({ mode, leaveGuard, navigate, onPlan, supervision,
   const client = useMemo(() => centerClient(), [])
   const writer = useMemo(() => createApiClient(localPanelBase, createCenterFetcher('role-manager')), [])
   const [view, setView] = useState<TeamDirectory>()
-  const [history, setHistory] = useState<Page>()
+  const [history, setHistory] = useState<Page|RoleLog>()
+  const roleLog=history&&'proposals' in history?history:undefined
   const [pages, setPages] = useState<number[]>([])
   const [listScope,changeList]=useState<TeamFilter>(initialFilter??{filter:'',status:'',limit:10})
   const [selection, select] = useState('auto')
@@ -124,6 +130,16 @@ export function TeamWorkbench({ mode, leaveGuard, navigate, onPlan, supervision,
     reset()
     setView(undefined)
     void run('正在读取团队', load)
+  }
+  function proposals(offset=0){
+    void run('正在读取角色建议',async signal=>{
+      const result=await roleRead(()=>client.get<Omit<RoleLog,'offset'>>('/v1/local-roles',{history:'proposals',offset},signal),client,signal)
+      signal.throwIfAborted()
+      if(!Array.isArray(result.data.proposals)||!Array.isArray(result.data.projects)||!('proposal_next' in result.data))
+        throw Error('角色建议暂不可用，请重新读取。')
+      setHistory({...result.data,offset})
+      focus()
+    },true)
   }
   function records(cursors: number[] = []) {
     void run('正在读取记录', async signal => {
@@ -203,7 +219,7 @@ export function TeamWorkbench({ mode, leaveGuard, navigate, onPlan, supervision,
   const removing = review?.action === 'team-remove'
   const newCount = draft?.team.members.filter(m => m.kind === 'new').length ?? 0
   const jump = (route: Parameters<Props['navigate']>[0]) => leaveGuard.current?.(() => navigate(route))
-  const title = history ? '团队变更记录' : review ? removing ? '确认删除团队' : '核对团队' :
+  const title = roleLog ? '角色建议记录' : history ? '团队变更记录' : review ? removing ? '确认删除团队' : '核对团队' :
     draft ? draft.original ? '调整团队' : '新建团队' : mind ? '主脑' : '团队管理'
 
   return <section ref={top} className="tm-page" aria-label={title}>
@@ -215,7 +231,8 @@ export function TeamWorkbench({ mode, leaveGuard, navigate, onPlan, supervision,
       {!draft && !history && <div className="tm-actions">
         <button disabled={!!busy} onClick={() => jump(mind ? 'teams' : 'roles')}>{mind ? '团队管理' : '返回角色管理'}</button>
         {!mind && <button disabled={!!busy} onClick={() => jump('mind')}>主脑组队</button>}
-        <button disabled={!view || !!busy || dirty} onClick={() => records()}>变更记录</button>
+        <button disabled={!view || !!busy || dirty} onClick={() => records()}>团队变更记录</button>
+        {mind&&<button disabled={!view||!!busy||dirty} onClick={()=>proposals()}>角色建议记录</button>}
         {mind && <button disabled={!view || !!busy} className="tm-primary"
           onClick={()=>{prompt.current?.focus();prompt.current?.scrollIntoView?.({block:'center'})}}>团队指令 ↓</button>}
         <button className={mind ? '' : 'tm-primary'} disabled={!view || !!busy || dirty} onClick={() => begin()}>＋ 新建团队</button>
@@ -242,7 +259,21 @@ export function TeamWorkbench({ mode, leaveGuard, navigate, onPlan, supervision,
     </div>}
     {mind && !draft && !history && !exit && supervision}
     {view && <fieldset disabled={!!busy || !!exit} className="tm-body">
-      {history ? <section className="tm-block">
+      {roleLog ? <section className="tm-block">
+        <style>{ROLE_SETTINGS_CSS}</style>
+        <div className="tm-row">
+          <p>按建议时间排列，显示各项的最新决定。采纳或撤销请到角色管理办理。</p>
+          <div className="tm-actions tm-role-pages">
+            <button disabled={!roleLog.offset} onClick={()=>proposals(Math.max(0,roleLog.offset-20))}>上一页</button>
+            <span>第 {1+roleLog.offset/20} 页</span>
+            <button disabled={roleLog.proposal_next==null} onClick={()=>proposals(roleLog.proposal_next!)}>下一页</button>
+          </div>
+        </div>
+        {!roleLog.proposals.length&&<p>本页暂无可见的角色建议。</p>}
+        <div className="role-proposals" style={{container:"roles / inline-size"}}>{roleLog.proposals.map(p=>
+          <RoleProposalRecord key={p.proposal_id} proposal={p} projects={roleLog.projects} disabled createsRole={false}/>
+        )}</div>
+      </section> : history && 'history' in history ? <section className="tm-block">
         <div className="tm-row"><p>展开一条记录，核对变更前后的分工。</p>
           <div className="tm-actions">
             <button disabled={!pages.length} onClick={() => records(pages.slice(0, -1))}>上一页</button>

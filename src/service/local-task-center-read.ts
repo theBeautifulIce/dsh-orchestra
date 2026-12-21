@@ -143,13 +143,14 @@ export function createLocalTaskCenterRead(options: Options) {
               if(!p.success)throw new OrchError('PAYLOAD_SCHEMA_INVALID','角色历史查询无效')
               return readRoleHistory(ctx.tx,p.data.id,origins,registry.list(),p.data.workspace,p.data.offset)
             }
-            const p=z.strictObject({role:z.union([z.literal('new'),z.uuid()]).optional(),
+            const p=z.strictObject({role:z.union([z.literal('new'),z.uuid()]).optional(),history:z.literal('proposals').optional(),
               offset:z.coerce.number().int().min(0).max(1000000).default(0),start:z.coerce.number().int().min(0).max(1000000).optional(),
               search:z.string().max(240).optional(),tier:z.enum(['R','SR','SSR','UR']).optional(),
               project:z.string().regex(/^[\da-f]{64}$/u).optional(),enabled:z.enum(['yes','no']).optional()}).safeParse(params)
-            if(!p.success||!p.data.role&&p.data.offset)throw new OrchError('FORBIDDEN','角色目录查询无效')
+            if(!p.success||!p.data.role&&!p.data.history&&p.data.offset||p.data.history&&p.data.role)throw new OrchError('FORBIDDEN','角色目录查询无效')
             const workspaces=registry.list()
             const directory=roleDirectory(ctx.tx,origins,workspaces,true,p.data.role,p.data.offset,p.data)
+            if(p.data.history)return {projects:directory.projects,proposals:directory.proposals,proposal_next:directory.proposal_next}
             if(!directory.roles.length)return directory
             // Use the same pinned visibility as the team directory, never the unscoped membership table.
             const refs=new Map(directory.roles.map(r=>[r.id,[] as {id:string;name:string;enabled:boolean;duty:string}[]]))

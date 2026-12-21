@@ -13,7 +13,7 @@ export function RoleProposalRecord({ proposal, projects, createsRole, disabled, 
   projects: RoleDirectory['projects']
   createsRole: boolean
   disabled: boolean
-  vote: (action: RoleProposalAction, fields: string[]) => void
+  vote?: (action: RoleProposalAction, fields: string[]) => void
 }) {
   const counts = { pending: 0, accepted: 0, dismissed: 0, undone: 0 }
   for (const change of proposal.changes) counts[change.state]++
@@ -25,7 +25,7 @@ export function RoleProposalRecord({ proposal, projects, createsRole, disabled, 
   return <details className="role-proposal">
     <summary>
       <span className="role-proposal-title">
-        <strong>{proposal.role_id ? '角色优化' : '新角色建议'}</strong>
+        <strong>{proposal.role_name&&proposal.role_name+' · '}{proposal.role_id ? '角色优化' : '新角色建议'}</strong>
         <time dateTime={proposal.created_at}>{formatTaskDate(proposal.created_at)}</time>
       </span>
       <span className="role-proposal-source">{scope} · {proposal.task_title ?? '任务 ' + proposal.task_id}</span>
@@ -37,7 +37,7 @@ export function RoleProposalRecord({ proposal, projects, createsRole, disabled, 
     </summary>
     <div className="role-proposal-body">
       {cannotCreate && <p>创建角色所需字段已被忽略。</p>}
-      {!!pending.length && !cannotCreate && <div className="role-proposal-actions">
+      {vote && !!pending.length && !cannotCreate && <div className="role-proposal-actions">
         <button type="button" disabled={disabled} onClick={() => vote('accept', pending)}>采纳全部 {pending.length} 项</button>
       </div>}
       {proposal.changes.map(change => {
@@ -54,14 +54,14 @@ export function RoleProposalRecord({ proposal, projects, createsRole, disabled, 
           </div>
           {change.conflict && <div className="role-help"><strong>当前设定已有其他修改</strong><div>{shown(change.current)}</div></div>}
           <p>{change.reason}</p>
-          {change.state === 'pending' && <div className="role-proposal-actions">
+          {vote && change.state === 'pending' && <div className="role-proposal-actions">
             {!cannotCreate && <button type="button" disabled={disabled}
               onClick={() => vote('accept', [...new Set([...required.map(item => item.field), field])])}>
               {createsRole ? '创建角色并采纳此项' : '采纳此项'}
             </button>}
             <button type="button" disabled={disabled} onClick={() => vote('dismiss', [field])}>忽略</button>
           </div>}
-          {change.state === 'accepted' && (proposal.role_id || !creationFields.includes(field)) &&
+          {vote && change.state === 'accepted' && (proposal.role_id || !creationFields.includes(field)) &&
             <div className="role-proposal-actions"><button type="button" disabled={disabled} onClick={() => vote('undo', [field])}>撤销采纳</button></div>}
         </div>
       })}
