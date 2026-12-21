@@ -6,7 +6,7 @@ import { RunMapButton } from './run-map.tsx'
 import { UsageFigures, useDeskUsage } from './desk-usage.tsx'
 import { DeskFollow } from './trace-review.tsx'
 import { useEffect, useRef, useState } from 'react'
-import { flowFocusTargets } from '../../core/task-flow-summary.ts'
+import { flowFocus, flowFocusTargets } from '../../core/task-flow-summary.ts'
 import { globalTaskKey, hasReadableTaskIndex, type GlobalTaskPage, type GlobalTaskRow, type TaskLedgerOrigin } from '../../core/local-task-center.ts'
 import { matchesTaskLane, type TaskLaneFilter } from '../../core/task-workspace.ts'
 import type { LocatedRecord } from '../../core/operator-records.ts'
@@ -42,6 +42,52 @@ function current(row:GlobalTaskRow) {
   if(!first)return t.attention_reason || (t.next_action?.kind!=='progress'?t.next_action?.label:undefined) || null
   const actor=first.node_type==='approval'?'用户':first.actor
   return [actor,first.title,focus.length>1?'另有 '+(focus.length-1)+' 步进行中或需关注':''].filter(Boolean).join(' · ')
+}
+
+type LocalLane = Exclude<Tab, 'brain'>
+const progressQuestions = [
+  { tab:'active', title:'整体进度如何', match:/^(整体进度如何|当前进度|任务进度|进展如何|进度怎么样|有多少在途任务)$/ },
+  { tab:'attention', title:'哪些任务待处理', match:/^(哪些任务待处理|哪些需要处理|有什么待办|待处理|待办|有哪些待处理的任务)$/ },
+  { tab:'running', title:'谁在执行', match:/^(谁在执行|哪些任务在执行|执行中|正在执行的任务)$/ },
+  { tab:'upcoming', title:'哪些任务待执行', match:/^(哪些任务待执行|待执行|哪些任务还没开始)$/ },
+  { tab:'finished', title:'哪些任务已结束', match:/^(哪些任务已结束|已结束|结束了多少任务)$/ },
+] as const
+
+function ProgressQuery({page, query, visit}:{
+  page:GlobalTaskPage; query:string; visit(tab:LocalLane):void
+}) {
+  const [input, edit] = useState('')
+  const [asked, ask] = useState('')
+  const target = progressQuestions.find(q=>q.match.test(asked))?.tab
+  const scope = query ? '匹配「'+query+'」的任务' : '全部未归档任务'
+  const n = page.lane_counts
+  const actors = target==='running' ? [...new Set(page.items.flatMap(({task})=>{
+    if(!task.current_run_id || task.flow?.run_id!==task.current_run_id || task.lane==='finished') return []
+    return task.flow.steps.flatMap(step=>step.node_type==='agent' && step.actor && flowFocus(step)==='active' ? [step.actor] : [])
+  }))] : []
+  return <form className="md-progress" onSubmit={event=>{
+    event.preventDefault()
+    ask(input.trim().replace(/[？?。]$/,'').trim() || '整体进度如何')
+  }}>
+    <input aria-label="本地进度查询" list="md-questions" maxLength={120}
+      placeholder="整体进度如何？哪些任务待处理？" value={input}
+      onChange={event=>{edit(event.target.value);ask('')}}/>
+    <datalist id="md-questions">{progressQuestions.map(q=><option key={q.tab} value={q.title}/>)}</datalist>
+    <button>查询进度</button>
+    {asked && <div className="md-answer" role="status">
+      {!target ? <span>仅支持进度查询，例如「谁在执行」。请先选定任务再咨询，调整分工请打开「调整任务草稿」。未执行任何变更。</span>
+        : <>
+          <span>{scope}{page.unavailable_ledgers>0?'（仅含可读账本）':''} · {target==='active'
+            ? '在途 '+count(page,target)+' 项，待处理 '+n.attention+' 项，执行中 '+n.running+' 项，待执行 '+n.upcoming+' 项。另有 '+n.finished+' 项已结束。'
+            : lanes[target]+' '+count(page,target)+' 项。'}
+            {target==='running' && (actors.length
+              ? '本页活跃步骤涉及'+actors.slice(0,4).join('、')+(actors.length>4?'等 '+actors.length+' 个角色。':'。')
+              : '本页暂无活跃步骤的角色记录。')}
+          </span>
+          {count(page,target)>0 && <button type="button" onClick={()=>visit(target)}>查看{lanes[target]}　→</button>}
+        </>}
+    </div>}
+  </form>
 }
 
 /** One authoritative page. A change of query or lane discards the cursor.
@@ -122,9 +168,14 @@ export function MindDesk({client,view,setView,open,record,apiFor,manageable,sett
     </div>
     {page&&!records&&!view.scope&&<BrainConsult key={key} rows={page.items.filter(row=>
       page.engine_state==='active'&&manageable(page,row.origin)&&!!row.task.current_run_id)}
+      filtered={!!query} progress={<ProgressQuery page={page} query={query} visit={lane=>{
+        setInput(query)
+        setView({tab:lane,query,pages:[]})
+        list.current?.querySelector<HTMLButtonElement>('[data-lane="'+lane+'"]')?.focus()
+      }}/>}
       label={row=>label(row.origin)} current={current} open={row=>visit(row,false)}/>}
     <nav className="mdesk-nav" aria-label="任务与处理记录">
-      {(Object.keys(lanes) as Tab[]).map(v=><button key={v} aria-pressed={tab===v}
+      {(Object.keys(lanes) as Tab[]).map(v=><button key={v} data-lane={v} aria-pressed={tab===v}
         onClick={()=>{setInput('');setView({tab:v,query:'',pages:[]})}}>
         {lanes[v]}{page&&!records&&v!=='brain'&&<b>{count(page,v)}</b>}
       </button>)}

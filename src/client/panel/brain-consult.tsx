@@ -7,6 +7,8 @@ import { createCenterFetcher, localPanelBase } from '../dsh-task-center-api.ts'
 type Turn = { question: string; answer: string; meter: BrainMeasurement }
 type Reply = Omit<Turn, 'question'> & { source: string; task: string; run: string }
 type Props = {
+  progress: React.ReactNode
+  filtered: boolean
   rows: GlobalTaskRow[]
   label(row: GlobalTaskRow): string
   current(row: GlobalTaskRow): string | null
@@ -15,7 +17,7 @@ type Props = {
 
 const keyOf = (row: GlobalTaskRow) => JSON.stringify([globalTaskKey(row), row.task.current_run_id])
 
-export function BrainConsult({ rows, label, current, open }: Props) {
+export function BrainConsult({ rows, progress, filtered, label, current, open }: Props) {
   const [scope, choose] = useState('')
   const display = (row: GlobalTaskRow) => {
     const source = label(row)
@@ -24,16 +26,18 @@ export function BrainConsult({ rows, label, current, open }: Props) {
   }
   const selected = rows.find(row => keyOf(row) === scope)
   useLayoutEffect(() => { if (!selected && scope) choose('') }, [selected, scope])
-  if (!rows.length) return null
   return <section className="md-consult" aria-label="任务咨询">
     <div className="md-scope">
-      <label htmlFor="md-topic">咨询主脑</label>
-      <select id="md-topic" value={selected ? scope : ''} onChange={e => choose(e.target.value)}>
-        <option value="">选择本页任务 · 查看进度不调用模型</option>
-        {rows.map((row, i) => <option key={keyOf(row)} value={keyOf(row)}>
-          {i+1}　{row.task.title} · {display(row)}
-        </option>)}
-      </select>
+      {rows.length ? <>
+        <label htmlFor="md-topic">咨询主脑</label>
+        <select id="md-topic" value={selected ? scope : ''} onChange={e => choose(e.target.value)}>
+          <option value="">{filtered ? '筛选结果' : '全部任务'} · 本地查询</option>
+          {rows.map((row, i) => <option key={keyOf(row)} value={keyOf(row)}>
+            {i+1}　{row.task.title} · {display(row)}
+          </option>)}
+        </select>
+      </> : <strong>{filtered ? '筛选结果' : '全部任务'} · 本地查询</strong>}
+      {!selected && progress}
       {selected && <button type="button" onClick={() => open(selected)}>查看任务　→</button>}
     </div>
     {selected && <Conversation key={JSON.stringify([scope, selected.origin])}

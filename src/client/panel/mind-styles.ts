@@ -9,6 +9,10 @@ export const mindStyles=`
 .md-scope label{font-weight:750}
 .md-scope select{min-width:0;flex:1 1 270px;width:100%;text-overflow:ellipsis}
 .md-consult form{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin-top:12px;font-size:14px}
+.md-consult .md-progress{grid-template-columns:minmax(0,1fr) auto;flex:2 1 360px;min-width:0;margin:0;gap:8px}
+.md-progress input{min-width:0;width:100%}
+.md-answer{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.md-answer span{flex:1 1 220px;line-height:1.65}
 .md-consult textarea{width:100%;resize:vertical}
 .md-consult details{border-top:1px solid var(--edge);padding-block:8px}
 .md-consult summary{cursor:pointer;font-weight:700}

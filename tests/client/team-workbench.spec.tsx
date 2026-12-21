@@ -388,7 +388,16 @@ it('咨询只发本次问题，切换同名任务或撤销权限后丢弃旧答�
     await type(view.findAll('.md-consult textarea')[0]!,text)
     await click('发送咨询 · 消耗 Token')
   }
+  const local = view.findAll('[aria-label="本地进度查询"]')[0]!
+  await type(local,'谁在执行？')
+  await click('查询进度')
+  expect(view.findAll('.md-answer')[0]?.textContent).toContain('执行中 2 项')
+  await type(local,'不要调整甲和乙的分工')
+  await click('查询进度')
+  expect(view.findAll('.md-answer')[0]?.textContent).toContain('未执行任何变更')
+  expect(view.findAll('.md-answer button')).toHaveLength(0)
   await choose(1)
+  expect(view.findAll('.md-answer')).toHaveLength(0)
   expect(sent).toEqual([])
   await ask('旧问题')
   await choose(2)
