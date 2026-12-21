@@ -10,26 +10,25 @@ Orchestra 把分工、执行会话、审批、返工和成果放在同一条任�
 
 ![八个角色协作交付双语发布包。选中返工的第 11 步，查看前置步骤、内容编辑和四个下游步骤](docs/assets/readme/workflow.png)
 
-*主线工作台回放一项八角色任务。15 步、35 条依赖。第 11 步由内容编辑返工，交给第 12 至 15 步。[查看这次回放的核对记录](docs/audits/S6-graphreal-independent-audit-round1.md)*
+*工作台回放一项八角色任务。15 步、35 条依赖。第 11 步由内容编辑返工，交给第 12 至 15 步。[查看这次回放的核对记录](docs/audits/S6-graphreal-independent-audit-round1.md)*
 
 ## 快速开始
 
 ### 选择安装版本
 
-| 版本 | 包含的能力 |
-| --- | --- |
-| [正式版 v0.2.13](https://github.com/theBeautifulIce/dsh-orchestra/releases/tag/v0.2.13) | 会话交办、主脑监管、角色与团队、执行统计、审批、成果验收和返工。建议用 `/orc` 加空格交办。 |
-| [当前主线 main](#从源码安装主线) | 在正式版基础上增加依赖全图、跨任务本地查询、从任务列表选队建单，以及交办失败时阻止普通会话接管等改进。下文截图来自主线。 |
+**[正式版 v0.2.14](https://github.com/theBeautifulIce/dsh-orchestra/releases/tag/v0.2.14)** 已包含依赖全图、跨任务本地查询、从任务列表选队建单和交办失败保护。无需从源码构建即可使用这些功能。
 
-> 两者目前都显示 `0.2.13`。要使用依赖全图或新的交办保护，请按下方说明安装主线。检查正式版更新不会下载未发布的提交。
+- **首次安装**　使用下方安装包。
+- **已有旧版**　打开 **设置 → 插件更新 → 检查更新**，按提示下载，待更新准备好后完全退出 DSH。
+- **参与开发**　可选用[主线源码安装](#从源码安装主线)。
 
-在 DSH Desktop 打开 **插件 → 添加插件**，把下面的[正式版安装包地址](https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.2.13/dsh-orchestra-0.2.13.tgz)粘贴到「包名或地址」，选择 **安装 → 立即启用**。
+在 DSH Desktop 打开 **插件 → 添加插件**，把下面的[正式版安装包地址](https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.2.14/dsh-orchestra-0.2.14.tgz)粘贴到「包名或地址」，选择 **安装 → 立即启用**。
 
 ```text
-https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.2.13/dsh-orchestra-0.2.13.tgz
+https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.2.14/dsh-orchestra-0.2.14.tgz
 ```
 
-也可粘贴已下载的 `.tgz` 完整路径，保留原包，无需解压。[下载并核对 SHA256SUMS.txt](https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.2.13/SHA256SUMS.txt)。支持的 Desktop 版本为 `0.2.2` 系列从 `rc.5` 起、`0.3.0` 系列从 `rc.1` 起，具体范围见 [package.json](package.json)。
+也可粘贴已下载的 `.tgz` 完整路径，保留原包，无需解压。[下载并核对 SHA256SUMS.txt](https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.2.14/SHA256SUMS.txt)。支持的 Desktop 版本为 `0.2.2` 系列从 `rc.5` 起、`0.3.0` 系列从 `rc.1` 起，具体范围见 [package.json](package.json)。
 
 ### 交办第一项任务
 
@@ -42,12 +41,12 @@ https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.2.13/dsh-o
    交付 net.md，写明输入、算式和结果。不要读取或修改已有文件。
    ```
 
-3. 切回 **Orchestra → 任务** 核对是否已接单。主线可直接点会话回执里的 **查看任务状态**。如果只收到登记提示，先查看后续的接单或失败回执。
+3. 切回 **Orchestra → 任务** 核对是否已接单。也可直接点会话回执里的 **查看任务状态**。如果只收到登记提示，先查看后续的接单或失败回执。
 4. 完成后点击原会话里的 `net.md`，或在任务的 **结果** 中打开登记的文件。核对 `83.25 + 41.75 − 15.50 = 109.50`。
 
 **只想先看计划？** 在交办时写明「只制定计划，暂不执行」。普通讨论仍留在 DSH。Orchestra 只管理交给它的任务，不会批量导入历史会话。
 
-**主线的交办保护。** `/orc【发布说明】请核对版本号` 这类紧贴中文的输入也能识别。插件接到交办后，如果格式不明确、来源无法确认或规划中断，会返回相应提示并停止，普通会话不会接着代做。若完全没有 Orchestra 回执，先[检查插件和任务记录](#排查问题)，避免重复交办。
+**交办失败保护。** `/orc【发布说明】请核对版本号` 这类紧贴中文的输入也能识别。插件接到交办后，如果格式不明确、来源无法确认或规划中断，会返回相应提示并停止，普通会话不会接着代做。若完全没有 Orchestra 回执，先[检查插件和任务记录](#排查问题)，避免重复交办。
 
 ### 从源码安装主线
 
@@ -141,7 +140,7 @@ $Dsh = 'D:\Apps\DeepSeekHarness\resources\runtime\cli\bin\dsh.cmd'
 
 | 现象 | 先做什么 |
 | --- | --- |
-| 只有聊天回复，没有回执 | 在「任务」查重，再到「设置」检查插件连接、`/orc` 命令冲突和模型。确认在工作区的普通会话中发送。正式版请保留命令后的空格。 |
+| 只有聊天回复，没有回执 | 在「任务」查重，再到「设置」检查插件连接、`/orc` 命令冲突和模型。确认在工作区的普通会话中发送。建议使用 `/orc` 加空格再写任务。 |
 | 任务未启动，列表里找不到 | 打开 **设置 → 运行诊断**，按时间找接单和规划记录。未启动的请求也可能留下诊断记录。 |
 | 找不到全图或连线不全 | 核对安装来源、所选运行和步骤记录。点「刷新快照」。超出读取范围时按步骤查阅，缺少记录的关系不会补画。 |
 | 任务一直等待 | 查队列、上游成果和审批中心。若外部操作的结果不确定，先到「操作核验」核实，避免重复执行。 |

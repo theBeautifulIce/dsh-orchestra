@@ -10,26 +10,25 @@ Orchestra keeps assignments, execution sessions, approvals, revisions and files 
 
 ![An eight-role release task with step 11 selected, its direct predecessor on the left and four handoffs on the right](docs/assets/readme/workflow.png)
 
-*The main branch replaying a recorded run with 15 steps and 35 dependencies. A content editor revised step 11, which feeds steps 12–15. [Replay checks](docs/audits/S6-graphreal-independent-audit-round1.md)*
+*The workbench replaying a recorded run with 15 steps and 35 dependencies. A content editor revised step 11, which feeds steps 12–15. [Replay checks](docs/audits/S6-graphreal-independent-audit-round1.md)*
 
 ## Quick start
 
 ### Choose a build
 
-| Build | What you get |
-| --- | --- |
-| [Release v0.2.13](https://github.com/theBeautifulIce/dsh-orchestra/releases/tag/v0.2.13) | Chat delegation, Brain supervision, roles and teams, execution metrics, approvals, file review and revisions. Use a space after `/orc`. |
-| [Current main branch](#install-from-main) | Adds the dependency map, local progress queries across tasks, a team picker in the task list and protection against ordinary chat taking over a failed handoff. Screenshots on this page show main. |
+**[Release v0.2.14](https://github.com/theBeautifulIce/dsh-orchestra/releases/tag/v0.2.14)** includes the dependency map, local progress queries across tasks, a team picker in the task list and protection against ordinary chat taking over a failed handoff. All four are available in the release package.
 
-> Both builds currently report `0.2.13`. Install from main for the map and the new handoff protection. The in-app release updater only installs published releases.
+- **New installation** — Use the package below.
+- **Upgrading** — Open **设置 → 插件更新 → 检查更新**, download the release and quit DSH fully once the update is ready.
+- **Development** — Optionally [install from main](#install-from-main).
 
-In DSH Desktop, open **Plugins → Add plugin** (插件 → 添加插件). Paste the [release package URL](https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.2.13/dsh-orchestra-0.2.13.tgz) below into the package name or address field, then choose **Install → Enable now**.
+In DSH Desktop, open **Plugins → Add plugin** (插件 → 添加插件). Paste the [release package URL](https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.2.14/dsh-orchestra-0.2.14.tgz) below into the package name or address field, then choose **Install → Enable now**.
 
 ```text
-https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.2.13/dsh-orchestra-0.2.13.tgz
+https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.2.14/dsh-orchestra-0.2.14.tgz
 ```
 
-You can also paste the absolute path to a downloaded `.tgz`. Keep the archive in place without extracting it. [Verify the checksum](https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.2.13/SHA256SUMS.txt). Supported Desktop versions are the `0.2.2` line starting at `rc.5` and the `0.3.0` line starting at `rc.1`. See [package.json](package.json) for exact ranges.
+You can also paste the absolute path to a downloaded `.tgz`. Keep the archive in place without extracting it. [Verify the checksum](https://github.com/theBeautifulIce/dsh-orchestra/releases/download/v0.2.14/SHA256SUMS.txt). Supported Desktop versions are the `0.2.2` line starting at `rc.5` and the `0.3.0` line starting at `rc.1`. See [package.json](package.json) for exact ranges.
 
 ### Run your first task
 
@@ -42,12 +41,12 @@ You can also paste the absolute path to a downloaded `.tgz`. Keep the archive in
    Deliver net.md with the inputs, calculation and result. Leave existing files untouched.
    ```
 
-3. Check **Orchestra → Tasks** (任务) for acceptance. On main, click **查看任务状态** in the chat receipt. An initial acknowledgment means Orchestra received the request. Look for the subsequent acceptance or failure notice.
+3. Check **Orchestra → Tasks** (任务) for acceptance. You can also click **查看任务状态** in the chat receipt. An initial acknowledgment means Orchestra received the request. Look for the subsequent acceptance or failure notice.
 4. When the task finishes, open `net.md` in the original conversation or the task’s **Results** (结果). Verify `83.25 + 41.75 − 15.50 = 109.50`.
 
 **Want to review the plan first?** Add “Prepare a plan only. Wait for my approval before execution.” Regular discussions stay in DSH. Orchestra manages delegated work without importing your chat history.
 
-**Handoff protection on main.** The command also recognizes pasted Chinese text such as `/orc【发布说明】请核对版本号`. Once the plugin receives a delegation, an ambiguous command, an unverified source or an interrupted planning request stops the handoff with a notice. Ordinary chat cannot take over that work. If there is no Orchestra receipt at all, [check the plugin and existing tasks](#troubleshooting) before submitting again.
+**Handoff protection.** The command also recognizes pasted Chinese text such as `/orc【发布说明】请核对版本号`. Once the plugin receives a delegation, an ambiguous command, an unverified source or an interrupted planning request stops the handoff with a notice. Ordinary chat cannot take over that work. If there is no Orchestra receipt at all, [check the plugin and existing tasks](#troubleshooting) before submitting again.
 
 ### Install from main
 
@@ -141,7 +140,7 @@ Compatible Desktop browsers preview text and common images. HTML and SVG open as
 
 | Symptom | First check |
 | --- | --- |
-| A chat reply appears without a receipt | Check 任务 for duplicates. Verify plugin connectivity, `/orc` conflicts and model availability under 设置. Send from a regular workspace conversation. Keep a space after the command on the release build. |
+| A chat reply appears without a receipt | Check 任务 for duplicates. Verify plugin connectivity, `/orc` conflicts and model availability under 设置. Send from a regular workspace conversation. Use a space after `/orc` for clarity. |
 | No task was created | Use **设置 → 运行诊断** to look up intake and planning events by time. Requests can leave diagnostic records before launch. |
 | The map is missing or incomplete | Verify the build, selected run and step history. Click 刷新快照. Inspect steps individually if the run exceeds the map’s read limit. Missing links are never inferred. |
 | A task is waiting | Inspect the queue, upstream files and 审批中心. If an external action might have completed, check 操作核验 before repeating it. |
