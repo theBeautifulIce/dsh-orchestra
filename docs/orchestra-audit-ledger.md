@@ -673,3 +673,10 @@ G1–G5 签署依赖的专项从 `01b3571` 开始。候选范围、默认联检�
 | --- | --- | --- | --- | --- | --- |
 | [第 1 轮](audits/S6-queue-independent-audit-round1.md) | e9f35d25 | 未通过 | 0 | 0 | 2 |
 | [第 2 轮](audits/S6-queue-independent-audit-round2.md) | e9646f92 | 通过 | 0 | 0 | 0 |
+
+### ACTIVITY · 日志事项与检索
+
+| 轮次 | 候选 | 结论 | P0 | P1 | P2 |
+| --- | --- | --- | --- | --- | --- |
+| [第 1 轮](audits/S6-activity-independent-audit-round1.md) | d642588b | 未通过 | 0 | 0 | 1 |
+| [第 2 轮](audits/S6-activity-independent-audit-round2.md) | 6868b6c1 | 通过 | 0 | 0 | 0 |
