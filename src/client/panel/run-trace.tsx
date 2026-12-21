@@ -72,7 +72,7 @@ export function useRunTrace(api?: ResourcesApi, run?: RunSummary, reload = 0, in
       .find(el=>el.dataset.job===position.job) : undefined
     const target = job ?? (view.data && root?.querySelector<HTMLElement>('.task-step-head')) ?? nav.current
     target?.focus({ preventScroll: true })
-    target?.scrollIntoView?.({ block: job?'center':'nearest' })
+    target?.scrollIntoView?.({ block: target===nav.current?'nearest':'center' })
   }, [busy, view])
   const navigate = (next: Position) => {
     moveFocus.current = true

@@ -45,12 +45,12 @@ export function RunHeading({task,run,api,inspect,onOpenDecision,handle}:{
 const styles=`
 .orc-run-summary{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:12px 14px;border-left:4px solid currentColor;background:var(--orchestra-surface,#fff);color:var(--orchestra-ink,#1d1d21);margin:0 0 10px;font-size:14px;overflow-wrap:anywhere}
 .orc-run-summary>div:first-child{min-width:0;flex:1 1 300px}
-.orc-run-summary span{display:inline-block;margin-inline-start:12px;font-size:13px}
-.orc-run-summary p{font-size:16px;font-weight:650;margin:6px 0 0}
+.orc-run-summary>div:first-child>span{display:inline-block;margin-inline-start:12px;font-size:13px}
+.orc-run-summary>div:first-child>p{font-size:16px;font-weight:650;margin:6px 0 0}
 .orc-run-summary .ors-who,.orc-run-summary .ors-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .orc-run-summary .ors-who{margin-top:6px}
-.orc-run-summary button{background:transparent;color:inherit;font:inherit;cursor:pointer;border:1px solid var(--orchestra-line,#c7c7ca);padding:6px 10px;overflow-wrap:anywhere;white-space:normal;text-align:left}
-.orc-run-summary button:hover{border-color:currentColor}
-.orc-run-summary .ors-actions button{font-weight:bold;min-height:38px}
+.orc-run-summary :is(.ors-who,.ors-actions)>button{background:transparent;color:inherit;font:inherit;cursor:pointer;border:1px solid var(--orchestra-line,#c7c7ca);padding:6px 10px;overflow-wrap:anywhere;white-space:normal;text-align:left}
+.orc-run-summary :is(.ors-who,.ors-actions)>button:hover{border-color:currentColor}
+.orc-run-summary .ors-actions>button{font-weight:bold;min-height:38px}
 .orc-run-summary .ors-primary{background:#ffeb00;color:#19191b;border-color:transparent}
 `

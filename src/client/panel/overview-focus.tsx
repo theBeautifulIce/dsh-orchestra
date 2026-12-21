@@ -97,14 +97,14 @@ const styles=`
 .overview-focus .of-path,.overview-focus .of-tools{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px}
 .overview-focus .of-path{padding:10px 0;border-top:1px solid var(--orchestra-line,#d0d0d4)}
 .overview-focus .of-path>strong{min-width:4em}
-.overview-focus button{color:inherit;font:inherit;cursor:pointer;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.overview-focus>:is(.of-path,.of-history,.of-tools)>button{color:inherit;font:inherit;cursor:pointer;max-width:100%;white-space:normal;overflow-wrap:anywhere}
 .overview-focus .of-path button{padding:5px 9px;background:none;border:0;border-bottom:1px dashed currentColor;text-align:left}
 .overview-focus .of-tools{padding:0 0 10px;gap:6px}
-.overview-focus .of-tools button,.overview-focus .of-history button{background:var(--orchestra-surface,#fff);padding:7px 12px;border:1px solid var(--orchestra-line,#c7c7ca);font-weight:650;min-height:37px}
-.overview-focus .of-tools button:first-child,.overview-focus .of-tools [aria-expanded=true]{background:var(--orchestra-ink,#18181a);color:var(--orchestra-surface,#fff)}
+.overview-focus .of-tools>button,.overview-focus .of-history button{background:var(--orchestra-surface,#fff);padding:7px 12px;border:1px solid var(--orchestra-line,#c7c7ca);font-weight:650;min-height:37px}
+.overview-focus .of-tools>button:first-child,.overview-focus .of-tools>button[aria-expanded=true]{background:var(--orchestra-ink,#18181a);color:var(--orchestra-surface,#fff)}
 .overview-focus .of-history{display:grid;margin-top:10px;gap:6px}
 .overview-focus .of-history button{display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;text-align:left}
-.overview-focus .of-tools button:hover,.overview-focus .of-path button:hover,.overview-focus .of-history button:hover{outline:2px solid currentColor;outline-offset:-3px}
+.overview-focus .of-tools>button:hover,.overview-focus .of-path button:hover,.overview-focus .of-history button:hover{outline:2px solid currentColor;outline-offset:-3px}
 .overview-priority{padding:16px 20px;border:1px solid var(--orchestra-line,#ddd);border-inline-start:5px solid var(--orchestra-ink,#17171a);background:var(--orchestra-surface,#fff);min-width:0}
 .overview-priority>.ops-overview-task{padding:0 0 12px;border:0}
 .ops-panel-viewport .overview-priority .ops-overview-task-title{font-size:clamp(${FONT_PX.section}px,2vw,${FONT_PX.titleMobile}px);font-weight:750}
@@ -113,7 +113,7 @@ const styles=`
   .overview-focus .of-path strong{grid-column:1/-1}
   .overview-focus .of-path button:first-of-type{grid-column:1/-1}
   .overview-focus .of-path button:not(:first-of-type){grid-column:2}
-  .overview-focus .of-tools button{font-size:${FONT_PX.menu}px;padding:7px}
+  .overview-focus .of-tools>button{font-size:${FONT_PX.menu}px;padding:7px}
 }
-@media(max-width:560px){.overview-priority{padding:12px}.overview-focus .of-tools button{padding:6px 9px}.overview-focus .of-path{gap:5px}}
+@media(max-width:560px){.overview-priority{padding:12px}.overview-focus .of-tools>button{padding:6px 9px}.overview-focus .of-path{gap:5px}}
 `
