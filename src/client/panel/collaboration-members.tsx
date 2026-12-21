@@ -68,8 +68,8 @@ export function CollaborationMembers({ client, selected, onChange, disabled }: {
       setRun(event.target.value); setPages([]);setMore(undefined);setNodes(undefined); setError('')
     }}>
       <option value="">{loading ? '读取运行中…' : '选择任务的一次运行'}</option>
-      {runs.map((item) => <option key={item.run_id} value={item.run_id}>
-        {item.task_title || item.workflow_id || '任务'} · {new Date(item.created_at).toLocaleString()} · {item.run_id}
+      {runs.map((item) => <option key={item.run_id} value={item.run_id} disabled={!!item.status&&item.status!=='running'}>
+        {!!item.status&&item.status!=='running'&&'不可参与 · '}{item.task_title || item.workflow_id || '任务'} · {new Date(item.created_at).toLocaleString()} · {item.run_id}
       </option>)}
     </select></label>
     {next && <button className="ops-button" type="button" disabled={loading} onClick={() => setCursor(next!)}>更多运行</button>}
@@ -82,13 +82,14 @@ export function CollaborationMembers({ client, selected, onChange, disabled }: {
       <button className="ops-button" type="button" disabled={!more} onClick={()=>more&&setPages([...pages,more])}>下一页步骤</button>
     </div>}
     {run && eligible.map((item) => {
+      const unavailable=!!item.replacement_node_run_id||!!item.status&&!['queued','leased','dispatched','started','verifying'].includes(item.status)
       const checked = selected.some((member) => member.id === item.node_run_id)
       const role=item.assignee?.kind==='role'?item.assignee.name:''
       const name=names.get(item.node_run_id)!+(role?' · '+role:'')
-      return <label key={item.node_run_id}><input type="checkbox" checked={checked} disabled={!checked && selected.length >= 16}
+      return <label key={item.node_run_id}><input type="checkbox" checked={checked} disabled={!checked && (unavailable||selected.length >= 16)}
         onChange={() => checked ? remove(item.node_run_id) : onChange([...selected, {
           id: item.node_run_id, label: (runs.find((r) => r.run_id === run)?.task_title || run) + ' / ' + name + ' · 第 ' + item.attempt + ' 次',
-        }])} /> {name} · 第 {item.attempt} 次 · {item.status_label}</label>
+        }])} /> {name} · 第 {item.attempt} 次 · {item.status_label}{unavailable&&' · 不可参与核验'}</label>
     })}
     <details><summary>通过节点运行 ID 添加其他步骤</summary>
       <label>节点运行 ID <input className="ops-field" value={manual} onChange={(event) => setManual(event.target.value)} /></label>

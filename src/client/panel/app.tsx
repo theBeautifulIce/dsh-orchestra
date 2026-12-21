@@ -311,7 +311,11 @@ function PanelContents(props: PanelAppProps) {
       props.serviceConnected?'当前会话未启用协作核验，请选择其他支持核验的来源。':'无法确认协作核验能力，请检查来源会话的连接。'}</p></section>
   } else if (route === 'collaboration') {
     screen = <SettingsDrafts guard={planGuard} name="协作核验"><CollaborationScreen client={client} reloadVersion={reloadVersion} onSnapshot={onSnapshot}
-      onOpenRun={(task, run) => { taskTrigger.current=document.activeElement as HTMLElement;setTaskAction(undefined); setTaskId(task); setTaskRunId(run) }} /></SettingsDrafts>
+      onOpenRun={(task, run, node) => {
+        taskTrigger.current=document.activeElement as HTMLElement
+        setTaskAction({kind:'progress',label:'查看核验步骤',run_id:run,node_run_id:node})
+        setTaskId(task);setTaskRunId(run)
+      }} /></SettingsDrafts>
   } else if (route === 'memory') {
     screen = props.additionalScreens?.memory
       ?? <MemoryPanel api={api} commands={taskCommands} recovery={memoryRecovery} connectionIssue={connectionIssue}

@@ -21,8 +21,16 @@ const ACTIONS: Record<Action, string> = {
   authorize: '授权核验', deny: '拒绝请求', adopt: '采纳结论', dismiss: '不采纳结论', reassign: '重新指派',
 }
 
+function availableActions(request:ScopeDetail['requests'][number]):Action[]{
+  const candidates=request.reassignment_candidates
+  const actions: Action[] = request.status === 'proposed' ? candidates === null ? ['authorize', 'deny'] : ['deny']
+    : request.status === 'completed' && request.adoption === null ? ['adopt', 'dismiss'] : []
+  if (candidates?.length) actions.push('reassign')
+  return actions
+}
+
 export function CollaborationScreen({ client, reloadVersion, onSnapshot, onOpenRun }: {
-  client: ApiClient; reloadVersion: number; onSnapshot: (seq: number) => void; onOpenRun: (task: string, run: string) => void
+  client: ApiClient; reloadVersion: number; onSnapshot: (seq: number) => void; onOpenRun: (task: string, run: string, node:string) => void
 }) {
   const [scopes, setScopes] = useState<Summary[]>()
   const [selected, setSelected] = useState('')
@@ -76,7 +84,7 @@ export function CollaborationScreen({ client, reloadVersion, onSnapshot, onOpenR
   }
   const memberIds = members.map((member) => member.id).sort()
   const shown = detail?.scope.scope_id === scopeId ? detail : undefined
-  const staleReview=review&&!shown?.requests.some(r=>r.request_id===review.id&&r.revision===review.revision)
+  const staleReview=review&&!shown?.requests.some(r=>r.request_id===review.id&&r.revision===review.revision&&availableActions(r).includes(review.action))
   const participantNames = collaborationMemberNames(shown?.members ?? [])
   const participant=(id:string)=>{
     const member=shown?.members.find(m=>m.node_run_id===id)
@@ -133,22 +141,20 @@ export function CollaborationScreen({ client, reloadVersion, onSnapshot, onOpenR
     {scopes?.length === 0 && <p className="ops-surface ops-empty">还没有协作范围。</p>}
     {shown && <>
       <div className="verify-summary">
-        <b>待授权 {shown.requests.filter(r=>r.status==='proposed').length}　待采纳 {shown.requests.filter(r=>r.status==='completed'&&!r.adoption).length}</b>
+        <b>待授权 {shown.requests.filter(r=>availableActions(r).includes('authorize')).length}　待采纳 {shown.requests.filter(r=>r.status==='completed'&&!r.adoption).length}</b>
         <button className="ops-button" type="button" disabled={busy} onClick={()=>refresh(v=>v+1)}>刷新核验记录</button>
       </div>
       <section style={card}><div className="ops-toolbar"><strong>参与步骤</strong><span className="ops-meta">有效至 {new Date(shown.scope.expires_at).toLocaleString()}</span></div>
         <div className="ops-actions">{shown.members.map((node) => <button className="ops-button ops-button--link"
           key={node.node_run_id} type="button" style={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}
-          onClick={() => onOpenRun(node.task_id, node.run_id)}>{participant(node.node_run_id)}</button>)}</div>
+          onClick={() => onOpenRun(node.task_id, node.run_id, node.node_run_id)}>{participant(node.node_run_id)}</button>)}</div>
       </section>
       {shown.findings.map((finding) => <article key={finding.finding_id} style={card}>
         <h2 style={{ margin: 0, fontSize: FONT_PX.section }}>{finding.title}</h2>
         <p>{finding.summary}</p><details><summary>查看原始证据编号</summary><p><code>{finding.evidence_id}</code></p></details>
         {shown.requests.filter((request) => request.finding_id === finding.finding_id).map((request) => {
           const candidates = request.reassignment_candidates
-          const actions: Action[] = request.status === 'proposed' ? candidates === null ? ['authorize', 'deny'] : ['deny']
-            : request.status === 'completed' && request.adoption === null ? ['adopt', 'dismiss'] : []
-          if (candidates?.length) actions.push('reassign')
+          const actions=availableActions(request)
           const prior=shown.requests.find(row=>row.request_id===request.replaces_request_id)
           return <section className="verify-request" tabIndex={-1} key={request.request_id}
             ref={el=>{if(el)cards.current.set(request.request_id,el);else cards.current.delete(request.request_id)}}>
