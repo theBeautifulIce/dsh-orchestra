@@ -44,7 +44,7 @@ export function messageText(message: Message) {
  * this must not wake a second model or grant a fresh command identity. */
 export function planningCheckpoint(agent: Agent, human: Message, resumed: boolean) {
   const display = { heading: resumed ? 'Orchestra · 已恢复交办' : 'Orchestra · 交办已登记',
-    body: '主脑已开始核对任务要求。执行尚未开始，可在 Orchestra 的「任务」中查看规划进度。' }
+    body: '主脑已收到任务要求。可在 Orchestra 的「任务」中查看规划进度。' }
   const message = noticeMessage(uuidv7() as Message['id'], display)
   agent.session.append('user/message', { ...message,
     source: { ...message.source, form: INTAKE_PROGRESS, commandId: human.id } } as unknown as Message, { surfaceOp: 'append' })
@@ -184,11 +184,16 @@ export function mixedHandoffReminder(turn: Turn) {
   return '本次交接待核对。不要重复询问交办意愿。请分别说明已有回执，不要把其他任务的状态当作本次结果。不要调用任何工具或自行执行。'
 }
 
-export function admissionNotice(outcome: ChatOutcome, receiptNote?: string): Message {
+export function admissionNotice(outcome: ChatOutcome, receiptNote?: string, binding?: Binding): Message {
   // Show a failed admission immediately, even if the source model never finishes.
   const display = describeChatOutcome(outcome, 'start')
   if (receiptNote) display.body += '\n' + receiptNote
   return noticeMessage(uuidv7() as Message['id'], display, {
+    directReceipt: outcome.state === 'started',
+    taskLocation: outcome.state === 'started' && binding && outcome.task_id ? {
+      kind: 'task', workspaceId: binding.workspaceId, sessionId: binding.sessionId,
+      taskId: outcome.task_id, runId: outcome.run_id,
+    } : undefined,
     final: isFinalAdmission(outcome) || (outcome.state === 'plan_ready' && outcome.approval_channel === 'panel'),
     blockedPlanId: outcome.state === 'quality_blocked' ? outcome.plan_id : undefined,
   })

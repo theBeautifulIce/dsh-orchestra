@@ -410,7 +410,7 @@ it('shows registration during planning, a recovery action after interruption and
   expect(checkpoint.checkpoint).toBe(true)
   const view = await renderPanel(<OrchestraAttentionNotice node={{data:checkpoint}} />)
   try {
-    expect(view.text()).toContain('执行尚未开始')
+    expect(view.text()).toContain('主脑已收到任务要求')
     const turn = { turn:1, end:{ data:{ reason:{ kind:'blocked' } } }, data:new Map() }
     await view.rerender(<OrchestraNoticeTail turn={turn} useNotices={()=>[checkpoint]} />)
     expect(view.text()).toContain('避免重复交办')
@@ -418,5 +418,35 @@ it('shows registration during planning, a recovery action after interruption and
     expect(view.byRole('status')).toHaveLength(1)
     expect(view.text()).toContain('启用检索工具后重试')
     expect(view.text()).not.toContain('待核对')
+  } finally { view.unmount() }
+})
+
+it('exposes a started run before the assistant answers and preserves the same scoped action after collapse', async () => {
+  const taskLocation = {kind:'task',workspaceId:'workspace',sessionId:'source-session',taskId:'task',runId:'run'}
+  const source = {...event.data.source,summary:'Orchestra 已接单',directReceipt:true,taskLocation}
+  const start = {event:{ ...event, data:{ ...event.data,source,content:[{type:'text',text:'已接收任务'}]} }, location:{turn:{turn:2}}}
+  const state = orchestraNoticeDefinition.start({key:'rc',id:notice.id}, start)
+  const node = orchestraNoticeDefinition.buildViewNode({key:'rc',id:notice.id,start,state})!
+  expect(node.visibility).toBe('visible')
+  const checkpoint = {id:'start',title:'交办已登记',text:'交办已登记',seq:70,checkpoint:true as const}
+  const sessionSnapshot = { byId: { 'source-session': { id: 'source-session', retainedBy: { mainView: 1 } } } }
+  const workspaceSnapshot = { items: [{ workspaceId: 'workspace', sessionIds: ['source-session'] }], archivedSessionIds: [] }
+  const sources = { sessions: { list: { getSnapshot: () => sessionSnapshot, subscribe: () => () => {} } },
+    workspaces: { list: { getSnapshot: () => workspaceSnapshot, subscribe: () => () => {} } } }
+  const openLocation = vi.fn(async () => {})
+  const view = await renderPanel(<><OrchestraAttentionNotice node={{ data:checkpoint }} />
+    <OrchestraAttentionNotice node={node} sources={sources} openLocation={openLocation} /></>)
+  try {
+    expect(view.text()).not.toContain('尚未开始')
+    expect(view.text()).toContain('已接单')
+    await view.click(view.findAll('button').find(b=>b.textContent==='查看任务状态')!)
+    expect(openLocation).toHaveBeenCalledWith(taskLocation)
+    await view.rerender(<OrchestraNoticeTail sources={sources} openLocation={openLocation}
+      turn={{turn:2,end:{data:{reason:{kind:'completed'}}},data:new Map([['turn-tail',{closing:{finalNode:{seq:100}}}]])}}
+      useNotices={()=>[checkpoint,state]} />)
+    expect(view.byRole('status')).toHaveLength(1)
+    expect(view.text()).toContain('已接单')
+    expect(view.text()).not.toContain('状态待核对')
+    expect(view.findAll('button')).toHaveLength(1)
   } finally { view.unmount() }
 })

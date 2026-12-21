@@ -410,7 +410,7 @@ export function installNativeChat(host: Context, options: {
         sessions.set(agent, binding)
         reportPump?.schedule(agent)
         if (replay.state !== 'started') return closeAdmission(agent, state.human, replay)
-        return settle({ ...result, messages: [...result.messages, admissionNotice(replay)] })
+        return settle({ ...result, messages: [...result.messages, admissionNotice(replay, undefined, binding)] })
       }
     } catch (error) {
       const outcome=commandFailure(error,'replay',origin.requestKey)
@@ -517,7 +517,7 @@ export function installNativeChat(host: Context, options: {
     }
     if (!managed.outcome || !isCurrent(agent, binding, state)) return { kind: 'reject' }
     if (managed.outcome.state !== 'started') return closeAdmission(agent, state.human, managed.outcome, managed.receiptNote)
-    return settle({ ...result, messages: [...result.messages, admissionNotice(managed.outcome, managed.receiptNote)] })
+    return settle({ ...result, messages: [...result.messages, admissionNotice(managed.outcome, managed.receiptNote, binding)] })
   })
   host.on('session/event', (session, event) => {
     if (event.type !== 'turn/end') return

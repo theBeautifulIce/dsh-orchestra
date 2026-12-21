@@ -1272,7 +1272,8 @@ it('acknowledges once, keeps recoverable progress quiet, and reports a late bloc
     const human = test.session('work', 'parent')
     const admission = await human.admit(user('/orc 整理办公记录，交付一份报告'))
     expect(admission).toMatchObject({ kind: 'enter', messages: [expect.anything(), {
-      source: { kind: 'plugin:dsh-orchestra', form: 'notice', summary: expect.stringContaining('已接单') },
+      source: { kind: 'plugin:dsh-orchestra', form: 'notice', summary: expect.stringContaining('已接单'),
+        directReceipt: true, taskLocation: { kind:'task', sessionId:'parent', workspaceId:'work', taskId:expect.any(String), runId:expect.any(String) } },
     }] })
     const { run_id: runId } = await human.call()
     const { db } = test.serviceForSession('parent')!.orchestra

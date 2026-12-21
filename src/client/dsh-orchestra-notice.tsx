@@ -11,7 +11,7 @@ import { THEMED_COLOR as COLOR, FONT_PX } from './panel/tokens.ts'
 
 const slotName = 'conversation.chat.turnTail'
 
-type Notice = { checkpoint?: true; id: string; seq: number; title: string; text: string; artifacts?: ChatArtifactLink[]; attentionLinks?: ChatAttentionLink[];
+type Notice = { admission?: true; checkpoint?: true; id: string; seq: number; title: string; text: string; artifacts?: ChatArtifactLink[]; attentionLinks?: ChatAttentionLink[];
   final?: true; mailboxReceipt?: true; directReceipt?: true; blockedPlanId?: string; stepExcerpts?: ChatResultExcerpt[];
   taskLocation?:Extract<PanelReceiptLocation,{kind:'task'}>; attentionOrder?: ChatAttentionOrder }
 type Event = { type: string; seq: number; surfaceOp?: unknown; data?: unknown }
@@ -32,7 +32,7 @@ function readNotice(event: Event): Notice | undefined {
   if (event.type !== 'user/message' || event.surfaceOp !== 'append' || !event.data || typeof event.data !== 'object') return
   const data = event.data as { id?: unknown; source?: unknown; content?: unknown }
   if (!data.source || typeof data.source !== 'object' || !Array.isArray(data.content) || typeof data.id !== 'string') return
-  const source = data.source as { kind?: unknown; form?: unknown; summary?: unknown; artifacts?: unknown; attentionLinks?: unknown;
+  const source = data.source as { admission?: unknown; kind?: unknown; form?: unknown; summary?: unknown; artifacts?: unknown; attentionLinks?: unknown;
     final?: unknown; mailboxReceipt?: unknown; directReceipt?: unknown; blockedPlanId?: unknown; stepExcerpts?: unknown; taskLocation?:unknown; attentionOrder?: unknown }
   const checkpoint = isIntakeProgress(source)
   if (!checkpoint && (source.kind !== ORCHESTRA_MESSAGE_SOURCE || source.form !== 'notice')) return
@@ -47,6 +47,7 @@ function readNotice(event: Event): Notice | undefined {
   const task=taskReceiptLocation.safeParse(source.taskLocation)
   const order = chatAttentionOrder.safeParse(source.attentionOrder)
   return { id: data.id, seq: event.seq, title: typeof source.summary === 'string' ? source.summary : 'Orchestra 任务结果', text,
+    ...(source.admission === true && { admission:true }),
     ...(typeof source.blockedPlanId === 'string' && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/iu.test(source.blockedPlanId) && { blockedPlanId:source.blockedPlanId }),
     ...(artifacts.success && { artifacts: artifacts.data }), ...(attention.success && { attentionLinks: attention.data }),
     ...(source.mailboxReceipt === true && { mailboxReceipt: true }), ...(source.directReceipt===true&&{directReceipt:true}), ...(excerpts.success && { stepExcerpts: excerpts.data }),
@@ -85,13 +86,28 @@ export const orchestraNoticeDefinition = {
   },
 }
 
+function StartedTaskAction({ notice, sources, openLocation }: Pick<TailProps, 'sources' | 'openLocation'> & { notice: Notice }) {
+  if (!sources || !notice.directReceipt || notice.final || notice.attentionOrder || !notice.taskLocation) return null
+  return <ReceiptAction location={notice.taskLocation} sources={sources} openLocation={openLocation} />
+}
+
 function NoticeBody({ notice, children }: { notice: Notice; children?: ReactNode }) {
+  const text = notice.text.startsWith(notice.title + '\n') ? notice.text.slice(notice.title.length + 1) : notice.text
+  const started = notice.directReceipt && notice.taskLocation && !notice.attentionOrder && !notice.final
+  const lines = text.split('\n')
+  const diagnostics = notice.admission ? lines.findIndex(line => /^错误代码：[A-Z_]+$/u.test(line)) : -1
+  const detail = diagnostics >= 0 && !text.includes('写入失败') && !text.includes('未能写入')
+    ? lines.splice(diagnostics) : []
+  if (started && lines.at(-1)?.endsWith('搜索任务编号：' + notice.taskLocation?.taskId)) detail.push(lines.pop()!)
   return <section aria-label={notice.title} role="status" data-orchestra-attention
     style={{ marginBlock: 12, padding: 16, border: `1px solid ${COLOR.line}`, borderRadius: 10,
       background: COLOR.surface, color: COLOR.ink, fontSize: FONT_PX.body, lineHeight: 1.6, overflowWrap: 'anywhere' }}>
     <strong>{notice.title}</strong>
-    <div style={{ whiteSpace: 'pre-wrap', marginTop: 8 }}>{notice.text.startsWith(notice.title + '\n')
-      ? notice.text.slice(notice.title.length + 1) : notice.text}</div>
+    <div style={{ whiteSpace: 'pre-wrap', marginBlock: 8 }}>{lines.join('\n')}</div>
+    {detail.length > 0 && <details style={{ marginBlock: 8, color: COLOR.inkMuted }}>
+      <summary style={{ cursor:'pointer' }}>{started ? '任务编号' : '诊断信息'}</summary>
+      <div style={{ whiteSpace:'pre-wrap', userSelect:'text' }}>{detail.join('\n')}</div>
+    </details>}
     {notice.stepExcerpts?.map((excerpt, index) => {
       const chars = Array.from(excerpt.text)
       return <blockquote key={index} style={{ margin: '12px 0', paddingInlineStart: 12, borderInlineStart: `2px solid ${COLOR.line}` }}>
@@ -121,12 +137,13 @@ export function OrchestraAttentionNotice({ node, turnProcess, sources, openLocat
       borderInlineStart: '3px solid ' + COLOR.link, color: COLOR.ink, background: COLOR.surface,
       lineHeight: 1.6, overflowWrap: 'anywhere' }}>
       <strong>{notice.text.split('\n')[0]}</strong>
-      <div style={{ color: COLOR.inkMuted }}>主脑开始核对任务要求，执行尚未开始。</div>
+      <div style={{ color: COLOR.inkMuted }}>主脑已收到任务要求。</div>
     </div>
   }
   const tailOwnsLinks = Boolean(location?.turn?.end || turnProcess?.foldable)
   if (keepsReceipt(notice) && location?.turn?.end || !notice.final && !keepsReceipt(notice) && !notice.attentionLinks?.length) return null
   return <NoticeBody notice={notice}>
+    <StartedTaskAction notice={notice} sources={sources} openLocation={openLocation} />
     {sources && notice.attentionLinks?.map(link => <ReceiptAction key={JSON.stringify(link.location)} location={link.location}
       sources={sources} openLocation={openLocation} attention={{ title: link.title, seq: notice.seq, history: attentionHistory }} />)}
     {notice.final && (notice.mailboxReceipt || notice.directReceipt || !tailOwnsLinks) && <ArtifactLinks artifacts={notice.artifacts ?? []} openArtifact={openArtifact} downloadArtifact={downloadArtifact} />}
@@ -159,7 +176,9 @@ export function OrchestraNoticeTail({ turn, useNotices, openArtifact, downloadAr
   return <div data-orchestra-notice-fallback>
     {missing && <NoticeBody notice={{ ...checkpoint, title: 'Orchestra · 交办状态待核对',
       text: '交办已登记，本轮未收到最终回执。请先在 Orchestra 的「任务」中核对进度，避免重复交办。' }} />}
-    {[...pending, ...retained].map(notice => <NoticeBody key={notice.id} notice={notice} />)}
+    {[...pending, ...retained].map(notice => <NoticeBody key={notice.id} notice={notice}>
+      <StartedTaskAction notice={notice} sources={sources} openLocation={openLocation} />
+    </NoticeBody>)}
     {sources && [...links.values()].map(({ link, seq }) => <ReceiptAction key={JSON.stringify(link.location)} location={link.location}
       sources={sources} openLocation={openLocation} attention={{ title: link.title, seq, history: attentionHistory }} />)}
     <ArtifactLinks artifacts={artifacts} openArtifact={openArtifact} downloadArtifact={downloadArtifact} />
