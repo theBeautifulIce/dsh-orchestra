@@ -47,7 +47,7 @@ function ReviewDialog({target,node,close}:Props&{close:()=>void}){
   const [busy,saving]=useState(false)
   const [draft,edit]=useState<ReviewMode>()
   const [days,duration]=useState(1)
-  const [pending,preview]=useState<{fields:object;text:string;proof?:ReviewProof}>()
+  const [pending,preview]=useState<{fields:object;text:string;proof?:ReviewProof;summary?:string}>()
   const sending=useRef(false)
   const mounted=useRef(false)
   const client=()=>createApiClient(localPanelBase,createCenterFetcher('brain-supervision'))
@@ -73,7 +73,7 @@ function ReviewDialog({target,node,close}:Props&{close:()=>void}){
     try{
       await client().post(path,{target,...pending.fields,operation_id:newOperationId(),confirm:true})
       if(!mounted.current)return
-      note('已记录 · '+pending.proof?pending.text:pending.text.split(' · ').slice(0,2).join(' · '));move(1);filterBy('all');refresh(n=>n+1)
+      note('已记录 · '+(pending.summary??pending.text));move(1);filterBy('all');refresh(n=>n+1)
     }catch{
       if(mounted.current){warn('无法确认提交结果。请刷新记录，核对是否已办理、授权到期或交接版本变化。');setData(undefined)}
     }finally{
@@ -135,7 +135,7 @@ function ReviewDialog({target,node,close}:Props&{close:()=>void}){
           {['delegate','escalate'].includes(draft)&&<select aria-label="授权有效期" value={days} onChange={e=>duration(Number(e.target.value))}>
             <option value="1">24 小时</option><option value="7">7 天</option></select>}
           <button type="button" onClick={()=>preview({fields:{action:'policy',version:data.version,mode:draft,days},
-            text:scope+' · '+modes[draft]+(['delegate','escalate'].includes(draft)?' · '+days+' 天':'')+' · '+details(draft)+' 仅影响新申请。'})}>核对授权</button>
+            summary:scope+' · '+modes[draft],text:scope+' · '+modes[draft]+(['delegate','escalate'].includes(draft)?' · '+days+' 天':'')+' · '+details(draft)+' 仅影响新申请。'})}>核对授权</button>
         </div>
         <p>{details(draft)} 保存后仅影响新申请，已上报及已办结事项保持原决定。</p>
       </article>}
@@ -143,7 +143,7 @@ function ReviewDialog({target,node,close}:Props&{close:()=>void}){
         {data.history.map(g=><p key={g.revision}>V{g.revision}　{modes[g.mode]} · {when(g.at)}{g.until?' 至 '+when(g.until):''}</p>)}</details>}
       {node?(data.existing&&data.existing.state!=='withdrawn'?item(data.existing):data.proof&&<article>{data.existing&&<p>上次申请已撤回。重新申请会保留原记录，并使用当前策略。</p>}<Evidence proof={data.proof}/>
         <button type="button" className="hs-primary" onClick={()=>preview({fields:{action:'open',version:data.version,node,proof:data.proof!.fingerprint,previous:data.existing?.id},
-          text:'提交交接核对 · '+modes[effective.mode]+' · '+details(effective.mode)})}>提交核对申请</button></article>):<>
+          summary:'提交交接核对 · '+modes[effective.mode],text:'提交交接核对 · '+modes[effective.mode]+' · '+details(effective.mode)})}>提交核对申请</button></article>):<>
         <div className="hs-line" aria-label="交接审批记录">
           {(Object.keys(tabs) as (keyof typeof tabs)[]).map(k=><button type="button" key={k} aria-pressed={filter===k}
             onClick={()=>{move(1);filterBy(k)}}>{tabs[k]}</button>)}

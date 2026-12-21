@@ -3,7 +3,7 @@ import { RepairRegister, RepairFacts } from './rework-register.tsx'
 import { isRunTerminal } from '../../core/task-controls.ts'
 import { fileReviewStyles } from './file-review-styles.ts'
 import { FileReviewBridge, fileDecision, type FileReview } from './file-review.ts'
-import { useContext, useImperativeHandle, useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useContext, useImperativeHandle, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { ApiError } from '../api/client.ts'
 import { usePanelCommandsEnabled } from './shell.tsx'
 import type { ResourcesApi } from '../api/resources.ts'
@@ -328,6 +328,7 @@ function ReworkRequestForm({ api, commands, runId, onChanged, plannerEnabled, ru
   const form=useRef<HTMLDetailsElement>(null)
   const [picked,selectFile]=useState<RunArtifact>()
   const [holds, setHolds] = useState<ReviewHold[]>([])
+  const [reading,setReading]=useState(true)
   const [refresh, setRefresh] = useState(0)
   const [nodeId, setNodeId] = useState(initialTarget?.node_run_id ?? '')
   const [artifactId, setArtifactId] = useState(initialTarget?.artifact_id ?? '')
@@ -346,7 +347,8 @@ function ReworkRequestForm({ api, commands, runId, onChanged, plannerEnabled, ru
   const [inspections, setInspections] = useState<ReworkInspection[]>([])
   useEffect(() => {
     let live = true
-    void Promise.all([loadRunNodes(api,runId), loadRunFiles(api,runId), commands.listHolds(runId)]).then(([n, a, h]) => { if (live) { setNodes(n.filter(node => node.node_type === 'agent' && !node.replacement_node_run_id)); setArtifacts(a); setHolds(h.data.items) } }).catch(e => { if (live) setNotice(errorText(e)) })
+    setReading(true)
+    void Promise.all([loadRunNodes(api,runId), loadRunFiles(api,runId), commands.listHolds(runId)]).then(([n, a, h]) => { if (live) { setNodes(n.filter(node => node.node_type === 'agent' && !node.replacement_node_run_id)); setArtifacts(a); setHolds(h.data.items); setReading(false) } }).catch(e => { if (live) {setHolds([]);setNotice(errorText(e))} })
     if (plannerEnabled) void commands.listInspections(runId).then(({data})=>{if(live)setInspections(data.items ?? [])}).catch(e=>{if(live)setNotice(errorText(e))})
     return () => { live = false }
   }, [api, commands, runId, refresh, plannerEnabled])
@@ -372,7 +374,7 @@ function ReworkRequestForm({ api, commands, runId, onChanged, plannerEnabled, ru
   }
   useEffect(()=>{if(initialTarget?.artifact_id)focusReview()},[initialTarget?.artifact_id])
   const choose:FileReview=file=>{
-    if(!canWrite||busy||unknownOperation||runEnded)return '当前无法办理，请核对权限及进行中的操作。'
+    if(!canWrite||reading||busy||unknownOperation||runEnded)return '当前无法办理，请核对权限及进行中的操作。'
     if(file.run_id!==runId||!file.source_node_run_id||
        !nodes.some(n=>n.node_run_id===file.source_node_run_id&&n.status==='done')||
        !artifacts.some(a=>a.source_node_run_id===file.source_node_run_id&&a.artifact_id===file.artifact_id&&a.sha256===file.sha256)||
@@ -386,7 +388,8 @@ function ReworkRequestForm({ api, commands, runId, onChanged, plannerEnabled, ru
   }
   useImperativeHandle(bridge,()=>choose)
   const manifest=manifestOf(artifacts,nodeId,artifactId,choices,attachments)
-  useEffect(()=>{setAcquired(null);setAcknowledged(false)},[artifactId,artifact?.sha256,hold?.hold_id,hold?.revision])
+  const readingKey=JSON.stringify([artifactId,artifact?.sha256,receipt?.hold_id,receipt?.revision])
+  useLayoutEffect(()=>{setAcquired(null);setAcknowledged(false)},[readingKey])
   // 留验身份原样带回：另一页签已经换代时，服务端必须拒绝这次提交（D04）。
   const seenHold = hold?.hold_id ? { hold_id: hold.hold_id, expected_revision: hold.revision } : {}
   async function inspect() {
@@ -405,12 +408,12 @@ function ReworkRequestForm({ api, commands, runId, onChanged, plannerEnabled, ru
     try {
       if (action === 'request' && artifact) await commands.request({ run_id: runId, target_node_run_id: nodeId, source_artifact_id: artifact.artifact_id, source_artifact_hash: artifact.sha256, expected_revision: node.revision, reason: reason.trim(), expected_result: expected.trim(), preserve_requirements: preserve.split('\n').map(s => s.trim()).filter(Boolean), suggested_scope: scope, evidence_ids: [], file_manifest:manifest })
       else if (action !== 'request') await commands.hold({ run_id: runId, node_run_id: nodeId, action, ...seenHold, ...(action === 'accept' && artifact ? { artifact_id: artifact.artifact_id, sha256: artifact.sha256 } : {}) })
-      setNotice(action==='accept'?'已提交验收。签收状态以本版记录为准。':'已保存')
-      setHolds([]);setRefresh(n=>n+1);onChanged()
+      setNotice(action==='accept'?'已提交验收。签收状态以本版记录为准。':action==='hold'?'已发起留验，请核对本轮重新读取的原件。':'已保存')
+      setReading(true);setRefresh(n=>n+1);onChanged()
     } catch (e) { setNotice(errorText(e)); if (e instanceof ApiError && e.code === 'OPERATION_OUTCOME_UNKNOWN') setUnknownOperation((e.details as { operation_id: string }).operation_id) }
     finally { setBusy(false) }
   }
-  return <details className="orc-signing" ref={form} open={Boolean(initialTarget||picked)}><summary>审核成果或提出修改</summary><fieldset disabled={busy || Boolean(unknownOperation)} style={{ border: 0, padding: 0 }}>
+  return <details className="orc-signing" ref={form} open={Boolean(initialTarget||picked)}><summary>审核成果或提出修改</summary>{reading&&!busy&&<button className="ops-button" type="button" onClick={()=>setRefresh(n=>n+1)}>重新核对清单</button>}<fieldset disabled={reading||busy || Boolean(unknownOperation)} style={{ border: 0, padding: 0 }}>
     <style>{fileReviewStyles}</style>
     <div className="sign-files"><label style={field}>来源节点<select className="ops-field" value={nodeId} onChange={e => { setNodeId(e.target.value); setArtifactId('') }}><option value="">选择节点</option>{nodes.map(n => <option key={n.node_run_id} value={n.node_run_id}>{n.title || n.node_id} · 第 {n.attempt} 次 · {nodeExecutionLabel(n)}</option>)}</select></label>
     <label style={field}>成果版本<select className="ops-field" value={artifactId} onChange={e => setArtifactId(e.target.value)}><option value="">选择成果</option>{artifacts.filter(a => a.source_node_run_id === nodeId).map((a, index) => <option key={a.artifact_id} value={a.artifact_id}>{artifactVersionLabel(a, index)}</option>)}</select></label>
@@ -425,7 +428,7 @@ function ReworkRequestForm({ api, commands, runId, onChanged, plannerEnabled, ru
       {decision!=='pending'&&nextFile&&<button className="ops-button" type="button" onClick={()=>{const reason=choose(nextFile);if(reason)setNotice(reason)}}>下一份待签收 · {nextFile.file_name}</button>}
     </div>}
     {artifact && <RepairImpact key={artifactContentKey(artifact)} api={api} version={{run:runId,target:nodeId,file:artifact.artifact_id,hash:artifact.sha256}}/>}
-    {artifact && <ArtifactContent api={api} artifact={artifact} onAcquired={setAcquired} autoPreview={Boolean(initialTarget?.artifact_id||picked?.artifact_id===artifact.artifact_id)} />}
+    {artifact && <ArtifactContent key={readingKey} api={api} artifact={artifact} onAcquired={setAcquired} autoPreview={Boolean(initialTarget?.artifact_id||picked?.artifact_id===artifact.artifact_id)} />}
     {artifact && acquired?.mode==='download' && <label><input type="checkbox" checked={acknowledged} onChange={event=>setAcknowledged(event.target.checked)}/>我已核对下载的这一版</label>}
     {initialTarget?.artifact_id && artifacts.length>0 && !artifact && <p role="status">指定的成果版本已变化，请刷新任务后重新打开。</p>}
     {artifact && <details><summary>查看所选成果版本记录</summary>
