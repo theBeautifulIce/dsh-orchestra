@@ -27,6 +27,7 @@ import { taskAutonomyLabel, taskCardStatus, taskOriginLabel, taskStatusView } fr
 import { TASK_INSPECTOR_CSS } from './task-workspace-styles.ts'
 import { TaskEventTimeline } from './task-event-timeline.tsx'
 import { ExecutionHistory } from './execution-history.tsx'
+import { PackageButton } from './package-reader.tsx'
 import { ArtifactContent } from './artifact-content.tsx'
 import { TaskPlanBrief } from './task-plan-form.tsx'
 import { TaskRunSteps, formatTaskDate, runDuration, usePinnedWorkflow } from './task-run-steps.tsx'
@@ -706,6 +707,7 @@ function RunResult({ api, run, delivery, verifying, nodes }: {
     </section>
     <section>
       <h3 style={sectionTitleStyle}>交付产物</h3>
+      {!failed&&!!artifacts?.items.length&&<PackageButton api={api} task={run.task_id} run={run.run_id}/>}
       {failed && <ReadError onRetry={retry} />}
       {!failed && !artifacts && <p role="status" style={mutedStyle}>正在读取产物…</p>}
       {artifacts?.items.length === 0 && <p style={mutedStyle}>这次运行尚无产物记录。</p>}

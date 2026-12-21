@@ -4,6 +4,7 @@ import type { ApiClient } from '../api/client.ts'
 import type { ResourcesApi } from '../api/resources.ts'
 import type { OperatorRecord, RecordKind, RecordPage } from '../../core/operator-records.ts'
 import { operatorReason, operatorStatus } from '../../core/operator-language.ts'
+import { PackageButton } from './package-reader.tsx'
 import { ArtifactContent } from './artifact-content.tsx'
 import { formatTaskDate } from './task-run-steps.tsx'
 
@@ -85,7 +86,8 @@ export function RecordList<T extends OperatorRecord>({kind,items,identify,origin
         <details className="record-trace"><summary>核对原始记录</summary><dl>
           {[{label:'记录编号',value:row.id},{label:'运行编号',value:row.run_id},...(row.node_run_id?[{label:'步骤执行编号',value:row.node_run_id}]:[]),...diagnostic].map(d=><div key={d.label}><dt>{d.label}</dt><dd>{d.value}</dd></div>)}
         </dl></details>
-        <div className="record-actions">{row.artifact&&<button type="button" className="ops-button" aria-expanded={active} onClick={()=>setChosen(active?'':key)}>{active?'收起成果':'查看成果'}</button>}
+        <div className="record-actions">{row.artifact&&row.artifact.run_id===row.run_id&&<PackageButton api={apiFor(row)} task={row.task_id} run={row.run_id} file={row.artifact}/>}
+          {row.artifact&&<button type="button" className="ops-button" aria-expanded={active} onClick={()=>setChosen(active?'':key)}>{active?'收起成果':'查看成果'}</button>}
           <button type="button" className="ops-button" ref={button=>{
             if(button&&opener.current===key){
               opener.current=undefined

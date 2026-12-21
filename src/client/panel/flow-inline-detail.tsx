@@ -6,6 +6,7 @@ import { taskDetailRead } from '../api/task-detail-read.ts'
 import type { ResourcesApi } from '../api/resources.ts'
 import type { NodeRunView, TaskNextAction, RunSummary, TaskSummary, RunArtifact, DecisionView } from '../api/types.ts'
 import { RepairRegister } from './rework-register.tsx'
+import { PackageButton } from './package-reader.tsx'
 import { ArtifactContent } from './artifact-content.tsx'
 import { nodeExecutionLabel, nodeExecutionPhase } from './task-node-status.ts'
 import { operatorReason, operatorStatus } from '../../core/operator-language.ts'
@@ -108,6 +109,7 @@ function FlowInlineDetailContent({api,task,reloadVersion,onManage,initialRunId,i
     {!data.nodes?.length&&<p className="flow-monitor-muted">没有步骤记录。</p>}
    </div>}</>}
    {tab==='成果'&&<div className="flow-inline-results">
+    {!!data.artifacts?.length&&<PackageButton api={api} task={task.task_id} run={runId}/>}
     {run?.delivery_checks?.items.map(c=><div className="flow-inline-check" data-orchestra-motion="row" key={c.result_id}>
      <span>{c.title??c.planned_title??c.file_name??(c.kind==='artifact'?'文件交付':c.kind==='tool_evidence'?'工具核验':'会话正文交付')}</span>
      <strong className="flow-inline-result-status">{c.outcome==='failed'?'验收未通过':operatorStatus(c.outcome)}</strong>
