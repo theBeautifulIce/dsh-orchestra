@@ -1,3 +1,4 @@
+import { TaskSupervision } from './handoff-supervision.tsx'
 import { DeliveryFollow } from './trace-review.tsx'
 import { WorkQueue } from './run-queue.tsx'
 import { useEffect, useRef, useState } from 'react'
@@ -163,6 +164,8 @@ export function TraceRelations({ api, trace, handoffRequest }: { api: ResourcesA
       {d.prior && <button type="button" onClick={() => trace.jump(d.prior!)}>上次执行</button>}
       {d.later && <button type="button" onClick={() => trace.jump(d.later!)}>下次执行</button>}
     </div>
+    {d.delivery&&d.work&&d.delivery.state!=='uncertain'&&d.current===d.selected&&
+      <TaskSupervision task={d.task_id} run={d.run_id} node={d.selected}/>}
     <DeliveryFollow handoffRequest={handoffRequest} key={JSON.stringify([d.digest?.scope,d.selected])} trace={d} go={trace.goStep} busy={trace.busy}/>
     <div className="rt-line rt-tabs" role="group" aria-label="交接记录分类">
       {(Object.keys(traceSections) as TraceSection[]).map(k =>

@@ -600,6 +600,21 @@ it('runs the role conversation through the registered owner writer and pinned to
           confirmed:true,question:'当前应该先核对哪一步？',...patch}),
       }))
     const beforeConsult=stream.mock.calls.length
+    const authTarget={source:profileSourceKey(f.authority,f.alpha),run:'primary-load-run',task:'primary-load'}
+    const supervise=(fields:object={},scope='brain-supervision')=>handler!(new Request(
+      'http://dsh.internal/api/orchestra.request?'+new URLSearchParams({scope,path:'/v1/local-supervision'}),{
+        method:'POST',headers:{host:'localhost','x-orchestra-request':'1','content-type':'application/json'},
+        body:JSON.stringify({action:'read',target:authTarget,...fields}),
+      }))
+    expect((await supervise({},'brain-consult')).status).toBe(403)
+    expect((await supervise({target:{...authTarget,task:'outside-load'}})).status).toBe(403)
+    expect((await supervise({action:'approve'})).status).toBe(422)
+    const before=await (await supervise()).json()
+    expect(before).toMatchObject({ok:true,data:{policy:{mode:'inherit'},effective:{mode:'manual'}}})
+    const change={action:'policy',version:before.data.version,operation_id:uuidv7(),mode:'escalate',days:1}
+    expect((await supervise(change)).status).toBe(422)
+    expect((await supervise({...change,confirm:true})).ok).toBe(true)
+    expect(await (await supervise()).json()).toMatchObject({data:{effective:{mode:'escalate',revision:1}}})
     expect((await consult({action:'approve'})).status).toBe(422)
     expect((await consult({question:'  '})).status).toBe(422)
     expect((await consult({confirmed:false})).ok).toBe(false)

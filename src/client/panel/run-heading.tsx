@@ -1,3 +1,4 @@
+import { TaskSupervision } from './handoff-supervision.tsx'
 import type { ResourcesApi } from '../api/resources.ts'
 import type { RunSummary, TaskSummary } from '../api/types.ts'
 import { operatorReason, operatorStatus } from '../../core/operator-language.ts'
@@ -38,6 +39,7 @@ export function RunHeading({task,run,api,inspect,onOpenDecision,handle,model}:{
     <div className="ors-actions">
       {point && !focus.some(s=>s.node_run_id===point) && <button type="button" onClick={()=>inspect(point)}>定位当前步骤</button>}
       {action && handle && action.kind!=='progress' && <button type="button" className="ors-primary" onClick={e=>handle(e.currentTarget)}>{action.label}</button>}
+      {current&&run.status==='running'&&<TaskSupervision task={task.task_id} run={run.run_id}/>}
       <RunReview api={api} current={current} taskId={task.task_id} runId={run.run_id} model={model} inspect={inspect}/>
       <RunMapButton api={api} label="执行流程 · 全图" taskId={task.task_id} runId={run.run_id}
         onOpenDecision={onOpenDecision} inspect={inspect}/>

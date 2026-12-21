@@ -1,3 +1,4 @@
+import { Supervision } from './handoff-supervision.tsx'
 import { BrainConsult } from './brain-consult.tsx'
 import { RunUsageChart } from './run-usage.tsx'
 import { DeskReceipts, type ScopePosition } from './desk-receipts.tsx'
@@ -114,6 +115,7 @@ export function MindDesk({client,view,setView,open,record,apiFor,manageable,sett
           data-desk-id="records" onClick={()=>setView({...view,scope:{order:'latest',page:1}})}>跨任务记录与用量</button>}
         {roles&&<button onClick={roles}>配置角色</button>}
         {drafts&&<button data-desk-id="drafts" onClick={drafts}>调整任务草稿</button>}
+        {page?.engine_state==='active'&&<Supervision label="交接审批与上报"/>}
         {settings&&<button data-desk-id="settings" onClick={settings}>审批设置</button>}
         <button onClick={()=>setRefresh(n=>n+1)}>刷新监管记录</button>
       </div>

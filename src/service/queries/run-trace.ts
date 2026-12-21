@@ -12,7 +12,7 @@ import { runtimeEdges } from '../rework-edges.ts'
 import { traceModels, readNodeAssignees, readRunNodeDisplay, readTraceNodes, type NodeRunView } from './nodes.ts'
 import { handoffReceipts, pendingHandoffs, revisionHandoffs } from './handoff.ts'
 import { returnDigest, type TraceIdentity } from './return-digest.ts'
-import { withReadTx } from './read-tx.ts'
+import { withReadTx, type ReadCtx } from './read-tx.ts'
 
 const maxNodes = 8000, maxRefs = 24000
 const invalid = () => new OrchError('PAYLOAD_SCHEMA_INVALID', '步骤检索范围无效')
@@ -47,8 +47,10 @@ function bucket<T>(map: Map<string,T[]>, key: string, value: T) {
 
 /** Bounded, read-only impact evidence. Never authorizes dispatch, a new attempt or a rework plan. */
 export function readRunTrace(db: Db, q: TraceQuery, waiting?: (id: string) => boolean, identity?:TraceIdentity) {
-  const run = q.run_id
-  return withReadTx(db, ctx => {
+  return withReadTx(db,ctx=>readRunTraceInTx(ctx,q,waiting,identity))
+}
+export function readRunTraceInTx(ctx:ReadCtx,q:TraceQuery,waiting?: (id:string)=>boolean,identity?:TraceIdentity){
+    const run=q.run_id
     const tx = ctx.tx
     const task = tx.get<{ task_id: string }>('SELECT task_id FROM runs WHERE run_id=?', [run])
     if (!task) throw missing()
@@ -240,5 +242,4 @@ export function readRunTrace(db: Db, q: TraceQuery, waiting?: (id: string) => bo
       }
     }
     return { as_of_seq: ctx.as_of_seq, data }
-  })
 }

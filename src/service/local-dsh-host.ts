@@ -1,3 +1,4 @@
+import { serveSupervision } from './local-supervision.ts'
 import { serveConsult, brainRoute } from './brain-consult.ts'
 import { createRunDiagnostics, pageKind, type RunDiagnostics } from './run-diagnostics.ts'
 import { diagnosticsPath,routeLabels } from '../core/run-diagnostics.ts'
@@ -101,7 +102,6 @@ function compatibleDesktop(profile: Profile | undefined): boolean {
     return match[2] === undefined || (Number.isSafeInteger(rc) && rc >= (match[1] === '2.2' ? 5 : 1))
   } catch { return false }
 }
-
 export function installConfiguredLocalDshHost(ctx: Context, options: LocalOptions, serve: Serve): void {
   if (options.enabled === false) return
   const desktop = compatibleDesktop(ctx.get('profileContext') as Profile | undefined)
@@ -697,9 +697,9 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
       let managedIdentity:string|undefined
       let managedProfile:boolean|undefined
       const managedEngine=profileEngine
-      if(scope==='brain-consult'||target.pathname==='/v1/local-consult')
-        return serveConsult(request,target,{host,stop:stop.signal,owner:authority,ensureProfile,
-          engine:()=>profileEngine,manualRoleBrain,verifyRoleOwner,assertRoleOwner})
+      const brainContext={host,stop:stop.signal,owner:authority,ensureProfile,engine:()=>profileEngine,manualRoleBrain,verifyRoleOwner,assertRoleOwner}
+      if(scope==='brain-supervision'||target.pathname==='/v1/local-supervision')return serveSupervision(request,target,brainContext)
+      if(scope==='brain-consult'||target.pathname==='/v1/local-consult')return serveConsult(request,target,brainContext)
       if(scope==='role-manager'||target.pathname==='/v1/local-roles'||target.pathname==='/v1/local-role-options'){
         const optionsRead=request.method==='GET'&&target.pathname==='/v1/local-role-options'
         const optionProject = optionsRead ? target.searchParams.get('project') : null

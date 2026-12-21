@@ -1,7 +1,10 @@
+import { supervise, supervisionInput } from '../../src/service/handoff-supervision.ts'
+import type { ReviewSnapshot } from '../../src/core/handoff-supervision.ts'
+import { uuidv7 } from '../../src/core/ids.ts'
 import { callDshRework } from '../../src/service/dsh-rework.ts'
 import { createReworkHost } from '../../src/service/rework-coordinator.ts'
 import { rmSync } from 'node:fs'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { sha256Hex } from '../../src/core/canonical.ts'
 import { appendEvent, appendNodeRunEvent } from '../../src/infra/db/ledger.ts'
 import { withTx, type Db } from '../../src/infra/sqlite/driver.ts'
@@ -340,4 +343,86 @@ it('lists only the matching dispatch generation without promoting a proposal to 
   expect(result.steps[1]?.model).toBe('拟用模型 · primary')
   expect(JSON.stringify(result)).not.toMatch(/obsolete|private-context/)
   expect(readRunTrace(db,traceParams(address('&map=full'))).data.map?.steps[1]?.model).toBeUndefined()
+}))
+
+function supervision(db:Db){
+  const {get}=handoff(db)
+  const target={task:'t1',run:'r1',source:'a'.repeat(64)},scope='b'.repeat(64)
+  const a={secret:TEST_SECRET,actor:'user',sources:()=>new Map([[target.source,scope]]),guard:()=>{}}
+  withTx(db,tx=>{
+    tx.run("INSERT INTO local_execution_sources VALUES(?,'w','/w','s')",[scope])
+    tx.run("INSERT INTO local_task_sources VALUES('t1',?)",[scope])
+    tx.run("UPDATE tasks SET current_run_id='r1'")
+    tx.run("UPDATE runs SET workflow_id='w',workflow_version='1' WHERE run_id='r1'")
+    tx.run('INSERT INTO workflow_versions(workflow_id,version,content_hash,definition_json,created_at) VALUES(?,?,?,?,?)',
+      ['w','1','legacy',JSON.stringify({edges:[{from:'n1',to:'n2'}]}),now])
+  })
+  const send=(fields:object)=>supervise(db,a,supervisionInput.parse({operation_id:uuidv7(),confirm:true,target,...fields}))
+  const read=(fields:object={})=>supervise(db,a,supervisionInput.parse({action:'read',target,node:'nr1',...fields})) as ReviewSnapshot
+  const grant=(mode:string)=>send({action:'policy',mode,version:read().version,days:1})
+  const open=(snapshot=read())=>send({action:'open',node:'nr1',proof:snapshot.proof!.fingerprint,version:snapshot.version})
+  return {send,read,open,grant,target,complete:()=>{get(0);get(8192);get(16384)}}
+}
+it('binds supplementary delegation to new verified requests and never writes a workflow decision',()=>sample(db=>{
+  const {read,send,target,grant,open,complete}=supervision(db)
+  const base=read({target:undefined,node:undefined})
+  expect(base.policy.mode).toBe('manual')
+  const command={target:undefined,action:'policy',mode:'delegate',days:1,version:base.version,operation_id:uuidv7()}
+  expect(send(command)).toMatchObject({replayed:false})
+  expect(send(command)).toMatchObject({replayed:true})
+  expect(()=>send({...command,operation_id:uuidv7()})).toThrow()
+  expect(read().effective.mode).toBe('delegate')
+  expect(()=>read({target:{...target,source:'c'.repeat(64)}})).toThrow()
+  expect(()=>send({action:'approve',node:'nr1'})).toThrow()
+  const original=read()
+  expect(open(original)).toMatchObject({result:{state:'pending'}})
+  expect(()=>open(original)).toThrow()
+  const before=read().cases[0]!
+  expect(before.reported).toBe(true)
+  grant('manual')
+  expect(read().cases[0]!.grant.mode).toBe('delegate')
+  const resolve={action:'resolve',case_id:before.id,result:'approved'}
+  expect(()=>send(resolve)).toThrow()
+  complete()
+  expect(()=>send({...resolve,result:'returned'})).toThrow()
+  send({...resolve,result:'withdrawn'})
+  grant('inherit')
+  expect(open()).toMatchObject({result:{state:'approved'}})
+  expect(read({filter:'brain'}).cases[0]).toMatchObject({handler:'brain',inherited:true,proof:{step:1}})
+  expect(read({filter:'pending'}).cases).toHaveLength(0)
+  expect(read({filter:'user'}).cases).toHaveLength(0)
+  expect(db.raw.prepare('SELECT * FROM decisions').all()).toHaveLength(0)
+  expect(db.raw.prepare("SELECT status FROM runs WHERE run_id='r1'").get()).toMatchObject({status:'running'})
+}))
+it('rejects stale generations, expired grants, duplicate resolution and modified case evidence',()=>sample(db=>{
+  const {read,send,grant,open,complete}=supervision(db)
+  complete()
+  const original=read()
+  grant('escalate')
+  expect(()=>open(original)).toThrow()
+  const delegated=read()
+  const clock=vi.spyOn(Date,'now').mockReturnValue(delegated.effective.until+1)
+  try{
+    expect(read().effective.mode).toBe('manual')
+    expect(()=>open(delegated)).toThrow()
+    open()
+    const pending=read().cases[0]!
+    const resolve={action:'resolve',case_id:pending.id,result:'approved'}
+    clock.mockReturnValue(pending.until)
+    expect(()=>send(resolve)).toThrow()
+    clock.mockReturnValue(pending.opened+1)
+    expect(send(resolve)).toMatchObject({result:{state:'approved'}})
+    expect(()=>send(resolve)).toThrow()
+    expect(read({filter:'user'}).cases).toHaveLength(1)
+    withTx(db,tx=>tx.run("UPDATE service_meta SET value=json_set(value,'$.body.handler','brain') WHERE key GLOB 'orchestra.handoff.v1.case.*'"))
+    expect(()=>read()).toThrow()
+  }finally{clock.mockRestore()}
+}))
+it('rejects cancelled and superseded evidence and any cross-generation preview',()=>sample(db=>{
+  const {read,open}=supervision(db)
+  const snap=read()
+  withTx(db,tx=>tx.run("UPDATE node_runs SET action_generation=action_generation+1 WHERE node_run_id='nr2'"))
+  expect(()=>open(snap)).toThrow()
+  withTx(db,tx=>tx.run("UPDATE runs SET cancel_requested_at=?",[now]))
+  expect(()=>open(snap)).toThrow()
 }))

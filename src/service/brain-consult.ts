@@ -47,14 +47,14 @@ export function brainRoute(host:LocalHost,engine:ProfileEngine,catalog:NativeMod
   return configured?catalog.groups.flatMap(g=>g.models.filter(m=>localModelRef(g.id,m.id)===configured.ref).map(m=>({provider:g.id,model:m.id,reasoningEffort:configured.effort})))[0]:fallback?.currentSelection()
 }
 
-type Context={
+export type ConsultContext={
   host:LocalHost; stop:AbortSignal; owner?:LocalProfileAuthority
   ensureProfile:()=>Promise<unknown>; engine:()=>ProfileEngine|undefined
   manualRoleBrain:ReturnType<typeof createDshJsonCompletion>
   verifyRoleOwner:(engine:ProfileEngine,signal:AbortSignal)=>Promise<void>
   assertRoleOwner:(engine:ProfileEngine,signal:AbortSignal)=>void
 }
-export async function serveConsult(request:Request,target:URL,context:Context){
+export async function serveConsult(request:Request,target:URL,context:ConsultContext){
   const {host,owner,manualRoleBrain,verifyRoleOwner,assertRoleOwner,stop}=context
   const query=new URL(request.url).searchParams
   const scope=query.get('scope')

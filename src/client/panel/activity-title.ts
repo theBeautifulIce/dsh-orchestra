@@ -1,6 +1,8 @@
 import { operatorReason } from '../../core/operator-language.ts'
 
 const LABELS: Readonly<Record<string, string>> = {
+  'handoff.policy':'调整交接审批策略', 'handoff.requested':'提交交接核对', 'handoff.reported':'主脑上报交接核对',
+  'handoff.delegated':'主脑受权办理交接核对', 'handoff.user_decided':'用户办理交接核对',
   'task_plan.assignment_updated': '更新任务分工',
   'rework.proposed': '提出返工', 'rework.approve': '批准返工', 'rework.authorized': '授权返工', 'rework.reject': '驳回返工',
   'rework.needs_human_approval': '返工提交用户审批', 'rework.authorization_deferred': '暂缓返工授权',
