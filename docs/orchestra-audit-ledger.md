@@ -643,3 +643,10 @@ G1–G5 签署依赖的专项从 `01b3571` 开始。候选范围、默认联检�
 | [第 1 轮](audits/S6-meter-independent-audit-round1.md) | 79941eb9 | 未通过 | 0 | 0 | 3 |
 | [第 2 轮](audits/S6-meter-independent-audit-round2.md) | ed04c388 | 未通过 | 0 | 0 | 1 |
 | [第 3 轮](audits/S6-meter-independent-audit-round3.md) | f4940bd7 | 通过 | 0 | 0 | 0 |
+
+### RUNHEADER · 单任务首屏、个人便条与指定审批
+
+| 轮次 | 候选 | 结论 | P0 | P1 | P2 |
+| --- | --- | --- | --- | --- | --- |
+| [第 1 轮](audits/S6-runheader-independent-audit-round1.md) | f16faab3 | 未通过 | 0 | 0 | 2 |
+| [第 2 轮](audits/S6-runheader-independent-audit-round2.md) | adbf621a | 通过 | 0 | 0 | 0 |
