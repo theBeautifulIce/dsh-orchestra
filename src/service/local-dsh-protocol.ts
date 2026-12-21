@@ -25,7 +25,7 @@ const catalog = {
     '/v1/workflows', '/v1/workflows/generate/capability', '/v1/workflows/get', '/v1/workflows/versions/get', '/v1/workspace/overview',
   ]),
   POST: new Set([
-    '/v1/local-roles', artifactBrowserPath,
+    '/v1/local-consult', '/v1/local-roles', artifactBrowserPath,
     artifactDownloadPath,
     '/v1/run-notes', '/v1/run-coordination', '/v1/runs/stop',
     chatRoutingPath,

@@ -18,7 +18,7 @@ import { generateRoleSuggestion } from '../../src/service/fixed-role-suggestions
 import { assertRolesAcceptNewRun, liveRoleScope, mutateRole, pinRoles, proposeRole, resolveRole, roleCandidates, roleDirectory, roleMutation, roleWorkload, roleEditScope, roleProjectKey } from '../../src/service/fixed-roles.ts'
 import { installLocalDshHost, localDshHostConfig } from '../../src/service/local-dsh-host.ts'
 import { claimLocalProfileLedgerStartup, localProfileAuthority, localProfileLedgerName } from '../../src/service/local-profile-authority.ts'
-import { profilePublicOrigin, profileReadSources } from '../../src/service/local-profile-reads.ts'
+import { profileSourceKey, profilePublicOrigin, profileReadSources } from '../../src/service/local-profile-reads.ts'
 import { bindLocalPlanSource, bindLocalTaskSource, registerLocalExecutionSource } from '../../src/service/local-task-authority.ts'
 import { deriveLedgerSecret, ledgerIdentity } from '../../src/service/local-task-ownership.ts'
 
@@ -547,6 +547,7 @@ it('runs the role conversation through the registered owner writer and pinned to
   const stream=vi.fn(async function*(options:{tools:unknown[];messages:unknown[];system:string}){
     expect(options.tools).toEqual([])
     expect(options.system).toContain(assistant)
+    if(assistant==='任务咨询助手')yield {type:'usage',usage:{totalTokens:612}}
     yield {type:'block-end',block:{type:'text',text:JSON.stringify(output)}}
     yield {type:'finish',reason:{kind:'stop'}}
   })
@@ -592,6 +593,32 @@ it('runs the role conversation through the registered owner writer and pinned to
     expect(updated.definition.template.max_results).toBe(3)
     expect(effectiveRole(updated.definition,f.projects[0]!).template.max_results).toBe(2)
     expect(effectiveRole(updated.definition,f.projects[1]!).template.max_results).toBe(3)
+    const consult=(patch:Record<string,unknown>={},scope='brain-consult')=>handler!(new Request(
+      'http://dsh.internal/api/orchestra.request?'+new URLSearchParams({scope,path:'/v1/local-consult'}),{
+        method:'POST',headers:{host:'localhost','x-orchestra-request':'1','content-type':'application/json'},
+        body:JSON.stringify({source:profileSourceKey(f.authority,f.alpha),run:'primary-load-run',task:'primary-load',
+          confirmed:true,question:'当前应该先核对哪一步？',...patch}),
+      }))
+    const beforeConsult=stream.mock.calls.length
+    expect((await consult({action:'approve'})).status).toBe(422)
+    expect((await consult({question:'  '})).status).toBe(422)
+    expect((await consult({confirmed:false})).ok).toBe(false)
+    expect((await consult({task:'outside-load',run:'outside-load-run'})).status).toBe(403)
+    expect((await consult({run:'wrong'})).ok).toBe(false)
+    expect((await consult({},'role-manager')).status).toBe(403)
+    expect(stream.mock.calls).toHaveLength(beforeConsult)
+    assistant='任务咨询助手'
+    output={answer:'先核对运行中的步骤。'}
+    const reply=await (await consult()).json()
+    expect(reply).toMatchObject({ok:true,data:{answer:'先核对运行中的步骤。',meter:{tokens:612,partial:false,elapsed:expect.any(Number)},run:'primary-load-run',task:'primary-load'}})
+    expect(JSON.stringify(stream.mock.calls.at(-1))).not.toContain('outside-load')
+    output={answer:'错误变更',action:'approve'}
+    expect((await consult()).ok).toBe(false)
+    afterPrepare=()=>{credential='b'.repeat(64)}
+    const beforeRevoke=stream.mock.calls.length
+    expect((await consult()).ok).toBe(false)
+    expect(stream.mock.calls.length).toBe(beforeRevoke)
+    credential=master;afterPrepare=()=>{}
     assistant='团队配置助手'
     const directory=(await (await post({action:'team-list'})).json()).data
     expect(directory.teams).toEqual([])

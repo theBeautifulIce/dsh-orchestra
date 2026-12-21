@@ -1,3 +1,4 @@
+import { BrainConsult } from './brain-consult.tsx'
 import { RunUsageChart } from './run-usage.tsx'
 import { DeskReceipts, type ScopePosition } from './desk-receipts.tsx'
 import { RunMapButton } from './run-map.tsx'
@@ -23,6 +24,7 @@ type Props = {
   client:ApiClient; apiFor(id:string):ResourcesApi; view:MindView; setView(next:MindView):void
   open(row:GlobalTaskRow,act:boolean,nodeRunId?:string):void; record(row:LocatedRecord):void
   manageable(page:GlobalTaskPage,origin:TaskLedgerOrigin):boolean
+  roles?:()=>void
   drafts?:()=>void
   settings?:()=>void
 }
@@ -43,7 +45,7 @@ function current(row:GlobalTaskRow) {
 
 /** One authoritative page. A change of query or lane discards the cursor.
  * Returning from a task restores the search and re-reads the selected page. */
-export function MindDesk({client,view,setView,open,record,apiFor,manageable,settings,drafts}:Props) {
+export function MindDesk({client,view,setView,open,record,apiFor,manageable,settings,drafts,roles}:Props) {
   const {tab,pages,query}=view, cursor=pages.at(-1)
   const [input,setInput]=useState(query)
   const [refresh,setRefresh]=useState(0)
@@ -110,11 +112,15 @@ export function MindDesk({client,view,setView,open,record,apiFor,manageable,sett
       <div className="tm-actions">
         {!records&&!view.scope&&<button type="button" className="tm-primary" disabled={!page||!page.items.length}
           data-desk-id="records" onClick={()=>setView({...view,scope:{order:'latest',page:1}})}>跨任务记录与用量</button>}
+        {roles&&<button onClick={roles}>配置角色</button>}
         {drafts&&<button data-desk-id="drafts" onClick={drafts}>调整任务草稿</button>}
         {settings&&<button data-desk-id="settings" onClick={settings}>审批设置</button>}
         <button onClick={()=>setRefresh(n=>n+1)}>刷新监管记录</button>
       </div>
     </div>
+    {page&&!records&&!view.scope&&<BrainConsult key={key} rows={page.items.filter(row=>
+      page.engine_state==='active'&&manageable(page,row.origin)&&!!row.task.current_run_id)}
+      label={row=>label(row.origin)} current={current} open={row=>visit(row,false)}/>}
     <nav className="mdesk-nav" aria-label="任务与处理记录">
       {(Object.keys(lanes) as Tab[]).map(v=><button key={v} aria-pressed={tab===v}
         onClick={()=>{setInput('');setView({tab:v,query:'',pages:[]})}}>

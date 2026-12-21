@@ -17,7 +17,7 @@ const tabs=[['settings','角色设定'],['history','履历与任务'],['suggesti
 const css=ROLE_OVERVIEW_CSS+ROLE_SETTINGS_CSS
 
 export type RoleLeaveGuard={current:((go:()=>void,keep?:()=>void)=>void)|undefined}
-export function RoleManager({openTask,leaveGuard,onTeams,initialRole}:{initialRole?:string;onTeams?:(team?:string)=>void;leaveGuard?:RoleLeaveGuard;openTask:(origin:TaskLedgerOrigin,task:string,run:string)=>void}){
+export function RoleManager({openTask,leaveGuard,onTeams,initialRole,startAssistant}:{startAssistant?:boolean;initialRole?:string;onTeams?:(team?:string)=>void;leaveGuard?:RoleLeaveGuard;openTask:(origin:TaskLedgerOrigin,task:string,run:string)=>void}){
   const client=useMemo(()=>centerClient(),[]),writer=useMemo(()=>createApiClient(localPanelBase,createCenterFetcher('role-manager')),[])
   const [choices,setChoices]=useState<RoleOptions>()
   const [optionsError,setOptionsError]=useState('')
@@ -52,7 +52,7 @@ export function RoleManager({openTask,leaveGuard,onTeams,initialRole}:{initialRo
     void loadChoices()
     return ()=>choicesRead.current?.abort()
   },[id,tab,loadChoices])
-  const [assistant,setAssistant]=useState<{role:string|null;project:string|null}>()
+  const [assistant,setAssistant]=useState<{role:string|null;project:string|null}|undefined>(startAssistant?{role:null,project:null}:undefined)
   const [source,setSource]=useState('')
   const [filter,setFilter]=useState(emptyFilter)
   const projectFilter=filter.project

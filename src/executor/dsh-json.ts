@@ -236,7 +236,7 @@ function buildDshJsonCompletion(runtime: Llm, purpose: CompletionPurpose) {
       return result
       } catch(error){observedError=error;throw error}
       finally {
-        if (measured && purpose === 'permission') {
+        if (measured) {
           try { measured(measurement({ tokens:usage?.totalTokens, elapsed:Math.round(performance.now()-started), partial:!returned })) }
           catch { /* A measurement is never a permission decision. */ }
         }

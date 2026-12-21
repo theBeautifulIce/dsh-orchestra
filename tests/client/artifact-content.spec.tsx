@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { act } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../src/client/api/client.ts'
 import { createResourcesApi } from '../../src/client/api/resources.ts'
@@ -110,7 +111,7 @@ it('removes downloaded preview text and actions at the deadline even without a n
     const tick = timers.mock.calls[index]?.[0]
     if (typeof tick !== 'function') throw new Error('Expiry timer was not scheduled')
     clock.mockReturnValue(now + 5_000)
-    tick()
+    act(() => { tick() })
     await view.flush()
     expect(view.findAll('button, pre')).toHaveLength(0)
     expect(view.text()).toContain('已超过保留期限')

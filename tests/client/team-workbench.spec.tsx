@@ -342,3 +342,60 @@ it.each([
   expect(panel.text()).toContain('合规复核员')
   expect(requests.every(r => r.action === 'team-list')).toBe(true)
 })
+
+it('咨询只发本次问题，切换同名任务或撤销权限后丢弃旧答复',async()=>{
+  const late=deferred<Response>(), sent:Record<string,unknown>[]=[]
+  let allowed=true
+  const item=(id:string)=>({
+    origin:{ledger_id:id.repeat(64),workspace_id:'w',session_id:id,source_state:'available',read_only:!allowed},
+    task_id:'task',task:{task_id:'task',title:'同名任务',current_run_id:'run',status:'running',lane:'running',run_count:1},
+  })
+  vi.stubGlobal('fetch',async(input:RequestInfo|URL,init?:RequestInit)=>{
+    const params=new URL(String(input),'http://localhost').searchParams
+    const u=new URL(params.get('path')!,'http://localhost')
+    if(u.pathname==='/v1/local-roles')return ok({teams:[],roles:[]})
+    if(u.pathname==='/v1/local-task-center')return ok({
+      engine_state:'active',items:['a','b'].map(item),workspaces:[{id:'w',label:'项目'}],decisions:[],
+      total:2,pending_decisions:0,next_cursor:null,ledger_count:2,unavailable_ledgers:0,
+      lane_counts:{running:2,attention:0,upcoming:0,finished:0},captured_at:'2026-12-16T01:00:00Z',
+    })
+    if(init?.method==='POST'){
+      const body=JSON.parse(String(init.body))
+      sent.push({...body,path:u.pathname,scope:params.get('scope')})
+      if(sent.length===1)return late.promise
+      return ok({...body,answer:'本次答复',meter:{tokens:780,elapsed:4300,partial:false},
+        ...(sent.length===3?{run:'other'}:{})})
+    }
+    return ok({items:[]})
+  })
+  const view=await renderPanel(<DshTaskCenter/>)
+  clean.push(view.unmount)
+  const click=async(label:string)=>{await view.click(button(view,label));await view.flush()}
+  await click('主脑')
+  const choose=async(i:number)=>{await act(async()=>{
+    const select=view.findAll('#md-topic')[0] as HTMLSelectElement
+    select.selectedIndex=i;select.dispatchEvent(new Event('change',{bubbles:true}))
+  })}
+  const ask=async(text:string)=>{
+    await type(view.findAll('.md-consult textarea')[0]!,text)
+    await click('发送咨询 · 消耗 Token')
+  }
+  await choose(1)
+  expect(sent).toEqual([])
+  await ask('旧问题')
+  await choose(2)
+  late.resolve(ok({source:'a'.repeat(64),task:'task',run:'run',answer:'旧回答'}))
+  await view.flush()
+  expect(view.text()).not.toContain('旧回答')
+  await ask('新问题')
+  expect(view.text()).toContain('780 Token')
+  expect(sent[1]).toEqual({question:'新问题',task:'task',source:'b'.repeat(64),run:'run',confirmed:true,
+    scope:'brain-consult',path:'/v1/local-consult'})
+  await ask('问题三')
+  expect(view.text()).toContain('未能核对答复')
+  expect(view.text()).not.toContain('本次答复')
+  allowed=false
+  await click('刷新监管记录')
+  expect(view.findAll('#md-topic')).toHaveLength(0)
+  expect(sent).toHaveLength(3)
+})

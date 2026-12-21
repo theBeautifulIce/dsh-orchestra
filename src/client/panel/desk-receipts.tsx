@@ -14,7 +14,7 @@ type Props={
   label:(row:GlobalTaskRow)=>string; select:(row:GlobalTaskRow,node?:string)=>void
   position:ScopePosition; change:(p:ScopePosition)=>void; close:()=>void
 }
-const quantity=(n?:number|null,partial=false)=>n==null?'未回传':(partial?'≥ ':'')+n.toLocaleString('zh-CN')
+const quantity=(n?:number|null,partial=false)=>n==null?'未回传':(partial?'≥\u00a0':'')+n.toLocaleString('zh-CN')
 const size=5
 export function DeskReceipts({client,apiFor,lane,query,label,select,position,change,close}:Props){
   const [revision,reload]=useState(0)

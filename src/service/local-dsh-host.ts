@@ -1,3 +1,4 @@
+import { serveConsult, brainRoute } from './brain-consult.ts'
 import { createRunDiagnostics, pageKind, type RunDiagnostics } from './run-diagnostics.ts'
 import { diagnosticsPath,routeLabels } from '../core/run-diagnostics.ts'
 import { pinPlanningRoute, pinnedPlanningRoute } from '../core/planning-evidence.ts'
@@ -278,11 +279,7 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
     let autoSuggestions:ReturnType<typeof startAutoRoleSuggestions>|undefined
     type ProfileEngine=NonNullable<typeof profileEngine>
     const roleManagers=new WeakMap<ProfileEngine,ReturnType<typeof createRoleManagement>>()
-    function roleBrainRoute(engine:ProfileEngine,catalog:NativeModelCatalog){
-      const configured=readModelRoutingSettings(makeTx(engine.service.orchestra.db.raw)).planner_model
-      const fallback=host.get('agentDefaultModel') as {currentSelection():Model|undefined}|undefined
-      return configured?catalog.groups.flatMap(g=>g.models.filter(m=>localModelRef(g.id,m.id)===configured.ref).map(m=>({provider:g.id,model:m.id,reasoningEffort:configured.effort})))[0]:fallback?.currentSelection()
-    }
+    const roleBrainRoute=(engine:ProfileEngine,catalog:NativeModelCatalog)=>brainRoute(host,engine,catalog)
     function assertRoleOwner(engine:ProfileEngine,signal:AbortSignal){
       if(engine!==profileEngine||profileMode!=='active'||stop.signal.aborted||signal.aborted||!localListener(host))
         throw new OrchError('FORBIDDEN','个人账本操作人授权已结束')
@@ -701,6 +698,9 @@ function installLocalDshRuntime(ctx: Context, options: LocalOptions, directory: 
       let managedIdentity:string|undefined
       let managedProfile:boolean|undefined
       const managedEngine=profileEngine
+      if(scope==='brain-consult'||target.pathname==='/v1/local-consult')
+        return serveConsult(request,target,{host,stop:stop.signal,owner:authority,ensureProfile,
+          engine:()=>profileEngine,manualRoleBrain,verifyRoleOwner,assertRoleOwner})
       if(scope==='role-manager'||target.pathname==='/v1/local-roles'||target.pathname==='/v1/local-role-options'){
         const optionsRead=request.method==='GET'&&target.pathname==='/v1/local-role-options'
         const optionProject = optionsRead ? target.searchParams.get('project') : null

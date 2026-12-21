@@ -4,6 +4,18 @@ export const mindStyles=`
 .mdesk-bar,.mdesk-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:18px}
 .mdesk-bar h2,.mdesk-row h3{letter-spacing:-.015em}
 .mdesk-bar p,.mdesk-row p{margin-top:4px;font-size:14px}
+.md-consult{padding:12px 16px;background:var(--well);overflow-wrap:anywhere;border-inline-start:4px solid var(--ink)}
+.md-scope{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.md-scope label{font-weight:750}
+.md-scope select{min-width:0;flex:1 1 270px;width:100%;text-overflow:ellipsis}
+.md-consult form{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin-top:12px;font-size:14px}
+.md-consult textarea{width:100%;resize:vertical}
+.md-consult details{border-top:1px solid var(--edge);padding-block:8px}
+.md-consult summary{cursor:pointer;font-weight:700}
+.md-consult details p{margin:7px 0;white-space:pre-wrap}
+.md-consult .tm-row small{flex:1 1 290px}
+.md-consult .tm-actions{min-width:0}
+.md-consult button{max-width:100%;white-space:normal}
 .mdesk-nav{display:flex;gap:6px 20px;flex-wrap:wrap;border-bottom:1px solid var(--edge)}
 .tm-page .mdesk-nav button{display:inline-flex;align-items:center;gap:7px;border:0;border-radius:0;
  padding:8px 0 10px;font-size:14px;color:var(--muted);background:transparent}
@@ -33,6 +45,8 @@ export const mindStyles=`
 }
 @container team (max-width:410px) {
  .mdesk{padding:12px}
+ .md-consult{padding:10px;margin-inline:-8px}
+ .md-consult .tm-actions,.md-consult .tm-actions button{width:100%}
  .mdesk-nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 12px}
  .tm-page .mdesk-nav button{font-size:13px}
  .tm-page .mdesk :is(button,input):not(:where(.orc-map *, .run-usage *)){font-size:13px;padding-inline:7px}
