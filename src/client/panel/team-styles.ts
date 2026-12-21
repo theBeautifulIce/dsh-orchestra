@@ -45,6 +45,17 @@ export const TEAM_CSS = `
 .tm-entry>div:first-child { flex:1 1 280px;display:grid;gap:5px }
 .tm-assignment { margin-top:10px }
 .tm-assignment textarea { width:100%;margin-top:8px }
+.tm-runs { flex:1 0 100%;width:100%;display:grid;grid-template-columns:minmax(0,1fr);gap:10px;
+  padding:14px 18px;background:var(--well);border-inline-start:4px solid var(--ink);scroll-margin-top:170px }
+.tm-runs>.tm-row+.tm-row { border-top:1px solid var(--edge);padding-top:10px }
+.tm-runs>.tm-row>div {flex:1 1 240px}
+.tm-run-state {display:inline-block;color:var(--muted);font-size:14px}
+.tm-runs>.tm-actions {justify-content:end}
+@container team (max-width:450px) {
+ .tm-runs {padding:12px 9px}
+ .tm-runs>.tm-actions {justify-content:space-between;gap:4px;font-size:13px}
+ .tm-page .tm-runs>.tm-actions button {padding-inline:5px!important;min-width:0!important;font-size:13px}
+}
 .tm-entry summary { font-size:${font.menu}px;padding:4px 0 }
 .tm-entry .tm-warning { color:#bb472c;font-weight:600 }
 .tm-block>.tm-link { justify-self:start }

@@ -1,3 +1,5 @@
+import type { TaskLedgerOrigin } from '../core/local-task-center.ts'
+import { readApprovedTaskPlanForRun } from './task-plan-snapshot.ts'
 import { hasDraftForTeam } from './queries/plan-drafts.ts'
 import { canonicalJson, sha256Hex } from '../core/canonical.ts'
 import { OrchError } from '../core/errors.ts'
@@ -5,7 +7,7 @@ import { defaultRole } from '../core/fixed-role.ts'
 import { uuidv7 } from '../core/ids.ts'
 import {
   existingMember, sameTeam, teamDefinition, teamIssue, teamNameKey,
-  type TeamCommand, type TeamDefinition, type TeamDirectory, type TeamEntry,
+  type TeamCommand, type TeamRunPage, type TeamDefinition, type TeamDirectory, type TeamEntry,
   type TeamHistory, type TeamMember, type TeamReceipt, type TeamSource,
 } from '../core/role-team.ts'
 import { appendEvent } from '../infra/db/ledger.ts'
@@ -167,4 +169,45 @@ export function saveTeam(tx: Tx, workspaces: Workspaces, command: Write,
   markLedgerChanged(tx)
   appendEvent(tx, { type: 'role.team_changed', payload: { ...receipt, confirmed_by: 'user' } })
   return receipt
+}
+
+/** Historical team membership comes only from the confirmed launch of this
+ * run. Neither a workflow match nor an unlaunched draft establishes a link. */
+export function teamRuns(tx:ReadTx, workspaces:Workspaces, origins:ReadonlyMap<string,TaskLedgerOrigin>,
+  input:Extract<TeamCommand,{action:'team-runs'}>):TeamRunPage {
+  const team=teamTarget(teamDirectory(tx,workspaces),input)
+  const versions=tx.all<Snapshot>('SELECT team_id,revision,definition,definition_hash FROM role_team_versions WHERE team_id=?',[team.id])
+    .map(v=>({revision:v.revision,definition:decode(v.definition,v.definition_hash)}))
+  const visible=teamVisibility(tx,workspaces,versions.map(v=>v.definition))
+  const names=new Map(versions.filter(v=>visible(v.definition)).map(v=>[v.revision,v.definition.name]))
+  const eligible=` FROM task_plans p
+    JOIN start_run_operations o ON o.operation_id=p.launch_operation_id
+    JOIN runs r ON r.run_id=o.run_id AND r.task_id=o.task_id
+    JOIN local_task_sources s ON s.task_id=o.task_id
+    JOIN local_plan_sources a ON a.plan_id=p.plan_id AND a.source_scope=s.source_scope
+    WHERE s.source_scope IN (SELECT value FROM json_each(?))
+      AND json_extract(p.input_json,'$.assignment_stamp.team.id')=?
+      AND json_extract(p.input_json,'$.assignment_stamp.team.revision') IN (SELECT value FROM json_each(?))`
+  const params=[JSON.stringify([...origins.keys()]),team.id,JSON.stringify([...names.keys()])]
+  const total=tx.get<{runs:number;tasks:number}>('SELECT count(*) runs,count(DISTINCT o.task_id) tasks'+eligible,params)!
+  const limit=5
+  const rows=tx.all<{source_scope:string;task_id:string;run_id:string;created_at:string;status:string}>(
+    'SELECT s.source_scope,o.task_id,o.run_id,r.created_at,r.status'+eligible+
+    ' ORDER BY r.created_at DESC,r.run_id DESC LIMIT ? OFFSET ?', [...params,limit,(input.page-1)*limit])
+  const items=rows.map(row=>{
+    const plan=readApprovedTaskPlanForRun(tx,row.run_id)
+    const pin=plan?.brief.assignment_stamp?.team
+    const origin=origins.get(row.source_scope)
+    if(!plan||!origin||!pin||pin.id!==team.id||pin.name!==names.get(pin.revision)||!pin.nodes.length)
+      conflict('运行绑定已变化，请重新核对团队记录')
+    const roles=new Set<string>()
+    for(const node of pin.nodes){
+      const role=plan.proposal.steps.find(s=>s.node_id===node)?.role_binding
+      if(!role?.name)conflict('缺少当时的执行角色，请核对运行')
+      roles.add(role.name+' v'+role.version)
+    }
+    return {origin,taskId:row.task_id,runId:row.run_id,title:plan.proposal.title,at:row.created_at,
+      team:pin.name,revision:pin.revision,actors:[...roles],status:row.status}
+  })
+  return {id:team.id,base:team.revision,...total,items,page:input.page,more:input.page*limit<total.runs}
 }

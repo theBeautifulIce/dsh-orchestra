@@ -226,7 +226,7 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
  function decisionTarget(row:GlobalDecisionRow):Target {
   return {origin:row.origin,taskId:row.task_id,runId:row.run_id,decisionId:row.decision_id}
  }
- const backLabel = resourceRoute==='workflows'?'返回运行记录':directory==='mind'?'返回主脑':showRoles?'返回角色管理':route === 'results' ? '返回结果管理' : route === 'overview' ? '返回总览' : route === 'decisions' ? '返回审批中心' : route === 'effects' ? '返回操作核验' : taskLane ? '返回待处理任务' : '返回全部任务'
+ const backLabel = resourceRoute==='workflows'?'返回运行记录':directory==='mind'?'返回主脑':directory==='teams'?'返回团队管理':showRoles?'返回角色管理':route === 'results' ? '返回结果管理' : route === 'overview' ? '返回总览' : route === 'decisions' ? '返回审批中心' : route === 'effects' ? '返回操作核验' : taskLane ? '返回待处理任务' : '返回全部任务'
  function openSource(next: PanelRoute) {
    dismissReceipt()
    if (sourceFetcher) setSourceRoute({route:next, fetcher:sourceFetcher})
@@ -295,7 +295,8 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
    }} openTask={(origin,taskId,runId)=>{
      const go=()=>read({origin,taskId,runId})
      if(roleLeave.current)roleLeave.current(go);else go()
-   }}/>:<TeamWorkbench key={directory} mode={directory} leaveGuard={roleLeave} initialFilter={directory==='teams'?teamFilter:undefined}
+   }}/>:<TeamWorkbench key={directory} mode={directory} leaveGuard={roleLeave} initialFilter={teamFilter}
+      openRun={({origin,taskId,runId},scope)=>{filterTeams(scope);read({origin,taskId,runId})}}
       onRole={(id,scope)=>{selectMember(id);filterTeams(scope);setDirectory('roles')}}
       navigate={next=>{selectMember(undefined);filterTeams(undefined);setDirectory(next)}}
       supervision={directory==='mind'&&<MindDesk client={client} view={mindView} setView={setMindView} apiFor={apiFor}

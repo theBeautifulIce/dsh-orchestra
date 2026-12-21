@@ -3,7 +3,7 @@ import { createTeamCommands, teamInstructions } from './role-team-chat.ts'
 
 type RoleContext = Parameters<ReturnType<typeof createRoleChat>>[1]
 type TeamContext = Parameters<ReturnType<typeof createTeamCommands>>[1]
-type Context = Omit<RoleContext, 'complete'> & Pick<TeamContext, 'workspaces'> & {
+type Context = Omit<RoleContext, 'complete'> & Pick<TeamContext, 'workspaces' | 'origins'> & {
   complete: (input: unknown, check: () => void, instructions: string) => Promise<unknown>
 }
 

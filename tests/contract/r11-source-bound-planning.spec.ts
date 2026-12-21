@@ -1066,3 +1066,32 @@ it('finds five drafts at a time and guards team deletion until the last active r
     expect(host.listDrafts(actor).total).toBe(5)
   })
 })
+
+it('links a team only to its authorized approved run and preserves launch identities after rename',async()=>{
+  const {teamDirectory, saveTeam, teamRuns}=await import('../../src/service/role-teams.ts')
+  const {localWorkflowWorkspace}=await import('../../src/service/local-workflow-directory.ts')
+  await fixture(async()=>ir,async f=>{
+    const {host,db,sourceScope}=f
+    const {team,apply}=await assignmentFixture(f)
+    const reply=host.assignment(apply,actor,now)
+    if(reply.kind!=='applied')throw Error('missing assignment')
+    const ws=withTx(db,tx=>localWorkflowWorkspace(tx,sourceScope)!)
+    const projects=[{id:ws.workspace_id,path:ws.workspace_path}]
+    const origin={ledger_id:'ledger',workspace_id:ws.workspace_id,session_id:'s',source_state:'available' as const}
+    const list=(base=1,scope=sourceScope)=>withTx(db,tx=>teamRuns(tx,projects,new Map([[scope,origin]]),
+      {action:'team-runs',team_id:team.team_id,base,page:1}))
+    expect(list()).toMatchObject({tasks:0,runs:0,items:[]})
+    const run=host.confirm({plan_id:reply.plan.plan_id,content_hash:reply.plan.content_hash,confirmed:true},actor,now)
+    expect(list(1,'outside')).toMatchObject({tasks:0,runs:0,items:[]})
+    const expected={tasks:1,runs:1,more:false,items:[{origin,runId:run.run_id,taskId:run.task_id,
+      revision:1,team:'开发交付团队',actors:['交付校验员 v1']}]}
+    expect(list()).toMatchObject(expected)
+    withTx(db,tx=>{
+      const dir=teamDirectory(tx,projects)
+      saveTeam(tx,projects,{action:'team-save',scope:dir.scope,confirmed:true,request_id:uuidv7(),
+        target:{team_id:team.team_id,base:1},definition:{...dir.teams[0]!.definition,name:'新版团队',enabled:false}},()=> 'manual')
+    })
+    expect(()=>list()).toThrow('新版')
+    expect(list(2)).toMatchObject(expected)
+  })
+})

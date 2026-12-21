@@ -331,3 +331,58 @@ it('opens the requested draft, carries the first suggestion across pages and und
     expect(calls.map(c=>c.action)).toEqual(['options','suggest','suggest','preview'])
   }finally{view.unmount()}
 })
+
+it('解除关联先预填同版合格人选，换版角色须重选，预览和取消不修改草稿',async()=>{
+  const {TeamPlanContext}=await import('../../src/client/panel/team-plan-context.ts')
+  const original=draft('base','分工核对')
+  const team={id:'team',name:'审校组',revision:2,nodes:['first','second']}
+  const steps=['first','second'].map((node_id,i)=>({
+    node_id,description:i?'核对':'撰写',role_binding:{role_id:'r'+i,name:i?'主编':'编辑',version:1},
+    depends_on:[],tools:[],complexity:'routine',model_reason:'核对',
+  }))
+  const current={...original,brief:{...original.brief,assignment_stamp:{version:1,team}},
+    proposal:{...original.proposal,planning_protocol:'source-bound-v2',steps}}
+  const actions:Record<string,unknown>[]=[]
+  const ref={plan_id:current.plan_id,content_hash:current.content_hash}
+  const service=createFakeService(({path})=>{
+    if(path==='/v1/task-plans/capability')return {ok:true,data:{enabled:true}}
+    if(path==='/v1/task-plans/drafts')return {ok:true,data:page([current])}
+    if(path==='/v1/task-plans/assignment'){
+      if(actions.at(-1)?.action==='options')return {ok:true,data:{...ref,kind:'options',teams:[],
+        roles:steps.map((s,i)=>({id:'r'+i,name:s.role_binding.name,version:1+i})),
+        steps:steps.map((s,i)=>({id:s.node_id,ordinal:i+1,fromTeam:true,title:s.description,current:s.role_binding.name,
+          current_role_id:'r'+i,eligible:['r'+i],dependencies:[]}))}}
+      return {ok:true,data:{...ref,kind:'preview',preview_hash:'next',changes:[{title:'执行团队',before:'审校组',after:'项目角色'}]}}
+    }
+    return {ok:true,data:page([])}
+  })
+  const client=createApiClient('https://panel.test',async(url,init)=>{
+    if(init?.method==='POST')actions.push(JSON.parse(String(init.body)))
+    return service.fetcher(url,init)
+  })
+  const view=await renderPanel(<PanelShell activeRoute="tasks" serviceConnected onNavigate={()=>{}}>
+    <TeamPlanContext.Provider value={{...team,mode:'team-drafts'}}>
+    <TaskPlanForm api={createResourcesApi(client)} commands={createTaskCommands(client)}/>
+    </TeamPlanContext.Provider>
+  </PanelShell>)
+  const btn=(name:string)=>view.findAll('button').find(b=>b.textContent===name) as HTMLButtonElement
+  try{
+    await view.flush()
+    await view.click(btn('分工核对'))
+    await view.click(btn('选择团队与分工'))
+    await view.flush()
+    await view.click(btn('解除关联并沿用人选'))
+    const pick=(n:number)=>view.findAll('select[aria-label="第 '+n+' 步执行角色"]')[0] as HTMLSelectElement
+    expect(pick(1).value).toBe('r0')
+    expect(pick(2).value).toBe('')
+    expect(btn('预览变更').disabled).toBe(true)
+    await act(async()=>{pick(2).value='r1';pick(2).dispatchEvent(new Event('change',{bubbles:true}))})
+    await view.click(btn('预览变更'))
+    await view.flush()
+    expect(actions[1]).toEqual({...ref,action:'preview',assignments:[
+      {node_id:'first',role_id:'r0',version:1},{node_id:'second',role_id:'r1',version:2}],restrict:[]})
+    await view.click(btn('取消调整'))
+    expect(view.text()).toContain('审校组')
+    expect(actions).toHaveLength(2)
+  }finally{view.unmount()}
+})

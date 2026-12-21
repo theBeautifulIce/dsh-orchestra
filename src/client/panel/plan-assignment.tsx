@@ -62,6 +62,19 @@ export function PlanAssignment({ plan, commands, disabled, onEditing, onPlan }: 
     setPage(0)
     setError('')
   }
+  function detach() {
+    if (!options || !prior || requested || dirty || advising || lock.current) return
+    const keep = new Map<string,string>()
+    for (const step of options.steps) {
+      if (!step.fromTeam || step.locked || !step.current_role_id || !step.eligible.includes(step.current_role_id)) continue
+      const previous = plan.proposal.steps.find(s=>s.node_id===step.id)?.role_binding
+      if (previous?.role_id===step.current_role_id &&
+          options.roles.some(r=>r.id===step.current_role_id && r.version===previous.version))
+        keep.set(step.id,step.current_role_id)
+    }
+    chooseTeam('')
+    setSelection(keep)
+  }
   function close() {
     if (lock.current) return
     setAdvising(false)
@@ -180,7 +193,11 @@ export function PlanAssignment({ plan, commands, disabled, onEditing, onPlan }: 
             setPage(Math.floor(options.steps.findIndex(s=>s.ordinal===first)/pageSize))
           }}/>
         <fieldset disabled={advising}>
-        {changedTeam && <p role="status">原团队「{prior.name}」v{prior.revision}。更换团队或改用项目角色库，需要重新指定原团队负责的步骤。
+        {prior && !requested && !dirty && <div className="pa-line">
+          <button type="button" onClick={detach}>解除关联并沿用人选</button>
+          <small>仅预填原版本仍符合要求的角色。核对变更并应用后，草稿才会独立于团队。</small>
+        </div>}
+        {changedTeam && <p role="status">原团队「{prior.name}」v{prior.revision}。{unassigned.length?'角色已换版或尚未指定，请逐项核对。':active?'已选新团队，请核对分工。':'将改用项目角色，预览后再确认。'}
           {unassigned.length>0 && <button type="button" onClick={()=>{setPage(0);setQuery(String(unassigned[0]!.ordinal))}}>定位待指定步骤（{unassigned.length}）</button>}</p>}
         {active && <div className="pa-members">{active.definition.members.map(m=><span key={m.name}>
           <b>{m.name}</b> · {m.duty}{m.independent && ' · 独立复核'}{!roles.some(r=>r.name===m.name)&&' · 当前不可用'}</span>)}</div>}
@@ -198,7 +215,7 @@ export function PlanAssignment({ plan, commands, disabled, onEditing, onPlan }: 
                 else next.delete(s.id)
                 setSelection(next)
               }}>
-                <option value="">保留原分工</option>
+                <option value="">{changedTeam&&s.fromTeam?'请指定执行角色':'保留原分工'}</option>
                 {available.map(r=><option value={r.id} key={r.id}>{r.name} · v{r.version}{r.endpoint==='independent'?' · 独立端':''}</option>)}
               </select>}
             {s.models&&<label className="pa-material" style={{flexWrap:'wrap'}}>

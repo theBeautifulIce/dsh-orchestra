@@ -37,6 +37,7 @@ type Props = {
   mode: 'mind' | 'teams'
   leaveGuard: RoleLeaveGuard
   onPlan?: (entry: TeamEntry, mode?:'team-drafts') => void
+  openRun?:(item:import('../../core/role-team.ts').TeamRun,scope:TeamFilter)=>void
   onRole?:(role:string,scope:TeamFilter)=>void; initialFilter?:TeamFilter
   supervision?: import('react').ReactNode
   navigate: (mode: Props['mode'] | 'roles') => void
@@ -44,7 +45,7 @@ type Props = {
 const targetOf = (entry?: TeamEntry) => entry ? { team_id: entry.id, base: entry.revision } : null
 const example = '创建一个开发交付团队，包含产品经理、架构师、开发工程师、测试工程师和交付经理。由测试工程师独立复核，明确每个角色的交付物。'
 
-export function TeamWorkbench({ mode, leaveGuard, navigate, onPlan, supervision, initialFilter, onRole }: Props) {
+export function TeamWorkbench({ mode, leaveGuard, navigate, onPlan, supervision, initialFilter, onRole, openRun }: Props) {
   const mind = mode === 'mind'
   const client = useMemo(() => centerClient(), [])
   const writer = useMemo(() => createApiClient(localPanelBase, createCenterFetcher('role-manager')), [])
@@ -262,6 +263,7 @@ export function TeamWorkbench({ mode, leaveGuard, navigate, onPlan, supervision,
         </div>
         <div className="tm-row tm-foot">
           <button onClick={() => { if (removing) reset(); else { setReview(undefined); setError(''); focus() } }}>{removing ? '取消' : '返回编辑'}</button>
+          {removing&&draft.original&&onPlan&&<button onClick={()=>{const entry=draft.original!;reset();onPlan(entry,'team-drafts')}}>核对关联草稿</button>}
           <button className={removing ? 'tm-danger' : 'tm-primary'} onClick={confirm}>{removing ? '确认删除' : draft.original ? '确认修改' : '确认创建'}</button>
         </div>
       </section> : <>
@@ -293,7 +295,8 @@ export function TeamWorkbench({ mode, leaveGuard, navigate, onPlan, supervision,
             <button className="tm-primary" disabled={!!issue || !!text.trim()} onClick={() => preview(draft.team, draft.original)}>核对团队　→</button>
           </div>
         </section> : <section className="tm-block">
-          <TeamList view={view} mind={mind} scope={listScope} change={changeList}
+          <TeamList writer={writer} openRun={openRun?(item,filter)=>leaveGuard.current?.(()=>openRun(item,filter)):undefined}
+            view={view} mind={mind} scope={listScope} change={changeList}
             onRole={onRole?(id)=>leaveGuard.current?.(()=>onRole(id,listScope)):undefined} onPlan={onPlan && ((entry,origin)=>leaveGuard.current?.(()=>onPlan(entry,origin)))} modify={(entry, action) => {
             if (text.trim() && action !== 'ask') leaveGuard.current?.(() => { setText(''); begin(entry, action) })
             else begin(entry, action)

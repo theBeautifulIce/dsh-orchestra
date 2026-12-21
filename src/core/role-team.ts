@@ -21,6 +21,11 @@ export type TeamDefinition = z.infer<typeof teamDefinition>
 export type TeamMember = TeamDefinition['members'][number]
 export type TeamRole = { id: string; version: number; name: string; brief: string; enabled: boolean }
 export type TeamEntry = { id: string; revision: number; definition: TeamDefinition }
+export type TeamRun = {
+  origin: import('./local-task-center.ts').TaskLedgerOrigin
+  taskId:string;runId:string;title:string;at:string;status:string;team:string;revision:number;actors:string[]
+}
+export type TeamRunPage = { id:string; base:number; items:TeamRun[]; tasks:number; runs:number; more:boolean; page:number }
 export type TeamDirectory = { scope: string; teams: TeamEntry[]; roles: TeamRole[] }
 export type TeamSource = 'manual' | 'assistant' | 'assisted_edit'
 export type TeamOperation = 'create' | 'update' | 'remove'
@@ -34,6 +39,7 @@ const target = { team_id: z.uuid(), base: revision }
 const confirmation = { request_id: z.uuid(), confirmed: z.literal(true), scope }
 export const teamCommand = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('team-list') }),
+  z.strictObject({ action: z.literal('team-runs'), ...target, page:z.number().int().min(1).max(1_000_000) }),
   z.strictObject({ action: z.literal('team-history'), before: z.number().int().positive().optional() }),
   z.strictObject({
     action: z.literal('team-propose'), scope, instruction: z.string().trim().min(1).max(2000),

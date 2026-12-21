@@ -640,6 +640,10 @@ it('runs the role conversation through the registered owner writer and pinned to
     credential=master
     const receipt=await (await post(save)).json()
     expect(receipt).toMatchObject({ok:true,data:{revision:1,source:'assistant',operation:'create'}})
+    const lookup={action:'team-runs',team_id:receipt.data.team_id,base:1,page:1}
+    expect(await (await post(lookup)).json()).toMatchObject({ok:true,data:{tasks:0,runs:0,items:[]}})
+    expect((await post({...lookup,page:-1})).ok).toBe(false)
+    expect((await post(lookup,'task-center')).ok).toBe(false)
     expect((await (await post(save)).json()).data).toEqual(receipt.data)
     expect(f.view().roles).toHaveLength(2)
     const inspect=await handler!(new Request('http://dsh.internal/api/orchestra.request?'+new URLSearchParams({

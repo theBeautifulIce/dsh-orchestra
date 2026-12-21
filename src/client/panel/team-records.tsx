@@ -1,3 +1,6 @@
+import type { ApiClient } from '../api/client.ts'
+import { TeamRuns, type TeamPosition } from './team-runs.tsx'
+import type { TeamRun } from '../../core/role-team.ts'
 import { useState } from 'react'
 import type { TeamDefinition, TeamDirectory, TeamEntry, TeamHistory, TeamReceipt } from '../../core/role-team.ts'
 
@@ -81,8 +84,9 @@ function Assignment({ entry }: { entry: TeamEntry }) {
   </div>
 }
 
-export type TeamFilter={filter:string;status:string;limit:number;id?:string}
+export type TeamFilter={filter:string;status:string;limit:number;id?:string;history?:TeamPosition}
 type ListProps = {
+  writer:ApiClient; openRun?:(item:TeamRun,scope:TeamFilter)=>void
   scope:TeamFilter; change:(next:TeamFilter)=>void; onRole?:(id:string)=>void
   view: TeamDirectory
   mind: boolean
@@ -90,7 +94,7 @@ type ListProps = {
   modify: (entry: TeamEntry, action: 'edit' | 'toggle' | 'remove' | 'ask') => void
 }
 
-export function TeamList({ view, mind, modify, onPlan,scope,change,onRole }: ListProps) {
+export function TeamList({ writer,openRun,view, mind, modify, onPlan,scope,change,onRole }: ListProps) {
   const {filter,status,limit}=scope
   const teams = view.teams.filter(({ id,definition: d }) =>
     (!scope.id||scope.id===id)&&(!status||d.enabled===(status==='enabled'))&&
@@ -112,6 +116,7 @@ export function TeamList({ view, mind, modify, onPlan,scope,change,onRole }: Lis
     {teams.slice(0, limit).map(entry => {
       const { name, enabled, goal, members } = entry.definition
       const unavailable = members.filter(m => m.kind === 'existing' && inactive.has(m.role_id))
+      const history=scope.history?.id===entry.id?scope.history:undefined
       return <article key={entry.id} className="tm-entry">
         <div>
           <h3>{name} <small>v{entry.revision} · {enabled ? '已启用' : '已停用'} · {members.length} 人</small></h3>
@@ -124,6 +129,8 @@ export function TeamList({ view, mind, modify, onPlan,scope,change,onRole }: Lis
           </details>
         </div>
         <div className="tm-actions">
+          {openRun&&<button type="button" aria-expanded={!!history} onClick={()=>change({...scope,history:history?undefined:{id:entry.id,page:1}})}>
+            {history?'收起执行记录':'执行记录'}</button>}
           {onPlan && <button onClick={()=>onPlan(entry,'team-drafts')}>关联草稿</button>}
           {onPlan && enabled && !unavailable.length && <button className="tm-primary" onClick={()=>onPlan(entry)}>用此团队新建任务</button>}
           {mind && <button onClick={() => modify(entry, 'ask')}>主脑调整</button>}
@@ -133,6 +140,9 @@ export function TeamList({ view, mind, modify, onPlan,scope,change,onRole }: Lis
             <button className="tm-link" onClick={() => modify(entry, 'remove')}>删除</button>
           </>}
         </div>
+        {openRun&&history&&<TeamRuns writer={writer} team={entry} position={history}
+          key={entry.revision+'-'+history.page} change={next=>change({...scope,history:next})}
+          open={item=>openRun(item,{...scope,history:{...history,focus:item.runId}})}/>}
       </article>
     })}
     {teams.length > limit && <button onClick={() => change({...scope,limit:limit+10})}>显示更多团队</button>}
