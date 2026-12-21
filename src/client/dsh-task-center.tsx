@@ -318,9 +318,9 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
         }):undefined}
         manageable={(snapshot,origin)=>executionReady(snapshot)&&sourceCanManage(origin)}
         record={row=>roleLeave.current?.(()=>read({origin:row.origin,taskId:row.task_id,runId:row.run_id,nodeRunId:row.node_run_id??undefined}))}
-        open={(row,act,nodeRunId)=>roleLeave.current?.(()=>{
+        open={(row,act,nodeRunId,runId)=>roleLeave.current?.(()=>{
           const action=act?row.task.next_action:undefined
-          const target={origin:row.origin,taskId:row.task_id,runId:action?.run_id??row.task.current_run_id??undefined,
+          const target={origin:row.origin,taskId:row.task_id,runId:action?.run_id??runId??row.task.current_run_id??undefined,
             action,focusHandoff:!!nodeRunId,nodeRunId:nodeRunId??action?.node_run_id??undefined,decisionId:action?.kind==='decision'?action.decision_id??undefined:undefined}
           if(action)beginManage(target)
           else read(target)

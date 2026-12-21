@@ -1,3 +1,4 @@
+import { DeskTimeline, type TimelinePosition } from './desk-timeline.tsx'
 import { useEffect, useRef, useState } from 'react'
 import { globalTaskKey, type GlobalTaskRow } from '../../core/local-task-center.ts'
 import type { TaskLaneFilter } from '../../core/task-workspace.ts'
@@ -8,10 +9,10 @@ import { RunUsageChart } from './run-usage.tsx'
 import { RunMapButton } from './run-map.tsx'
 import { actionLabels, outcome } from './brain-journal.tsx'
 
-export type ScopePosition={order:'latest'|'brain'|'total';page:number;selected?:string}
+export type ScopePosition={order:'latest'|'brain'|'total';page:number;selected?:string;timeline?:TimelinePosition}
 type Props={
   client:ApiClient; apiFor:(id:string)=>ResourcesApi; lane:TaskLaneFilter; query:string
-  label:(row:GlobalTaskRow)=>string; select:(row:GlobalTaskRow,node?:string)=>void
+  label:(row:GlobalTaskRow)=>string; select:(row:GlobalTaskRow,node?:string,run?:string)=>void
   position:ScopePosition; change:(p:ScopePosition)=>void; close:()=>void
 }
 const quantity=(n?:number|null,partial=false)=>n==null?'未回传':(partial?'≥\u00a0':'')+n.toLocaleString('zh-CN')
@@ -73,8 +74,12 @@ export function DeskReceipts({client,apiFor,lane,query,label,select,position,cha
       </div>
       <small>仅统计各任务当前运行，任务总用量已含主脑。按次读取，未计入历史运行及独立团队操作。</small>
       {missing&&<p role="status">统计不完整 · {missing}。</p>}
+      {position.timeline?<DeskTimeline data={data} view={position.timeline} label={label} apiFor={apiFor}
+        change={timeline=>change({order,page,timeline})} visit={(row,run,node)=>select(row,node,run)}
+        close={()=>{change({order,page});requestAnimationFrame(()=>title.current?.parentElement?.parentElement?.querySelector<HTMLButtonElement>('[data-time]')?.focus())}}/>:<>
       <div hidden={!!selected}>
         <div className="tm-row"><h3>每项任务的最近处理</h3>
+          <button type="button" data-time="" onClick={()=>change({order,page,timeline:{history:false,page:1,filter:''}})}>按时间查看全部动作</button>
           <select aria-label="处理记录排序" value={order} onChange={e=>change({order:e.target.value as ScopePosition['order'],page:1})}>
             <option value="latest">最近处理优先</option><option value="brain">主脑用量降序</option><option value="total">任务用量降序</option>
           </select>
@@ -108,6 +113,7 @@ export function DeskReceipts({client,apiFor,lane,query,label,select,position,cha
           <h3>{chosen.task.title} · {label(chosen)}</h3>
           <RunUsageChart journalOpen api={apiFor(chosen.origin.ledger_id)} taskId={chosen.task_id} runId={chosen.task.current_run_id} reload={revision}/>
         </>}
+      </>}
       </>}
     </>}
   </section>

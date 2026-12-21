@@ -23,7 +23,7 @@ export type MindView = { expanded?:string; scope?:ScopePosition; tab:Tab; query:
 export const firstMindView:MindView = {tab:'active',query:'',pages:[]}
 type Props = {
   client:ApiClient; apiFor(id:string):ResourcesApi; view:MindView; setView(next:MindView):void
-  open(row:GlobalTaskRow,act:boolean,nodeRunId?:string):void; record(row:LocatedRecord):void
+  open(row:GlobalTaskRow,act:boolean,nodeRunId?:string,runId?:string):void; record(row:LocatedRecord):void
   manageable(page:GlobalTaskPage,origin:TaskLedgerOrigin):boolean
   roles?:()=>void
   drafts?:()=>void
@@ -137,7 +137,7 @@ export function MindDesk({client,view,setView,open,record,apiFor,manageable,sett
       <button onClick={()=>{reset();setRefresh(n=>n+1)}}>{cursor?'返回首页':'重试'}</button></p>:<>
       {page.unavailable_ledgers>0&&<p role="alert">有 {page.unavailable_ledgers} 个账本暂不可读。当前统计仅含可读取的任务。</p>}
       {view.scope&&tab!=='brain'?<DeskReceipts key={key} apiFor={apiFor} client={client} lane={tab} query={query}
-        label={row=>label(row.origin)} select={(row,id)=>visit(row,false,id)}
+        label={row=>label(row.origin)} select={(row,id,run)=>run?open(row,false,id,run):visit(row,false,id)}
         position={view.scope} change={scope=>setView({...view,scope})}
         close={()=>{setView({...view,scope:undefined});requestAnimationFrame(()=>list.current?.querySelector<HTMLButtonElement>('[data-desk-id="records"]')?.focus())}}/>:<>
       {!records && page.items.length > 0 && <div className="md-usage-bar">
