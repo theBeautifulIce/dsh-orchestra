@@ -27,6 +27,8 @@ dialog.orc-map[open]{display:flex;flex-direction:column;gap:12px}
 .om-node b{display:grid;place-items:center;width:46px;height:27px;border:1px solid #858586;font:700 ${FONT_PX.diagram}px system-ui;color:#171719;background:#fff}
 .om-node span{font-size:13px;max-width:78px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:#fafaf8e8}
 .om-node[data-done=true] b{background:#212124;color:white;border-color:#212124}
+.orc-map .om-rework[aria-pressed=true]{background:#202023;color:white;border-bottom:3px solid #ffeb00}
+.om-node[data-match=true] b{box-shadow:0 -4px #ffce00}
 .om-node[data-linked=true] b{outline:2px solid #cb351c}
 .om-node[aria-pressed=true] b,.om-node:hover b{color:#171719;background:#ffeb00;border-color:#171719}
 .om-detail{display:grid;grid-template-columns:1fr minmax(220px,28%) 1fr;gap:18px}

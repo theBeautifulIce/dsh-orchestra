@@ -9,7 +9,7 @@ import { createResourcesApi } from '../../src/client/api/resources.ts'
 
 function sample():RunMap {
   return {partial:false, steps:['分工','核对','排版','签收'].map((title,i)=>({
-    id:'step'+i, status:'done', title, actor:i===3?'用户':'主编',attempt:1,
+    id:'step'+i,...(i===1&&{revision:true,priorId:'original'}), status:'done', title, actor:i===3?'用户':'主编',attempt:1,
   })),edges:[[1,2],[1,3],[2,4],[3,4]]}
 }
 
@@ -20,6 +20,9 @@ it('measures the critical length across branches without counting reviews as ste
   expect(layers).toHaveLength(3)
   expect(nodes[3]!.before).toEqual([2,3])
   expect(mapMatches(nodes,'主脑').map(n=>n.number)).toEqual([2])
+  expect(mapMatches(nodes,'2–3').map(n=>n.number)).toEqual([2,3])
+  expect(mapMatches(nodes,'3-1')).toEqual([])
+  expect(mapMatches(nodes,'返工').map(n=>n.number)).toEqual([2])
   expect(mapMatches(nodes,'用户').map(n=>n.number)).toEqual([2,4])
   expect(mapMatches(nodes,'04')[0]?.data.title).toBe('签收')
   expect(()=>arrangeRun({...map,edges:[[4,1],...map.edges]})).toThrow()
@@ -56,6 +59,22 @@ it('opens one map for the selected run, replaces adjacent steps, and rejects a f
     await click('.om-detail section:last-child button')
     await click('.om-inspect')
     expect(inspect).toHaveBeenCalledWith('step1',view.findAll('button')[0])
+    await click('button')
+    await view.flush()
+    await click('.om-rework')
+    expect(view.findAll('.om-rework[aria-pressed=true]')).toHaveLength(1)
+    await view.click(view.findAll('button').find(e=>e.textContent==='查看上一版')!)
+    expect(inspect).toHaveBeenLastCalledWith('original',view.findAll('button')[0])
+    await click('button')
+    await view.flush()
+    expect(view.findAll('.om-rework[aria-pressed=true]')).toHaveLength(1)
+    expect(view.findAll('.om-inspect')[0]!.textContent).toContain('核对')
+    await click('button[aria-label="关闭全图"]')
+    await view.rerender(<RunMapButton taskId="t" runId="different" api={api} inspect={inspect}/>)
+    await click('button')
+    await view.flush()
+    expect(view.findAll('.om-rework[aria-pressed=true]')).toHaveLength(0)
+    await click('button[aria-label="关闭全图"]')
     task='other'
     await click('button')
     await view.flush()

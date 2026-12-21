@@ -37,10 +37,19 @@ export function arrangeRun(map: RunMap) {
 }
 export type RunLayout = ReturnType<typeof arrangeRun>
 export type DiagramNode = RunLayout['nodes'][number]
+export function wasReworked(n: DiagramNode) {
+  return !!(n.data.revision || n.data.reworked)
+}
+
 export function mapMatches(nodes: DiagramNode[], query: string) {
   const q = query.trim().toLowerCase()
-  return nodes.filter(({number, data:n}) => !q || (/^\d+$/.test(q)
-    ? number === Number(q)
-    : [n.title,n.actor,n.transfer?.via==='brain'?'主脑':'',n.transfer?.via?'用户':'',n.revision?'返工':'']
-      .some(s=>s.toLowerCase().includes(q))))
+  const interval=/^(\d+)\s*[-–~至]\s*(\d+)$/.exec(q)
+  if(interval)return nodes.filter(n=>n.number>=Number(interval[1])&&n.number<=Number(interval[2]))
+  return nodes.filter(node=>{
+    const {number, data:n}=node
+    return !q || (/^\d+$/.test(q)
+      ? number === Number(q)
+      : [n.title,n.actor,n.transfer?.via==='brain'?'主脑':'',n.transfer?.via?'用户':'',wasReworked(node)?'返工':'']
+        .some(s=>s.toLowerCase().includes(q)))
+  })
 }

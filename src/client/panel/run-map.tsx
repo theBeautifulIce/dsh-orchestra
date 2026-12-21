@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ResourcesApi } from '../api/resources.ts'
 import type { RunMap } from '../../core/run-trace.ts'
 import { operatorStatus } from '../../core/operator-language.ts'
-import { arrangeRun, mapMatches, type DiagramNode, type RunLayout } from './run-map-layout.ts'
+import { arrangeRun, mapMatches, wasReworked, type DiagramNode, type RunLayout } from './run-map-layout.ts'
 import { mapStyles } from './run-map-styles.ts'
 
 type Props = {
@@ -15,10 +15,16 @@ type Props = {
   inspect:(id:string, button:HTMLButtonElement)=>void
 }
 
+type Position={id:string;query:string;only:boolean}
+type Resume={position?:Position;remember:(next:Position)=>void}
+
 export function RunMapButton(props:Props) {
+  const [saved,save]=useState<{api:ResourcesApi;task:string;run:string;position:Position}>()
+  const position=saved?.api===props.api&&saved.task===props.taskId&&saved.run===props.runId?saved.position:undefined
   const trigger = useRef<HTMLButtonElement>(null)
   const [open,setOpen] = useState(false)
   function close(id?:string) {
+    if(!id)save(undefined)
     setOpen(false)
     trigger.current?.focus({preventScroll:true})
     if (id && trigger.current) props.inspect(id,trigger.current)
@@ -26,14 +32,15 @@ export function RunMapButton(props:Props) {
   return <>
     <button type="button" className="task-quiet-button" ref={trigger} aria-haspopup="dialog"
       onClick={()=>setOpen(true)}>{props.label??'全图'}</button>
-    {open && <MapDialog {...props} key={JSON.stringify([props.taskId,props.runId])} close={close}/>}
+    {open && <MapDialog {...props} position={position}
+      remember={position=>save({api:props.api,task:props.taskId,run:props.runId,position})} key={JSON.stringify([props.taskId,props.runId])} close={close}/>}
   </>
 }
 
-function MapDialog({api,taskId,runId,selected,close,onOpenDecision}:Props & {close:(id?:string)=>void}) {
+function MapDialog({api,taskId,runId,selected,close,onOpenDecision,position,remember}:Props & Resume & {close:(id?:string)=>void}) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [request,refresh] = useState(0)
-  const initial = useRef(selected)
+  const initial = useRef(position?.id??selected)
   const [result,setResult] = useState<{api:ResourcesApi; graph?:RunLayout; map?:RunMap; first?:number}>()
   const current = result?.api===api ? result : undefined
   useLayoutEffect(()=>{
@@ -65,7 +72,7 @@ function MapDialog({api,taskId,runId,selected,close,onOpenDecision}:Props & {clo
       <button type="button" aria-label="关闭全图" onClick={()=>close()}>×</button>
     </div>
     {!current?<p role="status">正在读取运行依赖…</p>:current.graph && current.map && current.first
-      ? <Diagram api={api} taskId={taskId} runId={runId} onOpenDecision={onOpenDecision && (id=>{close();onOpenDecision(id)})} graph={current.graph} map={current.map} first={current.first} detail={close}/>
+      ? <Diagram position={position?.id===current.graph.nodes[current.first-1]?.data.id?position:undefined} remember={remember} api={api} taskId={taskId} runId={runId} onOpenDecision={onOpenDecision && (id=>{close();onOpenDecision(id)})} graph={current.graph} map={current.map} first={current.first} detail={close}/>
       : <p role="alert">无法确认此运行的完整步骤。请刷新快照或关闭后查看步骤记录。</p>}
   </dialog>
 }
@@ -89,10 +96,11 @@ function DecisionRecord({api,taskId,runId,onOpenDecision,id}:{id:string}&Decisio
   </div>
 }
 
-function Diagram({graph,map,first,detail,...source}:DecisionProps & {graph:RunLayout;map:RunMap;first:number;detail:(id:string)=>void}) {
+function Diagram({graph,map,first,detail,position,remember,...source}:DecisionProps & Resume & {graph:RunLayout;map:RunMap;first:number;detail:(id:string)=>void}) {
   const [history,setHistory]=useState([first])
   const number=history[history.length-1]!
-  const [q,search]=useState('')
+  const [q,search]=useState(position?.query??'')
+  const [only,filter]=useState(!!position?.only)
   const [scale,zoom]=useState<number>()
   const [evidence,showEvidence]=useState<'basis'|'decision'>()
   const {nodes,width,height,layers}=graph
@@ -101,7 +109,15 @@ function Diagram({graph,map,first,detail,...source}:DecisionProps & {graph:RunLa
   const [size,resize]=useState({w:900,h:360})
   const [offset,scroll]=useState({x:0,y:0})
   const drag=useRef<{x:number;y:number}|null>(null)
-  const hits=useMemo(()=>mapMatches(nodes,q),[nodes,q])
+  const revisions=useMemo(()=>nodes.filter(wasReworked),[nodes])
+  const restricted=only&&revisions.length>0
+  const pool=restricted?revisions:nodes
+  const hits=useMemo(()=>mapMatches(pool,q),[pool,q])
+  const matched=useMemo(()=>new Set(hits),[hits])
+  function inspectVersion(id:string) {
+    remember({id:item.id,query:q,only:restricted})
+    detail(id)
+  }
   const decisions=useMemo(()=>nodes.filter(n=>n.data.transfer?.via || n.data.actor==='用户'),[nodes])
   const transfers=decisions.filter(n=>n.data.transfer?.via)
   const via=item.transfer?.via
@@ -152,7 +168,7 @@ function Diagram({graph,map,first,detail,...source}:DecisionProps & {graph:RunLa
   return <>
     <div className="om-tools">
       <strong>{nodes.length} 步　/　{map.edges.length} 条依赖{!map.partial && '　/　最长 '+layers.length+' 步'}</strong>
-      <input type="search" aria-label="全图搜索" placeholder="编号、步骤、角色或主脑" value={q} maxLength={100}
+      <input type="search" aria-label="全图搜索" placeholder="编号、区间 1–50、步骤或角色" value={q} maxLength={100}
         onChange={e=>search(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing){e.preventDefault();cycle(hits,e.shiftKey?-1:1)}}}/>
       <button type="button" disabled={!hits.length} onClick={()=>cycle(hits,-1)} aria-label="上一匹配">←</button>
       <span role="status">{hits.length?(hits.includes(active)?(hits.indexOf(active)+1)+' / ':'共 ')+hits.length:'无匹配'}</span>
@@ -160,11 +176,19 @@ function Diagram({graph,map,first,detail,...source}:DecisionProps & {graph:RunLa
     </div>
     {map.partial && <b role="status">依赖记录不完整，仅画已确认的连线。</b>}
     <div className="om-controls">
+      {!!revisions.length && <button className="om-rework" type="button" aria-pressed={restricted}
+        onClick={()=>{
+          if(!restricted){
+            const found=mapMatches(revisions,q)
+            if(found.length&&!found.includes(active))select(found[0]!.number)
+          }
+          filter(!restricted)
+        }}>仅返工 · {revisions.length}</button>}
       {decisions.length>0 && <button type="button" onClick={()=>cycle(decisions,1)}>定位决策 · {decisions.length}</button>}
       {nodes.length>60 && <select aria-label="定位区间" value={Math.floor((number-1)/50)} onChange={e=>select(Number(e.target.value)*50+1)}>
         {Array.from({length:Math.ceil(nodes.length/50)},(_,i)=><option value={i} key={i}>{i*50+1}–{Math.min(i*50+50,nodes.length)} 步</option>)}
       </select>}
-      <small>黑色完成 · 黄色选中 · 红线直接依赖 · 虚线返工</small>
+      <small>{restricted?'只匹配返工步骤，保留上下游连线':'黑色完成 · 黄色选中 · 红线直接依赖 · 虚线返工'}</small>
       <div className="om-zoom"><button type="button" disabled={ratio<=.55} onClick={()=>zoom(Math.max(.55,ratio-.2))} aria-label="缩小">−</button>
       <button type="button" onClick={()=>{zoom(scale===0?undefined:0);select(number)}}>{scale===0?'恢复阅读':'适应画布'}</button>
       <button type="button" disabled={ratio>=2} onClick={()=>zoom(Math.min(2,ratio+.2))} aria-label="放大">＋</button></div>
@@ -213,11 +237,11 @@ function Diagram({graph,map,first,detail,...source}:DecisionProps & {graph:RunLa
         </div>}
         {nodes.map(n=>{
           if(n.x<startX||n.x>endX||n.y<startY||n.y>endY)return null
-          const d=n.data,name=label(n)+' '+d.title+' · '+d.actor+' · '+operatorStatus(d.status)
+          const d=n.data,name=label(n)+' '+d.title+' · '+d.actor+' · '+operatorStatus(d.status)+(wasReworked(n)?' · 有返工记录':'')
           return <button type="button" key={n.number} className="om-node" aria-label={name} title={name}
-            aria-pressed={n===active} data-linked={nearby.has(n.number)} data-done={d.status==='done'}
+            aria-pressed={n===active} data-match={restricted&&matched.has(n)} data-linked={nearby.has(n.number)} data-done={d.status==='done'}
             style={{left:n.x*ratio,top:n.y*ratio,transform:'translate(-50%,-50%) scale('+ratio+')'}}
-            onClick={()=>select(n.number)}><b>{label(n)}</b><span>{d.actor==='用户'?'用户':d.revision?'返工 · '+d.title:d.title}</span></button>
+            onClick={()=>select(n.number)}><b>{label(n)}</b><span>{d.actor==='用户'?'用户':d.revision?'返工 · '+d.title:d.reworked?'曾返工 · '+d.title:d.title}</span></button>
         })}
       </div>
     </div>
@@ -227,9 +251,10 @@ function Diagram({graph,map,first,detail,...source}:DecisionProps & {graph:RunLa
     <div className="om-detail">
       {adjacent('直接前置',active.before)}
       <section aria-live="polite">
-        <button className="om-inspect" type="button" onClick={()=>detail(item.id)}>查看步骤详情 ↗
+        <button className="om-inspect" type="button" onClick={()=>inspectVersion(item.id)}>查看步骤详情 ↗
           <strong>{label(active)} · {item.title}</strong>
-          {item.actor}　{operatorStatus(item.status)}{item.revision?' · 返工':''}{item.attempt>1?' · 第 '+item.attempt+' 次':''}</button>
+          {item.actor}　{operatorStatus(item.status)}{item.revision?' · 返工':item.reworked?' · 曾返工':''}{item.attempt>1?' · 第 '+item.attempt+' 次':''}</button>
+        {item.priorId && <button type="button" onClick={()=>inspectVersion(item.priorId!)}>{item.revision?'查看上一版':'查看上次执行'}</button>}
         {history.length>1 && <button type="button" onClick={()=>{setHistory(h=>h.slice(0,-1));showEvidence(undefined)}}>← 上一步</button>}
       </section>
       {adjacent('交接去向',active.after)}

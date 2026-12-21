@@ -5,6 +5,8 @@ export const traceGroupSize = 6
 export type MapStep = Pick<TraceRef, 'id'|'title'|'actor'|'status'|'attempt'> & {
   agent?: boolean; model?: string
   revision?: boolean
+  reworked?: boolean
+  priorId?: string
   transfer?: AssignmentTransfer
 }
 export type RunMap = {

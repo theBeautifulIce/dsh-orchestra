@@ -233,7 +233,10 @@ export function readRunTraceInTx(ctx:ReadCtx,q:TraceQuery,waiting?: (id:string)=
         steps: order.map(n => {
           const { id, title, actor, status, attempt } = ref(n, 'dependency')
           const transfer = verify && candidates.has(id) ? transferFor(n, verify) : undefined
-          return { id, title, actor, status, attempt, agent:n.node_type==='agent', ...(models?.has(id)&&{model:models.get(id)}), ...(n.rework && {revision:true}), ...(transfer && {transfer}) }
+          const versions=histories.get(n.node_id)!
+          const priorId=versions[versions.indexOf(n)-1]?.node_run_id
+          return { id, title, actor, status, attempt, ...(q.map==='full'&&priorId&&{priorId}),
+            ...(!n.rework&&versions.some(v=>v.rework)&&{reworked:true}),agent:n.node_type==='agent', ...(models?.has(id)&&{model:models.get(id)}), ...(n.rework && {revision:true}), ...(transfer && {transfer}) }
         }),
         edges: edges.flatMap<[number,number]>(edge => {
           const from = rank.get(edge.from), to = rank.get(edge.to)

@@ -1,3 +1,4 @@
+import { readRunTrace } from '../../src/service/queries/run-trace.ts'
 import { createReworkPlanningHost } from '../../src/service/rework-planning.ts'
 import { expect, it } from 'vitest'
 import { sha256Hex } from '../../src/core/canonical.ts'
@@ -66,6 +67,9 @@ it('human targeted revision preserves v1 and old terminal attempt, binds exact a
     expect(() => host.request(body, 'human:intruder', NOW)).toThrow(/operation_id/)
     expect(db.raw.prepare("SELECT status,attempt FROM node_runs WHERE node_run_id='a1'").get()).toMatchObject({ status: 'done', attempt: 1 })
     expect(db.raw.prepare('SELECT attempt,origin_node_run_id FROM node_runs WHERE node_run_id=?').get(request.new_node_run_id!)).toMatchObject({ attempt: 2, origin_node_run_id: 'a1' })
+    const trace=readRunTrace(db,{run_id:request.run_id,node_run_id:request.new_node_run_id!,map:'full'}).data
+    expect(trace.map?.steps.filter(s=>s.revision)).toEqual([expect.objectContaining({id:request.new_node_run_id,priorId:'a1'})])
+    expect(readRunTrace(db,{run_id:request.run_id,node_run_id:'a1'}).data).toMatchObject({selected:'a1',current:request.new_node_run_id,later:request.new_node_run_id})
     const newHash = complete(db, request)
     host.recover(LATER)
     const pending = host.get(request.request_id, OWNER).item.request

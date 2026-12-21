@@ -1,3 +1,4 @@
+import { readRunTrace } from '../../src/service/queries/run-trace.ts'
 import { appendNodeRunEvent } from '../../src/infra/db/ledger.ts'
 import { afterEach, describe, expect, it } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -124,6 +125,11 @@ describe('version-bound rework runtime',() => {
   try {
    expect(()=>withTx(reopened,tx=>authorizeReworkRuntime(tx,secret,req,now))).toThrow()
    expect(reopened.raw.prepare("SELECT replacement_node_run_id FROM node_runs WHERE node_run_id='a'").get()?.replacement_node_run_id).toBe(fresh)
+   const trace=readRunTrace(reopened,{run_id:'r',map:'full',node_run_id:fresh}).data
+   expect(trace.map?.steps.find(s=>s.id===fresh)).toMatchObject({priorId:'a'})
+   // This low-level fixture does not write the coordinator's rework_attempts receipt.
+   expect(trace.map?.steps.filter(s=>s.revision||s.reworked)).toHaveLength(0)
+   expect(readRunTrace(reopened,{run_id:'r',node_run_id:'a'}).data).toMatchObject({selected:'a',current:fresh,later:fresh})
    expect(reopened.raw.prepare("SELECT count(*) n FROM node_runs WHERE node_id='a'").get()?.n).toBe(2)
   } finally {reopened.raw.close()}
  })
