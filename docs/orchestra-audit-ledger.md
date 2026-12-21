@@ -847,3 +847,9 @@ G1–G5 签署依赖的专项从 `01b3571` 开始。候选范围、默认联检�
 | 轮次 | 候选 | 结论 | P0 | P1 | P2 |
 | --- | --- | --- | --- | --- | --- |
 | [第 1 轮](audits/S6-readme-independent-audit-round1.md) | 9cab5037 | 通过 | 0 | 0 | 0 |
+
+### REL214 · Orchestra 0.2.14 正式版发布候选
+
+| 轮次 | 候选 | 结论 | P0 | P1 | P2 |
+| --- | --- | --- | --- | --- | --- |
+| [第 1 轮](audits/S6-orchestra-0.2.14-release-independent-audit-round1.md) | a7261f53 | 通过 | 0 | 0 | 0 |
