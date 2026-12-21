@@ -31,5 +31,7 @@ export const assignmentStyles = `
 .plan-assign .pa-diff .pa-line b{border-bottom:2px solid currentColor}
 .plan-assign footer{margin-top:8px;position:sticky;bottom:0;padding-block:10px;background:var(--pa-paper);border-top:1px solid var(--pa-line)}
 .plan-assign :focus-visible{outline:2px solid currentColor;outline-offset:2px}
+@container plan-assign (max-width:900px){.plan-assign footer{position:static}}
+@media(max-height:650px){.plan-assign footer{position:static}}
 @container plan-assign (max-width:470px){.plan-assign .pa-steps li{grid-template-columns:minmax(0,1fr)}.plan-assign .pa-primary{width:100%}}
 `
