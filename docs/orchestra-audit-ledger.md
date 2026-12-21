@@ -635,3 +635,11 @@ G1–G5 签署依赖的专项从 `01b3571` 开始。候选范围、默认联检�
 | [第 1 轮](audits/S6-runmap-independent-audit-round1.md) | d2b523a6 | 未通过 | 0 | 0 | 4 |
 | [第 2 轮](audits/S6-runmap-independent-audit-round2.md) | d03feff1 | 通过 | 0 | 0 | 1 |
 | [第 3 轮](audits/S6-runmap-independent-audit-round3.md) | d794dbea | 通过 | 0 | 0 | 0 |
+
+### METER · 用量与执行明细
+
+| 轮次 | 候选 | 结论 | P0 | P1 | P2 |
+| --- | --- | --- | --- | --- | --- |
+| [第 1 轮](audits/S6-meter-independent-audit-round1.md) | 79941eb9 | 未通过 | 0 | 0 | 3 |
+| [第 2 轮](audits/S6-meter-independent-audit-round2.md) | ed04c388 | 未通过 | 0 | 0 | 1 |
+| [第 3 轮](audits/S6-meter-independent-audit-round3.md) | f4940bd7 | 通过 | 0 | 0 | 0 |
