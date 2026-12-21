@@ -31,7 +31,7 @@ import { PANEL_THEME_CSS } from './panel/panel-theme.ts'
 import { ApprovalRegister } from './panel/approval-register.tsx'
 import { RecordTabs, RecordList, type ReadingPosition, resultTabs, approvalTabs, type ApprovalTab } from './panel/operator-records.tsx'
 import { DecisionInbox } from './panel/decision-inbox.tsx'
-import { GlobalOverview } from './panel/global-overview.tsx'
+import { GlobalOverview, type OverviewMark } from './panel/global-overview.tsx'
 import { describeDecision } from '../core/decision-display.ts'
 import { operatorStatus } from '../core/operator-language.ts'
 import { formatTaskDate } from './panel/task-run-steps.tsx'
@@ -111,6 +111,7 @@ function ManageTarget({target,backLabel,onBack,onRead,clientCommands}:{target:Ta
 }
 export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,clientCommands,receiptNavigation}:{sourceFetcher?:FetchLike;resourceSources?:ResourceSource[];initialLocation?:PanelReceiptLocation;clientCommands?:ClientCommandReservations;receiptNavigation?:import('./dsh-panel-navigation.ts').ReceiptNavigationControl}){
  const client=useMemo(()=>centerClient(),[]),api=useMemo(()=>createResourcesApi(client),[client]);const [page,setPage]=useState<GlobalTaskPage>(EMPTY),[query,setQuery]=useState(''),[search,setSearch]=useState(''),[workspace,setWorkspace]=useState(''),[archived,setArchived]=useState<boolean | 2>(false),[cursor,setCursor]=useState<string>(),[decisionCursor,setDecisionCursor]=useState<string>(),[route,setRoute]=useState<GlobalTaskView>('tasks'),[pending,setPending]=useState(true),[error,setError]=useState(''),[version,setVersion]=useState(0),[readTarget,setReadTarget]=useState<Target>(),[manage,setManage]=useState<Target>(),[receiptError,setReceiptError]=useState(''),[pageNotice,setPageNotice]=useState('')
+ const [overviewMark,saveOverview]=useState<OverviewMark>()
  const [reading,saveReading]=useState<{list:string;position:ReadingPosition}>()
  const [catalogBookmark,saveCatalog]=useState<CatalogBookmark>()
  const roleLeave=useRef<((go:()=>void,keep?:()=>void)=>void)|undefined>(undefined)
@@ -159,7 +160,7 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
  // Only the visible list owns the active cursor. Pause global scans while a
  // detail/management surface is open; resume the current list on return.
  useEffect(()=>{
-   if(!readTarget&&!manage&&page.captured_at)saveReading(undefined)
+   if(!readTarget&&!manage&&page.captured_at){saveReading(undefined);saveOverview(undefined)}
  },[readTarget,manage,page])
  useEffect(()=>{if(hidden||resourceRoute||showRoles||manage||sourceRoute||readTarget||showArchive)return;let live=true;let timer:ReturnType<typeof setTimeout>|undefined;const abort=new AbortController()
   async function load(){setPending(true);let failed=false
@@ -233,6 +234,7 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
    navigateNow(next,lane)
  }
  function navigateNow(next: PanelRoute, lane?: 'attention') {
+   saveOverview(undefined)
    saveCatalog(undefined)
    saveReading(undefined)
    setFilterOpen(false)
@@ -333,7 +335,7 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
  </div>
  return <PanelShell rolesEnabled activeRoute={directory==='mind'?'mind':route} onNavigate={navigate} serviceConnected={confirmedIndex} snapshotStale={!!error || unreadableIndex} streamStatus="polling">
  <style>{TASK_WORKSPACE_CSS}</style><style>{css}</style>
- {showArchive?<LegacyArchive backLabel={backLabel} onClose={()=>{dismissReceipt();setShowArchive(false)}}/>:readTarget?<ReadTarget backLabel={backLabel} key={JSON.stringify([readTarget.origin.ledger_id,readTarget.taskId,readTarget.runId,readTarget.decisionId,readTarget.nodeRunId])} target={readTarget} onBack={()=>{dismissReceipt();setReadTarget(undefined)}} onManage={(runId,action)=>beginManage({...readTarget,runId:runId??readTarget.runId,action:action??readTarget.action})}/>:route==='overview'?<GlobalOverview apiFor={apiFor} page={page} error={error} pending={pending} hasSource={!!sourceFetcher} onRetry={()=>setRefreshNonce(n=>n+1)} onNavigate={navigateFromOverview} onOpen={open} originLabel={originLabel}>
+ {showArchive?<LegacyArchive backLabel={backLabel} onClose={()=>{dismissReceipt();setShowArchive(false)}}/>:readTarget?<ReadTarget backLabel={backLabel} key={JSON.stringify([readTarget.origin.ledger_id,readTarget.taskId,readTarget.runId,readTarget.decisionId,readTarget.nodeRunId])} target={readTarget} onBack={()=>{dismissReceipt();setReadTarget(undefined)}} onManage={(runId,action)=>beginManage({...readTarget,runId:runId??readTarget.runId,action:action??readTarget.action})}/>:route==='overview'?<GlobalOverview resume={overviewMark} remember={mark=>{saveOverview(mark);setPage(EMPTY);setPending(true)}} apiFor={apiFor} page={page} error={error} pending={pending} hasSource={!!sourceFetcher} onRetry={()=>setRefreshNonce(n=>n+1)} onNavigate={navigateFromOverview} onOpen={open} originLabel={originLabel}>
    {receiptError && <p role="alert">{receiptError}</p>}
    {engineNotice && <p role="status">{engineNotice}</p>}
    {coverageNotice}

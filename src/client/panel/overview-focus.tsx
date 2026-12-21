@@ -1,5 +1,5 @@
 import { FONT_PX } from './tokens.ts'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ResourcesApi } from '../api/resources.ts'
 import type { TaskNextAction, TaskSummary } from '../api/types.ts'
 import { flowFocusTargets, type FlowStep } from '../../core/task-flow-summary.ts'
@@ -9,10 +9,13 @@ import { RunUsageChart } from './run-usage.tsx'
 import { formatTaskDate } from './task-run-steps.tsx'
 
 type Select = (taskId:string,trigger:HTMLButtonElement,runId?:string,action?:TaskNextAction)=>void
-type Props = {task:TaskSummary; api:ResourcesApi; runId:string; select:Select; reload:number}
+export type HistoryMark = {run:string;cursor?:string}
+type Props = {resume?:HistoryMark; remember?:(mark:HistoryMark)=>void;task:TaskSummary; api:ResourcesApi; runId:string; select:Select; reload:number}
 
-function History({task,select,api}:Props) {
-  const [cursor,page]=useState<string>()
+function History({task,select,api,resume,remember}:Props) {
+  const [cursor,page]=useState(resume?.cursor)
+  const anchor=useRef(resume?.run)
+  const [missing,setMissing]=useState(false)
   const [runs,setRuns]=useState<Awaited<ReturnType<ResourcesApi['listRuns']>>['data']>()
   const [error,fail]=useState(false)
   const [retry,again]=useState(0)
@@ -20,17 +23,28 @@ function History({task,select,api}:Props) {
     const abort=new AbortController()
     setRuns(undefined)
     fail(false)
+    setMissing(false)
     void api.listRuns({task_id:task.task_id,limit:5,cursor},abort.signal).then(({data})=>{
       if(abort.signal.aborted)return
       if(data.items.some(run=>run.task_id!==task.task_id))throw Error()
+      if(anchor.current&&!data.items.some(run=>run.run_id===anchor.current)){
+        anchor.current=undefined
+        setMissing(true)
+      }
       setRuns(data)
     }).catch(()=>{if(!abort.signal.aborted)fail(true)})
     return ()=>abort.abort()
   },[api,task.task_id,cursor,retry])
   return <div className="of-history" aria-label="运行历史">
-    {error?<p role="alert">运行记录读取失败 <button onClick={()=>{page(undefined);again(v=>v+1)}}>重新读取</button></p>
-      :!runs?<p role="status">正在读取运行记录…</p>:!runs.items.length?<p>未查询到运行记录</p>
-      :runs.items.map(run=><button type="button" key={run.run_id} onClick={e=>select(task.task_id,e.currentTarget,run.run_id)}>
+    {missing&&<p role="status">原运行已不在此页，请重新选择。</p>}
+    {error?<p role="alert">运行记录读取失败 <button type="button" onClick={()=>{anchor.current=undefined;page(undefined);again(v=>v+1)}}>重新读取</button></p>
+      :!runs?<p role="status">正在读取运行记录…</p>:!runs.items.length?(!missing&&<p>此页暂无运行记录</p>)
+      :runs.items.map(run=><button type="button" key={run.run_id} ref={button=>{
+          if(button&&run.run_id===anchor.current){anchor.current=undefined;button.focus();button.scrollIntoView?.({block:'nearest'})}
+        }} onClick={e=>{
+          remember?.({run:run.run_id,cursor})
+          select(task.task_id,e.currentTarget,run.run_id)
+        }}>
         <span>{run.run_id===task.current_run_id?'当前运行':'历史运行'} · {formatTaskDate(run.started_at??run.created_at)}</span>
         <b>{run.workflow_version!=null?'流程 v'+run.workflow_version:'版本未记录'}　›</b>
       </button>)}
@@ -43,7 +57,7 @@ const owner=(step:FlowStep)=>step.node_type==='approval'?'用户':step.actor||'�
 
 export function FocusRun(props:Props){
   const {api,task,runId,select,reload}=props
-  const [tab,setTab]=useState<'brain'|'history'>()
+  const [tab,setTab]=useState<'brain'|'history'|undefined>(props.resume?'history':undefined)
   const flow=task.flow?.run_id===runId?task.flow:undefined
   const steps=flow?.steps.filter(s=>s.run_id===runId)??[]
   const focus=flowFocusTargets(steps)

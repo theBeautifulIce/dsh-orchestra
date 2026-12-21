@@ -1,4 +1,4 @@
-import { FocusRun } from './overview-focus.tsx'
+import { FocusRun, type HistoryMark } from './overview-focus.tsx'
 import type { ResourcesApi } from '../api/resources.ts'
 import type { ReactNode } from 'react'
 import { globalTaskKey, hasReadableTaskIndex, type GlobalTaskPage, type GlobalTaskRow, type TaskLedgerOrigin } from '../../core/local-task-center.ts'
@@ -9,7 +9,14 @@ import { AttentionSignal, OverviewTask, Shortcut } from './overview-screen.tsx'
 import type { PanelRoute } from './shell.tsx'
 import { formatTaskDate } from './task-run-steps.tsx'
 
+export type OverviewMark = {owner:string;mark:HistoryMark}
+function scope(row:GlobalTaskRow){
+  const {workspace_id,session_id,source_state,read_only}=row.origin
+  return JSON.stringify([globalTaskKey(row),workspace_id,session_id,row.task.current_run_id,source_state,!!read_only])
+}
 type Props = {
+  resume?:OverviewMark
+  remember:(saved:OverviewMark)=>void
   apiFor: (id:string)=>ResourcesApi
   page: GlobalTaskPage
   error: string
@@ -25,7 +32,7 @@ const sections: readonly [TaskLane, string][] = [
   ['attention', '待处理任务'], ['running', '正在推进'], ['upcoming', '等待执行'], ['finished', '最近结束的任务'],
 ]
 
-export function GlobalOverview({ apiFor, page, error, pending, hasSource, onRetry, onNavigate, onOpen, originLabel, children }: Props) {
+export function GlobalOverview({ resume,remember,apiFor, page, error, pending, hasSource, onRetry, onNavigate, onOpen, originLabel, children }: Props) {
   const confirmed = hasReadableTaskIndex(page) && !error
   const lead=confirmed ? (['attention','running'] as const).map(lane=>page.items.find(({task})=>
     task.lane===lane&&task.current_run_id&&task.flow?.run_id===task.current_run_id)).find(Boolean) : undefined
@@ -72,7 +79,8 @@ export function GlobalOverview({ apiFor, page, error, pending, hasSource, onRetr
       {lead?.task.current_run_id&&<section className="overview-priority" aria-label="重点任务">
         <OverviewTask task={lead.task} originLabel={originLabel(lead.origin)}
           onSelect={(_taskId,_button,runId,action)=>onOpen(lead,runId,action)}/>
-        <FocusRun key={JSON.stringify([globalTaskKey(lead),lead.task.current_run_id,lead.origin.read_only,lead.origin.source_state])}
+        <FocusRun key={scope(lead)} resume={resume?.owner===scope(lead)?resume.mark:undefined}
+          remember={mark=>remember({owner:scope(lead),mark})}
           task={lead.task} api={apiFor(lead.origin.ledger_id)} runId={lead.task.current_run_id}
           select={(_taskId,_button,runId,action)=>onOpen(lead,runId,action)} reload={lead.task.flow!.as_of_seq}/>
       </section>}
