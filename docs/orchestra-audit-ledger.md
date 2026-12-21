@@ -720,3 +720,9 @@ G1–G5 签署依赖的专项从 `01b3571` 开始。候选范围、默认联检�
 | 轮次 | 候选 | 结论 | P0 | P1 | P2 |
 | --- | --- | --- | --- | --- | --- |
 | [第 1 轮](audits/S6-runreview-independent-audit-round1.md) | 60bb86d8 | 通过 | 0 | 0 | 0 |
+
+### REGFIX · 整库回归修正
+
+| 轮次 | 候选 | 结论 | P0 | P1 | P2 |
+| --- | --- | --- | --- | --- | --- |
+| [第 1 轮](audits/S6-regfix-independent-audit-round1.md) | 5847b768 | 通过 | 0 | 0 | 0 |
