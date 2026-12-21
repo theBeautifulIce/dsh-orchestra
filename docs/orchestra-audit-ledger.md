@@ -726,3 +726,10 @@ G1–G5 签署依赖的专项从 `01b3571` 开始。候选范围、默认联检�
 | 轮次 | 候选 | 结论 | P0 | P1 | P2 |
 | --- | --- | --- | --- | --- | --- |
 | [第 1 轮](audits/S6-regfix-independent-audit-round1.md) | 5847b768 | 通过 | 0 | 0 | 0 |
+
+### SUPERVISION · 交接核对审批
+
+| 轮次 | 候选 | 结论 | P0 | P1 | P2 |
+| --- | --- | --- | --- | --- | --- |
+| [第 1 轮](audits/S6-supervision-independent-audit-round1.md) | 5e9ba720 | 未通过 | 0 | 1 | 1 |
+| [第 2 轮](audits/S6-supervision-independent-audit-round2.md) | 88b3efc3 | 通过 | 0 | 0 | 0 |
