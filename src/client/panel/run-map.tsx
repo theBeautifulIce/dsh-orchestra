@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { ApiError } from '../api/client.ts'
 import type { ResourcesApi } from '../api/resources.ts'
 import type { RunMap } from '../../core/run-trace.ts'
 import { operatorStatus } from '../../core/operator-language.ts'
@@ -41,7 +42,7 @@ function MapDialog({api,taskId,runId,selected,close,onOpenDecision,position,reme
   const dialog = useRef<HTMLDialogElement>(null)
   const [request,refresh] = useState(0)
   const initial = useRef(position?.id??selected)
-  const [result,setResult] = useState<{api:ResourcesApi; graph?:RunLayout; map?:RunMap; first?:number; original?:string}>()
+  const [result,setResult] = useState<{api:ResourcesApi; notice?:string; graph?:RunLayout; map?:RunMap; first?:number; original?:string}>()
   const current = result?.api===api ? result : undefined
   useLayoutEffect(()=>{
     const el=dialog.current!
@@ -56,6 +57,10 @@ function MapDialog({api,taskId,runId,selected,close,onOpenDecision,position,reme
       if (controller.signal.aborted) return
       if (data.run_id!==runId || data.task_id!==taskId || !data.map || data.map.steps.length!==data.total)
         throw Error('wrong source')
+      if(data.total===0 && !data.map.partial && !data.map.edges.length){
+        setResult({api,notice:'此运行尚无步骤记录。步骤生成后可刷新快照。'})
+        return
+      }
       const graph=arrangeRun(data.map)
       const id=initial.current
       const exact=id&&graph.nodes.find(n=>n.data.id===id)
@@ -63,10 +68,17 @@ function MapDialog({api,taskId,runId,selected,close,onOpenDecision,position,reme
       if(!graph.nodes[first-1]||id&&!exact&&(data.selected!==id||data.current!==graph.nodes[first-1]!.data.id))
         throw Error('unknown step')
       setResult({api,graph,map:data.map,first,original:exact?undefined:id})
-    })().catch(()=>{if(!controller.signal.aborted)setResult({api})})
+    })().catch(error=>{
+      if(controller.signal.aborted)return
+      const code=error instanceof ApiError?error.code:undefined
+      const notice=code==='RANGE_TOO_LARGE'?'记录数量超出全图读取范围。请关闭全图，按步骤查阅执行记录。'
+        : code==='NOT_FOUND'?'未找到可查看的运行或步骤。请返回任务核对所选运行。'
+        : '无法确认此运行的完整步骤。请刷新快照或关闭后查看步骤记录。'
+      setResult({api,notice})
+    })
     return ()=>controller.abort()
   },[api,taskId,runId,request])
-  return <dialog ref={dialog} className="orc-map" aria-label="执行流程 · 全图"
+  return <dialog ref={dialog} className="orc-map" data-notice={current?.notice?true:undefined} aria-label="执行流程 · 全图"
     onKeyDown={e=>{if(e.key==='Escape'){e.stopPropagation();e.preventDefault();close()}}}
     onCancel={e=>{e.preventDefault();close()}}>
     <style>{mapStyles}</style>
@@ -76,7 +88,7 @@ function MapDialog({api,taskId,runId,selected,close,onOpenDecision,position,reme
     </div>
     {!current?<p role="status">正在读取运行依赖…</p>:current.graph && current.map && current.first
       ? <Diagram original={current.original} position={position?.id===current.graph.nodes[current.first-1]?.data.id?position:undefined} remember={remember} api={api} taskId={taskId} runId={runId} onOpenDecision={onOpenDecision && (id=>{close();onOpenDecision(id)})} graph={current.graph} map={current.map} first={current.first} detail={close}/>
-      : <p role="alert">无法确认此运行的完整步骤。请刷新快照或关闭后查看步骤记录。</p>}
+      : <p role="alert">{current.notice}</p>}
   </dialog>
 }
 
@@ -178,6 +190,7 @@ function Diagram({graph,map,first,original,detail,position,remember,...source}:D
   const startY=(offset.y-top)/ratio-70,endY=startY+size.h/ratio+140
   const nearby=new Set([...active.before,...active.after])
   const transfer=item.transfer
+  const unconfirmed=!!via && !transfer?.resolution
   const anchor=active.x*ratio+left-offset.x
   const dock=Math.max(4,Math.min(size.w-198,anchor-48))
   const label=(n:DiagramNode)=>String(n.number).padStart(2,'0')
@@ -217,7 +230,8 @@ function Diagram({graph,map,first,original,detail,position,remember,...source}:D
       {nodes.length>60 && <select aria-label="定位区间" value={Math.floor((number-1)/50)} onChange={e=>select(Number(e.target.value)*50+1)}>
         {Array.from({length:Math.ceil(nodes.length/50)},(_,i)=><option value={i} key={i}>{i*50+1}–{Math.min(i*50+50,nodes.length)} 步</option>)}
       </select>}
-      <small>{restricted?'只匹配返工步骤，保留上下游连线':'黑色完成 · 黄色选中 · 红线直接依赖 · 虚线返工'}</small>
+      <small>{restricted?'只匹配返工步骤，保留上下游连线':'黑色完成 · 黄色选中 · 红线直接依赖 · 虚线返工'}
+          {unconfirmed && ' · 点线表示未查到用户决定'}</small>
       <div className="om-zoom"><button type="button" disabled={ratio<=.55} onClick={()=>zoom(Math.max(.55,ratio-.2))} aria-label="缩小">−</button>
       <button type="button" onClick={()=>{zoom(scale===0?undefined:0);select(number)}}>{scale===0?'恢复阅读':'适应画布'}</button>
       <button type="button" disabled={ratio>=2} onClick={()=>zoom(Math.min(2,ratio+.2))} aria-label="放大">＋</button></div>
@@ -241,7 +255,9 @@ function Diagram({graph,map,first,original,detail,position,remember,...source}:D
       }}>
       <div style={{position:'relative',width:width*ratio,height:height*ratio,marginLeft:left,marginTop:top}}>
         <svg aria-hidden="true" style={{position:'absolute',left:offset.x-left,top:offset.y-top,pointerEvents:'none'}} width={size.w} height={size.h}>
-          {via && <path d={`M${anchor} ${(active.y-7)*ratio+top-offset.y} h${-31*ratio} V47 H${dock+43} v-10 m-4 5 l4 -5 4 5 M${dock+86} 21h24 m-5 -4l5 4 -5 4`} fill="none" stroke="#bd381b" strokeWidth="2"/>}
+          {via && <path d={`M${anchor} ${(active.y-7)*ratio+top-offset.y} h${-31*ratio} V47 H${dock+43} v-10 m-4 5 l4 -5 4 5`} fill="none" stroke="#bd381b" strokeWidth="2"/>}
+          {via && <path d={`M${dock+86} 21h24 m-5 -4l5 4 -5 4`} fill="none" stroke="#bd381b" strokeWidth="2"
+            strokeDasharray={unconfirmed?'2 3':undefined}/>}
           <g transform={'translate('+(left-offset.x)+' '+(top-offset.y)+') scale('+ratio+')'}>
             {map.edges.map(([from,to])=>{
               const a=nodes[from-1]!,b=nodes[to-1]!

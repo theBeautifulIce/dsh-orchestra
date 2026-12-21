@@ -36,8 +36,10 @@ it('opens one map for the selected run, replaces adjacent steps, and rejects a f
   vi.stubGlobal('ResizeObserver',class {observe(){} disconnect(){}})
   const snapshot=sample()
   snapshot.steps[1]!.title='主编 · 核对'
-  let task='t'
-  const host=createFakeService(({params})=>({ok:true,data:{
+  let task='t',failure=''
+  const host=createFakeService(({params})=>failure
+    ? {ok:false,error:{code:failure,message:'private',retryable:false}}
+    : ({ok:true,data:{
     task_id:task,run_id:params.get('run_id'),map:params.get('map')==='full'?snapshot:undefined,step:1,total:4,
   }}))
   const api=createResourcesApi(createApiClient('http://localhost',host.fetcher))
@@ -86,6 +88,26 @@ it('opens one map for the selected run, replaces adjacent steps, and rejects a f
     await view.flush()
     expect(view.text()).toContain('无法确认')
     expect(view.findAll('.om-node')).toHaveLength(0)
+    task='t'
+    for (const [code,label] of [['NOT_FOUND','未找到可查看'],['RANGE_TOO_LARGE','超出全图读取范围']] as const) {
+      failure=code
+      await click('.om-title button')
+      await view.flush()
+      expect(view.text()).toContain(label)
+      expect(view.text()).not.toContain('private')
+      expect(view.findAll('.om-node')).toHaveLength(0)
+    }
+    failure=''
+    snapshot.steps[0]!.transfer={kind:'repair',via:'brain'}
+    await click('.om-title button')
+    await view.flush()
+    expect(view.text()).toContain('未查到用户决定')
+    expect(view.findAll('svg > path[stroke-dasharray]')).toHaveLength(1)
+    snapshot.steps[0]!.transfer.resolution='approved'
+    await click('.om-title button')
+    await view.flush()
+    expect(view.text()).toContain('用户 · 批准')
+    expect(view.findAll('svg > path[stroke-dasharray]')).toHaveLength(0)
   } finally {
     await view.unmount()
     vi.unstubAllGlobals()

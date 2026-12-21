@@ -2,6 +2,8 @@ import { FONT_PX } from './tokens.ts'
 export const mapStyles = `
 dialog.orc-map{box-sizing:border-box;padding:0 22px 16px;border:0;width:min(96vw,1420px);max-width:98vw;height:min(90dvh,900px);max-height:96dvh;margin:auto;background:#fff;color:#1d1d20;font:${FONT_PX.body}px/1.45 system-ui,sans-serif;overscroll-behavior:contain;overflow:auto}
 dialog.orc-map[open]{display:flex;flex-direction:column;gap:12px}
+dialog.orc-map[open][data-notice]{width:min(96vw,560px);height:fit-content}
+.orc-map[data-notice] > p{margin:6px 0 12px;line-height:1.65;overflow-wrap:anywhere}
 .orc-map::backdrop{background:#10101470;backdrop-filter:blur(3px)}
 .orc-map *{box-sizing:border-box}
 .orc-map button,.orc-map select,.orc-map input{background:white;color:#19191c;border:1px solid #d6d6d6;border-radius:0;cursor:pointer;font:inherit;min-height:32px;padding:5px 10px}
