@@ -202,7 +202,15 @@ export function DshTaskCenter({sourceFetcher,resourceSources=[],initialLocation,
  const canManageRow=(origin:TaskLedgerOrigin)=>managementAvailable&&sourceCanManage(origin)
  function dismissReceipt() { receiptRequest.current?.abort(); receiptNavigation?.dismiss(); setReceiptError('') }
  function read(target:Target) { dismissReceipt(); setManage(undefined); setReadTarget(target) }
- function beginManage(target:Target) { dismissReceipt(); setReadTarget(undefined); setManage(target) }
+ function beginManage(target:Target) {
+   const action=target.action
+   if(action && action.run_id && target.runId!==action.run_id)return
+   if(action?.kind==='decision' && (!target.runId || !action.decision_id))return
+   const decisionId=action?.kind==='decision'?action.decision_id!:target.decisionId
+   dismissReceipt()
+   setReadTarget(undefined)
+   setManage({...target,decisionId})
+ }
  function open(row:GlobalTaskRow,runId?:string,action?:TaskNextAction){const target={origin:row.origin,taskId:row.task_id,runId,nodeRunId:action?.node_run_id??undefined,decisionId:action?.kind==='decision'?action.decision_id??undefined:undefined,action};if(canManageRow(row.origin)&&((route==='tasks'&&row.task.controls)||(action&&action.kind!=='progress')))beginManage(target);else read(target)}
  function decisionTarget(row:GlobalDecisionRow):Target {
   return {origin:row.origin,taskId:row.task_id,runId:row.run_id,decisionId:row.decision_id}

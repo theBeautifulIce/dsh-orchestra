@@ -3,7 +3,7 @@ import { authorizeLocalProfileHttp } from './local-profile-http.ts'
 import { nodeListParams } from './http-query-params.ts'
 import { OrchError, okEnvelope } from '../core/errors.ts'
 import type { Db } from '../infra/sqlite/driver.ts'
-import { getTaskSummarySnapshot } from './queries/tasks.ts'
+import { getTaskDetailSnapshot } from './queries/tasks.ts'
 import { getRun, listRuns } from './queries/runs.ts'
 import { listNodes, getNodeSnapshot } from './queries/nodes.ts'
 import { listRunArtifacts, getArtifactContent, getArtifactSnapshot } from './queries/artifacts.ts'
@@ -28,7 +28,7 @@ export function localTaskRead(db:Db,target:URL,human:string,secret:string,localS
    const {as_of_seq,...data}=reader.listHuman(required('run_id'),human)
    return okEnvelope(as_of_seq,data)
  }
- case '/v1/tasks/get':return item(getTaskSummarySnapshot(db,required('task_id'),now,human))
+ case '/v1/tasks/get':return item(getTaskDetailSnapshot(db,required('task_id'),now,human))
  case '/v1/run-trace':{const r=readRunTrace(db,traceParams(target),undefined,{secret,actor:human,source:localSourceScope});return okEnvelope(r.as_of_seq,r.data)}
  case '/v1/run-usage':{const r=readRunUsage(db,secret,usageParams(target));return okEnvelope(r.as_of_seq,r.data)}
  case '/v1/execution-history':{const r=listExecutionHistory(db,{taskId:opt('task_id'),runId:opt('run_id'),nodeId:opt('node_run_id'),before:p.has('before')?Number(p.get('before')):undefined,limit:limit(),filter:opt('filter')});return okEnvelope(r.as_of_seq,r)}

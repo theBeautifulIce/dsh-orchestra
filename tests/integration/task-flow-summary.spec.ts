@@ -4,7 +4,7 @@ import { withTx } from '../../src/infra/sqlite/driver.ts'
 import { transitionNode } from '../../src/service/commands/node-state.ts'
 import { WorkflowCatalog } from '../../src/service/workflows.ts'
 import { createRun } from '../../src/service/runs.ts'
-import { listTaskSummaries } from '../../src/service/queries/tasks.ts'
+import { getTaskDetailSnapshot, listTaskSummaries } from '../../src/service/queries/tasks.ts'
 import { freshLedger, TEST_SECRET } from '../fixtures/ledger.ts'
 const NOW = '2026-11-26T03:00:00.000Z'
 it('returns the current flow for every requested task on the same snapshot, without changing default task summaries', () => {
@@ -104,6 +104,9 @@ it('binds observed step times to the current node, attempt, and generation in ev
     })
     const result = listTaskSummaries(db, { now: Date.parse(endedAt), flow: true })
     const steps = new Map(result.items[0]?.flow?.steps.map(step => [step.node_id, step]))
+    const detail = getTaskDetailSnapshot(db, result.items[0]!.task_id, Date.parse(endedAt))
+    expect(detail.item.flow).toEqual(result.items[0]!.flow)
+    expect(detail.item.flow?.as_of_seq).toBe(detail.as_of_seq)
     expect(steps.size).toBe(cases.length)
     expect(steps.get('bound')?.observed_timing).toEqual({ started_at: startedAt, ended_at: endedAt })
     expect(steps.get('active')?.last_review).toEqual({outcome:'permission_wait',at:startedAt,next_ms:30000,waiting_ms:30000})

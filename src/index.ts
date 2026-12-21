@@ -66,7 +66,7 @@ import { wakeOnEvent } from './service/commands/wait.ts'
 import { propagateRunCancellation } from './service/commands/subworkflow.ts'
 import { resolveRecoveryUncertain } from './service/commands/recovery.ts'
 import { listRecoveryUncertain } from './service/queries/recovery.ts'
-import { listTaskSummaries, getTaskSummarySnapshot, getWorkspaceOverview } from './service/queries/tasks.ts'
+import { listTaskSummaries, getTaskDetailSnapshot, getWorkspaceOverview } from './service/queries/tasks.ts'
 import { executionReads } from './service/execution-reads.ts'
 import { listNodes, getNodeSnapshot } from './service/queries/nodes.ts'
 import { getArtifactContent, getArtifactSnapshot, listRunArtifacts } from './service/queries/artifacts.ts'
@@ -1191,7 +1191,7 @@ export async function serveOrchestra(opts: OrchestraOptions & {
         listSourceRecords: params=>listSourceRecords(orchestra.db,params),
         ...executionReads(orchestra.db, opts.secret, scheduler.isWaiting ? isWaitingForExecution : undefined),
         listTaskSummaries: (params) => listTaskSummaries(orchestra.db, params, isWaitingForExecution),
-        getTaskSummary: (taskId, now, actor) => getTaskSummarySnapshot(orchestra.db, taskId, now, actor),
+        getTaskSummary: (taskId, now, actor) => getTaskDetailSnapshot(orchestra.db, taskId, now, actor),
         getWorkspaceOverview: (scope) => getWorkspaceOverview(orchestra.db, Boolean(orchestra.release),scope),
         listNodes: (runId, limit, cursor, only) => listNodes(orchestra.db, runId, limit, isWaitingForExecution, cursor, only),
         getNode: (nodeRunId) => getNodeSnapshot(orchestra.db, nodeRunId, isWaitingForExecution),

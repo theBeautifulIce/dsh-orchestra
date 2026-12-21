@@ -5,7 +5,7 @@ import { expect, it, vi } from 'vitest'
 import { apply, inject, type DshPanelContext } from '../../src/client/dsh-sidebar.tsx'
 import type { DshLocalPanelSources } from '../../src/client/dsh-local-panel.tsx'
 import type { GlobalTaskPage, GlobalTaskRow } from '../../src/core/local-task-center.ts'
-import { deferred, page, renderPanel, taskSummary } from './harness.ts'
+import { decisionView, deferred, page, renderPanel, runSummary, taskSummary } from './harness.ts'
 
 function store<T>(initial: T) {
   let snapshot = initial
@@ -282,5 +282,45 @@ it('只有失败的当前任务可以确认重跑，继续和从头开始使用�
     await view.click(button('从头重跑'));await view.flush();await view.click(button('确认重跑'));await view.flush()
     expect(requests).toEqual(['retry_failed','restart'].map(action=>({path:'/v1/tasks/control',ledger:item.origin.ledger_id,scope:'task-manage',
       body:expect.objectContaining({task_id:item.task_id,action,expected_run_id:'old-run',expected_revision:7,operation_id:expect.any(String)})})))
+  }finally{view.unmount();await test.plugin.dispose();vi.unstubAllGlobals()}
+})
+
+it('从流程中选择第二笔审批后仅打开该来源和运行的第二笔审批', async()=>{
+  const live=row('A','alpha')
+  live.task={...live.task,current_run_id:'r1',current_run_status:'running',run_count:1}
+  const run=runSummary({task_id:'A',run_id:'r1'})
+  const decisions=['d1','d2'].map(decision_id=>decisionView({decision_id}))
+  const requested:string[]=[]
+  vi.stubGlobal('fetch',vi.fn(async(input:RequestInfo|URL)=>{
+    const query=new URL(String(input),'http://localhost').searchParams
+    const endpoint=new URL(query.get('path')!, 'http://orchestra.invalid')
+    switch(endpoint.pathname){
+      case '/health':return response({ok:true,scope:'task-center',management_available:true})
+      case '/v1/local-task-center':return response({...result(new URLSearchParams()),items:[live],management_available:true,engine_state:'active'})
+      case '/v1/tasks/get':return response(live.task)
+      case '/v1/runs/get':return response(run)
+      case '/v1/runs':return response(page([run]))
+      case '/v1/decisions':return response(page(decisions))
+      case '/v1/decisions/get':{
+        const id=endpoint.searchParams.get('decision_id')
+        requested.push([query.get('scope'),query.get('ledgerId'),id].join('/'))
+        return response(decisions.find(d=>d.decision_id===id))
+      }
+      default:return response(page([]))
+    }
+  }))
+  const test=await fixture(),{view}=test
+  try{
+    await view.flush()
+    await view.click(view.findAll('button').find(b=>b.textContent==='流程')!)
+    await view.click(view.container.querySelector('button[aria-label="查看完整流程"]')!)
+    await view.flush()
+    await view.click(view.findAll('button').find(b=>b.textContent==='待办与返工')!)
+    await view.flush()
+    const actions=view.findAll('.flow-inline-check button')
+    expect(actions).toHaveLength(2)
+    await view.click(actions[1]!)
+    await view.flush()
+    expect([...new Set(requested)]).toEqual(['task-manage/'+live.origin.ledger_id+'/d2'])
   }finally{view.unmount();await test.plugin.dispose();vi.unstubAllGlobals()}
 })

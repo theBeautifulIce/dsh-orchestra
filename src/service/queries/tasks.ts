@@ -507,6 +507,16 @@ export function getTaskSummaryInReadTx(ctx: ReadCtx, taskId: string, now: number
   return { item: attachNextActions(ctx.tx, [taskSummary(row, now)], actor, now)[0]!, as_of_seq: ctx.as_of_seq }
 }
 
+/** Task details have no parent list row. Preserve the narrow summary contract for other callers. */
+export function getTaskDetailSnapshot(db: Db, taskId: string, now = Date.now(), actor?: string) {
+  return withReadTx(db, ctx => {
+    const result = getTaskSummaryInReadTx(ctx, taskId, now, actor)
+    const flow = readTaskFlowSummaries(ctx, [result.item], now).get(taskId)
+    if (flow) result.item.flow = flow
+    return result
+  })
+}
+
 export function getTaskSummarySnapshot(db: Db, taskId: string, now = Date.now(), actor?: string): { item: TaskSummary; as_of_seq: number } {
   return withReadTx(db, ctx => getTaskSummaryInReadTx(ctx, taskId, now, actor))
 }
