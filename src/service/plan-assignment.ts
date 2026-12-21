@@ -1,3 +1,4 @@
+import { orderOptions, prepareOrder, publishOrder } from './plan-order.ts'
 import { requireIndependentAssignments } from './independent-assignment.ts'
 import { draftModels, pinAlternatives, type RouteSource } from './plan-model-options.ts'
 import { DEV_PREFIX } from '../core/development-contract.ts'
@@ -30,7 +31,7 @@ import type { WorkflowCatalog } from './workflows.ts'
 
 type Services = {
   db: Db; catalog: WorkflowCatalog; registry?: ToolRegistry; scopeOf(): string | undefined
-  executionModels?:RouteSource; embedded?: EmbeddedRoleSkills; viewOf(row: PlanRow, tx: ReadTx, timestamp: number): TaskPlanView
+  runtimeNodeTypes?:ReadonlySet<string>; executionModels?:RouteSource; embedded?: EmbeddedRoleSkills; viewOf(row: PlanRow, tx: ReadTx, timestamp: number): TaskPlanView
 }
 function conflict(message: string): never { throw new OrchError('CONFIRMATION_MISMATCH', message) }
 function invalid(message: string): never { throw new OrchError('PAYLOAD_SCHEMA_INVALID', message) }
@@ -135,12 +136,14 @@ function context(tx: ReadTx, systems: Services, actor: string, base: DraftRefere
       current_role_id:existing?.role_id,current: existing?.name ?? '默认执行者', dependencies: node.dependsOn.map(id => titles.get(id) || id) }]
   })
   const options: AssignmentOptions = { kind:'options', plan_id:row.plan_id, content_hash:row.content_hash,
-    steps, teams, roles:roles.map(r => ({ id:r.role_id, version:r.version, name:r.name, endpoint:r.endpoint })) }
+    steps, teams, order:roster?.parallelCount?{choices:[],reason:'原要求指定并行执行，保留原顺序。'}:orderOptions(brief,workflow,steps), roles:roles.map(r => ({ id:r.role_id, version:r.version, name:r.name, endpoint:r.endpoint })) }
   return { options, brief, proposal, workflow, frozen, row, workflowHash: row.workflow_hash }
 }
 
 function compile(tx: ReadTx, systems: Services, ctx: ReturnType<typeof context>, intent: AssignmentIntent, scope: string) {
-  const { options, workflow, workflowHash, frozen } = ctx
+  const { options, frozen } = ctx
+  const revision=intent.order&&prepareOrder(tx,systems,ctx.workflow,ctx.workflowHash,options,intent.order)
+  const workflow=revision?.workflow??ctx.workflow,workflowHash=revision?.hash??ctx.workflowHash
   const prior = ctx.brief.assignment_stamp?.team
   const target = intent.team ?? (intent.assignments.length ? undefined : prior)
   const team = target && options.teams.find(t => t.id === target.id && t.revision === target.revision)
@@ -149,7 +152,7 @@ function compile(tx: ReadTx, systems: Services, ctx: ReturnType<typeof context>,
   const selected = new Map(intent.assignments.map(a => [a.node_id, a]))
   const restricted = new Map(intent.restrict.map(r => [r.id, r.nodes]))
   if (selected.size !== intent.assignments.length || restricted.size !== intent.restrict.length) invalid('不能重复指定同一项')
-  const changes: AssignmentDiff[] = []
+  const changes: AssignmentDiff[] = revision?.changes??[]
   if (replacing) {
     if (!prior.nodes?.length || prior.nodes.some(id => !selected.has(id))) conflict('更换或解除团队时，请重新指定原团队的全部步骤')
     changes.push({ title:'本次执行团队', before:prior.name+' v'+prior.revision,
@@ -170,7 +173,8 @@ function compile(tx: ReadTx, systems: Services, ctx: ReturnType<typeof context>,
     nodes: options.steps.filter(s => selected.has(s.id) || (!replacing && s.fromTeam)).map(s => s.id) }
   const brief: PlanInput = { ...ctx.brief, ...(materials && { materials }),
     assignment_stamp: { version: 1, ...(pin && { team: pin }) } }
-  const steps = ctx.proposal.steps.map(step => {
+  const steps = ctx.proposal.steps.map(original => {
+    const step=revision?{...original,depends_on:workflow.nodes.find(n=>n.id===original.node_id)!.dependsOn}:original
     const change = selected.get(step.node_id)
     if (!change) return step
     selected.delete(step.node_id)
@@ -192,7 +196,13 @@ function compile(tx: ReadTx, systems: Services, ctx: ReturnType<typeof context>,
   if (selected.size || !changes.length || (team && (!prior || replacing) && !intent.assignments.length)) invalid('请指定本次要调整的执行步骤')
   const agents = steps.filter(s => options.steps.some(a => a.id === s.node_id))
   requireIndependentAssignments(team,agents.map(s=>s.role_binding?.role_id))
-  const proposal: TaskPlanProposal = { ...ctx.proposal, steps }
+  if (intent.order) {
+    const independent=new Set(team?.definition.members.flatMap(m=>m.kind==='existing'&&m.independent?[m.role_id]:[]))
+    const linked=new Set(intent.order.flatMap(edge=>[edge.before,edge.after]))
+    if(agents.some(s=>linked.has(s.node_id)&&s.role_binding&&independent.has(s.role_binding.role_id)))
+      conflict('独立复核岗位不支持追加交接，请撤销关联的前置调整。')
+  }
+  const proposal: TaskPlanProposal = { ...ctx.proposal, workflow_id:workflow.workflowId, workflow_version:workflow.version, steps }
   proposal.engine_contract = compileEngineV2Contract(brief, proposal, workflowHash, scope)
   assertAssignmentCurrent(tx, scope, brief, proposal)
   assertRolesAcceptNewRun(tx, steps)
@@ -200,7 +210,7 @@ function compile(tx: ReadTx, systems: Services, ctx: ReturnType<typeof context>,
   const quality = evaluateTaskPlanQuality(brief, proposal, workflow, false, frozen)
   if (!quality.ready) conflict('分工不符合原任务约束，已保留原计划')
   const hash = planHash({ brief, proposal, quality }, workflowHash, 2)
-  return { brief, proposal, quality, hash, changes, team: pin }
+  return { brief, proposal, quality, hash, changes, team: pin,revision,workflowHash }
 }
 
 export function editPlanAssignment(systems: Services, request: PlanAssignmentCommand, actor: string, now: string): AssignmentReply {
@@ -220,7 +230,8 @@ export function editPlanAssignment(systems: Services, request: PlanAssignmentCom
     const preview = compile(tx, systems, ctx, input, scope)
     return { kind:'preview', ...base, preview_hash:preview.hash, changes:preview.changes, team:preview.team } as const
   })
-  return withTx(systems.db, tx => {
+  let published:ReturnType<typeof publishOrder>['published']|undefined
+  const savedId=withTx(systems.db, tx => {
     const scope = scopeFor(tx)
     const requestHash = requestHashOf('plan.assignment', { ...input, actor, ...scopedOperationFields(tx,scope) })
     const { result } = runIdempotentCommand(tx, { kind:'plan.assignment', operationId:input.operation_id,
@@ -229,10 +240,12 @@ export function editPlanAssignment(systems: Services, request: PlanAssignmentCom
       const next = compile(tx, systems, ctx, input, scope)
       if (next.hash !== input.preview_hash) conflict('预览已过期，原计划未修改')
       const id = uuidv7()
+      const ordered=next.revision&&publishOrder(tx,systems,next.revision,actor,now,scope,ctx.row.owner_task_id,next.proposal.title)
+      published=ordered?.published
       tx.run(`INSERT INTO task_plans (plan_id,created_by,input_json,proposal_json,quality_json,workflow_hash,
         content_hash,launch_operation_id,created_at,owner_task_id,auto_workflow_id,contract_version) VALUES (?,?,?,?,?,?,?,?,?,?,?,2)`,
-        [id,actor,JSON.stringify(next.brief),JSON.stringify(next.proposal),JSON.stringify(next.quality),ctx.workflowHash,
-          next.hash,uuidv7(),now,ctx.row.owner_task_id,ctx.row.auto_workflow_id])
+        [id,actor,JSON.stringify(next.brief),JSON.stringify(next.proposal),JSON.stringify(next.quality),next.workflowHash,
+          next.hash,uuidv7(),now,ordered?.ownerTaskId??ctx.row.owner_task_id,published?.workflow_id??ctx.row.auto_workflow_id])
       bindLocalPlanSource(tx,id,scope)
       finishDraftRevision(tx, {reference:base,requestHash}, id, actor, now)
       const {idempotencyKey,planning}=carryPlanObservation(tx,id,base)
@@ -241,8 +254,14 @@ export function editPlanAssignment(systems: Services, request: PlanAssignmentCom
       return { id }
     })
     assertLocalBoundSource(tx,'plan',result.id,scope)
-    const row = tx.get<PlanRow>(PLAN_SELECT+' WHERE p.plan_id=? AND p.created_by=?',[result.id,actor])
+    return result.id
+  })
+  if(published)systems.catalog.adopt(published.definition,published.definition_hash)
+  return withReadTx(systems.db,({tx})=>{
+    const scope=scopeFor(tx)
+    assertLocalBoundSource(tx,'plan',savedId,scope)
+    const row = tx.get<PlanRow>(PLAN_SELECT+' WHERE p.plan_id=? AND p.created_by=?',[savedId,actor])
     if (!row) conflict('请重新读取最新草稿')
-    return { kind:'applied', plan:systems.viewOf(row,tx,timestamp) }
+    return { kind:'applied' as const, plan:systems.viewOf(row,tx,timestamp) }
   })
 }

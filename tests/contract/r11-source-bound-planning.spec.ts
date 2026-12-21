@@ -1,3 +1,4 @@
+import { readRunTrace } from '../../src/service/queries/run-trace.ts'
 import { createModelEscalationHost } from '../../src/service/model-escalation.ts'
 import { resolveModelAssignment } from '../../src/executor/run-node.ts'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -1136,4 +1137,50 @@ it('releases two draft references individually without starting either task or c
     expect(host.listDrafts(actor).items.map(d=>d.plan_id).sort()).toEqual([one.plan_id,two.plan_id].sort())
     expect(db.raw.prepare('SELECT COUNT(*) n FROM runs').get()).toMatchObject({n:0})
   })
+})
+
+it('orders two parallel workers in a private copy, leaving the published template and original approval unchanged',async()=>{
+  const goal='从aihot和B站汇总今天的ai热点'
+  const ids=['collect_a','collect_b','merge']
+  const definition:WorkflowDoc={name:'核验',
+    nodes:[{node_id:'start',type:'trigger',title:'开始',position:{x:0,y:0}},
+      ...ids.map((node_id,i)=>({node_id,type:'agent' as const,title:node_id,position:{x:100+i*100,y:0},config:{side_effect_policy:'pure' as const}}))],
+    edges:[{from:'start',to:'collect_a'},{from:'start',to:'collect_b'},{from:'collect_a',to:'merge'},{from:'collect_b',to:'merge'}]}
+  const steps=ids.map((node_id,i)=>({...ir.steps[0],node_id,...(i<2&&{source_fragment_ids:[],source_quotes:[{fragment_id:'s1.1',quote:i===0?'aihot':'B站'}]})}))
+  await fixture(async()=>({...ir,steps,deliverables:steps.map(({node_id})=>({...ir.deliverables[0],node_id}))}),async f=>{
+    const {host,db,catalog}=f
+    const {view}=await host.propose({goal,requirements:[],requirements_contract:{...contract,sources:[{message_id:'m',text:goal}]}},actor,now)
+    const base={plan_id:view.plan_id,content_hash:view.content_hash}
+    const intent={...base,order:[{before:'collect_a',after:'collect_b'}],assignments:[],restrict:[]}
+    const opts=host.assignment({...base,action:'options'},actor,now)
+    expect(opts).toMatchObject({kind:'options',order:{choices:expect.arrayContaining([[1,2]])}})
+    const rows=()=>db.raw.prepare("SELECT count(*) AS n FROM workflows").get()
+    const original=rows()
+    const preview=host.assignment({...intent,action:'preview'},actor,now)
+    if(preview.kind!=='preview')throw Error()
+    expect(rows()).toEqual(original)
+    expect(preview.changes[0]?.title).toContain('执行顺序')
+    const apply={...intent,action:'apply' as const,preview_hash:preview.preview_hash,operation_id:uuidv7(),confirmed:true as const}
+    expect(()=>host.assignment({...apply,order:[...intent.order,{before:'collect_b',after:'collect_a'}]},actor,now)).toThrow()
+    expect(()=>host.assignment({...apply,order:[{before:'merge',after:'collect_a'}]},actor,now)).toThrow()
+    expect(()=>host.assignment({...apply,preview_hash:'d'.repeat(64)},actor,now)).toThrow()
+    expect(rows()).toEqual(original)
+    const result=host.assignment(apply,actor,now)
+    if(result.kind!=='applied')throw Error()
+    const next=result.plan
+    expect(next.proposal.workflow_id).not.toBe('review')
+    expect(next.proposal.steps.find(s=>s.node_id==='collect_b')?.depends_on).toEqual(['collect_a'])
+    expect(host.assignment(apply,actor,now)).toEqual(result)
+    expect(rows()).toEqual({n:2})
+    expect(catalog.get('review','1').edges).not.toContainEqual({from:'collect_a',to:'collect_b'})
+    expect(()=>host.confirm({...base,confirmed:true},actor,now)).toThrow()
+    expect(db.raw.prepare('SELECT * FROM runs').all()).toHaveLength(0)
+    const launched=host.confirm({plan_id:next.plan_id,content_hash:next.content_hash,confirmed:true},actor,now)
+    expect(db.raw.prepare('SELECT workflow_id FROM runs WHERE run_id=?').get(launched.run_id)).toMatchObject({workflow_id:next.proposal.workflow_id})
+    const map=readRunTrace(db,{run_id:launched.run_id,map:'full'}).data.map
+    expect(map?.edges).toContainEqual([1,2])
+    expect(map?.edges).toHaveLength(3)
+    expect(catalog.get(next.proposal.workflow_id,'1').edges).toContainEqual({from:'collect_a',to:'collect_b'})
+    expect(()=>host.assignment({...apply,operation_id:uuidv7()},actor,now)).toThrow()
+  },definition)
 })

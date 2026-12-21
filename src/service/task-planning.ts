@@ -801,7 +801,7 @@ export function createTaskPlanningHost(db: Db, catalog: WorkflowCatalog, registr
       return adviseAssignment(db,options?.advise,scopeOf,read,input,signal)
     },
     assignment(request: PlanAssignmentCommand, actor: string, now: string) {
-      const reply=editPlanAssignment({ db, catalog, registry, scopeOf, executionModels:options?.executionModels, embedded: options?.embeddedRoleSkills, viewOf }, request, actor, now)
+      const reply=editPlanAssignment({ db, catalog, registry, scopeOf, runtimeNodeTypes:options?.runtimeNodeTypes, executionModels:options?.executionModels, embedded: options?.embeddedRoleSkills, viewOf }, request, actor, now)
       return reply.kind==='options'?adviceOptions(reply,!!options?.advise):reply
     },
     grantMaterials(input: z.infer<typeof materialGrantSchema>, actor: string, now: string) {

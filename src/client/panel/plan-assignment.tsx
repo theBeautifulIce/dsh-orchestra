@@ -1,8 +1,9 @@
+import { PlanOrder } from './plan-order.tsx'
 import { PlanAdvice } from './plan-advice.tsx'
 import { PanelCommandButton } from './shell.tsx'
 import { TeamPlanContext, selectedTeam } from './team-plan-context.ts'
 import { useContext, useEffect, useRef, useState } from 'react'
-import type { AssignmentIntent, AssignmentOptions, AssignmentPreview, PlanAssignmentCommand } from '../../core/plan-assignment.ts'
+import type { OrderChange, AssignmentIntent, AssignmentOptions, AssignmentPreview, PlanAssignmentCommand } from '../../core/plan-assignment.ts'
 import type { TaskCommands } from '../api/task-commands.ts'
 import type { TaskPlanView } from '../../service/task-plan-schema.ts'
 import { newOperationId } from '../api/workflow-commands.ts'
@@ -26,6 +27,33 @@ export function PlanAssignment({ plan, commands, disabled, onEditing, onPlan }: 
   const [selection,setSelection] = useState(new Map<string,string>())
   const [alternates,setAlternates]=useState(new Map<string,string|null>())
   const [removed,setRemoved] = useState(new Map<string,Set<string>>())
+  const [order,setOrder]=useState<OrderChange[]>([])
+  const snapshot = {teamId,selection,alternates,removed,order}
+  const [history,remember]=useState<(typeof snapshot)[]>([])
+  const [orderKey,resetOrder]=useState(0)
+  function checkpoint() {
+    remember(entries=>[...entries.slice(-49),snapshot])
+    setError('')
+  }
+  function undo() {
+    const last=history.at(-1)
+    if(!last)return
+    remember(history.slice(0,-1))
+    chooseTeam(last.teamId)
+    setSelection(last.selection)
+    setAlternates(last.alternates)
+    setRemoved(last.removed)
+    setOrder(last.order)
+    resetOrder(key=>key+1)
+  }
+  function clear() {
+    checkpoint()
+    setSelection(new Map())
+    setRemoved(new Map())
+    setAlternates(new Map())
+    setOrder([])
+    resetOrder(key=>key+1)
+  }
   const [review,setReview] = useState<Review>()
   const [query,setQuery] = useState('')
   const [page,setPage] = useState(0)
@@ -46,7 +74,7 @@ export function PlanAssignment({ plan, commands, disabled, onEditing, onPlan }: 
   const rows = options?.steps.filter(s => !query.trim() || String(s.ordinal)===query.trim() ||
     [s.title,s.current].some(v => v.toLowerCase().includes(query.trim().toLowerCase()))) ?? []
   const pages = Math.ceil(rows.length/pageSize)
-  const dirty = selection.size + removed.size + alternates.size
+  const dirty = selection.size + removed.size + alternates.size + order.length
 
   useEffect(() => () => { generation.current++ }, [])
   useEffect(() => {
@@ -72,14 +100,17 @@ export function PlanAssignment({ plan, commands, disabled, onEditing, onPlan }: 
           options.roles.some(r=>r.id===step.current_role_id && r.version===previous.version))
         keep.set(step.id,step.current_role_id)
     }
+    checkpoint()
     chooseTeam('')
     setSelection(keep)
   }
   function close() {
     if (lock.current) return
     setAdvising(false)
+    remember([])
     setOptions(undefined)
     setReview(undefined)
+    setOrder([])
     chooseTeam('')
     setAlternates(new Map())
     setRemoved(new Map())
@@ -93,11 +124,12 @@ export function PlanAssignment({ plan, commands, disabled, onEditing, onPlan }: 
     else omitted.add(step)
     if (omitted.size) next.set(id,omitted)
     else next.delete(id)
+    checkpoint()
     setRemoved(next)
   }
 
   function intent(): AssignmentIntent {
-    return { ...base, ...(active && {team:{id:active.id,revision:active.revision}}),
+    return { ...base, ...(order.length&&{order}), ...(active && {team:{id:active.id,revision:active.revision}}),
       ...(alternates.size?{models:[...alternates].map(([node_id,ref])=>({node_id,ref}))}:{}),
       assignments:[...selection].map(([node_id, role_id])=>({
         node_id,role_id,version:roles.find(r=>r.id===role_id)!.version,
@@ -126,6 +158,8 @@ export function PlanAssignment({ plan, commands, disabled, onEditing, onPlan }: 
           chooseTeam(requested?.id ?? result.teams.find(t => t.id === stamp?.team?.id && t.revision === stamp.team.revision)?.id ?? '')
           setRemoved(new Map())
           setAlternates(new Map())
+          setOrder([])
+          remember([])
           setOptions(result)
           return
         }
@@ -151,7 +185,7 @@ export function PlanAssignment({ plan, commands, disabled, onEditing, onPlan }: 
     {!options ? <div className="pa-line">
       <div className="pa-summary">
         <strong>{stamp?.team ? stamp.team.name + ' · v' + stamp.team.revision : stamp ? '本次分工已更新' : '本次执行分工'}</strong>
-        <p>{stamp ? '请核对已保存的分工，启动前仍可调整。' : '手动或请主脑指定执行角色，也可设置派发前的备选模型。'}</p>
+        <p>{stamp ? '请核对已保存的分工，启动前仍可调整。' : '可请主脑建议执行角色，或手动调整分工、执行顺序和备选模型。'}</p>
         {!!stamp?.models?.length&&<details><summary>已指定备选模型 · {stamp.models.length} 步</summary>
           {stamp.models.map(m=><p key={m.node_id}>{plan.proposal.steps.find(s=>s.node_id===m.node_id)?.description} · {m.base.ref} → {m.alternative.ref}</p>)}
         </details>}
@@ -165,7 +199,7 @@ export function PlanAssignment({ plan, commands, disabled, onEditing, onPlan }: 
       </header>
       {review && <>
         <p>{review.preview.team && review.preview.team.name + ' · v' + review.preview.team.revision + '　'}
-          保存将替换这份草稿，团队模板保持不变。任务仍需单独确认启动。</p>
+          {!!order.length&&'应用后生成本次任务的专属流程，后续步骤可接收前置产出。'}保存将替换这份草稿，团队模板保持不变。任务仍需单独确认启动。</p>
         <ol className="pa-diff">{review.preview.changes.map((change,i)=><li key={i}>
           <strong>{change.title}</strong>
           <div className="pa-line"><span>{change.before}</span><span aria-hidden="true">→</span><b>{change.after}</b></div>
@@ -179,9 +213,9 @@ export function PlanAssignment({ plan, commands, disabled, onEditing, onPlan }: 
         </div>
       </>}
       <div hidden={!!review}>
-        <p>仅修改选中的步骤。固定审批与依赖沿用原流程，调整顺序需重新规划。</p>
+        <p>仅修改选中的步骤。固定审批和原始依赖保持不变。</p>
         <div className="pa-line pa-tools">
-          <label>候选范围<select value={teamId} disabled={advising||!!requested||selection.size>0} onChange={e=>chooseTeam(e.target.value)}>
+          <label>候选范围<select value={teamId} disabled={advising||!!requested||selection.size>0} onChange={e=>{checkpoint();chooseTeam(e.target.value)}}>
             <option value="">项目角色库</option>
             {options.teams.map(t=><option key={t.id} value={t.id}>{t.definition.name} · v{t.revision}</option>)}
           </select></label>
@@ -189,10 +223,11 @@ export function PlanAssignment({ plan, commands, disabled, onEditing, onPlan }: 
         </div>
         <PlanAdvice key={teamId} commands={commands} options={options} intent={intent}
           selection={selection} busy={advising} setBusy={setAdvising} onChange={(next,first)=>{
-            setSelection(next);setError('');setQuery('')
+            checkpoint();setSelection(next);setQuery('')
             setPage(Math.floor(options.steps.findIndex(s=>s.ordinal===first)/pageSize))
           }}/>
         <fieldset disabled={advising}>
+        <PlanOrder key={orderKey} options={options} value={order} change={next=>{checkpoint();setOrder(next)}}/>
         {prior && !requested && !dirty && <div className="pa-line">
           <button type="button" onClick={detach}>解除关联并沿用人选</button>
           <small>仅预填原版本仍符合要求的角色。核对变更并应用后，草稿才会独立于团队。</small>
@@ -213,6 +248,7 @@ export function PlanAssignment({ plan, commands, disabled, onEditing, onPlan }: 
                 const next=new Map(selection)
                 if(e.target.value)next.set(s.id,e.target.value)
                 else next.delete(s.id)
+                checkpoint()
                 setSelection(next)
               }}>
                 <option value="">{changedTeam&&s.fromTeam?'请指定执行角色':'保留原分工'}</option>
@@ -225,6 +261,7 @@ export function PlanAssignment({ plan, commands, disabled, onEditing, onPlan }: 
                   const next=new Map(alternates)
                   if(e.target.value===(s.models?.prior??''))next.delete(s.id)
                   else next.set(s.id,e.target.value||null)
+                  checkpoint()
                   setAlternates(next)
                 }}>
                 <option value="">不启用备选</option>
@@ -249,8 +286,9 @@ export function PlanAssignment({ plan, commands, disabled, onEditing, onPlan }: 
           <button type="button" disabled={page+1>=pages} onClick={()=>setPage(page+1)}>下一页</button>
         </div>}
         <footer className="pa-line">
-          <span>已选 {selection.size} 步 · 调整 {removed.size} 份材料{!!alternates.size&&' · 备选模型 '+alternates.size+' 步'}{needsRole&&' · 请指定团队成员'}</span>
-          {!!dirty && <button type="button" onClick={()=>{setSelection(new Map());setRemoved(new Map());setAlternates(new Map());setError('')}}>清空本次选择</button>}
+          <span>已选 {selection.size} 步{!!order.length&&' · 新增前置 '+order.length+' 条'} · 调整 {removed.size} 份材料{!!alternates.size&&' · 备选模型 '+alternates.size+' 步'}{needsRole&&' · 请指定团队成员'}</span>
+          {!!history.length && <button type="button" onClick={undo}>撤销上次调整</button>}
+          {!!dirty && <button type="button" onClick={clear}>清空本次选择</button>}
           <button className="pa-primary" type="button" disabled={!dirty||needsRole||changedTeam&&unassigned.length>0}
             onClick={()=>void send({...intent(),action:'preview'})}>{pending?'正在核对…':'预览变更'}</button>
         </footer>

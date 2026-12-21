@@ -8,7 +8,10 @@ const version = z.number().int().positive().max(Number.MAX_SAFE_INTEGER)
 const node = z.string().min(1).max(256)
 const role = z.strictObject({ role_id: z.uuid(), version })
 const base = { plan_id: z.uuidv7(), content_hash: hash }
+const orderChange=z.strictObject({before:node,after:node})
+export type OrderChange=z.infer<typeof orderChange>
 const change = {
+  order:z.array(orderChange).min(1).max(100).optional(),
   models: z.array(routeEdit).min(1).max(100).optional(),
   team: z.strictObject({ id: z.uuid(), revision: version }).optional(),
   assignments: z.array(role.extend({ node_id: node })).max(100),
@@ -38,6 +41,7 @@ export type AssignmentStep = {
 }
 export type AssignmentOptions = {
   kind: 'options'; advice_hash?:string; plan_id: string; content_hash: string; steps: AssignmentStep[]
+  order?:{choices:[number,number][];reason?:string}
   teams: TeamEntry[]; roles: { id: string; name: string; version: number; endpoint: string }[]
 }
 export type AssignmentDiff = {
