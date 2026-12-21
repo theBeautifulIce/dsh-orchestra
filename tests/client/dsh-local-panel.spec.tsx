@@ -391,3 +391,40 @@ it.each([true,false])('global verification uses the selected session capability 
     expect(reads).toEqual(enabled?['session-test']:[])
   }finally{view.unmount();vi.unstubAllGlobals()}
 })
+
+it.each(['cold','notice','manual'] as const)('never consumes a task navigation behind a pending directory read (%s)',async mode=>{
+  const location={kind:'task' as const,taskId:'t',runId:'r',workspaceId:'w',sessionId:'s'}
+  const list=deferred<Response>()
+  const index={items:[],decisions:[],next_cursor:null,decision_next_cursor:null,lane_counts:{running:0,attention:0,upcoming:0,finished:0},
+    total:0,pending_decisions:0,workspaces:[],ledger_count:0,unavailable_ledgers:0,captured_at:'2026-12-18T00:00:00Z',engine_state:'active'}
+  const paths:string[]=[]
+  const ok=(data:unknown)=>Response.json({ok:true,schema_version:1,as_of_seq:1,data})
+  vi.stubGlobal('fetch',vi.fn(async (input:RequestInfo|URL)=>{
+    const query=new URL(String(input),'http://localhost').searchParams
+    const path=new URL(query.get('path')!,'http://local').pathname
+    paths.push(path)
+    if(path==='/v1/local-roles')return list.promise
+    if(path==='/v1/local-task-center/origin')return ok({ledger_id:'a'.repeat(64),workspace_id:'w',session_id:'s',source_state:'available',read_only:false})
+    if(path==='/v1/local-task-center')return ok(index)
+    if(path==='/health')return ok({ok:true,scope:'task-center',engine_state:'active'})
+    return ok(page([]))
+  }))
+  const view=await renderPanel(<DshLocalPanel initialLocation={mode==='cold'?location:undefined}/>)
+  try{
+    await view.flush()
+    if(mode==='cold')expect(paths).not.toContain('/v1/local-roles')
+    else{
+      expect(paths).toContain('/v1/local-roles')
+      expect(view.text()).toContain('任务监管')
+      if(mode==='notice')await view.rerender(<DshLocalPanel initialLocation={location}/>)
+      else await view.click(view.findAll('nav button').find(b=>b.textContent==='任务')!)
+    }
+    await view.flush()
+    expect(view.text()).not.toContain('任务监管')
+    if(mode==='manual')expect(view.text()).toContain('我的任务')
+    else expect(paths).toContain('/v1/local-task-center/origin')
+    await act(async()=>list.resolve(ok({teams:[],roles:[]})))
+    await view.flush()
+    expect(view.text()).not.toContain('任务监管')
+  }finally{view.unmount();vi.unstubAllGlobals()}
+})

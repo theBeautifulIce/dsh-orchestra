@@ -62,16 +62,16 @@ export function TeamWorkbench({ mode, leaveGuard, navigate, onPlan, supervision,
   const [expired, setExpired] = useState(false)
   const [busy, setBusy] = useState('')
   const [exit, setExit] = useState<{ go: () => void; keep?: () => void }>()
-  const request = useRef<AbortController | null>(null)
+  const request = useRef<{ctrl:AbortController;directoryRead:boolean} | null>(null)
   const prompt = useRef<HTMLTextAreaElement>(null)
   const top = useRef<HTMLElement>(null)
   const focus = () => top.current?.scrollIntoView?.({ block: 'start' })
   const dirty = !!draft || !!review || !!text.trim()
 
-  const run = useCallback(async (label: string, fn: (signal: AbortSignal) => Promise<void>) => {
+  const run = useCallback(async (label: string, fn: (signal: AbortSignal) => Promise<void>, directoryRead=false) => {
     if (request.current) return
     const ctrl = new AbortController()
-    request.current = ctrl
+    request.current = {ctrl,directoryRead}
     setError('')
     setExpired(false)
     setBusy(label)
@@ -84,7 +84,7 @@ export function TeamWorkbench({ mode, leaveGuard, navigate, onPlan, supervision,
         focus()
       }
     } finally {
-      if (request.current === ctrl) {
+      if (request.current?.ctrl === ctrl) {
         request.current = null
         setBusy('')
       }
@@ -99,12 +99,12 @@ export function TeamWorkbench({ mode, leaveGuard, navigate, onPlan, supervision,
     setView(result.data)
   }, [client, writer])
   useEffect(() => {
-    void run('正在读取团队', load)
-    return () => { request.current?.abort(); request.current = null }
+    void run('正在读取团队', load, true)
+    return () => { request.current?.ctrl.abort(); request.current = null }
   }, [load, run])
   useLayoutEffect(() => {
     leaveGuard.current = (go, keep) => {
-      if (request.current) { keep?.(); return }
+      if (request.current && !request.current.directoryRead) { keep?.(); return }
       if (dirty) { setExit({ go, keep }); focus() } else go()
     }
     return () => { leaveGuard.current = undefined }
@@ -227,7 +227,7 @@ export function TeamWorkbench({ mode, leaveGuard, navigate, onPlan, supervision,
         <button onClick={() => { setExit(undefined); exit.go() }}>放弃并离开</button></div>
     </div>}
     {busy && <div role="status" className="tm-alert tm-row">{busy}…
-      {busy === '主脑正在拟定分工' && <button onClick={() => request.current?.abort()}>取消生成</button>}
+      {busy === '主脑正在拟定分工' && <button onClick={() => request.current?.ctrl.abort()}>取消生成</button>}
     </div>}
     {notice && <div role="status" className="tm-alert">{notice}</div>}
     {error && <div role="alert" className="tm-alert tm-row">
