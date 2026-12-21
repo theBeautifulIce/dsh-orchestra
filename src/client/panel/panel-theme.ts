@@ -79,12 +79,12 @@ ${endfield} .ops-surface { border-inline: 0; border-top: 2px solid var(--orchest
 ${endfield} .ops-surface-head { background: var(--orchestra-surface); }
 ${endfield} .ops-settings-section > .ops-surface > .ops-surface-head { background: var(--orchestra-surface); }
 ${endfield} :is(.ops-surface-head h2, .flow-monitor-head h2) { font-weight: 750; }
-${endfield} :is(.ops-button, .ops-review-button, .center-action, .task-quiet-button, button:not([class]):not([style])) {
+${endfield} :is(.ops-button, .ops-review-button, .center-action, .task-quiet-button, button:not([class]):not([style]):not(:where(.orc-map *, .run-usage *))) {
   background-color: var(--orchestra-chip); border-color: transparent; color: var(--orchestra-ink);
   padding-inline-end: calc(12px + var(--orchestra-cut)); font-weight: 650;
   clip-path: polygon(0 0,100% 0,100% calc(100% - var(--orchestra-cut)),calc(100% - var(--orchestra-cut)) 100%,0 100%);
 }
-${endfield} :is(.ops-button, .ops-review-button, .center-action, .task-quiet-button, button:not([class]):not([style])):hover:not(:disabled) {
+${endfield} :is(.ops-button, .ops-review-button, .center-action, .task-quiet-button, button:not([class]):not([style]):not(:where(.orc-map *, .run-usage *))):hover:not(:disabled) {
   background-color: var(--orchestra-accent); border-color: transparent; color: var(--orchestra-ink);
 }
 ${endfield} .ops-button--primary { background: var(--orchestra-ink); color: var(--orchestra-on-ink); border-color: var(--orchestra-ink); }

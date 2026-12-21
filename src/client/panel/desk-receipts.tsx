@@ -14,7 +14,7 @@ type Props={
   label:(row:GlobalTaskRow)=>string; select:(row:GlobalTaskRow,node?:string)=>void
   position:ScopePosition; change:(p:ScopePosition)=>void; close:()=>void
 }
-const quantity=(n?:number|null)=>n==null?'未回传':n.toLocaleString('zh-CN')
+const quantity=(n?:number|null,partial=false)=>n==null?'未回传':(partial?'≥ ':'')+n.toLocaleString('zh-CN')
 const size=5
 export function DeskReceipts({client,apiFor,lane,query,label,select,position,change,close}:Props){
   const [revision,reload]=useState(0)
@@ -68,8 +68,8 @@ export function DeskReceipts({client,apiFor,lane,query,label,select,position,cha
       <p role="alert">任务范围有变或读取失败，请重新核对。</p>:<>
       <div className="ds-stats">
         <span>筛选范围 <b>{rows.length} 项任务</b></span>
-        <span>任务总用量（Token）<b>{quantity(data.total.tokens)}</b></span>
-        <span>主脑用量（Token）<b>{quantity(data.total.brain)}</b></span>
+        <span>任务总用量（Token）<b>{quantity(data.total.tokens,!!missing)}</b></span>
+        <span>主脑用量（Token）<b>{quantity(data.total.brain,!!missing)}</b></span>
       </div>
       <small>仅统计各任务当前运行，任务总用量已含主脑。按次读取，未计入历史运行及独立团队操作。</small>
       {missing&&<p role="status">统计不完整 · {missing}。</p>}
@@ -86,7 +86,7 @@ export function DeskReceipts({client,apiFor,lane,query,label,select,position,cha
               <h3>{row.task.title}</h3>
               {action?<><p><b>{actionLabels[action.kind]}</b>　{outcome(action)}</p><p>{action.basis}</p>{action.node_run_id&&<button type="button" onClick={()=>select(row,action.node_run_id)}>定位关联步骤</button>}</>:
                 <p>{!row.task.current_run_id?'尚未运行':!journal?'处理记录暂不可读':'当前运行暂无主脑回执'}</p>}
-              {usage&&<small>用量（Token） · 任务 {quantity(usage.tokens)}　主脑 {quantity(usage.brain)}</small>}
+              {usage&&<small>用量（Token） · 任务 {quantity(usage.tokens,usage.partial)}　主脑 {quantity(usage.brain,usage.partial)}</small>}
             </div>
             <div className="tm-actions">
               {row.task.current_run_id&&<button onClick={e=>{trigger.current=e.currentTarget;change({order,page,selected:key(row)})}}>处理明细与用量</button>}

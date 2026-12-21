@@ -24,7 +24,7 @@ export const mindStyles=`
 .mdesk-row{padding-bottom:14px;border-bottom:1px solid var(--edge)}
 .mdesk-row small{display:block;margin-bottom:3px}
 .mdesk-row .tm-actions{max-width:380px;justify-content:end}
-.mdesk-row .tm-actions button{font-size:14px}
+.mdesk-row .tm-actions>button{font-size:14px}
 .mdesk-empty{padding:18px 0}
 @container team (max-width:750px) {
  .mdesk-bar,.mdesk-row{grid-template-columns:minmax(0,1fr);gap:10px}
@@ -35,7 +35,7 @@ export const mindStyles=`
  .mdesk{padding:12px}
  .mdesk-nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 12px}
  .tm-page .mdesk-nav button{font-size:13px}
- .tm-page .mdesk :is(button,input){font-size:13px;padding-inline:7px}
+ .tm-page .mdesk :is(button,input):not(:where(.orc-map *, .run-usage *)){font-size:13px;padding-inline:7px}
  .tm-page .mdesk-nav button{padding-inline:0}
 }
 .ds-scope{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;overflow-wrap:anywhere}

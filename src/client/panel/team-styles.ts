@@ -9,22 +9,22 @@ export const TEAM_CSS = `
 }
 [data-orchestra-style=endfield] .tm-page { --primary:#fffa00;--on-primary:#161616;--radius:2px }
 .tm-page * { box-sizing:border-box;min-width:0 }
-.tm-page :is(h1,h2,h3,p,ol,fieldset) { margin:0 }
-.tm-page h1 { font-size:clamp(${font.titleMobile}px,3.2vw,${font.metric}px);line-height:1.2;letter-spacing:-.025em }
-.tm-page h2 { font-size:${font.section}px;line-height:1.4 }
-.tm-page h3 { font-size:${font.reading}px }
-.tm-page p,.tm-page small { color:var(--muted) }
-.tm-page small { font-size:${font.menu}px;font-weight:500 }
+.tm-page :is(h1,h2,h3,p,ol,fieldset):not(:where(.orc-map *, .run-usage *)) { margin:0 }
+.tm-page h1:not(:where(.orc-map *, .run-usage *)) { font-size:clamp(${font.titleMobile}px,3.2vw,${font.metric}px);line-height:1.2;letter-spacing:-.025em }
+.tm-page h2:not(:where(.orc-map *, .run-usage *)) { font-size:${font.section}px;line-height:1.4 }
+.tm-page h3:not(:where(.orc-map *, .run-usage *)) { font-size:${font.reading}px }
+.tm-page p:not(:where(.orc-map *, .run-usage *)),.tm-page small:not(:where(.orc-map *, .run-usage *)) { color:var(--muted) }
+.tm-page small:not(:where(.orc-map *, .run-usage *)) { font-size:${font.menu}px;font-weight:500 }
 .tm-page header small { display:block;margin-top:6px;letter-spacing:.045em }
-.tm-page :is(input:not([type=checkbox]),button,select,textarea) {
+.tm-page :is(input:not([type=checkbox]),button,select,textarea):not(:where(.orc-map *, .run-usage *)) {
   max-width:100%;font:inherit;color:inherit;padding:8px 12px;line-height:1.5;
   border:1px solid var(--edge);background:var(--paper);border-radius:var(--radius)
 }
-.tm-page :is(button,summary) { font-weight:600;cursor:pointer }
-.tm-page button { flex-shrink:0 }
-.tm-page button:hover:enabled { border-color:var(--ink);box-shadow:inset 0 -2px var(--ink) }
-.tm-page :is(button,select,input,textarea,summary):focus-visible { outline:2px solid var(--ink);outline-offset:3px }
-.tm-page button:disabled { cursor:default;opacity:.52 }
+.tm-page :is(button,summary):not(:where(.orc-map *, .run-usage *)) { font-weight:600;cursor:pointer }
+.tm-page button:not(:where(.orc-map *, .run-usage *)) { flex-shrink:0 }
+.tm-page button:not(:where(.orc-map *, .run-usage *)):hover:enabled { border-color:var(--ink);box-shadow:inset 0 -2px var(--ink) }
+.tm-page :is(button,select,input,textarea,summary):not(:where(.orc-map *, .run-usage *)):focus-visible { outline:2px solid var(--ink);outline-offset:3px }
+.tm-page button:not(:where(.orc-map *, .run-usage *)):disabled { cursor:default;opacity:.52 }
 .tm-page button.tm-primary { background:var(--primary);color:var(--on-primary);border-color:transparent;font-weight:700;padding-inline:18px }
 .tm-page button.tm-danger { background:#a92f29;color:#fff }
 .tm-page button.tm-link { border-color:transparent;background:none;padding-inline:5px }
