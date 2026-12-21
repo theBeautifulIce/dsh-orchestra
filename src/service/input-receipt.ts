@@ -38,6 +38,6 @@ export function recordInputSlice(tx:Tx, secret:string, run:string, binding:Rewor
     FROM node_run_events WHERE node_run_id=? AND type=?`,
     [part,slice.artifact_id,attempt,action_generation,slice.artifact_id,attempt,action_generation,node_run_id,inputEvent])
   if(rows && (rows.duplicate || rows.n>=512))return
-  appendNodeRunEvent(tx,secret,node_run_id,inputEvent,{v:1,run,attempt,action_generation,part,...slice})
+  appendNodeRunEvent(tx,secret,node_run_id,inputEvent,{v:1,run,attempt,action_generation,part,served_at:Date.now(),...slice})
   if(!rows?.seen)appendEvent(tx,{type:inputEvent,runId:run,nodeRunId:node_run_id,payload:{attempt}})
 }

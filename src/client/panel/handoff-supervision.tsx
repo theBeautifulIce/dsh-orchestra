@@ -1,3 +1,5 @@
+import { FollowHistory, FutureGate } from './delivery-watch.tsx'
+import type { FollowList } from '../../core/handoff-supervision.ts'
 import { createContext, useContext, useLayoutEffect, useRef, useState } from 'react'
 import { supervisionModes as modes, type ReviewCase, type ReviewMode, type ReviewProof, type ReviewSnapshot, type ReviewTarget } from '../../core/handoff-supervision.ts'
 import { createApiClient } from '../api/client.ts'
@@ -7,7 +9,7 @@ import { supervisionStyles } from './handoff-supervision-styles.ts'
 
 export const ReviewSource=createContext<string|undefined>(undefined)
 type Scope={task:string;run:string;node?:string}
-type Props={target?:ReviewTarget;node?:string;label:string}
+type Props={initialFollow?:boolean;target?:ReviewTarget;node?:string;label:string}
 const when=(time:number)=>new Date(time).toLocaleString('zh-CN',{hour12:false})
 const outcomes={pending:'待用户审批',approved:'核对通过',returned:'退回补证',withdrawn:'已撤回'}
 const tabs={all:'全部记录',pending:'待审批',brain:'主脑决定',user:'用户决定'}
@@ -36,8 +38,10 @@ function Evidence({proof:p}:{proof:ReviewProof}){
     {p.consumers.map(c=><div key={c.id}>第 {c.step} 步　{c.actor} · {c.title}　已完整读取 {c.confirmed} / {p.files}</div>)}
   </div>
 }
-function ReviewDialog({target,node,close}:Props&{close:()=>void}){
+function ReviewDialog({target,node,close,initialFollow}:Props&{close:()=>void}){
   const el=useRef<HTMLDialogElement>(null)
+  const [follow,showFollow]=useState(!!initialFollow)
+  const [records,setRecords]=useState<FollowList>()
   const [data,setData]=useState<ReviewSnapshot>()
   const [filter,filterBy]=useState<keyof typeof tabs>('all')
   const [page,move]=useState(1)
@@ -60,12 +64,18 @@ function ReviewDialog({target,node,close}:Props&{close:()=>void}){
   },[])
   useLayoutEffect(()=>{
     const abort=new AbortController()
-    warn('');setData(undefined);preview(undefined);edit(undefined)
+    warn('');setData(undefined);setRecords(undefined);preview(undefined);edit(undefined)
+    if(follow){
+      void client().post<FollowList>(path,{action:'watches',target,page},abort.signal).then(({data})=>{
+        if(!abort.signal.aborted)setRecords(data)
+      }).catch(()=>{if(!abort.signal.aborted)warn('未取得委托记录。请核对来源和运行状态。')})
+      return ()=>abort.abort()
+    }
     void client().post<ReviewSnapshot>(path,{action:'read',target,node,page,filter},abort.signal).then(({data})=>{
       if(!abort.signal.aborted)setData(data)
     }).catch(()=>{if(!abort.signal.aborted)warn('未取得有效记录。请核对来源、当前运行和文件版本。')})
     return ()=>abort.abort()
-  },[target,node,page,filter,reload])
+  },[target,node,page,filter,reload,follow])
   async function confirm(){
     if(!pending||sending.current)return
     sending.current=true
@@ -73,6 +83,7 @@ function ReviewDialog({target,node,close}:Props&{close:()=>void}){
     try{
       await client().post(path,{target,...pending.fields,operation_id:newOperationId(),confirm:true})
       if(!mounted.current)return
+      if((pending.fields as {action:string}).action==='watch')showFollow(true)
       note('已记录 · '+(pending.summary??pending.text));move(1);filterBy('all');refresh(n=>n+1)
     }catch{
       if(mounted.current){warn('无法确认提交结果。请刷新记录，核对是否已办理、授权到期或交接版本变化。');setData(undefined)}
@@ -106,18 +117,29 @@ function ReviewDialog({target,node,close}:Props&{close:()=>void}){
   return <dialog className="hs-dialog" aria-label="主脑审批" ref={el} onCancel={e=>{e.preventDefault();close()}}
     onKeyDown={e=>{if(e.key==='Escape'){e.stopPropagation();e.preventDefault();close()}}}>
     <style>{supervisionStyles}</style>
-    <div className="hs-top"><strong>主脑审批　/　{scope}</strong><button type="button" onClick={close}>关闭</button></div>
-    <p>仅核对交接文件的读取回执。流程审批、用户签收和工具权限保持原规则。退回补证不触发返工。</p>
+    <div className="hs-top"><strong>{follow?'交接委托':'主脑审批'}　/　{follow&&!target?'全部任务':scope}</strong><button type="button" onClick={close}>关闭</button></div>
+    {!pending&&<div className="hs-line">
+      <button type="button" aria-pressed={!follow} onClick={()=>{move(1);showFollow(false)}}>交接审批</button>
+      <button type="button" aria-pressed={follow} onClick={()=>{move(1);showFollow(true)}}>交接委托</button>
+      {follow&&<button type="button" onClick={()=>refresh(n=>n+1)}>刷新委托</button>}
+    </div>}
+    {follow?<p>按审批时的版本核对。打开或刷新时读取最新回执，不调用模型，不影响原流程。</p>:<p>仅核对交接文件的读取回执。流程审批、用户签收和工具权限保持原规则。退回补证不触发返工。</p>}
     {notice&&<p role="status">{notice}</p>}
     {error?<p role="alert">{error} <button type="button" onClick={()=>refresh(n=>n+1)}>刷新记录</button></p>:
-      !data||!policy||!effective?<p role="status">读取审批记录…</p>:pending?
+      pending?
       <article aria-label="确认操作">
         <strong>{pending.text}</strong>
-        {(data.proof||pending.proof)&&<Evidence proof={(data.proof??pending.proof)!}/>}
+        {(data?.proof||pending.proof)&&<Evidence proof={(data?.proof??pending.proof)!}/>}
         <p>只办理本次操作。提交后可从主脑或审批中心回看。</p>
         <div className="hs-line"><button autoFocus disabled={busy} type="button" onClick={()=>preview(undefined)}>取消</button>
           <button className="hs-primary" disabled={busy} type="button" onClick={confirm}>{busy?'提交中…':'确认提交'}</button></div>
-      </article>:<>
+      </article>:follow?records?<><FollowHistory list={records} preview={preview}/>
+        {(page>1||records.more)&&<div className="hs-line">
+          <button type="button" disabled={page===1} onClick={()=>move(page-1)}>上一页</button>第 {page} 页
+          <button type="button" disabled={!records.more} onClick={()=>move(page+1)}>下一页</button>
+        </div>}
+      </>:<p role="status">读取委托记录…</p>:!data||!policy||!effective?<p role="status">读取审批记录…</p>:<>
+      {node&&<FutureGate data={data} preview={preview}/>}
       <div className="hs-rule">
         <div className="hs-line"><strong>{policy.mode==='inherit'?'跟随全局 · ':''}{modes[effective.mode]}</strong>
           {!node&&<button type="button" onClick={()=>edit(draft?undefined:policy.mode)}>{draft?'取消调整':'调整策略'}</button>}

@@ -1,3 +1,6 @@
+import { openDecision } from '../../src/service/commands/decision-store.ts'
+import { resolveDecision } from '../../src/service/commands/decisions.ts'
+import type { FollowList } from '../../src/core/handoff-supervision.ts'
 import { supervise, supervisionInput } from '../../src/service/handoff-supervision.ts'
 import type { ReviewSnapshot } from '../../src/core/handoff-supervision.ts'
 import { uuidv7 } from '../../src/core/ids.ts'
@@ -7,7 +10,7 @@ import { rmSync } from 'node:fs'
 import { expect, it, vi } from 'vitest'
 import { sha256Hex } from '../../src/core/canonical.ts'
 import { appendEvent, appendNodeRunEvent } from '../../src/infra/db/ledger.ts'
-import { withTx, type Db } from '../../src/infra/sqlite/driver.ts'
+import { openDb, withTx, type Db } from '../../src/infra/sqlite/driver.ts'
 import { localTaskRead } from '../../src/service/local-task-reads.ts'
 import { localProfileAuthority, profileAuthorityRecord, PROFILE_AUTHORITY_KEY } from '../../src/service/local-profile-authority.ts'
 import { readRunTrace, traceParams } from '../../src/service/queries/run-trace.ts'
@@ -345,7 +348,7 @@ it('lists only the matching dispatch generation without promoting a proposal to 
   expect(readRunTrace(db,traceParams(address('&map=full'))).data.map?.steps[1]?.model).toBeUndefined()
 }))
 
-function supervision(db:Db){
+function supervision(db:Db,gate=false,pair=false){
   const {get}=handoff(db)
   const target={task:'t1',run:'r1',source:'a'.repeat(64)},scope='b'.repeat(64)
   const a={secret:TEST_SECRET,actor:'user',sources:()=>new Map([[target.source,scope]]),guard:()=>{}}
@@ -355,13 +358,13 @@ function supervision(db:Db){
     tx.run("UPDATE tasks SET current_run_id='r1'")
     tx.run("UPDATE runs SET workflow_id='w',workflow_version='1' WHERE run_id='r1'")
     tx.run('INSERT INTO workflow_versions(workflow_id,version,content_hash,definition_json,created_at) VALUES(?,?,?,?,?)',
-      ['w','1','legacy',JSON.stringify({edges:[{from:'n1',to:'n2'}]}),now])
+      ['w','1','legacy',JSON.stringify({edges:[{from:'n1',to:'n2'},...(gate?[{from:'n1',to:'approve'},{from:'approve',to:'n2'}]:[]),...(pair?[{from:'n1',to:'n4'},{from:'approve',to:'n4'}]:[])]}),now])
   })
   const send=(fields:object)=>supervise(db,a,supervisionInput.parse({operation_id:uuidv7(),confirm:true,target,...fields}))
   const read=(fields:object={})=>supervise(db,a,supervisionInput.parse({action:'read',target,node:'nr1',...fields})) as ReviewSnapshot
   const grant=(mode:string)=>send({action:'policy',mode,version:read().version,days:1})
   const open=(snapshot=read())=>send({action:'open',node:'nr1',proof:snapshot.proof!.fingerprint,version:snapshot.version})
-  return {send,read,open,grant,target,complete:()=>{get(0);get(8192);get(16384)}}
+  return {send,read,open,grant,a,target,complete:()=>{get(0);get(8192);get(16384)}}
 }
 it('binds supplementary delegation to new verified requests and never writes a workflow decision',()=>sample(db=>{
   const {read,send,target,grant,open,complete}=supervision(db)
@@ -444,3 +447,104 @@ it('reopens only the explicitly withdrawn edition and preserves its original dec
   send({action:'resolve',case_id:next.id,result:'approved'})
   expect(read().cases.map(item=>item.state).sort()).toEqual(['approved','withdrawn'])
 }))
+
+function watchFixture(db:Db,pair=false){
+  const {send,read,complete,target,a}=supervision(db,true,pair)
+  withTx(db,tx=>{
+    tx.run(`INSERT INTO node_runs (node_run_id,run_id,node_id,seq,node_type,attempt,status,side_effect_policy,created_at,updated_at)
+      VALUES('gate','r1','approve',3,'approval',1,'blocked_pre','pure',?,?)`,[now,now])
+    openDecision(tx,{runId:'r1',decisionId:'approve1',nodeRunId:'gate',kind:'pre_execution',createdAt:now,contentHash:sha256Hex('locked')})
+    tx.run("UPDATE node_runs SET blocked_decision_id='approve1' WHERE node_run_id='gate'")
+  })
+  const list=(actor=a.actor,global=false)=>supervise(db,{...a,actor},supervisionInput.parse({action:'watches',page:1,...(!global&&{target})})) as FollowList
+  const approve=(actor='user',resolution:'approved'|'rejected'='approved')=>withTx(db,tx=>resolveDecision(tx,TEST_SECRET,{
+    decisionId:'approve1',contentHash:sha256Hex('locked'),revision:1,resolution,actor:{kind:'human',id:actor},now:new Date().toISOString()}))
+  const schedule=()=>({operation_id:uuidv7(),action:'watch',token:read().gates![0]!.token,node:'nr1',hours:1})
+  const revoke=(id:string)=>send({action:'revoke',id,gate:'approve1'})
+  if(pair)withTx(db,tx=>{
+    tx.run(`INSERT INTO node_runs (node_run_id,run_id,node_id,seq,node_type,attempt,status,lease_id,lease_expires_at,side_effect_policy,created_at,updated_at)
+      VALUES('nr4','r1','n4',4,'agent',1,'started','lease4','2026-12-17T08:05:00.000Z','pure',?,?)`,[now,now])
+    appendNodeRunEvent(tx,TEST_SECRET,'nr4','started',{attempt:1,action_generation:0})
+    snapshotArtifactInputs(tx,'nr4',['nr1'],now)
+  })
+  return {read,send,list,approve,schedule,complete,revoke,a}
+}
+it('watches exactly one human gate, resumes on the signed receipt window and never acts for a different owner',()=>sample(db=>{
+  const w=watchFixture(db)
+  const command=w.schedule()
+  expect(w.send(command)).toMatchObject({replayed:false})
+  expect(w.send(command)).toMatchObject({replayed:true})
+  expect(()=>w.send({...command,operation_id:uuidv7()})).toThrow()
+  expect(w.list('other',true).items).toHaveLength(0)
+  expect(w.list().items[0]?.state).toBe('scheduled')
+  w.approve()
+  expect(w.read().gates).toEqual([])
+  const item=w.list(undefined,true).items[0]!
+  expect(item.state).toBe('waiting')
+  expect(item.until-item.started!).toBe(3600000)
+  w.complete()
+  expect(w.list().items[0]?.state).toBe('complete')
+  expect(()=>w.revoke(item.id)).toThrow()
+  withTx(db,tx=>tx.run("UPDATE node_runs SET attempt=2 WHERE node_run_id='nr2'"))
+  expect(w.list().items[0]?.state).toBe('invalid')
+}))
+it('preserves a withdrawn watch, rejects old previews and never attaches earlier reads to a later human decision',()=>sample(db=>{
+  const w=watchFixture(db)
+  const command=w.schedule()
+  w.send(command)
+  const id=w.list().items[0]!.id
+  w.revoke(id)
+  expect(()=>w.send({...command,operation_id:uuidv7()})).toThrow()
+  w.send(w.schedule())
+  expect(()=>w.revoke(id)).toThrow()
+  w.complete()
+  w.approve()
+  expect(w.list().items.map(c=>c.state).sort()).toEqual(['invalid','withdrawn'])
+}))
+it('keeps late receipts, held approvals and rejections out of the confirmed count',()=>sample(db=>{
+  const w=watchFixture(db)
+  w.send(w.schedule())
+  w.approve()
+  const time=w.list().items[0]!.until
+  const clock=vi.spyOn(Date,'now').mockReturnValue(time+1)
+  try{
+    w.complete()
+    expect(w.list().items[0]).toMatchObject({state:'expired',consumers:[{confirmed:0}]})
+    expect(w.read().proof?.status).toBe('complete')
+  }finally{clock.mockRestore()}
+}))
+it.each([['other','approved'],['user','rejected']] as const)('does not arm on %s %s',(actor,resolution)=>sample(db=>{
+  const w=watchFixture(db)
+  w.send(w.schedule())
+  w.approve(actor,resolution)
+  w.complete()
+  expect(w.list().items[0]?.state).toBe('invalid')
+}))
+
+it('recovers two independent recipients after reopening the ledger without a running browser',()=>{
+  const {db,dir,file}=freshLedger()
+  let reopened:Db|undefined
+  try {
+    seed(db)
+    const w=watchFixture(db,true)
+    w.send(w.schedule())
+    w.approve()
+    w.complete()
+    expect(w.list().items[0]?.consumers.map(c=>c.confirmed)).toEqual([1,0])
+    db.raw.close()
+    const live=reopened=openDb(file)
+    const list=()=>supervise(live,w.a,supervisionInput.parse({action:'watches',page:1})) as FollowList
+    expect(list().items[0]?.state).toBe('waiting')
+    const host=createReworkHost(live,TEST_SECRET)
+    for(const offset of [0,8192,16384])callDshRework(live,host,{node_run_id:'nr4',attempt:1,action_generation:0},
+      {action:'read',artifact_id:'v',artifact_hash:sha256Hex('机密原件'.repeat(4200)),offset},now,TEST_SECRET)
+    expect(list().items[0]?.state).toBe('complete')
+    expect(list().items[0]?.consumers.map(c=>c.confirmed)).toEqual([1,1])
+    withTx(live,tx=>openDecision(tx,{runId:'r1',decisionId:'later',nodeRunId:'gate',kind:'pre_execution'}))
+    expect(list().items[0]?.state).toBe('invalid')
+  }finally{
+    if(db.raw.isOpen)db.raw.close()
+    reopened?.raw.close()
+    rmSync(dir,{recursive:true,force:true})
+  }
+})

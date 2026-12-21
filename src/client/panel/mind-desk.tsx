@@ -115,7 +115,7 @@ export function MindDesk({client,view,setView,open,record,apiFor,manageable,sett
           data-desk-id="records" onClick={()=>setView({...view,scope:{order:'latest',page:1}})}>跨任务记录与用量</button>}
         {roles&&<button onClick={roles}>配置角色</button>}
         {drafts&&<button data-desk-id="drafts" onClick={drafts}>调整任务草稿</button>}
-        {page?.engine_state==='active'&&<Supervision label="交接审批与上报"/>}
+        {page?.engine_state==='active'&&<><Supervision label="交接审批与上报"/><Supervision initialFollow label="交接委托记录"/></>}
         {settings&&<button data-desk-id="settings" onClick={settings}>审批设置</button>}
         <button onClick={()=>setRefresh(n=>n+1)}>刷新监管记录</button>
       </div>

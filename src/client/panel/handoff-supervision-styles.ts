@@ -22,6 +22,9 @@ dialog.hs-dialog button.hs-primary[type=button]{background:#ffeb05!important;col
 .hs-dialog article,.hs-dialog details{margin:10px 0;padding:12px 0;border-top:1px solid #d4d4db}
 .hs-dialog .hs-rule,.hs-dialog .hs-proof{padding:14px;background:#f5f5f3;border-left:4px solid #242428;margin:12px 0}
 .hs-dialog .hs-proof{border-color:#ffdb00}
+.hs-dialog .hs-reader{display:flex;align-items:baseline;justify-content:space-between;gap:4px 16px;flex-wrap:wrap;padding:6px 0}
+.hs-dialog .hs-reader+.hs-reader{border-top:1px solid #d6d6d8}
+.hs-dialog .hs-reader>b{white-space:nowrap}
 .hs-dialog summary{cursor:pointer}
 @media(max-width:520px){dialog.hs-dialog{padding-inline:12px}.hs-dialog .hs-top{margin-inline:-12px;padding-inline:12px}
 .hs-dialog button,.hs-dialog select{padding:7px 9px}}

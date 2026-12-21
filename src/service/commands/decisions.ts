@@ -1,3 +1,4 @@
+import { armWatch } from '../delivery-watch.ts'
 import { terminalRunStatuses } from '../../core/task-controls.ts'
 // src/service/commands/decisions.ts —— 八种 decision 的生成、查重与收口（S3 Task 3，规格 3.6）
 import { OrchError } from '../../core/errors.ts'
@@ -255,6 +256,9 @@ export function resolveDecision(tx: Tx, secret: string, req: ResolveDecisionRequ
       ...priorExecution,
     },
   })
+  if (current.kind === 'pre_execution' && current.node_run_id && actor.kind === 'human' && req.resolution === 'approved') {
+    armWatch(tx, {actor:actor.id,secret}, req.decisionId, current.run_id, current.node_run_id, req.revision+1)
+  }
   // 裁决卡收口后，先找回被它压住的节点；生产入口在同一事务里恢复：
   // approved 回 queued，rejected/expired 落 failed。这里只返回事实，状态变更仍走迁移表。
   const blocked = closing

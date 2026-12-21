@@ -1,6 +1,7 @@
 import { z } from 'zod'
-import { canonicalJson, hmacSha256Hex } from '../core/canonical.ts'
-import { OrchError } from '../core/errors.ts'
+import { canonicalJson } from '../core/canonical.ts'
+import { load, store, sign, stale, refuse, authorize, root, type Auth } from './handoff-authority.ts'
+import { futureGates, schedule, revoke, watches } from './delivery-watch.ts'
 import type { ReviewCase, ReviewGrant, ReviewProof, ReviewSnapshot, ReviewTarget } from '../core/handoff-supervision.ts'
 import { appendEvent } from '../infra/db/ledger.ts'
 import { withTx, type Db, type Tx } from '../infra/sqlite/driver.ts'
@@ -15,31 +16,16 @@ const change={operation_id:z.string().regex(UUID_V7_RE),confirm:z.literal(true)}
 export const supervisionInput=z.discriminatedUnion('action',[
   z.strictObject({action:z.literal('read'),target:target.optional(),node:id.optional(),page:z.number().int().positive().max(100000).default(1),
     filter:z.enum(['all','pending','user','brain']).default('all')}),
+  z.strictObject({action:z.literal('watches'),target:target.optional(),page:z.number().int().positive().max(100000)}),
+  z.strictObject({action:z.literal('watch'),target,...change,node:id,token:hash,hours:z.union([z.literal(1),z.literal(24)])}),
+  z.strictObject({action:z.literal('revoke'),target,...change,gate:id,id:hash}),
   z.strictObject({action:z.literal('policy'),target:target.optional(),...change,version:hash,
     mode:z.enum(['manual','escalate','delegate','inherit']),days:z.union([z.literal(1),z.literal(7)])}),
   z.strictObject({action:z.literal('open'),target,...change,node:id,version:hash,proof:hash,previous:hash.optional()}),
   z.strictObject({action:z.literal('resolve'),target,...change,case_id:hash,result:z.enum(['approved','returned','withdrawn'])}),
 ])
 type Input=z.infer<typeof supervisionInput>
-type Auth={secret:string;actor:string;sources:(tx:ReadTx)=>Map<string,string>;guard:(tx:ReadTx)=>void}
 const day=86400000
-const root='orchestra.handoff.v1.'
-const refuse=()=>new OrchError('FORBIDDEN','当前来源或任务未获授权。')
-const stale=()=>new OrchError('STALE_GENERATION','证据、审批状态或授权已变化，请刷新核对。')
-const sign=(a:Auth,value:unknown)=>hmacSha256Hex(a.secret,canonicalJson([root,a.actor,value]))
-
-// Separate from workflow decisions. Only attest to signed reads, never to adoption or acceptance.
-function load<T>(tx:ReadTx,a:Auth,key:string):T|undefined {
-  const row=tx.get<{value:string}>('SELECT value FROM service_meta WHERE key=?',[key])
-  if(!row)return
-  const {body,signature}=JSON.parse(row.value)
-  if(sign(a,[key,body])!==signature)throw stale()
-  return body
-}
-function store(tx:Tx,a:Auth,key:string,body:unknown,at:number){
-  tx.run('INSERT INTO service_meta(key,value,updated_at) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at',
-    [key,JSON.stringify({body,signature:sign(a,[key,body])}),new Date(at).toISOString()])
-}
 function policy(tx:ReadTx,a:Auth,t:ReviewTarget|undefined,at:number){
   const globalKey=root+'policy.global'
   const key=t?root+'policy.'+sign(a,[t.source,t.task]):globalKey
@@ -53,16 +39,6 @@ function policy(tx:ReadTx,a:Auth,t:ReviewTarget|undefined,at:number){
   const effective:ReviewGrant=grant.at>at||grant.until&&grant.until<=at?{...grant,mode:'manual'}:grant
   const version=sign(a,[key,t??null,policy,effective])
   return {key,inherited,view:{policy,global,effective,version,history}}
-}
-function authorize(tx:ReadTx,sources:Map<string,string>,t:ReviewTarget,active:boolean){
-  const source=sources.get(t.source)
-  if(!source)throw refuse()
-  const row=tx.get<{title:string;current_run_id:string;status:string;cancel_requested_at:string|null}>(
-    'SELECT t.title,t.current_run_id,r.status,r.cancel_requested_at FROM local_task_sources s JOIN tasks t USING(task_id) '+
-    'JOIN runs r ON r.task_id=t.task_id WHERE s.source_scope=? AND t.task_id=? AND r.run_id=?',[source,t.task,t.run])
-  if(!row)throw refuse()
-  if(active&&(row.current_run_id!==t.run||row.cancel_requested_at||row.status!=='running'))throw stale()
-  return {source,title:row.title.slice(0,240)}
 }
 function proofFor(tx:ReadTx,a:Auth,t:ReviewTarget,node:string,source:string):ReviewProof {
   const {data}=readRunTraceInTx({tx,as_of_seq:0},{run_id:t.run,node_run_id:node},undefined,{secret:a.secret,actor:a.actor,source})
@@ -108,13 +84,17 @@ function record(tx:Tx,a:Auth,c:ReviewCase,at:number){
 }
 export function supervise(db:Db,a:Auth,input:Input){
   const t=input.target
+  if(input.action==='watches')return withReadTx(db,({tx})=>{
+    a.guard(tx)
+    return watches(tx,a,t,input.page,Date.now())
+  })
   if(input.action==='read')return withReadTx(db,({tx}):ReviewSnapshot=>{
     a.guard(tx)
     const sources=a.sources(tx),at=Date.now()
     const scope=t&&authorize(tx,sources,t,!!input.node)
     const proof=t&&input.node&&scope?proofFor(tx,a,t,input.node,scope.source):undefined
     return {time:at,...policy(tx,a,t,at).view,...cases(tx,a,input,sources),
-      ...(proof&&{proof,existing:latest(tx,a,proof)})}
+      ...(proof&&t&&scope&&{proof,gates:futureGates(tx,a,t,scope.source,proof.node),existing:latest(tx,a,proof)})}
   })
   return withTx(db,tx=>{
     a.guard(tx)
@@ -123,6 +103,8 @@ export function supervise(db:Db,a:Auth,input:Input){
     const kind='handoff.'+input.action
     const result=runIdempotentCommand(tx,{kind,operationId:input.operation_id,requestHash:requestHashOf(kind,{actor:a.actor,input}),
       localSourceScope:scope?.source,now:new Date(at).toISOString()},()=>{
+      if(input.action==='watch')return schedule(tx,a,input.target,input.node,input.token,input.hours,at)
+      if(input.action==='revoke')return revoke(tx,a,input.target,input.gate,input.id,at)
       if(input.action==='resolve'){
         const c=load<ReviewCase>(tx,a,caseKey(input.case_id))
         if(!c||c.state!=='pending'||canonicalJson(c.target)!==canonicalJson(input.target))throw stale()

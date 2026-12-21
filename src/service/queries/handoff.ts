@@ -5,6 +5,7 @@ import { resolved } from '../rework-guards.ts'
 import type { ReadTx } from './read-tx.ts'
 import { verifiedReceipts, type Receipt } from './verified-receipts.ts'
 
+export type ReceiptWindow={after:Record<string,number>;start:number;until:number}
 type Consumer={run_id:string; node_run_id:string; attempt:number; action_generation:number}
 
 export function pendingHandoffs(tx:ReadTx, n:Consumer) {
@@ -17,7 +18,7 @@ export function pendingHandoffs(tx:ReadTx, n:Consumer) {
 // Verify only the consumers visible on this page. Never join pieces across attempts,
 // generations, artifacts or upstream versions, even when file names coincide.
 export function handoffReceipts(tx:ReadTx,secret:string,links:TraceRef[],selected:Consumer,byId:Map<string,Consumer>,
-  read=verifiedReceipts(tx,secret)) {
+  read=verifiedReceipts(tx,secret),window?:ReceiptWindow) {
   const cache=new Map<string,Receipt[]|null>()
   for(const link of links){
     if(!link.file || !['input','consumed'].includes(link.evidence))continue
@@ -35,6 +36,8 @@ export function handoffReceipts(tx:ReadTx,secret:string,links:TraceRef[],selecte
     const chunks=new Set<number>()
     for(const e of events){
       const p=JSON.parse(e.payload)
+      if(window&&(!Object.hasOwn(window.after,id)||e.seq<=window.after[id]!||!Number.isSafeInteger(p?.served_at)||
+        p.served_at<window.start||p.served_at>=window.until))continue
       if(p?.v!==1 || p.run!==target.run_id || p.attempt!==target.attempt || p.action_generation!==target.action_generation
         || p.upstream!==source || p.artifact_id!==link.file.artifact_id || p.artifact_hash!==link.file.sha256)continue
       if(!Number.isSafeInteger(p.length)||p.length<0||!Number.isSafeInteger(p.offset)||p.offset<0

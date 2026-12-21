@@ -107,7 +107,13 @@ it('shows saved steps in run order with titles and distinct fallbacks', async ()
     const buttons = view.findAll('button.ops-button--link')
     expect(buttons.map((button) => button.textContent)).toEqual(['汇总分析', '独立复核 · y-second', '独立复核 · b-third', '步骤 old'])
     await view.click(buttons[2]!)
-    expect(open).toHaveBeenCalledWith('t2', 'r2')
+    await view.click(buttons[0]!)
+    await view.click(buttons[1]!)
+    expect(open.mock.calls).toEqual([
+      ['t2', 'r2', 'b-third'],
+      ['t1', 'r1', 'z-first'],
+      ['t1', 'r1', 'y-second'],
+    ])
   } finally { view.unmount() }
 })
 

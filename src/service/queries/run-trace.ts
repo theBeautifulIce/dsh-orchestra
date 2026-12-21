@@ -49,7 +49,7 @@ function bucket<T>(map: Map<string,T[]>, key: string, value: T) {
 export function readRunTrace(db: Db, q: TraceQuery, waiting?: (id: string) => boolean, identity?:TraceIdentity) {
   return withReadTx(db,ctx=>readRunTraceInTx(ctx,q,waiting,identity))
 }
-export function readRunTraceInTx(ctx:ReadCtx,q:TraceQuery,waiting?: (id:string)=>boolean,identity?:TraceIdentity){
+export function readRunTraceInTx(ctx:ReadCtx,q:TraceQuery,waiting?: (id:string)=>boolean,identity?:TraceIdentity,window?:import('./handoff.ts').ReceiptWindow){
     const run=q.run_id
     const tx = ctx.tx
     const task = tx.get<{ task_id: string }>('SELECT task_id FROM runs WHERE run_id=?', [run])
@@ -198,7 +198,7 @@ export function readRunTraceInTx(ctx:ReadCtx,q:TraceQuery,waiting?: (id:string)=
         if(!cache.has(id))cache.set(id,verify(id))
         return cache.get(id)!
       }
-      const check=(refs:TraceRef[])=>handoffReceipts(tx,identity.secret,refs,selected,byId,read)
+      const check=(refs:TraceRef[])=>handoffReceipts(tx,identity.secret,refs,selected,byId,read,window)
       check(data.links)
       data.transfer=transferFor(selected,read)
       data.digest=returnDigest(tx,identity,task.task_id,run,q.since,id=>{
