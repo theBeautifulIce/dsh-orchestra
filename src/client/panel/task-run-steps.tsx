@@ -121,7 +121,7 @@ export function TaskRunSteps({ nodes: provided, api, reloadVersion, doc, run, in
       {runDetails && run?.settling && <p>正在收尾</p>}
       {progress && <span className="task-step-progress">{nodes.length>0&&<progress aria-label="步骤完成进度" max={total} value={done}/>} {progress}</span>}
       {api && run && <RunMapButton api={api} taskId={run.task_id} runId={run.run_id}
-        selected={focused?.selected ?? selected?.id} inspect={trace.jump}/>}
+        onOpenDecision={onOpenDecision} selected={focused?.selected ?? selected?.id} inspect={trace.jump}/>}
     </header>
     {api && run && <TraceNavigation trace={trace}/>}
     {focused&&<DecisionPath trace={focused}/>}

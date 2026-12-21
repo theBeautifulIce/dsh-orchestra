@@ -141,7 +141,7 @@ export function TaskFlowOverview({api,tasks,reloadVersion,onOpenTask,refreshing,
             <div className="flow-monitor-task-titleline"><h3 className="flow-monitor-title" title={task.title}>{task.title||'未命名任务'}</h3>{flow&&<FlowMeta flow={flow}/>}</div>{originLabelForTask&&<small className="flow-monitor-origin">{originLabelForTask(task)}</small>}
             <div className="flow-monitor-task-state"><span style={{color:status.tone}}>{status.label??'状态待核对'}{task.delivery_acceptance==='passed'?(task.text_content_unverified?' · 交付已登记，内容待核对':' · 交付已验收'):''}</span>{total>0&&<span className="flow-monitor-fraction">{done}/{total} 步</span>}</div>
             <div className="flow-monitor-progressline">{total>0&&<progress max={total} value={Math.max(0,Math.min(total,done))} aria-label={`根流程 ${done}/${total} 步完成`}/>}<button type="button" className="flow-monitor-detail-link" aria-label={detail===key?'收起详情':'查看完整流程'} aria-expanded={detail===key} onClick={()=>setDetail(old=>old===key?null:key)}>{detail===key?'收起详情':'查看完整流程'}</button></div>
-            {task.current_run_id && <RunMapButton api={apiForTask?.(task)??api} taskId={task.task_id} runId={task.current_run_id}
+            {task.current_run_id && <RunMapButton label={runs.some(([id])=>id!==task.current_run_id)?'根流程全图':'全图'} api={apiForTask?.(task)??api} taskId={task.task_id} runId={task.current_run_id}
               inspect={(id,button)=>open(button,task.current_run_id!,{kind:'progress',run_id:task.current_run_id!,node_run_id:id,label:'查看步骤'})}/>}
             {actions?.(task)}
           </div>
@@ -150,7 +150,10 @@ export function TaskFlowOverview({api,tasks,reloadVersion,onOpenTask,refreshing,
             {!task.current_run_id?<p className="flow-monitor-muted">尚未创建运行{task.next_trigger_at?` · 下次 ${formatTaskDate(task.next_trigger_at)}`:''}</p>:!flow?<p role="status" className="flow-monitor-muted">{refreshing?'正在读取流程状态…':'本次运行摘要暂不可用，请刷新或查看详情。'}</p>:<>
               {flow.omitted>0&&<p className="flow-monitor-warning" data-orchestra-motion="notice">显示 {steps.length}/{flow.total} 步 · 另有 {flow.omitted} 步未载入</p>}
               {!steps.length&&<p className="flow-monitor-muted">暂无执行步骤记录。</p>}
-              {runs.map(([id,list])=><RunStrip key={id} steps={list} title={id===task.current_run_id?'根流程':`子流程 · ${id.slice(-8)}`} showTitle={runs.length>1} capturedAt={flow.captured_at} onOpen={open}/>)}
+              {runs.map(([id,list])=><div key={id}>
+                {id!==task.current_run_id && <RunMapButton label="子流程全图" api={apiForTask?.(task)??api}
+                  taskId={task.task_id} runId={id} inspect={(node,button)=>open(button,id,{kind:'progress',run_id:id,node_run_id:node,label:'查看步骤'})}/>}
+                <RunStrip steps={list} title={id===task.current_run_id?'根流程':`子流程 · ${id.slice(-8)}`} showTitle={runs.length>1} capturedAt={flow.captured_at} onOpen={open}/></div>)}
             </>}
             <CurrentSituation steps={steps} task={task}/>
             {onManageTaskRow&&!readOnlyForTask?.(task)&&<button type="button" className="task-quiet-button" onClick={e=>onManageTaskRow(task,e.currentTarget,task.current_run_id??undefined)}>办理任务</button>}

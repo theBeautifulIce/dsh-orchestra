@@ -9,7 +9,9 @@ type Props = {
   api: ResourcesApi
   taskId:string
   runId:string
+  label?:string
   selected?:string
+  onOpenDecision?:(id:string)=>void
   inspect:(id:string, button:HTMLButtonElement)=>void
 }
 
@@ -23,12 +25,12 @@ export function RunMapButton(props:Props) {
   }
   return <>
     <button type="button" className="task-quiet-button" ref={trigger} aria-haspopup="dialog"
-      onClick={()=>setOpen(true)}>全图</button>
+      onClick={()=>setOpen(true)}>{props.label??'全图'}</button>
     {open && <MapDialog {...props} key={JSON.stringify([props.taskId,props.runId])} close={close}/>}
   </>
 }
 
-function MapDialog({api,taskId,runId,selected,close}:Props & {close:(id?:string)=>void}) {
+function MapDialog({api,taskId,runId,selected,close,onOpenDecision}:Props & {close:(id?:string)=>void}) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [request,refresh] = useState(0)
   const initial = useRef(selected)
@@ -63,17 +65,36 @@ function MapDialog({api,taskId,runId,selected,close}:Props & {close:(id?:string)
       <button type="button" aria-label="关闭全图" onClick={()=>close()}>×</button>
     </div>
     {!current?<p role="status">正在读取运行依赖…</p>:current.graph && current.map && current.first
-      ? <Diagram graph={current.graph} map={current.map} first={current.first} detail={close}/>
+      ? <Diagram api={api} taskId={taskId} runId={runId} onOpenDecision={onOpenDecision && (id=>{close();onOpenDecision(id)})} graph={current.graph} map={current.map} first={current.first} detail={close}/>
       : <p role="alert">无法确认此运行的完整步骤。请刷新快照或关闭后查看步骤记录。</p>}
   </dialog>
 }
 
-function Diagram({graph,map,first,detail}:{graph:RunLayout;map:RunMap;first:number;detail:(id:string)=>void}) {
+type DecisionProps = Pick<Props,'api'|'runId'|'taskId'|'onOpenDecision'>
+function DecisionRecord({api,taskId,runId,onOpenDecision,id}:{id:string}&DecisionProps) {
+  const [record,setRecord]=useState<{ids:string[];summary:string}>()
+  useEffect(()=>{
+    const ac=new AbortController()
+    void api.runTrace({run_id:runId,node_run_id:id},ac.signal).then(({data})=>{
+      const row=data.items.find(n=>n.node_run_id===id && n.run_id===runId)
+      if(data.run_id!==runId||data.task_id!==taskId||data.selected!==id||!row||!data.transfer?.via)throw Error()
+      const t=data.transfer
+      if(!ac.signal.aborted)setRecord({ids:row.active_decision_ids,summary:
+        (t.resolution==='approved'?'用户已批准':t.resolution==='rejected'?'用户已拒绝':'曾转交用户，当前待办以审批中心为准')+'　'+(t.summary??'')})
+    }).catch(()=>{if(!ac.signal.aborted)setRecord({ids:[],summary:'无法核对最新审批，请刷新快照。'})})
+    return ()=>ac.abort()
+  },[api,taskId,runId,id])
+  return <div role="status" className="om-route">{record?.summary??'正在核对决定…'}
+    {record?.ids.map((key,i)=>onOpenDecision && <button key={key} type="button" onClick={()=>onOpenDecision(key)}>查看待处理审批 {i+1}</button>)}
+  </div>
+}
+
+function Diagram({graph,map,first,detail,...source}:DecisionProps & {graph:RunLayout;map:RunMap;first:number;detail:(id:string)=>void}) {
   const [history,setHistory]=useState([first])
   const number=history[history.length-1]!
   const [q,search]=useState('')
   const [scale,zoom]=useState(0)
-  const [evidence,showEvidence]=useState(false)
+  const [evidence,showEvidence]=useState<'basis'|'decision'>()
   const {nodes,width,height,layers}=graph
   const active=nodes[number-1]!, item=active.data
   const area=useRef<HTMLDivElement>(null)
@@ -83,9 +104,11 @@ function Diagram({graph,map,first,detail}:{graph:RunLayout;map:RunMap;first:numb
   const hits=useMemo(()=>mapMatches(nodes,q),[nodes,q])
   const decisions=useMemo(()=>nodes.filter(n=>n.data.transfer?.via || n.data.actor==='用户'),[nodes])
   const transfers=decisions.filter(n=>n.data.transfer?.via)
-  const fit=Math.min(1.3,size.w/width,size.h/height)
-  const ratio=scale||Math.max(nodes.length>60||size.w<600?1:.76,fit)
-  const left=Math.max(0,(size.w-width*ratio)/2), top=Math.max(0,(size.h-height*ratio)/2)
+  const via=item.transfer?.via
+  const laneHeight=via?56:0
+  const fit=Math.min(1.3,(size.w-2)/width,(size.h-laneHeight-2)/height)
+  const ratio=scale||Math.max(.02, nodes.length>60||size.w<600?Math.max(1,fit):fit)
+  const left=Math.max(0,(size.w-width*ratio)/2), top=laneHeight+Math.max(0,(size.h-laneHeight-height*ratio)/2)
   useLayoutEffect(()=>{
     const el=area.current!
     const update=()=>resize({w:el.clientWidth,h:el.clientHeight})
@@ -102,8 +125,8 @@ function Diagram({graph,map,first,detail}:{graph:RunLayout;map:RunMap;first:numb
     scroll({x:el.scrollLeft,y:el.scrollTop})
   },[active,ratio,size])
   function select(id:number) {
-    showEvidence(false)
-    setHistory(h=>id===number?[...h]:[...h.slice(-99),id])
+    showEvidence(undefined)
+    setHistory(h=>h.includes(id)?h.slice(0,h.indexOf(id)+1):[...h.slice(-99),id])
     if(id===number) area.current?.querySelector('[aria-pressed=true]')?.scrollIntoView({block:'nearest',inline:'nearest'})
   }
   function cycle(list:DiagramNode[],step:number) {
@@ -115,7 +138,8 @@ function Diagram({graph,map,first,detail}:{graph:RunLayout;map:RunMap;first:numb
   const startY=(offset.y-top)/ratio-70,endY=startY+size.h/ratio+140
   const nearby=new Set([...active.before,...active.after])
   const transfer=item.transfer
-  const via=transfer?.via
+  const anchor=active.x*ratio+left-offset.x
+  const dock=Math.max(4,Math.min(size.w-198,anchor-48))
   const label=(n:DiagramNode)=>String(n.number).padStart(2,'0')
   function adjacent(title:string,ids:number[]) {
     return <section><b>{title} · {ids.length}</b>
@@ -164,6 +188,7 @@ function Diagram({graph,map,first,detail}:{graph:RunLayout;map:RunMap;first:numb
       }}>
       <div style={{position:'relative',width:width*ratio,height:height*ratio,marginLeft:left,marginTop:top}}>
         <svg aria-hidden="true" style={{position:'absolute',left:offset.x-left,top:offset.y-top,pointerEvents:'none'}} width={size.w} height={size.h}>
+          {via && <path d={`M${anchor} ${(active.y-7)*ratio+top-offset.y} h${-31*ratio} V47 H${dock+43} v-10 m-4 5 l4 -5 4 5 M${dock+86} 21h24 m-5 -4l5 4 -5 4`} fill="none" stroke="#bd381b" strokeWidth="2"/>}
           <g transform={'translate('+(left-offset.x)+' '+(top-offset.y)+') scale('+ratio+')'}>
             {map.edges.map(([from,to])=>{
               const a=nodes[from-1]!,b=nodes[to-1]!
@@ -182,6 +207,10 @@ function Diagram({graph,map,first,detail}:{graph:RunLayout;map:RunMap;first:numb
             })}
           </g>
         </svg>
+        {via && <div className="om-gates" style={{top:offset.y-top+5,left:dock+offset.x-left}}>
+          <button type="button" aria-expanded={evidence==='basis'} onClick={()=>showEvidence(evidence==='basis'?undefined:'basis')}>{via==='brain'?'主脑':via==='host'?'宿主':'审核策略'} · 依据</button>
+          <button type="button" aria-expanded={evidence==='decision'} onClick={()=>showEvidence(evidence==='decision'?undefined:'decision')}>用户 · {transfer?.resolution==='approved'?'批准':transfer?.resolution==='rejected'?'拒绝':'核对'}</button>
+        </div>}
         {nodes.map(n=>{
           if(n.x<startX||n.x>endX||n.y<startY||n.y>endY)return null
           const d=n.data,name=label(n)+' '+d.title+' · '+d.actor+' · '+operatorStatus(d.status)
@@ -192,11 +221,8 @@ function Diagram({graph,map,first,detail}:{graph:RunLayout;map:RunMap;first:numb
         })}
       </div>
     </div>
-    {via && <div className="om-route"><span>第 {number} 步 · {item.actor} → </span>
-      <button type="button" aria-expanded={evidence} onClick={()=>showEvidence(!evidence)}>{via==='brain'?'主脑':via==='host'?'宿主':'审核策略'} · 依据</button> →
-      <button type="button" onClick={()=>detail(item.id)}>用户 · {transfer.resolution==='approved'?'已批准':transfer.resolution==='rejected'?'已拒绝':'已上报'} ›</button>
-      {evidence && <p>{transfer.summary}　{transfer.basis}　{transfer.at}</p>}
-    </div>}
+    {via && evidence==='basis' && <div className="om-route"><p>{transfer?.summary}　{transfer?.basis}　{transfer?.at}</p></div>}
+    {via && evidence==='decision' && <DecisionRecord key={item.id} {...source} id={item.id}/>}
     {transfer?.kind==='unverified' && <small>审核记录无法核验，未绘制审批路径。</small>}
     <div className="om-detail">
       {adjacent('直接前置',active.before)}
@@ -204,7 +230,7 @@ function Diagram({graph,map,first,detail}:{graph:RunLayout;map:RunMap;first:numb
         <button className="om-inspect" type="button" onClick={()=>detail(item.id)}>查看步骤详情 ↗
           <strong>{label(active)} · {item.title}</strong>
           {item.actor}　{operatorStatus(item.status)}{item.revision?' · 返工':''}{item.attempt>1?' · 第 '+item.attempt+' 次':''}</button>
-        {history.length>1 && <button type="button" onClick={()=>{setHistory(h=>h.slice(0,-1));showEvidence(false)}}>← 上一步</button>}
+        {history.length>1 && <button type="button" onClick={()=>{setHistory(h=>h.slice(0,-1));showEvidence(undefined)}}>← 上一步</button>}
       </section>
       {adjacent('交接去向',active.after)}
     </div>

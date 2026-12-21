@@ -18,10 +18,13 @@ dialog.orc-map[open]{display:flex;flex-direction:column;gap:12px}
 .om-transfers{display:flex;gap:6px;overflow:auto;min-height:38px;white-space:nowrap}
 .om-transfers button[aria-pressed=true]{background:#212124;color:#fff;border-bottom:3px solid #ffeb00}
 .om-stage{min-height:235px;flex:1;overflow:auto;overscroll-behavior:contain;border:1px solid #dadadc;background:radial-gradient(#ddd 1px,transparent 1px) 0 0/18px 18px,#fafaf8;cursor:grab;user-select:none}
+.om-gates{position:absolute;z-index:1;display:flex;gap:24px}
+.om-gates button{background:#202022;color:#fff;border:0;width:86px;font-size:13px;padding:3px}
+.om-gates button:last-child{background:#ffeb00;color:#19191b}
 .om-stage:active{cursor:grabbing}
 .orc-map .om-node{position:absolute;display:grid;justify-items:center;background:transparent;border:0;padding:0;width:82px;gap:3px;line-height:1.2}
 .om-node b{display:grid;place-items:center;width:46px;height:27px;border:1px solid #858586;font:700 15px system-ui;color:#171719;background:#fff}
-.om-node span{font-size:12px;max-width:80px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:#fafaf8e8}
+.om-node span{font-size:13px;max-width:78px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:#fafaf8e8}
 .om-node[data-done=true] b{background:#212124;color:white;border-color:#212124}
 .om-node[data-linked=true] b{outline:2px solid #cb351c}
 .om-node[aria-pressed=true] b,.om-node:hover b{color:#171719;background:#ffeb00;border-color:#171719}
