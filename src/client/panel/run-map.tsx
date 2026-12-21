@@ -1,0 +1,212 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { ResourcesApi } from '../api/resources.ts'
+import type { RunMap } from '../../core/run-trace.ts'
+import { operatorStatus } from '../../core/operator-language.ts'
+import { arrangeRun, mapMatches, type DiagramNode, type RunLayout } from './run-map-layout.ts'
+import { mapStyles } from './run-map-styles.ts'
+
+type Props = {
+  api: ResourcesApi
+  taskId:string
+  runId:string
+  selected?:string
+  inspect:(id:string, button:HTMLButtonElement)=>void
+}
+
+export function RunMapButton(props:Props) {
+  const trigger = useRef<HTMLButtonElement>(null)
+  const [open,setOpen] = useState(false)
+  function close(id?:string) {
+    setOpen(false)
+    trigger.current?.focus({preventScroll:true})
+    if (id && trigger.current) props.inspect(id,trigger.current)
+  }
+  return <>
+    <button type="button" className="task-quiet-button" ref={trigger} aria-haspopup="dialog"
+      onClick={()=>setOpen(true)}>全图</button>
+    {open && <MapDialog {...props} key={JSON.stringify([props.taskId,props.runId])} close={close}/>}
+  </>
+}
+
+function MapDialog({api,taskId,runId,selected,close}:Props & {close:(id?:string)=>void}) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [request,refresh] = useState(0)
+  const initial = useRef(selected)
+  const [result,setResult] = useState<{api:ResourcesApi; graph?:RunLayout; map?:RunMap; first?:number}>()
+  const current = result?.api===api ? result : undefined
+  useLayoutEffect(()=>{
+    const el=dialog.current!
+    el.showModal()
+    return ()=>el.close()
+  },[])
+  useEffect(()=>{
+    const controller=new AbortController()
+    setResult(undefined)
+    void (async()=>{
+      const {data}=await api.runTrace({run_id:runId,map:'full'},controller.signal)
+      if (controller.signal.aborted) return
+      if (data.run_id!==runId || data.task_id!==taskId || !data.map || data.map.steps.length!==data.total)
+        throw Error('wrong source')
+      const graph=arrangeRun(data.map)
+      const first=graph.nodes.find(n=>n.data.id===initial.current)?.number ?? data.step
+      if(!graph.nodes[first-1]!) throw Error('unknown step')
+      setResult({api,graph,map:data.map,first})
+    })().catch(()=>{if(!controller.signal.aborted)setResult({api})})
+    return ()=>controller.abort()
+  },[api,taskId,runId,request])
+  return <dialog ref={dialog} className="orc-map" aria-label="执行流程 · 全图"
+    onKeyDown={e=>{if(e.key==='Escape'){e.stopPropagation();e.preventDefault();close()}}}
+    onCancel={e=>{e.preventDefault();close()}}>
+    <style>{mapStyles}</style>
+    <div className="om-title"><strong>执行流程 · 全图</strong>
+      <button type="button" onClick={()=>refresh(x=>x+1)}>刷新快照</button>
+      <button type="button" aria-label="关闭全图" onClick={()=>close()}>×</button>
+    </div>
+    {!current?<p role="status">正在读取运行依赖…</p>:current.graph && current.map && current.first
+      ? <Diagram graph={current.graph} map={current.map} first={current.first} detail={close}/>
+      : <p role="alert">无法确认此运行的完整步骤。请刷新快照或关闭后查看步骤记录。</p>}
+  </dialog>
+}
+
+function Diagram({graph,map,first,detail}:{graph:RunLayout;map:RunMap;first:number;detail:(id:string)=>void}) {
+  const [history,setHistory]=useState([first])
+  const number=history[history.length-1]!
+  const [q,search]=useState('')
+  const [scale,zoom]=useState(0)
+  const [evidence,showEvidence]=useState(false)
+  const {nodes,width,height,layers}=graph
+  const active=nodes[number-1]!, item=active.data
+  const area=useRef<HTMLDivElement>(null)
+  const [size,resize]=useState({w:900,h:360})
+  const [offset,scroll]=useState({x:0,y:0})
+  const drag=useRef<{x:number;y:number}|null>(null)
+  const hits=useMemo(()=>mapMatches(nodes,q),[nodes,q])
+  const decisions=useMemo(()=>nodes.filter(n=>n.data.transfer?.via || n.data.actor==='用户'),[nodes])
+  const transfers=decisions.filter(n=>n.data.transfer?.via)
+  const fit=Math.min(1.3,size.w/width,size.h/height)
+  const ratio=scale||Math.max(nodes.length>60||size.w<600?1:.76,fit)
+  const left=Math.max(0,(size.w-width*ratio)/2), top=Math.max(0,(size.h-height*ratio)/2)
+  useLayoutEffect(()=>{
+    const el=area.current!
+    const update=()=>resize({w:el.clientWidth,h:el.clientHeight})
+    update()
+    if(typeof ResizeObserver==='undefined')return
+    const obs=new ResizeObserver(update)
+    obs.observe(el)
+    return ()=>obs.disconnect()
+  },[])
+  useLayoutEffect(()=>{
+    const el=area.current!
+    el.scrollLeft=active.x*ratio-size.w/2
+    el.scrollTop=active.y*ratio-size.h/2
+    scroll({x:el.scrollLeft,y:el.scrollTop})
+  },[active,ratio,size])
+  function select(id:number) {
+    showEvidence(false)
+    setHistory(h=>id===number?[...h]:[...h.slice(-99),id])
+    if(id===number) area.current?.querySelector('[aria-pressed=true]')?.scrollIntoView({block:'nearest',inline:'nearest'})
+  }
+  function cycle(list:DiagramNode[],step:number) {
+    if(!list.length)return
+    const index=list.indexOf(active)
+    select(list[((index<0 && step<0?0:index)+list.length+step)%list.length]!.number)
+  }
+  const startX=(offset.x-left)/ratio-100,endX=startX+size.w/ratio+200
+  const startY=(offset.y-top)/ratio-70,endY=startY+size.h/ratio+140
+  const nearby=new Set([...active.before,...active.after])
+  const transfer=item.transfer
+  const via=transfer?.via
+  const label=(n:DiagramNode)=>String(n.number).padStart(2,'0')
+  function adjacent(title:string,ids:number[]) {
+    return <section><b>{title} · {ids.length}</b>
+      <div>{ids.length?ids.map(id=>{
+        const n=nodes[id-1]!
+        return <button type="button" key={id} onClick={()=>select(id)}>{label(n)}　{n.data.title} <strong>{n.data.actor}</strong> ›</button>
+      }):<small>{map.partial?'未记录':title==='直接前置'?'起始步骤':'终点步骤'}</small>}</div>
+    </section>
+  }
+  return <>
+    <div className="om-tools">
+      <strong>{nodes.length} 步　/　{map.edges.length} 条依赖{!map.partial && '　/　最长 '+layers.length+' 步'}</strong>
+      <input type="search" aria-label="全图搜索" placeholder="编号、步骤、角色或主脑" value={q} maxLength={100}
+        onChange={e=>search(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing){e.preventDefault();cycle(hits,e.shiftKey?-1:1)}}}/>
+      <button type="button" disabled={!hits.length} onClick={()=>cycle(hits,-1)} aria-label="上一匹配">←</button>
+      <span role="status">{hits.length?(hits.includes(active)?(hits.indexOf(active)+1)+' / ':'共 ')+hits.length:'无匹配'}</span>
+      <button type="button" disabled={!hits.length} onClick={()=>cycle(hits,1)} aria-label="下一匹配">→</button>
+    </div>
+    {map.partial && <b role="status">依赖记录不完整，仅画已确认的连线。</b>}
+    <div className="om-controls">
+      {decisions.length>0 && <button type="button" onClick={()=>cycle(decisions,1)}>定位决策 · {decisions.length}</button>}
+      {nodes.length>60 && <select aria-label="定位区间" value={Math.floor((number-1)/50)} onChange={e=>select(Number(e.target.value)*50+1)}>
+        {Array.from({length:Math.ceil(nodes.length/50)},(_,i)=><option value={i} key={i}>{i*50+1}–{Math.min(i*50+50,nodes.length)} 步</option>)}
+      </select>}
+      <small>黑色完成 · 黄色选中 · 红线直接依赖 · 虚线返工</small>
+      <div className="om-zoom"><button type="button" disabled={ratio<=.55} onClick={()=>zoom(Math.max(.55,ratio-.2))} aria-label="缩小">−</button>
+      <button type="button" onClick={()=>{zoom(0);select(number)}}>适应画布</button>
+      <button type="button" disabled={ratio>=2} onClick={()=>zoom(Math.min(2,ratio+.2))} aria-label="放大">＋</button></div>
+    </div>
+    {transfers.length>0 && <div className="om-transfers" aria-label="已记录的审批转交">
+      {transfers.slice(0,6).map(n=><button key={n.number} type="button" aria-pressed={n===active}
+        onClick={()=>select(n.number)}>第 {n.number} 步 → {n.data.transfer?.via==='brain'?'主脑':n.data.transfer?.via==='host'?'宿主':'审核策略'} → 用户</button>)}
+      {transfers.length>6 && <button type="button" onClick={()=>cycle(transfers,1)}>逐项查看 · 共 {transfers.length} 项</button>}
+    </div>}
+    <div className="om-stage" ref={area} onScroll={e=>scroll({x:e.currentTarget.scrollLeft,y:e.currentTarget.scrollTop})}
+      onPointerDown={e=>{
+        if(e.pointerType!=='mouse'||e.button!==0||(e.target as Element).closest('button'))return
+        const el=e.currentTarget
+        drag.current={x:e.clientX+el.scrollLeft,y:e.clientY+el.scrollTop}
+        el.setPointerCapture(e.pointerId)
+      }} onLostPointerCapture={()=>{drag.current=null}} onPointerMove={e=>{
+        if(drag.current && e.currentTarget.hasPointerCapture(e.pointerId)){
+          e.currentTarget.scrollLeft=drag.current.x-e.clientX
+          e.currentTarget.scrollTop=drag.current.y-e.clientY
+        }
+      }}>
+      <div style={{position:'relative',width:width*ratio,height:height*ratio,marginLeft:left,marginTop:top}}>
+        <svg aria-hidden="true" style={{position:'absolute',left:offset.x-left,top:offset.y-top,pointerEvents:'none'}} width={size.w} height={size.h}>
+          <g transform={'translate('+(left-offset.x)+' '+(top-offset.y)+') scale('+ratio+')'}>
+            {map.edges.map(([from,to])=>{
+              const a=nodes[from-1]!,b=nodes[to-1]!
+              const long=b.layer>a.layer+1
+              if(a.x>endX||b.x<startX||(!long&&(Math.min(a.y,b.y)>endY||Math.max(a.y,b.y)<startY)))return null
+              const x=a.x+23,y=a.y-7,z=b.x-23,t=b.y-7,hot=from===number||to===number
+              // Route long spans through the outer gutter instead of through unrelated steps.
+              const lane=10+((from+to)%5)*4
+              const rail=y+t>height ? height-lane : lane
+              const path=long
+                ? `M${x} ${y} h12 V${rail} H${z-12} V${t} H${z}`
+                : `M${x} ${y} C${x+22} ${y}, ${z-22} ${t}, ${z} ${t}`
+              return <path key={from+'-'+to} d={path+' m-5 -4 l5 4 -5 4'}
+                fill="none" stroke={hot?'#cb351c':'#b5b5b6'} strokeWidth={hot?2.5:1.3}
+                strokeDasharray={b.data.revision?'5 3':undefined}/>
+            })}
+          </g>
+        </svg>
+        {nodes.map(n=>{
+          if(n.x<startX||n.x>endX||n.y<startY||n.y>endY)return null
+          const d=n.data,name=label(n)+' '+d.title+' · '+d.actor+' · '+operatorStatus(d.status)
+          return <button type="button" key={n.number} className="om-node" aria-label={name} title={name}
+            aria-pressed={n===active} data-linked={nearby.has(n.number)} data-done={d.status==='done'}
+            style={{left:n.x*ratio,top:n.y*ratio,transform:'translate(-50%,-50%) scale('+ratio+')'}}
+            onClick={()=>select(n.number)}><b>{label(n)}</b><span>{d.actor==='用户'?'用户':d.revision?'返工 · '+d.title:d.title}</span></button>
+        })}
+      </div>
+    </div>
+    {via && <div className="om-route"><span>第 {number} 步 · {item.actor} → </span>
+      <button type="button" aria-expanded={evidence} onClick={()=>showEvidence(!evidence)}>{via==='brain'?'主脑':via==='host'?'宿主':'审核策略'} · 依据</button> →
+      <button type="button" onClick={()=>detail(item.id)}>用户 · {transfer.resolution==='approved'?'已批准':transfer.resolution==='rejected'?'已拒绝':'已上报'} ›</button>
+      {evidence && <p>{transfer.summary}　{transfer.basis}　{transfer.at}</p>}
+    </div>}
+    {transfer?.kind==='unverified' && <small>审核记录无法核验，未绘制审批路径。</small>}
+    <div className="om-detail">
+      {adjacent('直接前置',active.before)}
+      <section aria-live="polite">
+        <button className="om-inspect" type="button" onClick={()=>detail(item.id)}>查看步骤详情 ↗
+          <strong>{label(active)} · {item.title}</strong>
+          {item.actor}　{operatorStatus(item.status)}{item.revision?' · 返工':''}{item.attempt>1?' · 第 '+item.attempt+' 次':''}</button>
+        {history.length>1 && <button type="button" onClick={()=>{setHistory(h=>h.slice(0,-1));showEvidence(false)}}>← 上一步</button>}
+      </section>
+      {adjacent('交接去向',active.after)}
+    </div>
+  </>
+}

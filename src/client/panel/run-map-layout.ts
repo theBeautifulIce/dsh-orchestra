@@ -1,0 +1,46 @@
+import type { RunMap } from '../../core/run-trace.ts'
+
+/** A logical step is addressed by its 1-based trace rank, never by its title. */
+export function arrangeRun(map: RunMap) {
+  const {steps, edges} = map
+  if (!steps.length || steps.length > 8000 || edges.length > 24000) throw Error('invalid size')
+  const nodes = steps.map((data,i) => ({
+    data, number:i+1, before:[] as number[], after:[] as number[], layer:0, x:0, y:0,
+  }))
+  for (const [source,target] of edges) {
+    if (!Number.isInteger(source) || !Number.isInteger(target) || !nodes[source-1] || !nodes[target-1])
+      throw Error('invalid dependency')
+    nodes[source-1]!.after.push(target)
+    nodes[target-1]!.before.push(source)
+  }
+  const counts = nodes.map(n=>n.before.length)
+  const queue = nodes.filter(n=>!n.before.length)
+  for (const n of queue) {
+    for (const id of n.after) {
+      const target = nodes[id-1]!
+      target.layer = Math.max(target.layer, n.layer+1)
+      if (--counts[id-1]! === 0) queue.push(target)
+    }
+  }
+  if (queue.length !== nodes.length) throw Error('cyclic dependency')
+  const layers: typeof nodes[] = []
+  for (const node of nodes) (layers[node.layer] ??= []).push(node)
+  const rows = Math.max(...layers.map(layer=>layer.length))
+  const height = rows*56+42
+  for (const layer of layers) {
+    layer.forEach((n,i)=>{
+      n.x = 42 + n.layer*84
+      n.y = height/2 + (i-(layer.length-1)/2)*56
+    })
+  }
+  return {nodes, layers, height, width: layers.length*84}
+}
+export type RunLayout = ReturnType<typeof arrangeRun>
+export type DiagramNode = RunLayout['nodes'][number]
+export function mapMatches(nodes: DiagramNode[], query: string) {
+  const q = query.trim().toLowerCase()
+  return nodes.filter(({number, data:n}) => !q || (/^\d+$/.test(q)
+    ? number === Number(q)
+    : [n.title,n.actor,n.transfer?.via==='brain'?'主脑':'',n.transfer?.via?'用户':'',n.revision?'返工':'']
+      .some(s=>s.toLowerCase().includes(q))))
+}

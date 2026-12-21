@@ -202,7 +202,7 @@ export function TaskDetailScreen({
         {runTab === '结果' && run.status === 'succeeded' && run.run_id === task.current_run_id && taskCommands && onOpenMemory
           && <StartMemory key={`memory:${run.run_id}`} runId={run.run_id} commands={taskCommands} onOpenMemory={onOpenMemory} />}
       </>}
-      {runTab === '任务资料' && data && <TaskInformation data={data} api={api} latest={latest} triggerCommands={triggerCommands}
+      {runTab === '任务资料' && data && <TaskInformation data={data} api={api} selectedRun={run} triggerCommands={triggerCommands}
         commands={taskCommands} reloadVersion={reloadVersion} onArchiveChanged={onArchiveChanged}
         reworkEnabled={Boolean(rework)} onOpenDecision={onOpenDecision} />}
       {visitedHistory && data && <div hidden={runTab !== '运行历史'}><RunHistory data={data} api={api} selectedRunId={selectedRunId} onOpenRun={openRun} /></div>}
@@ -261,15 +261,15 @@ function RunStopAction({ run, title, stopRun, decisionId, onOpenDecision, onRefr
   </div>
 }
 
-function TaskInformation({ data, latest, api, reloadVersion, commands, triggerCommands, onArchiveChanged, reworkEnabled, onOpenDecision }: {
-  data: DetailData; latest?: RunSummary; api: ResourcesApi; reloadVersion: number; commands?: TaskCommands
+function TaskInformation({ data, selectedRun, api, reloadVersion, commands, triggerCommands, onArchiveChanged, reworkEnabled, onOpenDecision }: {
+  data: DetailData; selectedRun?: RunSummary; api: ResourcesApi; reloadVersion: number; commands?: TaskCommands
   triggerCommands?: TaskDetailScreenProps['triggerCommands']; onArchiveChanged?: () => void
   reworkEnabled: boolean; onOpenDecision?: (id: string) => void
 }) {
   const { task } = data
   const [section, setSection] = useState<'workflow' | 'events'>()
-  const workflow = usePinnedWorkflow(api, latest ? latest.workflow_id : task.workflow_id, latest ? latest.workflow_version : task.workflow_version)
-  const nextVersion = latest ? latest.workflow_version : task.workflow_version
+  const workflow = usePinnedWorkflow(api, selectedRun ? selectedRun.workflow_id : task.workflow_id, selectedRun ? selectedRun.workflow_version : task.workflow_version)
+  const nextVersion = selectedRun ? selectedRun.workflow_version : task.workflow_version
   return <>
     <section className="task-drawer-section" aria-label="任务概况">
       <header><h3>目标与验收</h3></header>
@@ -285,17 +285,17 @@ function TaskInformation({ data, latest, api, reloadVersion, commands, triggerCo
       <header><h3>{task.trigger_kind === 'scheduled' ? '排期与历史运行' : '触发条件与历史运行'}</h3><span className="task-type-badge">一条任务 · 多次运行</span></header>
       <TaskTriggerCard api={api} task={task} commands={triggerCommands} reloadVersion={reloadVersion} />
     </section>}
-    {!latest && <p style={mutedStyle}>这项任务还没有运行记录。</p>}
+    {!selectedRun && <p style={mutedStyle}>这项任务还没有运行记录。</p>}
     <section className="task-drawer-section">
       <header><h3>编排与资源</h3></header>
       <div className="task-drawer-card" data-orchestra-motion="block">
         <dl className="task-run-facts">
-          <div><dt>工作流</dt><dd>{workflow?.doc?.name || (latest?.workflow_id || task.workflow_id ? '已关联，名称暂不可用' : '未关联')}</dd></div>
+          <div><dt>工作流</dt><dd>{workflow?.doc?.name || (selectedRun?.workflow_id || task.workflow_id ? '已关联，名称暂不可用' : '未关联')}</dd></div>
           <div><dt>固定版本</dt><dd>{nextVersion != null ? `v${nextVersion}` : '未记录'}</dd></div>
           <div><dt>自治档位</dt><dd>{taskAutonomyLabel(task)}</dd></div>
         </dl>
         <details><summary>查看任务登记明细</summary>
-          <p>任务编号 <code>{task.task_id}</code>{(latest?.workflow_id || task.workflow_id) && <> · 流程编号 <code>{latest?.workflow_id || task.workflow_id}</code></>}</p>
+          <p>任务编号 <code>{task.task_id}</code>{(selectedRun?.workflow_id || task.workflow_id) && <> · 流程编号 <code>{selectedRun?.workflow_id || task.workflow_id}</code></>}</p>
           <p>状态 <code>{task.status}</code>{task.attention_reason && <> · 原因 <code>{task.attention_reason}</code></>}</p>
         </details>
       </div>
@@ -304,7 +304,7 @@ function TaskInformation({ data, latest, api, reloadVersion, commands, triggerCo
       <button type="button" aria-pressed={section==='workflow'} onClick={()=>setSection('workflow')}>查看编排</button>
       <button type="button" aria-pressed={section==='events'} onClick={()=>setSection('events')}>全部任务事件</button>
     </div>
-    {section==='workflow' && <TaskOrchestration api={api} task={task} run={latest} reloadVersion={reloadVersion} reworkEnabled={reworkEnabled} onOpenDecision={onOpenDecision}/>}
+    {section==='workflow' && <TaskOrchestration key={selectedRun?.run_id} api={api} task={task} run={selectedRun} reloadVersion={reloadVersion} reworkEnabled={reworkEnabled} onOpenDecision={onOpenDecision}/>}
     {section==='events' && <TaskEventTimeline api={api} scope={{ taskId:task.task_id }} reloadVersion={reloadVersion}/>}
     {(!task.controls?.deleted_at && (commands || task.archived_at)) && <section className="task-drawer-section">
       <header><h3>归档</h3></header>

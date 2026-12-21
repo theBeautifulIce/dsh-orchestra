@@ -1,3 +1,4 @@
+import { RunMapButton } from './run-map.tsx'
 import { DecisionPath } from './trace-review.tsx'
 import { TraceNavigation, TraceRelations, useRunTrace } from './run-trace.tsx'
 import { currentAttempts } from './runtime-topology.ts'
@@ -119,6 +120,8 @@ export function TaskRunSteps({ nodes: provided, api, reloadVersion, doc, run, in
       <h3>执行步骤{runDetails && !locating && ` · ${total}`}</h3>
       {runDetails && run?.settling && <p>正在收尾</p>}
       {progress && <span className="task-step-progress">{nodes.length>0&&<progress aria-label="步骤完成进度" max={total} value={done}/>} {progress}</span>}
+      {api && run && <RunMapButton api={api} taskId={run.task_id} runId={run.run_id}
+        selected={focused?.selected ?? selected?.id} inspect={trace.jump}/>}
     </header>
     {api && run && <TraceNavigation trace={trace}/>}
     {focused&&<DecisionPath trace={focused}/>}

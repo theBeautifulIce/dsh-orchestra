@@ -42,6 +42,11 @@ it('finds step 987 in a bounded window and keeps actual consumers separate from 
     snapshotArtifactInputs(tx,'nr15',['nr12'],now)
     snapshotArtifactInputs(tx,'nr16',['nr15'],now)
   })
+  expect(readRunTrace(db,{run_id:'r1'}).data.map).toBeUndefined()
+  const graph = readRunTrace(db,traceParams(address('&map=full'))).data.map!
+  expect(graph.steps).toHaveLength(1120)
+  expect(graph.steps[986]!.id).toBe('nr987')
+  expect(graph.edges).toEqual([[12,15],[15,16],[12,17]])
   const query = (q: string) => readRunTrace(db, traceParams(address(q))).data
   const head = query('')
   expect(head).toMatchObject({ selected: 'nr987', start: 981, total: 1120, completed: 1119 })
@@ -235,6 +240,12 @@ it('requires a matching signed transfer for the approval path and never substitu
     appendNodeRunEvent(tx,TEST_SECRET,'nr1','approval.role_human',{...review,actor:'human',decision:'deny',action_generation:1})
   })
   expect(trace(2).transfer).toEqual({kind:'workflow'})
+  const diagram = (secret: string) => readRunTrace(db,traceParams(address('&map=full')),undefined,{...identity,secret}).data.map!
+  expect(diagram(TEST_SECRET).steps[1]).toMatchObject({actor:'用户'})
+  expect(diagram(TEST_SECRET).steps[1]!.transfer).toBeUndefined()
+  expect(diagram(TEST_SECRET).steps[0]!.transfer).toMatchObject({kind:'tool',via:'brain'})
+  expect(diagram('wrong').steps[0]!.transfer).toEqual({kind:'unverified'})
+  expect(()=>traceParams(address('&map=other'))).toThrow()
   expect(trace(1).transfer).toMatchObject({kind:'tool',resolution:undefined})
   expect(trace(1,'wrong').transfer).toEqual({kind:'unverified'})
   withTx(db,tx=>appendNodeRunEvent(tx,TEST_SECRET,'nr1','approval.role_human',{...review,actor:'human',decision:'allow'}))

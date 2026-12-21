@@ -1,3 +1,4 @@
+import { RunMapButton } from './run-map.tsx'
 import { useEffect, useRef, useState } from 'react'
 import type { ResourcesApi } from '../api/resources.ts'
 import type { TaskNextAction, TaskSummary } from '../api/types.ts'
@@ -43,7 +44,7 @@ function StepButton({step,capturedAt,onOpen,style,labels}:{step:FlowStep;capture
 }
 function RunStrip({steps,title,capturedAt,onOpen,showTitle}:{steps:FlowStep[];title:string;capturedAt:string;onOpen:(button:HTMLButtonElement,runId:string,action?:TaskNextAction)=>void;showTitle:boolean}){
   const [expanded,setExpanded]=useState(false),strip=useRef<HTMLDivElement>(null)
-  const window=flowLinearWindow(steps),graph=flowGraphLayout(steps),labels=new Map(steps.map(s=>[s.node_id,s.title]))
+  const window=flowLinearWindow(steps),bounded=steps.length>40,graph=flowGraphLayout(steps),labels=new Map(steps.map(s=>[s.node_id,s.title]))
   const focused=flowFocusTargets(steps),focusId=focused[0]?.node_run_id
   const lastFocus=useRef<string|undefined>(undefined),manualFocus=useRef<string|undefined>(undefined)
   function locate(id=focusId){
@@ -67,10 +68,10 @@ function RunStrip({steps,title,capturedAt,onOpen,showTitle}:{steps:FlowStep[];ti
   return <section className="flow-monitor-run" aria-label={title}>
     {(showTitle||!graph.known)&&<header>{showTitle&&title}{!graph.known&&<small>依赖不完整 · 不推断连线</small>}</header>}
     <div className="flow-monitor-strip" ref={strip} tabIndex={0} aria-label={`${title}执行步骤`}>
-      {window&&!expanded?<div className="flow-monitor-linear">
+      {window&&(!expanded||bounded)?<div className="flow-monitor-linear">
         {window.map((item,i)=><div className="flow-monitor-linear-item" key={item.kind==='node'?item.step.node_run_id:'gap-'+item.steps[0]!.node_run_id}>
           {i>0&&<span className="flow-monitor-arrow" aria-hidden="true">→</span>}
-          {item.kind==='node'?<StepButton step={item.step} capturedAt={capturedAt} labels={labels} onOpen={onOpen}/>:<button className="flow-monitor-gap" type="button" title={item.steps.map(s=>s.title).join('、')} onClick={()=>setExpanded(true)}>… 省略 {item.steps.length} 步 …</button>}
+          {item.kind==='node'?<StepButton step={item.step} capturedAt={capturedAt} labels={labels} onOpen={onOpen}/>:bounded?<span>… {item.steps.length} 步 · 见全图 …</span>:<button className="flow-monitor-gap" type="button" title={item.steps.map(s=>s.title).join('、')} onClick={()=>setExpanded(true)}>… 省略 {item.steps.length} 步 …</button>}
         </div>)}
       </div>:<div className="flow-monitor-graph" style={{width:graph.width,height:graph.height}}>
         <svg aria-hidden="true" width={graph.width} height={graph.height} className="flow-monitor-edges" focusable="false">
@@ -81,7 +82,7 @@ function RunStrip({steps,title,capturedAt,onOpen,showTitle}:{steps:FlowStep[];ti
       </div>}
     </div>
     {(window||focused.length>0&&(graph.width>360||graph.height>160))&&<div className="flow-monitor-strip-actions">
-      {window&&<button type="button" className="task-quiet-button" aria-expanded={expanded} onClick={()=>setExpanded(v=>!v)}>{expanded?'收起部分步骤':`展开全部 ${steps.length} 个节点`}</button>}
+      {window&&!bounded&&<button type="button" className="task-quiet-button" aria-expanded={expanded} onClick={()=>setExpanded(v=>!v)}>{expanded?'收起部分步骤':`展开全部 ${steps.length} 个节点`}</button>}
       {focused.length>0&&<button type="button" className="task-quiet-button flow-monitor-focus-link" title={focused.map(s=>s.title+'：'+phase(s).label).join('、')} onClick={nextFocus}>定位当前/异常步骤{focused.length>1?` (${focused.length}，逐个查看)`:''}</button>}
       {window&&!expanded&&<small>仅折叠单链中非活跃步骤</small>}
     </div>}
@@ -140,6 +141,8 @@ export function TaskFlowOverview({api,tasks,reloadVersion,onOpenTask,refreshing,
             <div className="flow-monitor-task-titleline"><h3 className="flow-monitor-title" title={task.title}>{task.title||'未命名任务'}</h3>{flow&&<FlowMeta flow={flow}/>}</div>{originLabelForTask&&<small className="flow-monitor-origin">{originLabelForTask(task)}</small>}
             <div className="flow-monitor-task-state"><span style={{color:status.tone}}>{status.label??'状态待核对'}{task.delivery_acceptance==='passed'?(task.text_content_unverified?' · 交付已登记，内容待核对':' · 交付已验收'):''}</span>{total>0&&<span className="flow-monitor-fraction">{done}/{total} 步</span>}</div>
             <div className="flow-monitor-progressline">{total>0&&<progress max={total} value={Math.max(0,Math.min(total,done))} aria-label={`根流程 ${done}/${total} 步完成`}/>}<button type="button" className="flow-monitor-detail-link" aria-label={detail===key?'收起详情':'查看完整流程'} aria-expanded={detail===key} onClick={()=>setDetail(old=>old===key?null:key)}>{detail===key?'收起详情':'查看完整流程'}</button></div>
+            {task.current_run_id && <RunMapButton api={apiForTask?.(task)??api} taskId={task.task_id} runId={task.current_run_id}
+              inspect={(id,button)=>open(button,task.current_run_id!,{kind:'progress',run_id:task.current_run_id!,node_run_id:id,label:'查看步骤'})}/>}
             {actions?.(task)}
           </div>
           <div className="flow-monitor-task-body">

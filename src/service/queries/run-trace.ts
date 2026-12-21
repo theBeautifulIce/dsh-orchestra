@@ -34,7 +34,9 @@ export function traceParams(url: URL): TraceQuery {
   const page = intParam(url, 'page', 1), match = intParam(url, 'match', 1)
   if (!run_id || [step, page, match, work_page].some(n => n !== undefined && (!Number.isSafeInteger(n) || n < 1)) ||
     (section !== undefined && !Object.hasOwn(traceSections, section)) || [node_run_id, query, step].filter(Boolean).length > 1) throw invalid()
-  return { run_id, node_run_id, step, query, match, lane:lane as WorkLane|undefined, work_page, since:stringParam(url,'since',96), section: section as TraceSection | undefined, page }
+  const map = stringParam(url, 'map', 8)
+  if (map !== undefined && map !== 'full') throw invalid()
+  return { ...(map && { map }), run_id, node_run_id, step, query, match, lane:lane as WorkLane|undefined, work_page, since:stringParam(url,'since',96), section: section as TraceSection | undefined, page }
 }
 
 function bucket<T>(map: Map<string,T[]>, key: string, value: T) {
@@ -113,6 +115,7 @@ export function readRunTrace(db: Db, q: TraceQuery, waiting?: (id: string) => bo
       if (edge.from === selected.node_id) links.downstream.push(ref(b, 'dependency'))
       bucket(forward, edge.from, edge.to)
     }
+    const incompleteEdges = incomplete || !topology
     const history = histories.get(selected.node_id)!
     links.attempts = history.map(r => ref(r, 'history'))
     const now = Date.now()
@@ -212,6 +215,27 @@ export function readRunTrace(db: Db, q: TraceQuery, waiting?: (id: string) => bo
         data.delivery=deliveryCheck({secret:identity.secret,scope:data.digest.scope,step,source:selected,nodes:byId,
           outputs,downstream:links.downstream,impact:links.impact,pending,incomplete,
           active:binding?.status==='running'&&!binding.cancel_requested_at},check)
+      }
+    }
+    if (q.map === 'full') {
+      if (edges.length > maxRefs) throw tooLarge()
+      // Candidates only. A row is never evidence of a decision until its chain verifies.
+      const candidates = new Set(tx.all<{node_run_id:string}>(`SELECT DISTINCT n.node_run_id
+        FROM node_runs n JOIN node_run_events e USING(node_run_id) WHERE n.run_id=?
+        AND e.type IN ('approval.native_review','executor.progress_review','rework.brain_review')`,[run])
+        .map(row => row.node_run_id))
+      const verify = identity && verifiedReceipts(tx, identity.secret)
+      data.map = {
+        partial: incompleteEdges,
+        steps: order.map(n => {
+          const { id, title, actor, status, attempt } = ref(n, 'dependency')
+          const transfer = verify && candidates.has(id) ? transferFor(n, verify) : undefined
+          return { id, title, actor, status, attempt, ...(n.rework && {revision:true}), ...(transfer && {transfer}) }
+        }),
+        edges: edges.flatMap<[number,number]>(edge => {
+          const from = rank.get(edge.from), to = rank.get(edge.to)
+          return from && to ? [[from,to]] : []
+        }),
       }
     }
     return { as_of_seq: ctx.as_of_seq, data }

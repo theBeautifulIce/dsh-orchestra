@@ -1,7 +1,18 @@
 import type { ReworkAllowance } from './rework-register.ts'
 export const traceSize = 10
 export const traceGroupSize = 6
+/** Ordered by the same logical step index as the trace. Edges are 1-based. */
+export type MapStep = Pick<TraceRef, 'id'|'title'|'actor'|'status'|'attempt'> & {
+  revision?: boolean
+  transfer?: AssignmentTransfer
+}
+export type RunMap = {
+  steps: MapStep[]
+  edges: [number,number][]
+  partial: boolean
+}
 export type TraceQuery = {
+  map?: 'full'
   run_id: string; node_run_id?: string; step?: number; query?: string; match?: number
   lane?: WorkLane; work_page?: number
   section?: TraceSection; page?: number; since?: string
@@ -30,6 +41,7 @@ export type DeliveryCheck={
   consumers:{id:string;step:number;actor:string;title:string;confirmed:number;invalid:boolean}[]
 }
 export type RunTrace<NodeRunView> = {
+  map?: RunMap
   transfer?:AssignmentTransfer
   delivery?:DeliveryCheck
   task_id: string; run_id: string; total: number; completed: number; start: number
