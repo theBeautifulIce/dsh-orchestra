@@ -28,6 +28,7 @@ const ERROR_REASONS = {
   development_constraint_unproven: ['无法证明研发保护范围','本次未启动。请核对受保护文件、原工作区及批准的固定验证命令。'],
   development_preflight_failed: ['研发环境预检失败','请核对测试仓库、Git 权限和获批的本机验证程序；不要关闭全局安全检查。'],
   semantic_timeout: ['任务理解超时', '本次消息尚未完成任务理解，未由此消息启动新任务。请检查当前模型响应速度；可切换模型后重试。若在补充既有草稿，请核对完整目标及限制，避免遗漏新要求。'],
+  orc_separator_invalid: ['任务命令格式不明确','请在 /orc 和任务内容之间加一个空格后重新发送。普通会话未接手执行。'],
   orc_flag_invalid: ['任务命令选项无效','请直接使用 /orc 加任务内容，不需要任何选项。已登记的旧命令只核对原回执。'],
   orc_command_conflict: ['任务命令存在宿主冲突','/orc 与已有命令或技能冲突，请先解除宿主冲突；无需更换 Orchestra 命令。'],
   orc_snapshot_conflict: ['来源会话消息身份冲突','本次无法安全冻结交接原文。请保留当前会话记录并检查消息身份。'],

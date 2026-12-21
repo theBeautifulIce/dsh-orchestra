@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {parseOrcCommand,captureOrcHandoff,resolveHandoffReferences,handoffPlanningSources,handoffContextPages,selectHandoffPage,narrowHandoffSnapshot,requiresHandoffReview,resolveFinalHandoffReferences,handoffOmittedCount,safeOrcFields,orcIssueFields,orcRunState} from '../../src/core/command-handoff.ts'
+import {parseOrcCommand,sourceRequiresPlanOnly,captureOrcHandoff,resolveHandoffReferences,handoffPlanningSources,handoffContextPages,selectHandoffPage,narrowHandoffSnapshot,requiresHandoffReview,resolveFinalHandoffReferences,handoffOmittedCount,safeOrcFields,orcIssueFields,orcRunState} from '../../src/core/command-handoff.ts'
 import {generatedGraphPositions} from '../../src/core/generated-graph.ts'
 import {compileCommandHandoff,compileFormPreparation} from '../../src/service/command-handoff.ts'
 import { mayShowPlanningMaterial } from '../../src/core/handoff-materials.ts'
@@ -256,12 +256,27 @@ test('source-bound planning instructions retain file delivery even when both mod
     assert.deepEqual(contract.workspace_file_requirements, [{source_message_id:'current', quote:text, path:'proof.txt'}])
   }
   for (const text of [file, '不要启动服务器。给我列清单。', '请解释“只制定计划，不启动。”', '举例，只制定计划，不启动任务。',
-    '如果找不到附件，不启动任务。', '如果缺少附件，就只制定计划，不启动。', '先给计划，然后执行。', '不联网直接执行任务。',
-    '除非我批准「方案审核」步骤，否则不计算预算。', '只有我批准该步骤，才能执行该步骤。',
-    '如果我没有批准，也可以启动整项任务。',
-    'If I approve the review step, execute that step.', '下面是示例：\n只制定计划，不启动。', 'Print the text:\n```\nPlan only.\n```']) {
+    '如果找不到附件，不启动任务。', '如果缺少附件，就只制定计划，不启动。', '先给计划，然后执行。',
+    '下面是示例：\n只制定计划，不启动。', 'Print the text:\n```\nPlan only.\n```']) {
     assert.equal(compile(captureOrcHandoff([], 'current', command(text))).start_policy, 'immediate')
   }
+  // A step condition does not withhold launch of the entire task by itself.
+  // An adapter that omitted review evidence must still fail closed.
+  for (const text of ['除非我批准「方案审核」步骤，否则不计算预算。','只有我批准该步骤，才能执行该步骤。',
+    '如果我没有批准，也可以启动整项任务。','If I approve the review step, execute that step.']) {
+    const snapshot = captureOrcHandoff([], 'current', command(text))
+    assert.equal(sourceRequiresPlanOnly(snapshot),false)
+    assert.equal(compile(snapshot).start_policy,'plan_only')
+  }
+  // Explicit access restrictions must also be cited by the current adapter.
+  const offline = captureOrcHandoff([], 'current', command('不联网直接执行任务。'))
+  const order = { proposed_brief:offline.current.text, source_message_ids:['current'], open_conditions:[] }
+  assert.equal(compileCommandHandoff(offline,{...order,constraints:[]}).kind,'clarify')
+  const bound = compileCommandHandoff(offline,{...order,constraints:[
+    {id:'c1',kind:'no_network',source_message_id:'current',quote:'不联网'},
+  ]})
+  assert.equal(bound.request.requirements_contract.start_policy,'immediate')
+  assert.equal(bound.request.requirements_contract.constraints[0].kind,'no_network')
   const previous = user('previous', '只制定计划，不启动。' + file)
   for (const hold of ['先别做这件事。','暂时不要处理这项任务。','等我说可以了再做。','先给我看看方案，没我点头别做。',
     '整项任务必须等我批准该步骤后方可启动。', 'Start the whole task only after I approve the review step.',
@@ -308,7 +323,8 @@ test('diagnostics keep field paths, not arbitrary model keys or values, and neve
  for(const phase of ['command_parse','snapshot','handoff','workflow','proposal'])assert.equal(orcRunState(phase),'not_started')
 })
 test('only exact lexical /orc; no aliases, quoted commands or ordinary intent',()=>{
-  for(const text of ['开始做吧','请帮我执行','/orchestra 开始','/orcx 开始','/ORC 开始','引用 /orc','`/orc`','/orc：开始'])assert.equal(parseOrcCommand(text),undefined,text)
+  for(const text of ['开始做吧','请帮我执行','/orchestra 开始','/orcx 开始','/ORC 开始','引用 /orc','`/orc`'])assert.equal(parseOrcCommand(text),undefined,text)
+  assert.deepEqual(parseOrcCommand('/orc：开始'),{body:'开始',context:true,planOnly:false})
   assert.deepEqual(parseOrcCommand(' /orc 开始做吧 '),{body:'开始做吧',context:true,planOnly:false})
   assert.deepEqual(parseOrcCommand('/orc --plan --new -- --example'),{body:'--example',context:false,planOnly:true,legacyOptions:true})
   assert.throws(()=>parseOrcCommand('/orc --auto 开始'))

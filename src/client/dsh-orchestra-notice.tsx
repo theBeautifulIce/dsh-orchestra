@@ -1,5 +1,5 @@
 import type { ReactElement, ReactNode } from 'react'
-import { ORCHESTRA_MESSAGE_SOURCE } from '../core/dsh-message-source.ts'
+import { ORCHESTRA_MESSAGE_SOURCE, isIntakeProgress } from '../core/dsh-message-source.ts'
 import { artifactVersionKey, chatArtifactLink, chatAttentionLink, chatAttentionOrder, chatResultExcerpts, taskReceiptLocation,
   type ChatArtifactLink, type ChatAttentionLink, type ChatAttentionOrder, type ChatResultExcerpt, type PanelReceiptLocation } from '../core/receipt-location.ts'
 import { ArtifactLinks, downloadChatArtifact, openChatArtifact, type ArtifactBrowser, type OpenChatArtifact } from './dsh-artifact-links.tsx'
@@ -11,7 +11,7 @@ import { THEMED_COLOR as COLOR, FONT_PX } from './panel/tokens.ts'
 
 const slotName = 'conversation.chat.turnTail'
 
-type Notice = { id: string; seq: number; title: string; text: string; artifacts?: ChatArtifactLink[]; attentionLinks?: ChatAttentionLink[];
+type Notice = { checkpoint?: true; id: string; seq: number; title: string; text: string; artifacts?: ChatArtifactLink[]; attentionLinks?: ChatAttentionLink[];
   final?: true; mailboxReceipt?: true; directReceipt?: true; blockedPlanId?: string; stepExcerpts?: ChatResultExcerpt[];
   taskLocation?:Extract<PanelReceiptLocation,{kind:'task'}>; attentionOrder?: ChatAttentionOrder }
 type Event = { type: string; seq: number; surfaceOp?: unknown; data?: unknown }
@@ -34,11 +34,13 @@ function readNotice(event: Event): Notice | undefined {
   if (!data.source || typeof data.source !== 'object' || !Array.isArray(data.content) || typeof data.id !== 'string') return
   const source = data.source as { kind?: unknown; form?: unknown; summary?: unknown; artifacts?: unknown; attentionLinks?: unknown;
     final?: unknown; mailboxReceipt?: unknown; directReceipt?: unknown; blockedPlanId?: unknown; stepExcerpts?: unknown; taskLocation?:unknown; attentionOrder?: unknown }
-  if (source.kind !== ORCHESTRA_MESSAGE_SOURCE || source.form !== 'notice') return
+  const checkpoint = isIntakeProgress(source)
+  if (!checkpoint && (source.kind !== ORCHESTRA_MESSAGE_SOURCE || source.form !== 'notice')) return
   const text = data.content.flatMap((block: unknown) => block && typeof block === 'object'
     && (block as { type?: unknown }).type === 'text' && typeof (block as { text?: unknown }).text === 'string'
     ? [(block as { text: string }).text] : []).join('\n')
   if (!text.trim()) return
+  if (checkpoint) return { id: data.id, seq: event.seq, title: 'Orchestra · 交办已登记', text, checkpoint: true }
   const artifacts = chatArtifactLink.array().max(50).safeParse(source.artifacts)
   const attention = chatAttentionLink.array().max(13).safeParse(source.attentionLinks)
   const excerpts = chatResultExcerpts.safeParse(source.stepExcerpts)
@@ -79,7 +81,7 @@ export const orchestraNoticeDefinition = {
     if (!context.state || !context.start) return null
     return { key: context.key, kind: noticeKind, id: context.id, target: 'chat',
       anchorSeq: context.start.event.seq, location: context.start.location,
-      visibility: context.state.final || keepsReceipt(context.state) || context.state.attentionLinks?.length ? 'visible' : 'hidden', data: context.state }
+      visibility: context.state.checkpoint || context.state.final || keepsReceipt(context.state) || context.state.attentionLinks?.length ? 'visible' : 'hidden', data: context.state }
   },
 }
 
@@ -113,6 +115,15 @@ export function OrchestraAttentionNotice({ node, turnProcess, sources, openLocat
 }) {
   const notice = node.data
   const location = node.location as { turn?: { end?: unknown } } | undefined
+  if (notice.checkpoint) {
+    if (location?.turn?.end) return null
+    return <div role="status" data-orchestra-intake style={{ marginBlock: 10, padding: '10px 14px',
+      borderInlineStart: '3px solid ' + COLOR.link, color: COLOR.ink, background: COLOR.surface,
+      lineHeight: 1.6, overflowWrap: 'anywhere' }}>
+      <strong>{notice.text.split('\n')[0]}</strong>
+      <div style={{ color: COLOR.inkMuted }}>主脑开始核对任务要求，执行尚未开始。</div>
+    </div>
+  }
   const tailOwnsLinks = Boolean(location?.turn?.end || turnProcess?.foldable)
   if (keepsReceipt(notice) && location?.turn?.end || !notice.final && !keepsReceipt(notice) && !notice.attentionLinks?.length) return null
   return <NoticeBody notice={notice}>
@@ -130,7 +141,9 @@ export function OrchestraNoticeTail({ turn, useNotices, openArtifact, downloadAr
   const latest=new Map<string,Notice>()
   for(const notice of notices){const key=noticeRunKey(notice);if(supersedesNotice(notice,latest.get(key)))latest.set(key,notice)}
   // Attention already owns a visible node; never duplicate it at the completed-turn tail.
-  const pending = [...latest.values()].filter((notice) => !notice.final && !keepsReceipt(notice) && !notice.attentionLinks?.length && turn.end && notice.seq > answeredThrough)
+  const checkpoint = notices.findLast(n => n.checkpoint)
+  const missing = turn.end && checkpoint && !notices.some(n => !n.checkpoint && n.seq > checkpoint.seq)
+  const pending = [...latest.values()].filter((notice) => !notice.checkpoint && !notice.final && !keepsReceipt(notice) && !notice.attentionLinks?.length && turn.end && notice.seq > answeredThrough)
   // The latest run or blocked plan receipt survives a later assistant reply.
   const retained = turn.end ? [...latest.values()].filter(keepsReceipt) : []
   // The final answer may replace a fallback summary. It must never hide the actual deliverables.
@@ -142,8 +155,10 @@ export function OrchestraNoticeTail({ turn, useNotices, openArtifact, downloadAr
   if (turn.end && sources) for (const notice of latest.values()) {
     for (const link of notice.attentionLinks ?? []) links.set(JSON.stringify(link.location), { link, seq: notice.seq })
   }
-  if (!pending.length && !retained.length && !artifacts.length && !links.size) return null
+  if (!missing && !pending.length && !retained.length && !artifacts.length && !links.size) return null
   return <div data-orchestra-notice-fallback>
+    {missing && <NoticeBody notice={{ ...checkpoint, title: 'Orchestra · 交办状态待核对',
+      text: '交办已登记，本轮未收到最终回执。请先在 Orchestra 的「任务」中核对进度，避免重复交办。' }} />}
     {[...pending, ...retained].map(notice => <NoticeBody key={notice.id} notice={notice} />)}
     {sources && [...links.values()].map(({ link, seq }) => <ReceiptAction key={JSON.stringify(link.location)} location={link.location}
       sources={sources} openLocation={openLocation} attention={{ title: link.title, seq, history: attentionHistory }} />)}

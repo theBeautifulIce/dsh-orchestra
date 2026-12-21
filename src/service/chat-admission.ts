@@ -1,7 +1,7 @@
 import { safePlanningTimeout } from '../core/diagnostic-fields.ts'
 import type { AgentHandle } from '@deepseek-ai/dsh-agent'
 import { sha256Hex } from '../core/canonical.ts'
-import { ORCHESTRA_MESSAGE_SOURCE } from '../core/dsh-message-source.ts'
+import { ORCHESTRA_MESSAGE_SOURCE, INTAKE_PROGRESS } from '../core/dsh-message-source.ts'
 import { OrchError } from '../core/errors.ts'
 import {
   chatArtifactLink,
@@ -34,7 +34,31 @@ export type Turn = { number: number; signal: AbortSignal; human?: Message; notic
   reportOnly?: boolean; deferredInput?: boolean; deniedNativeCalls?: number; declined?: Set<string>; lastStatusRun?: string;
   notesOnly?: boolean; brainNotesOnly?: boolean; brainReviewStarted?: boolean; reportReminderSent?: boolean;
   artifactRead?: { runId?: string; targets: Map<string, ChatArtifactLink>; consumed: Set<string> };
-  admissionFailureCalls?: number; admissionFailureReminderSent?: boolean; commandPhase?: OrcFailurePhase; commandLedgerPersistence?: OrcFailure['ledger_persistence'] }
+  commandPhase?: OrcFailurePhase; commandLedgerPersistence?: OrcFailure['ledger_persistence'] }
+
+export function messageText(message: Message) {
+  return message.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n')
+}
+
+/** Publish a checkpoint only after claimIntake commits. No steer/followup:
+ * this must not wake a second model or grant a fresh command identity. */
+export function planningCheckpoint(agent: Agent, human: Message, resumed: boolean) {
+  const display = { heading: resumed ? 'Orchestra · 已恢复交办' : 'Orchestra · 交办已登记',
+    body: '主脑已开始核对任务要求。执行尚未开始，可在 Orchestra 的「任务」中查看规划进度。' }
+  const message = noticeMessage(uuidv7() as Message['id'], display)
+  agent.session.append('user/message', { ...message,
+    source: { ...message.source, form: INTAKE_PROGRESS, commandId: human.id } } as unknown as Message, { surfaceOp: 'append' })
+}
+
+/** A failed handoff ends before a native model request, even for a
+ * text-only task. Keep the original and receipt in the source conversation. */
+export function closeAdmission(agent: Agent, human: Message | undefined, outcome: ChatOutcome, receiptNote?: string) {
+  const notice = admissionNotice(outcome, receiptNote)
+  if (human) agent.session.append('user/message', human, { surfaceOp: 'append' })
+  agent.session.append('user/message', { ...notice,
+    source: { ...notice.source, directReceipt: true, admission: true } } as unknown as Message, { surfaceOp: 'append' })
+  return { kind: 'reject' as const }
+}
 
 export function nativeOwnerRequest(message: Message): string | undefined {
   // rc.5 emits rpcId only for native prompt admission; non-owner gateway
@@ -168,21 +192,4 @@ export function admissionNotice(outcome: ChatOutcome, receiptNote?: string): Mes
     final: isFinalAdmission(outcome) || (outcome.state === 'plan_ready' && outcome.approval_channel === 'panel'),
     blockedPlanId: outcome.state === 'quality_blocked' ? outcome.plan_id : undefined,
   })
-}
-
-/** Report the actual receipt before the first model step, even if no run exists. */
-function admissionInstruction(outcome: ChatOutcome) {
-  if (outcome.state === 'clarification_required') return admissionFailureReminder(outcome)
-  if (outcome.state === 'plan_ready') return '本轮已有已保存且通过质量校验的待确认计划回执，尚未启动。仅准确转述本回执和下一步确认方式；不要重新规划、发起工具操作、执行任务或要求回执中没有的补充材料。原始任务中已给出的字面项目就是输入。若回执要求核对纠错约束，必须保留核对要求。'
-  if (outcome.state === 'quality_blocked') return '本轮的正式回执已给出保存的计划编号和质量检查阻碍，没有创建运行。请准确转述这三个事实。用户可查看并修订原草稿。不要把建议当成已授权限，不要索要额外权限、推断缺失路径或要求重新发送原题。'
-}
-
-export function admissionMessages(outcome: ChatOutcome, receiptNote?: string): Message[] {
-  const messages = [admissionNotice(outcome, receiptNote)]
-  const instruction = admissionInstruction(outcome)
-  if (instruction) messages.push({ id: uuidv7(), role: 'user',
-    source: { kind: ORCHESTRA_MESSAGE_SOURCE, form: 'report_instruction' },
-    content: [{ type: 'text', text: instruction }],
-  } as unknown as Message)
-  return messages
 }

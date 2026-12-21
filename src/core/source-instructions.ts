@@ -1,3 +1,5 @@
+import { taskCommandInput } from './task-command.ts'
+
 // Preserve a cited filename when requested. Prose examples and code blocks
 // are not operator instructions, even if their contents look like a command.
 export function unquotedInstruction(text: string, path?: string, quoteMarker = ' '): string {
@@ -72,7 +74,7 @@ function consentControlsLaunch(condition: string, consequence: string): boolean 
 /** Remove only standalone planning clauses at the start. Keep original text
  * for all source citations, hashes and diagnostics. */
 export function planningPreamble(text: string): { planOnly: boolean; remainder: string } {
-  let remainder = text.trim().replace(/^\/orc\s+/u, '')
+  let remainder = taskCommandInput(text)?.body ?? text.trim()
   let planOnly = false
   while (remainder) {
     const end = remainder.search(clauseBoundary)

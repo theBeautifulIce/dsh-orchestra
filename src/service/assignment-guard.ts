@@ -1,3 +1,4 @@
+import { taskCommandInput } from '../core/task-command.ts'
 import { unquotedInstruction, withholdsTaskLaunch } from '../core/source-instructions.ts'
 import { roleInstruction, contractAgentRoster, type TaskRequirement } from '../core/task-requirements.ts'
 import { withoutWorkspaceExamples } from '../core/workspace-file-directive.ts'
@@ -11,7 +12,7 @@ const contextual = /(?:上述|上文|前文|之前|前面|上面|上次|刚才|�
 const namedRole = /(?:角色|代理|智能体)\s*(?:名为|叫作?|为|[：:])?\s*\u0002|\u0002\s*(?:这个|该|这一)?(?:固定)?(?:角色|代理|智能体)|(?:固定|指定|自定义|这个|那个|专用|原来?的?)角色|角色\s*(?:[：:]|名为)|(?:只允许|只准|只用|只能|仅限|仅用|仅由|仅允许|限定|限用|指定|交给|让|交由|使用|安排|指派|派给|选择|必须由|只能由|由|用)[^，。；\n]{0,64}(?:角色|代理|智能体)|\b(?:assign to|use|only|by|with) (?:the )?[^.!\n]{0,64}\b(?:agent|role)\b/iu
 const pinnedWorkflow = /(?:工作流|流程)\s*(?:名为|叫作?|为|[：:])?\s*\u0002|\u0002\s*(?:这个|该|这一)?(?:工作流|流程)|工作流\s*(?:v\d|版本|[：:])|(?:按(?:照)?|运行|复用|使用|执行|沿用|启动|指定|选用|套用|调用|通过|用)[^，。；\n]{0,64}(?:工作流|流程)|流程\s*(?:v\d|版本|[：:])|\b(?:use|run|reuse|invoke|follow|select|launch) [^.\n]{0,64}\bworkflow\b/iu
 const review = /审批|审核|批准|核准|准许|确认|同意|点头|签字|人审|放行|许可后|允许后|过目|\b(?:approv(?:e[ds]?|al|ing)|confirmation|confirm|consent|sign[ -]?off|permission)\b/iu
-const otherReviewer = /(?:经|待|等|让|由|交给|请|取得|获得|通过|等到)(?!(?:我|本人|用户|操作人|人工)(?:的)?(?:审批|审核|批准|同意|确认|核准))[^，。；\n]{1,64}(?:审批|审核|批准|同意|确认|核准)|\b(?:approv(?:ed|al) (?:by|from) (?!me\b)|requires? (?!my\b)\S+ approval)\b/iu
+const otherReviewer = /(?:经|待|等|让|由|交给|请(?!等(?:待|到)?(?:我|本人|用户|操作人|人工)(?:的)?(?:审批|审核|批准|同意|确认|核准))|取得|获得|通过|等到)(?!(?:我|本人|用户|操作人|人工)(?:的)?(?:审批|审核|批准|同意|确认|核准))[^，。；\n]{1,64}(?:审批|审核|批准|同意|确认|核准)|\b(?:approv(?:ed|al) (?:by|from) (?!me\b)|requires? (?!my\b)\S+ approval)\b/iu
 // A literal prohibition can only narrow the current user's access. A model
 // sometimes returns just the write half of 不读写 or omits 不修改文件.
 export function bindFileLimits(source: {message_id:string;text:string}, constraints: TaskRequirement[]) {
@@ -153,7 +154,7 @@ export function handoffConflict(text: string, constraints: TaskRequirement[], ha
 // invalidate the evidence that the current command is self-contained.
 export function missingStandingLimit(context: readonly HandoffMessage[], references: readonly HandoffMessage[]) {
   const cited = new Set(references.filter(m => m.role === 'user').map(m => m.message_id))
-  const isCommand = (m:{role:string;text:string}) => m.role === 'user' && /^\s*\/orc(?:\s|$)/iu.test(m.text)
+  const isCommand = (m:{role:string;text:string}) => m.role === 'user' && taskCommandInput(m.text)?.body !== undefined
   const lastCommand = context.findLastIndex(isCommand)
   return context.some((m,index) => {
     if (m.role !== 'user' || isCommand(m) || cited.has(m.message_id)) return false

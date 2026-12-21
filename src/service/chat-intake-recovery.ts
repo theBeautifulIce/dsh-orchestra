@@ -1,6 +1,7 @@
 import type { Db } from '../infra/sqlite/driver.ts'
+import { taskCommandInput } from '../core/task-command.ts'
 import { parseOrcCommand } from '../core/command-handoff.ts'
-import { ORCHESTRA_MESSAGE_SOURCE } from '../core/dsh-message-source.ts'
+import { ORCHESTRA_MESSAGE_SOURCE, isIntakeProgress } from '../core/dsh-message-source.ts'
 import { uuidv7 } from '../core/ids.ts'
 import { type Agent, type Message, fingerprint, intakeKeys, nativeOwnerRequest } from './chat-admission.ts'
 import { canResumeIntake } from './chat-intake.ts'
@@ -40,6 +41,9 @@ export function interruptedCommand(events: Events, parked?: Message): Message | 
         input = taken[0]
       }
     } else if (e === end) closed = true
+    // A progress checkpoint is not admission into a DSH model step. The
+    // original identity, digest and ledger proof are still required below.
+    else if (active && input && e.type === 'user/message' && isIntakeProgress(e.data.source, input.id)) continue
     else if (active && (e.type === 'step/start' || e.type === 'user/message' || e.type === 'assistant/message')) return
   }
   if (!active || !closed || !input || inbox['next-turn'].length !== (parked ? 1 : 0) || (parked && inbox['next-turn'][0] !== parked) || inbox['next-step'].length || !nativeOwnerRequest(input)) return
@@ -66,7 +70,7 @@ export function createIntakeRecovery(actor: string) {
     claim(agent: Agent, message: Message, turn: number, scope: string | undefined) {
       if (!scope || !nativeOwnerRequest(message)) return
       const text = message.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
-      if (!/^\/orc(?:\s|$)/u.test(text.trimStart())) return
+      if (!taskCommandInput(text)) return
       const pending = claims.get(agent) ?? new Map()
       if (pending.size < 256) pending.set(message.id, { digest: fingerprint(message), turn, scope })
       claims.set(agent, pending)

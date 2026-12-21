@@ -401,3 +401,22 @@ it('重开旧轮时按来源会话的完整 chat 投影隐藏已清空待办，�
     expect(reopened.findAll('a').map(link => link.textContent)).toContain(artifact.title)
   } finally { reopened.unmount() }
 })
+
+it('shows registration during planning, a recovery action after interruption and only the receipt after failure', async () => {
+  const source = { kind: ORCHESTRA_MESSAGE_SOURCE, form:'intake_progress', commandId:'cmd' }
+  const checkpoint = orchestraNoticeDefinition.start({ key:'check', id:'check' }, { location:{}, event:{
+    ...event, data:{ ...event.data, source, content:[{ type:'text', text:'Orchestra · 交办已登记' }] },
+  } })
+  expect(checkpoint.checkpoint).toBe(true)
+  const view = await renderPanel(<OrchestraAttentionNotice node={{data:checkpoint}} />)
+  try {
+    expect(view.text()).toContain('执行尚未开始')
+    const turn = { turn:1, end:{ data:{ reason:{ kind:'blocked' } } }, data:new Map() }
+    await view.rerender(<OrchestraNoticeTail turn={turn} useNotices={()=>[checkpoint]} />)
+    expect(view.text()).toContain('避免重复交办')
+    await view.rerender(<OrchestraNoticeTail turn={turn} useNotices={()=>[checkpoint,{...notice,seq:80,directReceipt:true}]} />)
+    expect(view.byRole('status')).toHaveLength(1)
+    expect(view.text()).toContain('启用检索工具后重试')
+    expect(view.text()).not.toContain('待核对')
+  } finally { view.unmount() }
+})

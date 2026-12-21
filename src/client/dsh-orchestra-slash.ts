@@ -1,6 +1,6 @@
 import { workspaceForSession, type DshLocalPanelSources } from './dsh-local-panel.tsx'
 import { validateTaskCommandView } from './api/task-command.ts'
-import { DEFAULT_TASK_COMMAND, type TaskCommandView } from '../core/task-command.ts'
+import { DEFAULT_TASK_COMMAND, taskCommandInput, type TaskCommandView } from '../core/task-command.ts'
 import type { ClientCommandReservations } from './dsh-command-reservations.ts'
 import type { FetchLike } from './api/client.ts'
 
@@ -70,19 +70,17 @@ export function registerNativeOrchestraSlash(ctx: NativeOrchestraSlashContext, f
       return undefined
     },
     async matchEnter(session, line, signal) {
-      const token = line.trim().split(/\s/u, 1)[0]
-      if (token !== '/' + DEFAULT_TASK_COMMAND || !workspaceOf(session.sessionId)) return undefined
+      const input = taskCommandInput(line)
+      if (!input) return undefined
+      const token = '/' + DEFAULT_TASK_COMMAND
+      if (!workspaceOf(session.sessionId)) throw new Error('当前会话无法交办，请返回本机工作区的主会话。')
+      if (input.invalid) throw new Error('任务命令格式不明确，请在 /orc 和任务内容之间加一个空格后重新发送。')
       const view = await configuration(session, signal)
-      if (!view) {
-        if (token === '/' + (current.get(session.sessionId)?.view.name ?? DEFAULT_TASK_COMMAND) && !signal.aborted) {
-          throw new Error('暂时无法检查 Orchestra 任务命令，请稍后重试或在设置中重新读取。')
-        }
-        return undefined
-      }
-      if (token !== '/' + view.name) return undefined
+      if (signal.aborted) return undefined
+      if (!view || token !== '/' + view.name) throw new Error('暂时无法检查 Orchestra 任务命令，请稍后重试或在设置中重新读取。')
       if (!view.check.available) throw new Error(`/${view.name} 与已有命令冲突，请先解除宿主命令或技能冲突。`)
       // Preserve the original native draft and request identity for typed admission.
-      if (line.trim() !== token) return undefined
+      if (input.body) return undefined
       return { claim: { name: view.name, token: token + ' ', hint,
         submit: () => ({ kind: 'success', text: `用法：${token} 任务内容（也可引用前面的讨论）` }) } }
     },

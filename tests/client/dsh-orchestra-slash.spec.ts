@@ -33,6 +33,12 @@ it('只在可用本机根会话提供选单，选中只插入原生草稿，空�
     expect(source!.onPick({ session, position: 'leading', candidate: candidate! })).toEqual({ text: '/orc ' })
     expect(await source!.matchEnter(session, '/orc 整理月报', signal)).toBeUndefined()
     expect(fetcher).toHaveBeenCalledTimes(2)
+    for (const text of ['/orc【视频】 https://example.org','/orc整理月报','/orc：整理月报','/orc\n整理月报']) {
+      fetcher.mockClear()
+      expect(await source!.matchEnter(session, text, signal)).toBeUndefined()
+      expect(fetcher).toHaveBeenCalledOnce()
+    }
+    await expect(source!.matchEnter(session,'/orc，核对',signal)).rejects.toThrow('空格')
     expect((await source!.matchEnter(session, '/orc', signal))?.claim.submit()).toEqual({ kind: 'success', text: '用法：/orc 任务内容（也可引用前面的讨论）' })
     name = 'go'; revision = 1
     expect(await source!.candidates(session, query)).toEqual([])
@@ -45,6 +51,7 @@ it('只在可用本机根会话提供选单，选中只插入原生草稿，空�
     await expect(source!.matchEnter(session, '/orc 整理周报', signal)).rejects.toThrow('冲突')
     active = false
     expect(await source!.candidates(session, query)).toEqual([])
+    await expect(source!.matchEnter(session,'/orc【视频】',signal)).rejects.toThrow('暂时无法检查')
     archivedSessionIds = ['human']
     expect(source!.onPick({ session, position: 'leading', candidate: candidate! })).toBeUndefined()
   } finally { dispose() }

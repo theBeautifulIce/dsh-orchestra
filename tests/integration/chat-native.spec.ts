@@ -294,7 +294,11 @@ async function fixture(options: { inventory?: () => Promise<undefined>; delayedW
         append(type: string, data: unknown) {
           const event = { type, data: structuredClone(data), seq: events.length + 1 }
           events.push(event)
-          if(type === 'user/message') notices.push({sessionId, message: event.data as Message, target: 'direct'})
+          // Run notifications are independent of synchronous command
+          // receipts and checkpoints. All three stay in the session events.
+          const src = (data as Message).source as { form?: string; admission?: boolean }
+          if (type === 'user/message' && src.form === 'notice' && !src.admission)
+            notices.push({sessionId, message: event.data as Message, target: 'direct'})
           return event
         },
       },
@@ -336,6 +340,15 @@ async function fixture(options: { inventory?: () => Promise<undefined>; delayedW
       return decision
     }
     const admit = (message: Message, newInbox = true, advance = true) => admitMany([message], newInbox, advance)
+    async function admitClosed(message: Message) {
+      const start = events.length
+      const decision = await admit(message)
+      expect(decision).toEqual({ kind: 'reject' })
+      const messages = events.slice(start).filter(e => e.type === 'user/message')
+        .map(e => e.data as Message).filter(m => (m.source as { form?: string }).form !== 'intake_progress')
+      expect(messages).toMatchObject([message, { source: { form: 'notice', directReceipt: true, admission: true } }])
+      return { ...decision, messages }
+    }
     async function invoke(input: object = { action: 'start' }) {
       const execution = { agent, callId: 'call', signal: signal.signal } as Parameters<Definition['execute']>[1]
       return await tool!.execute(input, execution) as { text: string; summary: string; preview: string }
@@ -347,7 +360,7 @@ async function fixture(options: { inventory?: () => Promise<undefined>; delayedW
       return tool!.output.render(input, await invoke(input))
     }
     const checkTool = (name: string, parent?: symbol) => guard?.({ agent, name, signal: signal.signal, parent } as Parameters<Guard>[0])
-    return { agent, admit, admitMany, invoke, call, render, signal, checkTool, nextTurn, nextStep, events, dispatch: agentEvents(ctx, agent) }
+    return { agent, admit, admitClosed, admitMany, invoke, call, render, signal, checkTool, nextTurn, nextStep, events, dispatch: agentEvents(ctx, agent) }
   }
   async function inspect(body?:unknown,extra:Record<string,string>={},suffix='') {
     const headers={host:'127.0.0.1:3210','x-orchestra-request':'1','content-type':'application/json',...extra}
@@ -686,11 +699,11 @@ it.each([
   try {
     const human = test.session('work', 'parent')
     const message = user(`/orc ${quote}`)
-    const admitted = await human.admit(message)
+    const admitted = await human.admitClosed(message)
     const receipt = await human.call()
     expect(receipt).toMatchObject({ state: 'quality_blocked', issues: [expect.stringContaining(path)] })
-    expect(admitted.kind).toBe('enter')
-    if (admitted.kind === 'enter') {
+    expect(admitted.kind).toBe('reject')
+    if (admitted.kind === 'reject') {
       expect(admitted.messages).toContainEqual(expect.objectContaining({source:expect.objectContaining({blockedPlanId:receipt.plan_id})}))
       const text = admitted.messages.flatMap(m => m.content.filter(b => b.type === 'text').map(b => b.text)).join('\n')
       expect(text).toContain('计划草稿已保存，编号 ' + receipt.plan_id)
@@ -875,8 +888,8 @@ it('names the real reason for an unusable dispatch instead of a character-count 
       id: uuidv7(), role: 'user', source: { kind: 'user', rpcId: uuidv7() },
       content: [{ type: 'text', text: '/orc 核对这张图' }, { type: 'image', data: 'AAAA', mimeType: 'image/png' }],
     } as unknown as Message
-    const attached = await human.admit(withImage)
-    expect(attached).toMatchObject({ kind: 'enter' })
+    const attached = await human.admitClosed(withImage)
+    expect(attached).toMatchObject({ kind: 'reject' })
     const attachedText = JSON.stringify(attached)
     expect(attachedText).toContain('附件没有被读入本次任务')
     expect(attachedText).not.toContain('1 至 2000 个字符')
@@ -1145,9 +1158,9 @@ it('keeps off-mode DSH and historical approvals, admits only the owner slash, an
     await expect(human.call()).resolves.toMatchObject({ state: 'error', code: 'FORBIDDEN' })
     await child.admit(user('/orc ' + goal))
     await expect(child.call()).resolves.toMatchObject({ state: 'error', code: 'FORBIDDEN' })
-    const bare = await human.admit(user('/orc   '))
-    expect(bare).toMatchObject({ kind: 'enter', messages: [expect.anything(), expect.objectContaining({
-      source: { kind: 'plugin:dsh-orchestra', form: 'notice', summary: expect.any(String) },
+    const bare = await human.admitClosed(user('/orc   '))
+    expect(bare).toMatchObject({ kind: 'reject', messages: [expect.anything(), expect.objectContaining({
+      source: { kind: 'plugin:dsh-orchestra', form: 'notice', summary: expect.any(String), admission:true, directReceipt:true },
       content: [expect.objectContaining({ text: expect.stringContaining('Orchestra 用法 · /orc 任务内容') })],
     })] })
     expect(test.services.size).toBe(0)
@@ -1619,8 +1632,8 @@ it('keeps approval, planning failure and terminal results in the originating DSH
     const human = test.session('work', 'parent')
     const other = test.session('work', 'other')
     test.plannerUnavailable(true)
-    const failure = await human.admit(user('/orc 请整理这些记录并交付报告'))
-    expect(failure).toMatchObject({ kind: 'enter', messages: [expect.anything(), {
+    const failure = await human.admitClosed(user('/orc 请整理这些记录并交付报告'))
+    expect(failure).toMatchObject({ kind: 'reject', messages: [expect.anything(), {
       source: { kind: 'plugin:dsh-orchestra', form: 'notice' },
       content: [{ type: 'text', text: expect.stringContaining('服务恢复后，可重新发送原任务') }],
     }] })
@@ -1704,8 +1717,8 @@ it.each([
   try {
     const human = test.session('work', 'parent')
     const assigned = user('/orc 请整理这些记录并交付报告')
-    const admission = await human.admit(assigned)
-    expect(admission).toMatchObject({ kind: 'enter', messages: [assigned, {
+    const admission = await human.admitClosed(assigned)
+    expect(admission).toMatchObject({ kind: 'reject', messages: [assigned, {
       source: { kind: 'plugin:dsh-orchestra', form: 'notice', summary: `Orchestra ${heading}` },
       content: [{ type: 'text', text: expect.stringContaining('执行尚未开始') }],
     }] })
@@ -3074,7 +3087,7 @@ it('R12e actual local host returns and persists a typed field failure from its m
  const test=await fixture({handoff:snapshot=>({proposed_brief:snapshot.current.text,source_message_ids:42,constraints:[],open_conditions:[]})})
  try{
    const human=test.session('work','r12e-diagnostic')
-   const admitted=await human.admit(user('/orc 先规划整理清单，确认后再执行'))
+   const admitted=await human.admitClosed(user('/orc 先规划整理清单，确认后再执行'))
    expect(JSON.stringify(admitted)).toContain('source_message_ids')
    const receipt=await human.call()
    expect(receipt).toMatchObject({state:'error',code:'PAYLOAD_SCHEMA_INVALID',diagnostic:{phase:'handoff',validation_fields:['source_message_ids'],validation_codes:['invalid_type'],persistence:'journal',run_state:'not_started'}})
@@ -3090,12 +3103,12 @@ it('R12e actual local model transport uses one bounded brief correction and pres
  const test=await fixture({handoff:snapshot=>({proposed_brief:++calls===1?42:snapshot.current.text,source_message_ids:[snapshot.current.message_id],constraints:[],open_conditions:[],plan_only:true})})
  try{
    const human=test.session('work','r12e-correction')
-   const turn=await human.admit(user('/orc 先规划整理清单，确认后再执行'))
-   expect(turn.kind).toBe('enter')
-   if(turn.kind==='enter'){
+   const turn=await human.admitClosed(user('/orc 先规划整理清单，确认后再执行'))
+   expect(turn.kind).toBe('reject')
+   if(turn.kind==='reject'){
      const text=JSON.stringify(turn.messages)
      expect(text).toContain('本回执没有要求补充材料')
-     expect(text).toContain('不要重新规划')
+     expect(text).toContain('继续未启动的计划')
    }
    expect(await human.call()).toMatchObject({state:'plan_ready'})
    expect(test.handoff).toHaveBeenCalledTimes(2)
@@ -3112,7 +3125,7 @@ it('only fixed /orc is executable; legacy alias and command collisions cannot ac
      const old=user(text);expect(await human.admit(old)).toEqual({kind:'enter',messages:[old]})
    }
    expect(test.handoff).not.toHaveBeenCalled();expect(test.profileService).toBeUndefined()
-   test.commandNames.push('orc');const blocked=await human.admit(user('/orc 整理会议事项并交付清单'))
+   test.commandNames.push('orc');const blocked=await human.admitClosed(user('/orc 整理会议事项并交付清单'))
    expect(JSON.stringify(blocked)).toContain('与已有命令或技能冲突');expect(test.profileService).toBeUndefined()
    test.commandNames.length=0;await human.admit(user('/orc 整理会议事项并交付清单'))
    expect(await human.call()).toMatchObject({state:'started'})
@@ -3154,9 +3167,9 @@ it('reports the actual pre-admission failure immediately and bounds tool retries
   try {
     const human = test.session('work', 'failed-admission')
     const request = user('/orc 整理办公事项并交付报告')
-    const admission = await human.admit(request)
-    expect(admission).toMatchObject({ kind: 'enter', messages: [request, expect.objectContaining({
-      source: { kind: 'plugin:dsh-orchestra', form: 'notice', final: true, summary: expect.stringContaining('响应中断') },
+    const admission = await human.admitClosed(request)
+    expect(admission).toMatchObject({ kind: 'reject', messages: [request, expect.objectContaining({
+      source: { kind: 'plugin:dsh-orchestra', form: 'notice', final: true, summary: expect.stringContaining('响应中断'), admission:true, directReceipt:true },
       content: [{ type: 'text', text: expect.stringContaining('本次未启动新任务') }],
     })] })
     const status = await human.invoke({ action: 'status', task_title: '这次任务' })
@@ -3167,9 +3180,7 @@ it('reports the actual pre-admission failure immediately and bounds tool retries
     expect(status.summary).not.toContain('SYNTHETIC_PRIVATE_PROVIDER_PAYLOAD')
     expect(human.checkTool('read')).toContain('尚未启动任何新运行')
     const report = await human.admitMany([], false, false)
-    expect(report).toMatchObject({ kind: 'enter', messages: [expect.objectContaining({
-      content: [{ type: 'text', text: expect.stringContaining('只有新的真人 /orc 命令才能重试') }],
-    })] })
+    expect(report).toEqual({ kind: 'reject' })
     // Wrong arguments cannot start a task, query an old run, or obscure the real failure.
     expect(await human.call({ action: 'start', task_title: '新标题', goal: '不要执行' })).toEqual(failed)
     expect(await human.call({ action: 'status', run_id: 'unrelated-run' })).toEqual(failed)
@@ -3195,7 +3206,7 @@ it('a failed-admission tool loop does not discard a new owner message queued in 
     await human.call({ action: 'status' })
     const fresh = user('/orc 整理另一份办公事项报告')
     const deferred = await human.admit(fresh, true, false)
-    expect(deferred).toMatchObject({ kind: 'enter' })
+    expect(deferred).toEqual({ kind: 'reject' })
     expect(human.nextTurn).toContainEqual(fresh)
     expect(test.planner).not.toHaveBeenCalled()
     test.interpret.mockImplementation(chatSemanticFixture)
@@ -3212,13 +3223,10 @@ it('an unresolved handoff shows the original conditions and ends tool retries wi
   try {
     const human = test.session('work', 'handoff-conditions')
     const request = user('/orc 整理报表')
-    const admission = await human.admit(request)
-    expect(admission).toMatchObject({ kind: 'enter', messages: [request, {
+    const admission = await human.admitClosed(request)
+    expect(admission).toMatchObject({ kind: 'reject', messages: [request, {
       source: { form: 'notice', final: true, summary: 'Orchestra 交接待核对' },
       content: [{ type: 'text', text: expect.stringContaining(conditions.join('\n')) }],
-    }, {
-      source: { form: 'report_instruction' },
-      content: [{ type: 'text', text: expect.stringContaining('不要调用任何工具') }],
     }] })
     for (const name of ['read', 'write']) {
       const reason = human.checkTool(name)
@@ -3226,9 +3234,7 @@ it('an unresolved handoff shows the original conditions and ends tool retries wi
       expect(reason).not.toContain('status')
     }
     const report = await human.admitMany([], false, false)
-    expect(report).toMatchObject({ kind: 'enter', messages: [{
-      content: [{ type: 'text', text: expect.stringContaining('不要调用任何工具') }],
-    }] })
+    expect(report).toEqual({ kind: 'reject' })
     const status = await human.invoke({ action: 'status', run_id: 'unrelated-run' })
     const receipt = JSON.parse(status.text)
     expect(receipt).toMatchObject({ state: 'clarification_required', diagnostic: {
@@ -3242,12 +3248,9 @@ it('an unresolved handoff shows the original conditions and ends tool retries wi
     expect(await human.call({ action: 'start', goal: '不要执行' })).toEqual(receipt)
     expect(await human.admitMany([], false, false)).toEqual({ kind: 'reject' })
     const reopened = test.session('work', 'handoff-conditions')
-    const replay = await reopened.admit(request)
-    expect(replay).toMatchObject({ kind: 'enter', messages: [request, {
+    const replay = await reopened.admitClosed(request)
+    expect(replay).toMatchObject({ kind: 'reject', messages: [request, {
       source: { form: 'notice', final: true, summary: 'Orchestra 原请求待核对' },
-    }, {
-      source: { form: 'report_instruction' },
-      content: [{ type: 'text', text: expect.stringContaining('核对原请求') }],
     }] })
     expect(reopened.checkTool('read')).not.toContain('尚未启动')
     expect(await reopened.call({ action: 'status' })).toMatchObject({ state: 'clarification_required' })
@@ -3293,9 +3296,7 @@ it.each(['queued input', 'unrelated notice'])('keeps a pending handoff report-on
     expect(denied).toContain('不要调用任何工具')
     expect(denied).not.toContain('status')
     const reminder = await human.admitMany([], false, false)
-    expect(reminder).toMatchObject({ kind: 'enter', messages: [{
-      source: { form: 'report_instruction' }, content: [{ type: 'text', text: denied }],
-    }] })
+    expect(reminder).toEqual({ kind: 'reject' })
     if (kind === 'queued input') {
       expect(human.nextTurn).toEqual([next])
       await human.admit(next, false)
@@ -3560,13 +3561,13 @@ it('atomically binds interrupted intake to actor, request, original message, sna
   } finally { await test.close() }
 })
 
-it.each(['interrupted','aborted','newer-input','already-stepped','parked','edited','canceled'] as const)('only an interrupted bare claim wakes a restored agent (%s)', async why => {
+it.each(['interrupted','checkpoint','aborted','newer-input','already-stepped','parked','edited','canceled'] as const)('only an interrupted bare claim wakes a restored agent (%s)', async why => {
   const test = await fixture({ routing: { enabled: true } })
   try {
     const sessionId = 'wake-' + why
     const human = test.session('work', sessionId)
     await human.admit(user('/orc 工作区测试'))
-    const command = user('/orc 整理月报')
+    const command = user(why === 'checkpoint' ? '/orc整理月报' : '/orc 整理月报')
     const origin = { ...intakeKeys('work/'+sessionId,command), signal:human.signal.signal, assertCurrent() {} }
     const prior = test.serviceForSession(sessionId)!
     const snapshot = captureOrcHandoff([],command.id,parseOrcCommand('/orc 整理月报')!,[],command)
@@ -3576,6 +3577,9 @@ it.each(['interrupted','aborted','newer-input','already-stepped','parked','edite
     const put = (m:Message)=>({type:'agent/inbox/spliced',data:{target:'next-turn',start:0,inserted:[m]}})
     reopened.events.push(put(command),{type:'turn/start',data:{turn:4}},
       {type:'agent/inbox/spliced',data:{target:'next-turn',start:0,inserted:[],removedCount:1}})
+    if (why==='checkpoint') reopened.events.push({type:'user/message',data:{source:{
+      kind:'plugin:dsh-orchestra', form:'intake_progress', commandId:command.id,
+    }}})
     if (why==='already-stepped') reopened.events.push({type:'step/start',data:{turn:4}})
     reopened.events.push({type:'turn/end',data:{turn:4,reason:{kind:why==='aborted'?'aborted':'interrupted'}}})
     if (why==='newer-input') reopened.events.push(put(user('暂停')))
@@ -3591,11 +3595,11 @@ it.each(['interrupted','aborted','newer-input','already-stepped','parked','edite
         return true
       }})
     }
-    expect(Boolean(interruptedCommand(reopened.agent.session.snapshotEvents(),reopened.nextTurn[0]))).toBe(why==='interrupted'||why==='parked')
+    expect(Boolean(interruptedCommand(reopened.agent.session.snapshotEvents(),reopened.nextTurn[0]))).toBe(why==='interrupted'||why==='parked'||why==='checkpoint')
     const before = test.handoff.mock.calls.length
     Object.assign(reopened.agent,{status:'idle'})
     await reopened.dispatch.serial('agent/created',{source:'resume'})
-    if(why==='interrupted'||why==='parked'){
+    if(why==='interrupted'||why==='parked'||why==='checkpoint'){
       if(why==='parked')await expect.poll(()=>test.notices.filter(n=>n.sessionId===sessionId&&n.target==='nextTurn').length,{timeout:4000}).toBeGreaterThan(0)
       await expect.poll(()=>reopened.nextTurn.length,{timeout:4000}).toBe(1)
       const ticket = reopened.nextTurn[0]!
@@ -4102,7 +4106,7 @@ it('binds a short panel answer to exactly one original question and never approv
   try {
     const a=test.session('work','dates')
     const first=user('/orc 整理甲组月报')
-    const notice=await a.admit(first)
+    const notice=await a.admitClosed(first)
     expect(JSON.stringify(notice)).toContain('这份统计要从哪天算到哪天？')
     await a.admit(user('/orc 整理乙组月报'))
     await a.admit(user('好'))
@@ -4264,3 +4268,63 @@ it.each([false,true])('an answer card enforces required workspace delivery, incl
     expect(count(service,'runs')).toBe(0)
   } finally {await test.close()}
 },30000)
+
+it('registers a pasted Chinese share before planning and never hands off a failed request to the source model', async () => {
+  const entered = Promise.withResolvers<void>()
+  const resume = Promise.withResolvers<void>()
+  const text = '/orc【课程分享-视频】 https://example.org/v，帮我分析提炼总结该视频内容'
+  const test = await fixture({ handoff: async snapshot => {
+    entered.resolve()
+    await resume.promise
+    throw new Error('private provider diagnostic')
+  } })
+  try {
+    const human = test.session('work', 'pasted')
+    const input = user(text)
+    const pending = human.admitClosed(input)
+    await entered.promise
+    const db = test.serviceForSession('pasted')!.orchestra.db.raw
+    expect(db.prepare('SELECT stage,title FROM chat_planning_progress').all()).toMatchObject([{stage:'planning',title:text.slice(4)}])
+    expect(human.events.filter(e => e.type === 'user/message')).toMatchObject([
+      { data: { source: { form: 'intake_progress', commandId: input.id } } },
+    ])
+    expect(human.checkTool('bili_analyze')).toContain('接管')
+    resume.resolve()
+    const closed = await pending
+    expect(JSON.stringify(closed)).not.toContain('private provider diagnostic')
+    for (const tool of ['meta_invoke','bili_analyze','cua_run_code','write','shell']) expect(human.checkTool(tool)).toBeTruthy()
+    expect(await human.admitMany([], false, false)).toEqual({kind:'reject'})
+    expect(test.spawn).not.toHaveBeenCalled()
+    expect(test.planner).not.toHaveBeenCalled()
+    expect(await human.call({action:'status'})).toMatchObject({state:'error'})
+    const normal = user('介绍一下这个功能')
+    expect(await human.admit(normal)).toEqual({kind:'enter',messages:[normal]})
+    expect(human.checkTool('read')).toBeUndefined()
+    test.handoff.mockImplementation(async snapshot => ({ proposed_brief: snapshot.current.text,
+      source_message_ids:[snapshot.current.message_id], constraints:[], open_conditions:[] }))
+    const retry = user(text)
+    expect((await human.admit(retry)).kind).toBe('enter')
+    const started = await human.call()
+    expect(started.state).toBe('started')
+    await human.admit(retry)
+    expect(await human.call()).toMatchObject({state:'started',run_id:started.run_id,replayed:true})
+    expect(db.prepare('SELECT count(*) n FROM runs').get()?.n).toBe(1)
+  } finally { resume.resolve(); await test.close() }
+})
+
+it('stops malformed and unverified dispatches before the assistant, while leaving sibling commands alone', async () => {
+  const test = await fixture()
+  try {
+    const human = test.session('work','owner')
+    await human.admitClosed(user('/orc，检查清单'))
+    expect(await human.call()).toMatchObject({state:'error',reason:'orc_separator_invalid'})
+    const untrusted = user('/orc核对清单', {source:{kind:'user', rpcId:uuidv7(), principal:{kind:'guest'}}})
+    expect(await human.admit(untrusted)).toEqual({kind:'reject'})
+    for (const text of ['/orchestra 核对','/orc-test 核对','引用 /orc【核对】']) {
+      const input = user(text)
+      expect(await human.admit(input)).toEqual({kind:'enter',messages:[input]})
+    }
+    expect(test.handoff).not.toHaveBeenCalled()
+    expect(test.spawn).not.toHaveBeenCalled()
+  } finally { await test.close() }
+})

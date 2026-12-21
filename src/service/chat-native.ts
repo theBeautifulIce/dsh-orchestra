@@ -54,7 +54,7 @@ import {
 import type { HandoffResult } from './command-handoff.ts'
 import { nativeHandoffMaterials, assertHandoffMaterialRead, handoffMaterialDigest, mayShowPlanningMaterial, type HandoffMaterialRef, type HandoffMaterial } from '../core/handoff-materials.ts'
 import { openPlanningBudget, type PlanningTimeoutSnapshot } from './planning-settings.ts'
-import { DEFAULT_TASK_COMMAND } from '../core/task-command.ts'
+import { DEFAULT_TASK_COMMAND, taskCommandInput } from '../core/task-command.ts'
 import { chatDecisionTitle, chatText, describeChatOutcome, describeChatRun, type ChatOutcome } from './chat-display.ts'
 import { attachChatDeliveryPreviews, listChatDeliveryReviews } from './chat-delivery-review.ts'
 import type { ChatModelRecoveryChecks } from './chat-model-recovery.ts'
@@ -86,7 +86,7 @@ import {
   type Message,
   type ManagedTask,
   type Turn,
-  nativeOwnerRequest, intakeKeys,
+  nativeOwnerRequest, intakeKeys, messageText, planningCheckpoint, closeAdmission,
   fingerprint,
   reportMessageId,
   lastDeliveredRun,
@@ -97,7 +97,6 @@ import {
   admissionFailureReminder,
   mixedHandoffReminder,
   admissionNotice,
-  admissionMessages,
 } from './chat-admission.ts'
 
 type ToolDefinition = Parameters<Context['tools']['register']>[0]
@@ -177,7 +176,8 @@ export function installNativeChat(host: Context, options: {
   const acquire = async (binding: Binding) => options.acquireService
     ? options.acquireService(binding)
     : { service: await options.serviceFor(binding), release() {} }
-  const inserted = new WeakMap<Agent, Map<Message['id'], string>>()
+  type Pending = { digest: string; scope: string; command: boolean }
+  const inserted = new WeakMap<Agent, Map<Message['id'], Pending>>()
   const recovery = createIntakeRecovery(options.operator)
   const turns = new WeakMap<Agent, Turn>()
   const notices = new WeakMap<Agent, Map<Message['id'], { runId: string; digest: string }>>()
@@ -233,11 +233,14 @@ export function installNativeChat(host: Context, options: {
     && !turn.signal.aborted && turns.get(agent) === turn && agent.status === 'running' && sameBinding(agent, binding)
 
   host.on('agent/inbox/inserted', ({ agent, message }) => {
-    if (!options.bindingFor(agent)) return
+    const binding = options.bindingFor(agent)
+    if (!binding) return
     if (nativeOwnerRequest(message)) {
       track(agent)
-      const pending = inserted.get(agent) ?? new Map<Message['id'], string>()
-      if (pending.size < 256) pending.set(message.id, fingerprint(message))
+      const pending = inserted.get(agent) ?? new Map<Message['id'], Pending>()
+      if (pending.size < 256) pending.set(message.id, {
+        digest: fingerprint(message), scope: binding.identity, command: !!taskCommandInput(messageText(message)),
+      })
       inserted.set(agent, pending)
     }
     const runId = issued.get(agent)?.get(message.id)
@@ -267,23 +270,35 @@ export function installNativeChat(host: Context, options: {
   })
   host.on('agent/pre-step', async ({ agent, turn, messages, signal }, next) => {
     const result = await next()
+    const binding = options.bindingFor(agent)
     const pending = inserted.get(agent)
+    let unsafeCommand = false
     const queued = notices.get(agent)
     const admitted = messages.flatMap((message): Array<{ human: Message } | { noticeRun: string; hasExcerpts: boolean }> => {
       const digest = fingerprint(message)
       const notice = queued?.get(message.id)
-      const human = pending?.get(message.id) === digest
+      const original = pending?.get(message.id)
+      const human = original?.digest === digest && original.scope === binding?.identity
+      const unchanged = result.kind === 'enter' && result.messages.some(entry =>
+        entry.id === message.id && fingerprint(entry) === digest)
+      if (original?.command && (!human || !unchanged)) unsafeCommand = true
       pending?.delete(message.id)
       queued?.delete(message.id)
-      if (result.kind !== 'enter'
-        || !result.messages.some((entry) => entry.id === message.id && fingerprint(entry) === digest)) return []
+      if (!unchanged) return []
       const restored = !human && recovery.take(agent, message, turn, messages.length === 1)
       if (restored) return [{ human: restored }]
       if (!human && notice?.digest !== digest) return []
       return [human ? { human: message } : { noticeRun: notice!.runId,
         hasExcerpts: Array.isArray((message.source as { stepExcerpts?: unknown }).stepExcerpts) }]
     })
-    const binding = options.bindingFor(agent)
+    // Refuse unbound or rewritten dispatches without echoing their contents.
+    if (result.kind === 'enter' && (unsafeCommand || result.messages.some(entry =>
+      ['user', 'retry'].includes(entry.source.kind) && taskCommandInput(messageText(entry))
+      && !admitted.some(input => 'human' in input && input.human.id === entry.id && fingerprint(input.human) === fingerprint(entry))))) {
+      turns.delete(agent)
+      return closeAdmission(agent, undefined, { state:'command_unavailable',
+        message:'无法核对原始交办或工作区。普通会话未接手执行。请回到本机工作区的主会话，核对任务记录后再交办。' })
+    }
     if (result.kind !== 'enter' || !binding) {
       turns.delete(agent)
       return result
@@ -303,22 +318,12 @@ export function installNativeChat(host: Context, options: {
       if (excerptReceiptRun) previous.excerptReceiptRun = excerptReceiptRun
       const previousRun = previous.noticeRun ?? previous.managed?.runId
       if (noticeRuns.length && (previous.human || previousRun) && noticeRuns.some((runId) => runId !== previousRun)) previous.reportOnly = true
+      if (previous.managed?.outcome && !previous.managed.runId) {
+        if (newInputs.length) deferInputs(previous)
+        return { kind: 'reject' }
+      }
       if (previous.managed || previous.noticeRun || previous.reportOnly || previous.artifactRead) {
         if (newInputs.length > 0) return deferInputs(previous)
-      }
-      // The failed admission card is already visible. Give the model one
-      // reporting opportunity, then end a repeated tool loop. Do not discard
-      // fresh human input, a queued turn, or a notice from another run.
-      const failure = failedAdmission(previous)
-      if (failure && !messages.length && !agent.inbox.nextTurn.length && !agent.inbox.nextStep?.length) {
-        if (previous.admissionFailureReminderSent && (previous.admissionFailureCalls ?? 0) >= 2) return { kind: 'reject' }
-        if ((previous.admissionFailureCalls ?? 0) >= 1 && !previous.admissionFailureReminderSent) {
-          previous.admissionFailureReminderSent = true
-          const reminder = { id: uuidv7(), role: 'user',
-            source: { kind: ORCHESTRA_MESSAGE_SOURCE, form: 'report_instruction' },
-            content: [{ type: 'text', text: admissionFailureReminder(failure) }] } as unknown as Message
-          return { ...result, messages: [...result.messages, reminder] }
-        }
       }
       // A denied execution tool must not erase the final explanation. The old
       // two-denial reject ended notice turns as blocked before any reply.
@@ -356,7 +361,7 @@ export function installNativeChat(host: Context, options: {
         ...laterHumans.map(() => admissionNotice({ state: 'queued' as const, message: '同一批还有一条消息，已排到当前会话的下一轮单独处理。' }))],
     } : out
     if (!state.human) return result
-    const text = state.human.content.flatMap((block) => block.type === 'text' ? [block.text] : []).join('\n')
+    const text = messageText(state.human)
     let command: OrcCommand | undefined
     const commandName=DEFAULT_TASK_COMMAND
     const actionSignal = AbortSignal.any([signal, options.signal])
@@ -370,6 +375,7 @@ export function installNativeChat(host: Context, options: {
       try {
         command=parseOrcCommand(text)
         if(!command)return settle(result)
+        state.managed = {}
         options.trace?.({kind:'command',reason:'started',subject:commandRequestKey})
         state.commandPhase='command_check'
         assertCurrent()
@@ -378,9 +384,9 @@ export function installNativeChat(host: Context, options: {
       } catch (error) {
         const outcome=commandFailure(error,state.commandPhase??'command_parse',commandRequestKey)
         actionSignal.throwIfAborted()
-        if (!isCurrent(agent, binding, state)) return settle(result)
+        if (!isCurrent(agent, binding, state)) return { kind: 'reject' }
         state.managed = { outcome }
-        return settle({ ...result, messages: [...result.messages, admissionNotice(outcome)] })
+        return closeAdmission(agent, state.human, outcome)
       }
     }
     const origin: ChatTaskOrigin = {
@@ -403,21 +409,22 @@ export function installNativeChat(host: Context, options: {
         state.managed = { outcome: replay, ...(replay.state === 'started' ? { runId: replay.run_id } : {}) }
         sessions.set(agent, binding)
         reportPump?.schedule(agent)
-        return settle({ ...result, messages: [...result.messages, ...admissionMessages(replay)] })
+        if (replay.state !== 'started') return closeAdmission(agent, state.human, replay)
+        return settle({ ...result, messages: [...result.messages, admissionNotice(replay)] })
       }
     } catch (error) {
       const outcome=commandFailure(error,'replay',origin.requestKey)
       actionSignal.throwIfAborted()
-      if (!isCurrent(agent, binding, state)) return settle(result)
+      if (!isCurrent(agent, binding, state)) return { kind: 'reject' }
       state.managed = { outcome }
-      return settle({ ...result, messages: [...result.messages, admissionNotice(state.managed.outcome!)] })
+      return closeAdmission(agent, state.human, outcome)
     }
     // Legacy option syntax may only return an already registered receipt above.
     // Refuse a fresh request before allocating a plan, writer or handoff call.
     if (command?.legacyOptions) {
       const outcome=commandFailure(new OrchError('PAYLOAD_SCHEMA_INVALID','任务交办只需 /orc 和任务内容',{reason:'orc_flag_invalid',fields:['flags']}),'command_parse',origin.requestKey)
       state.managed={outcome}
-      return settle({ ...result, messages: [...result.messages, admissionNotice(outcome)] })
+      return closeAdmission(agent, state.human, outcome)
     }
     const notesRequest = command === undefined ? explicitNotesRequest(text) : undefined
     if (notesRequest) {
@@ -428,7 +435,7 @@ export function installNativeChat(host: Context, options: {
     if (command && !command.body) {
       const outcome = { state: 'usage' as const, command: commandName, message: `使用 /${commandName} 任务内容；也可以先讨论，再发送 /${commandName} 开始做吧。` }
       state.managed = { outcome }
-      return settle({ ...result, messages: [...result.messages, admissionNotice(outcome)] })
+      return closeAdmission(agent, state.human, outcome)
     }
     if (command === undefined && isHostResourceRead(text)) return settle(result)
     const selector = command === undefined && text.length <= 2000 && state.human.content.every(block => block.type === 'text')
@@ -505,11 +512,12 @@ export function installNativeChat(host: Context, options: {
     } catch(error) {
       const outcome=commandFailure(error,state.commandPhase??'input',origin.requestKey,state.commandLedgerPersistence)
       actionSignal.throwIfAborted()
-      if(!isCurrent(agent,binding,state))return settle(result)
+      if (!isCurrent(agent,binding,state)) return { kind: 'reject' }
       managed.outcome=outcome
     }
-    if (!managed.outcome) return settle(result)
-    return settle({ ...result, messages: [...result.messages, ...admissionMessages(managed.outcome, managed.receiptNote)] })
+    if (!managed.outcome || !isCurrent(agent, binding, state)) return { kind: 'reject' }
+    if (managed.outcome.state !== 'started') return closeAdmission(agent, state.human, managed.outcome, managed.receiptNote)
+    return settle({ ...result, messages: [...result.messages, admissionNotice(managed.outcome, managed.receiptNote)] })
   })
   host.on('session/event', (session, event) => {
     if (event.type !== 'turn/end') return
@@ -566,7 +574,7 @@ export function installNativeChat(host: Context, options: {
   }
   const startTask = (agent: Agent, binding: Binding, turn: Turn, human: Message, origin: ChatTaskOrigin,
     command:OrcCommand,snapshot:HandoffSnapshot,replayOnly:boolean) => {
-    const actualCommand = parseOrcCommand(human.content.flatMap(b=>b.type==='text'?[b.text]:[]).join('\n'))
+    const actualCommand = parseOrcCommand(messageText(human))
     if (!nativeOwnerRequest(human)||!actualCommand||actualCommand.legacyOptions||command.legacyOptions||JSON.stringify(actualCommand)!==JSON.stringify(command)||snapshot.current.message_id!==human.id||snapshot.current.text!==command.body) throw new OrchError('FORBIDDEN', '只有当前真人 /orc 命令及其交接合同可以发起会话任务')
     if(human.content.some(block=>block.type!=='text')){
       const m=nativeHandoffMaterials(human)
@@ -592,7 +600,7 @@ export function installNativeChat(host: Context, options: {
         turn.commandPhase='journal'
         const planning=service.planningForSource?.(binding.identity)??service.planning
         const planningBudget=planning.capturePlanningBudget()
-        const { progress, expires } = claimIntake(service.orchestra.db, origin, options.operator,
+        const { progress, expires, resumed } = claimIntake(service.orchestra.db, origin, options.operator,
           snapshot.snapshot_sha256, initialGoal, planningBudget.request, Date.now(), replayOnly)
         return await withPlanningEvidence({source_scope:binding.identity,request_key:origin.requestKey,entry:'orc'},
           payload=>withTx(service.orchestra.db,tx=>appendEvent(tx,{type:PLANNING_EVIDENCE_EVENT,payload})),async()=>{
@@ -603,6 +611,8 @@ export function installNativeChat(host: Context, options: {
         let ownedPlanId: string | undefined
         let closePlanningBudget:(()=>void)|undefined
         try {
+          planningCheckpoint(agent, human, resumed)
+          assertCurrent()
           const remaining = expires - Date.now()
           if (remaining <= 0 || remaining > planningBudget.request) throw new OrchError('SERVICE_UNAVAILABLE','交办处理已超时，尚未启动')
           const deadline=openPlanningBudget(remaining,signal)
@@ -1014,7 +1024,6 @@ export function installNativeChat(host: Context, options: {
     if (!turn || execution.name === TOOL_NAME) return
     const failure = failedAdmission(turn)
     if (failure) {
-      turn.admissionFailureCalls = (turn.admissionFailureCalls ?? 0) + 1
       return admissionFailureReminder(failure)
     }
     if (turn.brainNotesOnly) return '此回合只可定位任务和审阅主脑便条。'
@@ -1094,7 +1103,6 @@ export function installNativeChat(host: Context, options: {
         const binding = agent && options.bindingFor(agent)
         const failed = failedAdmission(turn)
         if (agent && turn && binding && failed && isCurrent(agent, binding, turn) && !execution.signal.aborted) {
-          turn.admissionFailureCalls = (turn.admissionFailureCalls ?? 0) + 1
           const receipt = respondOutcome(failed, 'start')
           return { ...receipt, summary: receipt.summary + '\n' + admissionFailureReminder(failed) }
         }

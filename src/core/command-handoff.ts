@@ -2,6 +2,7 @@ import { sha256Hex, canonicalJson } from './canonical.ts'
 import { OrchError } from './errors.ts'
 import { nativeHandoffMaterials, type HandoffMaterialRef } from './handoff-materials.ts'
 import type { PlanningTimeoutDiagnostic } from './diagnostic-fields.ts'
+import { taskCommandInput } from './task-command.ts'
 import { withholdsTaskLaunch } from './source-instructions.ts'
 
 export { safeOrcFields, safeOrcIssueCodes, orcIssueFields } from './diagnostic-fields.ts'
@@ -20,9 +21,10 @@ export function orcRunState(phase: OrcFailurePhase): OrcFailure['run_state'] {
 export type OrcCommand = { body: string; context: boolean; planOnly: boolean; legacyOptions?: true }
 
 export function parseOrcCommand(text: string): OrcCommand | undefined {
-  const line = text.trim()
-  if (line !== '/orc' && !/^\/orc\s/u.test(line)) return
-  let body = line.slice(4).trimStart(), context = true, planOnly = false
+  const input = taskCommandInput(text)
+  if (!input) return
+  if (input.invalid) throw new OrchError('PAYLOAD_SCHEMA_INVALID', '请核对任务命令的分隔符', { reason: 'orc_separator_invalid' })
+  let body = input.body, context = true, planOnly = false
   const seen = new Set<string>()
   while (body.startsWith('--')) {
     const flag = body.split(/\s/u, 1)[0]!
