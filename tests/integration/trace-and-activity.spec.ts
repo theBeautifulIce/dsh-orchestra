@@ -426,3 +426,21 @@ it('rejects cancelled and superseded evidence and any cross-generation preview',
   withTx(db,tx=>tx.run("UPDATE runs SET cancel_requested_at=?",[now]))
   expect(()=>open(snap)).toThrow()
 }))
+
+it('reopens only the explicitly withdrawn edition and preserves its original decision',()=>sample(db=>{
+  const {read,send,open,complete}=supervision(db)
+  complete()
+  const original=read()
+  open(original)
+  const first=read().existing!
+  send({action:'resolve',case_id:first.id,result:'withdrawn'})
+  expect(()=>open(original)).toThrow()
+  const retry={action:'open',node:'nr1',version:original.version,proof:first.proof.fingerprint,previous:first.id}
+  send(retry)
+  expect(()=>send(retry)).toThrow()
+  const next=read().existing!
+  expect(next.previous).toBe(first.id)
+  expect(next.id).not.toBe(first.id)
+  send({action:'resolve',case_id:next.id,result:'approved'})
+  expect(read().cases.map(item=>item.state).sort()).toEqual(['approved','withdrawn'])
+}))

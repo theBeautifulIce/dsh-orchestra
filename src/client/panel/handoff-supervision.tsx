@@ -87,11 +87,12 @@ function ReviewDialog({target,node,close}:Props&{close:()=>void}){
     const active=c.state==='pending'
     const expired=data!.time>=c.until
     const action=(result:Exclude<ReviewCase['state'],'pending'>,label:string)=>
-      <button type="button" onClick={()=>preview({fields:{action:'resolve',case_id:c.id,result},
-        proof:c.proof,text:label+' · '+c.title+' · 第 '+c.proof.step+' 步 · '+c.id.slice(0,8)})}>{label}</button>
+      <button type="button" onClick={()=>preview({fields:{action:'resolve',target:c.target,case_id:c.id,result},
+        proof:c.proof,text:label+' · '+c.title+(!target?' · 来源 '+c.target.source.slice(0,8)+' · 运行 '+c.target.run:'')+' · 第 '+c.proof.step+' 步 · '+c.id.slice(0,8)})}>{label}</button>
     return <article key={c.id}>
       <div className="hs-line"><strong>{c.title}</strong><b>{active&&expired?'申请已过期':outcomes[c.state]}</b></div>
-      <p>{c.reported?'主脑上报 · ':''}{active?'用户待办':c.handler==='brain'?'主脑决定':'用户办理'} · {when(c.decided??c.opened)} · 编号 {c.id.slice(0,8)}</p>
+      {!target&&<small>来源 {c.target.source.slice(0,8)} · 任务 {c.target.task} · 运行 {c.target.run}</small>}
+      <p>{c.reported?'主脑上报 · ':''}{active?'用户待办':c.handler==='brain'?'主脑决定':'用户办理'} · {when(c.decided??c.opened)} · 编号 {c.id.slice(0,8)}{c.previous&&' · 前次 '+c.previous.slice(0,8)}</p>
       <Evidence proof={c.proof}/>
       <p>{c.inherited?'全局默认':'任务策略'} · {modes[c.grant.mode]} · V{c.grant.revision} · {details(c.grant.mode)}</p>
       {active&&<div className="hs-line">
@@ -140,8 +141,8 @@ function ReviewDialog({target,node,close}:Props&{close:()=>void}){
       </article>}
       {!!data.history.length&&!node&&<details><summary>策略变更记录 · 最近 {data.history.length} 次</summary>
         {data.history.map(g=><p key={g.revision}>V{g.revision}　{modes[g.mode]} · {when(g.at)}{g.until?' 至 '+when(g.until):''}</p>)}</details>}
-      {node?(data.existing?item(data.existing):data.proof&&<article><Evidence proof={data.proof}/>
-        <button type="button" className="hs-primary" onClick={()=>preview({fields:{action:'open',version:data.version,node,proof:data.proof!.fingerprint},
+      {node?(data.existing&&data.existing.state!=='withdrawn'?item(data.existing):data.proof&&<article>{data.existing&&<p>上次申请已撤回。重新申请会保留原记录，并使用当前策略。</p>}<Evidence proof={data.proof}/>
+        <button type="button" className="hs-primary" onClick={()=>preview({fields:{action:'open',version:data.version,node,proof:data.proof!.fingerprint,previous:data.existing?.id},
           text:'提交交接核对 · '+modes[effective.mode]+' · '+details(effective.mode)})}>提交核对申请</button></article>):<>
         <div className="hs-line" aria-label="交接审批记录">
           {(Object.keys(tabs) as (keyof typeof tabs)[]).map(k=><button type="button" key={k} aria-pressed={filter===k}

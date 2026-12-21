@@ -17,7 +17,7 @@ export const supervisionInput=z.discriminatedUnion('action',[
     filter:z.enum(['all','pending','user','brain']).default('all')}),
   z.strictObject({action:z.literal('policy'),target:target.optional(),...change,version:hash,
     mode:z.enum(['manual','escalate','delegate','inherit']),days:z.union([z.literal(1),z.literal(7)])}),
-  z.strictObject({action:z.literal('open'),target,...change,node:id,version:hash,proof:hash}),
+  z.strictObject({action:z.literal('open'),target,...change,node:id,version:hash,proof:hash,previous:hash.optional()}),
   z.strictObject({action:z.literal('resolve'),target,...change,case_id:hash,result:z.enum(['approved','returned','withdrawn'])}),
 ])
 type Input=z.infer<typeof supervisionInput>
@@ -76,6 +76,12 @@ function proofFor(tx:ReadTx,a:Auth,t:ReviewTarget,node:string,source:string):Rev
   return {node,step:data.step,files:d.files,consumers:d.consumers,status:d.state,fingerprint:sign(a,[t,d,generation])}
 }
 const caseKey=(id:string)=>root+'case.'+id
+function latest(tx:ReadTx,a:Auth,proof:ReviewProof){
+  const id=load<string>(tx,a,root+'latest.'+proof.fingerprint)
+  const c=load<ReviewCase>(tx,a,caseKey(id??proof.fingerprint))
+  if(id&&(!c||c.id!==id||c.proof.fingerprint!==proof.fingerprint))throw stale()
+  return c
+}
 function cases(tx:ReadTx,a:Auth,input:Extract<Input,{action:'read'}>,sources:Map<string,string>){
   const {target:t,filter,page}=input
   const keys=tx.all<{key:string}>(`WITH entries AS (
@@ -108,7 +114,7 @@ export function supervise(db:Db,a:Auth,input:Input){
     const scope=t&&authorize(tx,sources,t,!!input.node)
     const proof=t&&input.node&&scope?proofFor(tx,a,t,input.node,scope.source):undefined
     return {time:at,...policy(tx,a,t,at).view,...cases(tx,a,input,sources),
-      ...(proof&&{proof,existing:load<ReviewCase>(tx,a,caseKey(proof.fingerprint))})}
+      ...(proof&&{proof,existing:latest(tx,a,proof)})}
   })
   return withTx(db,tx=>{
     a.guard(tx)
@@ -122,7 +128,7 @@ export function supervise(db:Db,a:Auth,input:Input){
         if(!c||c.state!=='pending'||canonicalJson(c.target)!==canonicalJson(input.target))throw stale()
         if(input.result!=='withdrawn'){
           const {source}=authorize(tx,sources,input.target,true)
-          if(at<c.opened||at>=c.until||proofFor(tx,a,c.target,c.proof.node,source).fingerprint!==c.id||
+          if(at<c.opened||at>=c.until||proofFor(tx,a,c.target,c.proof.node,source).fingerprint!==c.proof.fingerprint||
              input.result==='approved'&&c.proof.status!=='complete')throw stale()
         }
         return record(tx,a,{...c,state:input.result,handler:'user',decided:at},at)
@@ -140,14 +146,17 @@ export function supervise(db:Db,a:Auth,input:Input){
       }
       const {source,title}=authorize(tx,sources,input.target,true)
       const proof=proofFor(tx,a,input.target,input.node,source)
-      const id=proof.fingerprint
-      if(input.proof!==id||load(tx,a,caseKey(id)))throw stale()
+      const prior=latest(tx,a,proof)
+      if(input.proof!==proof.fingerprint||input.previous!==prior?.id||prior&&prior.state!=='withdrawn')throw stale()
+      const id=prior?sign(a,[proof.fingerprint,prior.id,'reopen']):proof.fingerprint
+      if(load(tx,a,caseKey(id)))throw stale()
+      if(prior)store(tx,a,root+'latest.'+proof.fingerprint,id,at)
       const grant=view.effective
       const delegated=grant.mode==='escalate'||grant.mode==='delegate'
       const partial=proof.consumers.some(c=>c.confirmed>0)
       const state=delegated&&proof.status==='complete'?'approved':grant.mode==='delegate'&&partial?'returned':'pending'
       const auto=state!=='pending'
-      return record(tx,a,{target:input.target,title,proof,grant,inherited,id,opened:at,until:at+day,state,
+      return record(tx,a,{target:input.target,title,proof,grant,inherited,id,...(prior&&{previous:prior.id}),opened:at,until:at+day,state,
         handler:auto?'brain':'user',reported:delegated&&!auto,...(auto&&{decided:at})},at)
     })
     a.guard(tx)

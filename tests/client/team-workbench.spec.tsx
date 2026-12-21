@@ -1,3 +1,5 @@
+import { Supervision } from '../../src/client/panel/handoff-supervision.tsx'
+import { supervisionInput } from '../../src/service/handoff-supervision.ts'
 // @vitest-environment jsdom
 import { act } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -398,4 +400,34 @@ it('咨询只发本次问题，切换同名任务或撤销权限后丢弃旧答�
   await click('刷新监管记录')
   expect(view.findAll('#md-topic')).toHaveLength(0)
   expect(sent).toHaveLength(3)
+})
+
+it.each([['核对通过','approved'],['退回补证','returned'],['撤回申请','withdrawn']])('全局入口办理 %s 必须携带所选来源、任务、运行与申请编号',async(label,result)=>{
+  const target={source:'e'.repeat(64),task:'selected-task',run:'selected-run'}
+  const time=Date.now(),policy={mode:'manual',at:time,until:0,revision:1}
+  const sent:unknown[]=[]
+  const id='f'.repeat(64)
+  vi.stubGlobal('fetch',async(input:RequestInfo|URL,init?:RequestInit)=>{
+    const body=supervisionInput.parse(JSON.parse(String(init?.body)))
+    if(body.action==='read')return ok({policy,global:policy,effective:policy,history:[],time,cases:sent.length?[]:[{
+      target,id,title:'同名任务',proof:{step:8,node:'producer',files:1,consumers:[],status:'complete'},grant:policy,
+      opened:time,until:time+10000,state:'pending',handler:'user',reported:false,
+    }]})
+    sent.push(body)
+    return ok({result:{id},replayed:false})
+  })
+  const dialog=window.HTMLDialogElement.prototype
+  const show=dialog.showModal,close=dialog.close
+  dialog.showModal=function(){this.open=true}
+  dialog.close=function(){this.open=false}
+  clean.push(()=>{dialog.showModal=show;dialog.close=close})
+  const view=await renderPanel(<Supervision label="交接审批与上报"/>)
+  clean.push(view.unmount)
+  const click=async(text:string)=>{await view.click(button(view,text));await view.flush()}
+  await click('交接审批与上报')
+  expect(view.text()).toContain('selected-run')
+  await click(label)
+  expect(sent).toEqual([])
+  await click('确认提交')
+  expect(sent).toEqual([expect.objectContaining({target,action:'resolve',result,case_id:id,confirm:true})])
 })

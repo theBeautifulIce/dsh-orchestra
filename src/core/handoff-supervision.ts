@@ -12,7 +12,7 @@ export type ReviewProof = {
 }
 export type ReviewCase = {
   target:ReviewTarget; title:string; proof:ReviewProof; grant:ReviewGrant; inherited:boolean
-  id:string; opened:number; until:number; state:'pending'|'approved'|'returned'|'withdrawn'
+  id:string; previous?:string; opened:number; until:number; state:'pending'|'approved'|'returned'|'withdrawn'
   handler:'user'|'brain'; decided?:number; reported:boolean
 }
 export type ReviewSnapshot = {
