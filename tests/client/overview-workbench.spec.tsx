@@ -133,3 +133,24 @@ describe('A 版总览工作台', () => {
     expect(onSnapshot.mock.calls).toEqual([[10]])
   })
 })
+
+it('总览直接展示本次执行人和依赖交接，排除同名子运行，点交接只打开对应步骤', async()=>{
+  const base={node_id:'edit',node_run_id:'nr1',run_id:'r1',node_type:'agent',status:'started',status_label:'执行中',
+    execution_state:'started',title:'修订迁移说明',actor:'技术编辑',attempt:2,started_at:null,heartbeat_at:null,updated_at:'',parent_node_run_id:null}
+  const task=taskSummary({current_run_id:'r1',lane:'attention',flow:{run_id:'r1',as_of_seq:1,captured_at:'',total:3,omitted:0,
+    steps:[base,{...base,run_id:'child',node_run_id:'other',actor:'其他运行角色'},
+    {...base,node_id:'review',node_run_id:'nr2',title:'复核',actor:'独立复核员',depends_on:['edit'],status:'queued',execution_state:'queued'}]}})
+  const service=createFakeService(({path,params})=>path==='/v1/tasks'
+    ?{ok:true,data:page(params.get('lane')==='attention'&&params.get('flow')==='1'?[task]:[])}:baseReply(path))
+  const select=vi.fn()
+  const view=await renderPanel(<OverviewScreen api={createResourcesApi(createApiClient('http://panel.test',service.fetcher))}
+    reloadVersion={0} onSnapshot={vi.fn()} onNavigate={vi.fn()} onSelectTask={select}/>)
+  views.push(view)
+  await view.flush()
+  expect(view.text()).toContain('技术编辑')
+  expect(view.text()).not.toContain('其他运行角色')
+  const button=view.findAll('button').find(b=>b.textContent?.includes('独立复核员'))!
+  await view.click(button)
+  expect(select).toHaveBeenCalledWith(task.task_id,button,'r1',expect.objectContaining({kind:'progress',node_run_id:'nr2'}))
+  expect(service.calls.some(c=>c.path==='/v1/run-usage')).toBe(false)
+})

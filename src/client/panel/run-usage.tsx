@@ -10,7 +10,7 @@ import { usageStyles } from './run-usage-styles.ts'
 
 const missing = { measured: '未回传', queued: '未开始', pending: '待回传', unreported: '未回传', system: '无需调用', skipped: '未选中', cancelled: '已取消' }
 const fmt = (n: number | null) => n === null ? '未回传' : n.toLocaleString('zh-CN')
-type Props = { compact?:boolean; api: ResourcesApi; taskId: string; runId: string; reload: number }
+type Props = { journalOpen?:boolean; compact?:boolean; api: ResourcesApi; taskId: string; runId: string; reload: number }
 type Selection = Pick<UsageQuery, 'detail' | 'attempt' | 'call_page' | 'operation'>
 
 function Track({ row, time, calls, peak }: { row: UsageRow; time?: boolean; calls?: boolean; peak: number }) {
@@ -83,7 +83,7 @@ function Pages({ size, value, count, change }: { size:number; value: number; cou
 }
 
 /** Mounted per selected run. Background refresh never cancels an interactive read. */
-export function RunUsageChart({ compact=false, api, taskId, runId, reload }: Props) {
+export function RunUsageChart({ journalOpen=false, compact=false, api, taskId, runId, reload }: Props) {
   const [query, setQuery] = useState<UsageQuery>({ run_id: runId, group: 'steps', order: 'sequence', page: 1 })
   const [result, setResult] = useState<{ api: ResourcesApi; data?: RunUsage; error?: string; query: UsageQuery }>()
   const [loading, setLoading] = useState(true)
@@ -162,7 +162,7 @@ export function RunUsageChart({ compact=false, api, taskId, runId, reload }: Pro
     else back()
   }}>
     <style>{usageStyles}</style>
-    {data?.brain && <BrainLog journal={data.brain} loading={loading || changing}
+    {data?.brain && <BrainLog initiallyExpanded={journalOpen} journal={data.brain} loading={loading || changing}
       change={page=>update({...query,brain_page:page},'.bj-overview')}
       locate={row=>{
         if (!row.number || !row.usage_id || !row.attempt) return
@@ -171,6 +171,7 @@ export function RunUsageChart({ compact=false, api, taskId, runId, reload }: Pro
         update({...base,group:'steps',order:'sequence',role:undefined,page:Math.floor(index/size)+1,
           detail:row.usage_id,attempt:row.attempt},rowSelector(index%size))
       }}/>}
+    {journalOpen&&data&&!data.brain&&<p role="status">本次运行未提供主脑记录。</p>}
     <div className="ru-line ru-heading">
       <button type="button" className="ru-toggle" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
         <span aria-hidden="true">{open ? '−' : '+'}</span> 执行统计</button>

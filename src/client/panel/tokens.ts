@@ -37,5 +37,5 @@ export const ENDFIELD_COLOR = {
   'on-ink': '#ffffff',
 } as const
 
-export const FONT_PX = { body: 14, helper: 12, menu: 13, section: 17, title: 28, titleMobile: 26, reading: 16, brand: 22, metric: 32 } as const
+export const FONT_PX = { body: 14, helper: 12, menu: 13, section: 17, title: 28, titleMobile: 26, reading: 16, diagram: 15, brand: 22, metric: 32 } as const
 export const FONT_FLOOR_PX = { body: 13, helper: 12, menu: 12.5 } as const

@@ -37,10 +37,10 @@ const styles = `
  .bj-bottom>span:first-child{flex-basis:100%}
 }`
 
-export function BrainLog({journal:j,loading,change,locate}:{
-  journal:BrainJournal;loading:boolean;change(page:number):void;locate(row:BrainAction):void
+export function BrainLog({initiallyExpanded=false,journal:j,loading,change,locate}:{
+  initiallyExpanded?:boolean; journal:BrainJournal;loading:boolean;change(page:number):void;locate(row:BrainAction):void
 }) {
-  const [expanded,setExpanded]=useState(false)
+  const [expanded,setExpanded]=useState(initiallyExpanded)
   const id=useId()
   const first = j.items[0]
   if (!first) return <div className="ru-line ru-filter">主脑记录 · 本次运行暂无可核对的回执</div>

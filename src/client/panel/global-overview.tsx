@@ -1,3 +1,5 @@
+import { FocusRun } from './overview-focus.tsx'
+import type { ResourcesApi } from '../api/resources.ts'
 import type { ReactNode } from 'react'
 import { globalTaskKey, hasReadableTaskIndex, type GlobalTaskPage, type GlobalTaskRow, type TaskLedgerOrigin } from '../../core/local-task-center.ts'
 import type { TaskLane } from '../../core/task-workspace.ts'
@@ -8,6 +10,7 @@ import type { PanelRoute } from './shell.tsx'
 import { formatTaskDate } from './task-run-steps.tsx'
 
 type Props = {
+  apiFor: (id:string)=>ResourcesApi
   page: GlobalTaskPage
   error: string
   pending: boolean
@@ -22,8 +25,10 @@ const sections: readonly [TaskLane, string][] = [
   ['attention', '待处理任务'], ['running', '正在推进'], ['upcoming', '等待执行'], ['finished', '最近结束的任务'],
 ]
 
-export function GlobalOverview({ page, error, pending, hasSource, onRetry, onNavigate, onOpen, originLabel, children }: Props) {
+export function GlobalOverview({ apiFor, page, error, pending, hasSource, onRetry, onNavigate, onOpen, originLabel, children }: Props) {
   const confirmed = hasReadableTaskIndex(page) && !error
+  const lead=confirmed ? (['attention','running'] as const).map(lane=>page.items.find(({task})=>
+    task.lane===lane&&task.current_run_id&&task.flow?.run_id===task.current_run_id)).find(Boolean) : undefined
   return <section aria-labelledby="overview-title" className="ops-page ops-overview">
     <style>{OVERVIEW_LAYOUT_CSS}</style>
     <header className="ops-page-header">
@@ -64,8 +69,15 @@ export function GlobalOverview({ page, error, pending, hasSource, onRetry, onNav
           <button type="button" className="ops-button" onClick={()=>onNavigate('tasks')}>查看执行进度</button>
         </div>
       </section>}
+      {lead?.task.current_run_id&&<section className="overview-priority" aria-label="重点任务">
+        <OverviewTask task={lead.task} originLabel={originLabel(lead.origin)}
+          onSelect={(_taskId,_button,runId,action)=>onOpen(lead,runId,action)}/>
+        <FocusRun key={JSON.stringify([globalTaskKey(lead),lead.task.current_run_id,lead.origin.read_only,lead.origin.source_state])}
+          task={lead.task} api={apiFor(lead.origin.ledger_id)} runId={lead.task.current_run_id}
+          select={(_taskId,_button,runId,action)=>onOpen(lead,runId,action)} reload={lead.task.flow!.as_of_seq}/>
+      </section>}
       <section className="ops-overview-section" aria-labelledby="overview-summary">
-        <header className="ops-overview-section-head"><h2 id="overview-summary">需要你处理</h2>
+        <header className="ops-overview-section-head"><h2 id="overview-summary">待处理事项</h2>
           <p className="ops-meta"><time dateTime={page.captured_at}>更新于 {formatTaskDate(page.captured_at)}</time></p></header>
         <div className="ops-overview-signals">
           <AttentionSignal count={page.pending_decisions} label="待审批" hint="查看需要确认的事项" tone="warning" onClick={() => onNavigate('decisions')} />
@@ -78,7 +90,8 @@ export function GlobalOverview({ page, error, pending, hasSource, onRetry, onNav
           const rows = page.items.filter(row => row.task.lane === lane)
           return <section className="ops-surface" key={lane} aria-label={title} data-overview-lane={lane}>
             <header className="ops-surface-head"><h2>{title}</h2><span className="ops-meta">{page.lane_counts[lane]} 项</span></header>
-            {rows.map(row => <OverviewTask key={globalTaskKey(row)} task={row.task} originLabel={originLabel(row.origin)}
+            {lead&&rows.includes(lead)&&<p className="ops-overview-empty">首项已在上方展开</p>}
+            {rows.filter(row=>row!==lead).map(row => <OverviewTask key={globalTaskKey(row)} task={row.task} originLabel={originLabel(row.origin)}
               onSelect={(_taskId, _trigger, runId, action) => onOpen(row, runId, action)} />)}
             {!rows.length && <p className="ops-overview-empty">{page.unavailable_ledgers ? '已读取的账本中暂无此类任务。' : '暂无此类任务。'}</p>}
           </section>

@@ -1,5 +1,6 @@
+import { FONT_PX } from './tokens.ts'
 export const mapStyles = `
-dialog.orc-map{box-sizing:border-box;padding:0 22px 16px;border:0;width:min(96vw,1420px);max-width:98vw;height:min(90dvh,900px);max-height:96dvh;margin:auto;background:#fff;color:#1d1d20;font:14px/1.45 system-ui,sans-serif;overscroll-behavior:contain;overflow:auto}
+dialog.orc-map{box-sizing:border-box;padding:0 22px 16px;border:0;width:min(96vw,1420px);max-width:98vw;height:min(90dvh,900px);max-height:96dvh;margin:auto;background:#fff;color:#1d1d20;font:${FONT_PX.body}px/1.45 system-ui,sans-serif;overscroll-behavior:contain;overflow:auto}
 dialog.orc-map[open]{display:flex;flex-direction:column;gap:12px}
 .orc-map::backdrop{background:#10101470;backdrop-filter:blur(3px)}
 .orc-map *{box-sizing:border-box}
@@ -23,7 +24,7 @@ dialog.orc-map[open]{display:flex;flex-direction:column;gap:12px}
 .om-gates button:last-child{background:#ffeb00;color:#19191b}
 .om-stage:active{cursor:grabbing}
 .orc-map .om-node{position:absolute;display:grid;justify-items:center;background:transparent;border:0;padding:0;width:82px;gap:3px;line-height:1.2}
-.om-node b{display:grid;place-items:center;width:46px;height:27px;border:1px solid #858586;font:700 15px system-ui;color:#171719;background:#fff}
+.om-node b{display:grid;place-items:center;width:46px;height:27px;border:1px solid #858586;font:700 ${FONT_PX.diagram}px system-ui;color:#171719;background:#fff}
 .om-node span{font-size:13px;max-width:78px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:#fafaf8e8}
 .om-node[data-done=true] b{background:#212124;color:white;border-color:#212124}
 .om-node[data-linked=true] b{outline:2px solid #cb351c}
@@ -40,7 +41,7 @@ dialog.orc-map[open]{display:flex;flex-direction:column;gap:12px}
 @media(max-width:720px){
  dialog.orc-map[open]{width:100vw;max-width:100vw;height:100dvh;max-height:100dvh;padding:0 10px 10px;gap:7px;font-size:13px}
  .om-title{margin:0 -10px;padding:6px 8px;gap:2px}
- .om-title strong{font-size:14px}
+ .om-title strong{font-size:${FONT_PX.body}px}
  .om-tools,.om-controls{gap:4px}
  .om-tools strong{flex-basis:100%}
  .om-tools input{min-width:60px;flex:1}

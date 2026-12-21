@@ -1,3 +1,4 @@
+import { FocusRun } from './overview-focus.tsx'
 import { useEffect, useState } from 'react'
 import type { ResourcesApi } from '../api/resources.ts'
 import type { TaskNextAction, TaskSummary, WorkflowListItem } from '../api/types.ts'
@@ -20,6 +21,7 @@ type OverviewProps = {
 }
 
 type OverviewData = {
+  api: ResourcesApi
   summary: WorkspaceOverview
   workflows: WorkflowListItem[]
   attention: TaskSummary[]
@@ -28,7 +30,8 @@ type OverviewData = {
 }
 
 export function OverviewScreen({ api, reloadVersion, onSnapshot, onNavigate, onSelectTask }: OverviewProps) {
-  const [data, setData] = useState<OverviewData | null>(null)
+  const [snapshot, setData] = useState<OverviewData | null>(null)
+  const data=snapshot?.api===api?snapshot:null
   const [failed, setFailed] = useState(false)
   const [loading, setLoading] = useState(true)
   const [retry, refresh] = useState(0)
@@ -41,20 +44,21 @@ export function OverviewScreen({ api, reloadVersion, onSnapshot, onNavigate, onS
     void Promise.all([
       api.getWorkspaceOverview(),
       api.listWorkflows({ limit: 4 }),
-      api.listTasks({ lane: 'attention', limit: 4 }),
+      api.listTasks({ lane: 'attention', limit: 4, flow:'1' }),
       api.listTasks({ lane: 'finished', limit: 4 }),
-      api.listTasks({ lane: 'running', limit: 4 }),
+      api.listTasks({ lane: 'running', limit: 4, flow:'1' }),
     ]).then(([overview, workflows, attention, finished, running]) => {
       if (!current) return
-      setData({ summary: overview.data, workflows: workflows.data.items,
+      setData({ api, summary: overview.data, workflows: workflows.data.items,
         attention: attention.data.items, finished: finished.data.items, running: running.data.items })
       onSnapshot(Math.min(overview.as_of_seq, workflows.as_of_seq, attention.as_of_seq, finished.as_of_seq, running.as_of_seq))
-    }).catch(() => { if (current) setFailed(true) })
+    }).catch(() => { if (current) { setFailed(true);setData(null) } })
       .finally(() => { if (current) setLoading(false) })
     return () => { current = false }
   }, [api, onSnapshot, reloadVersion, retry])
 
   const lanes = data?.summary.lanes
+  const lead = !failed && data ? [...data.attention,...data.running].find(t=>t.current_run_id&&t.flow?.run_id===t.current_run_id) : undefined
   const openTask: NonNullable<OverviewProps['onSelectTask']> = (taskId, trigger, runId, action) => {
     if (onSelectTask) onSelectTask(taskId, trigger, runId, action)
     else onNavigate('tasks')
@@ -64,7 +68,7 @@ export function OverviewScreen({ api, reloadVersion, onSnapshot, onNavigate, onS
     <style>{OVERVIEW_LAYOUT_CSS}</style>
     <header className="ops-page-header">
       <div><p className="ops-overview-eyebrow">ORCHESTRA WORKSPACE</p><h1 data-orchestra-motion="title" id="overview-title">总览</h1>
-        <p className="ops-overview-intro">从需要你确认的事项开始，查看任务进展和交付结果。</p></div>
+        <p className="ops-overview-intro">查看待处理事项、任务进展和交付结果。</p></div>
       <button type="button" className="ops-button" onClick={() => onNavigate('tasks')}>打开任务工作台 <span aria-hidden="true">↗</span></button>
     </header>
     {failed && <div role="alert" data-orchestra-motion="notice" className="ops-overview-notice">
@@ -75,8 +79,13 @@ export function OverviewScreen({ api, reloadVersion, onSnapshot, onNavigate, onS
     {data?.summary.release_gate && <GateCard state={data.summary.release_gate} />}
 
     {data && lanes && <>
+        {lead?.current_run_id&&<section className="overview-priority" aria-label="重点任务">
+          <OverviewTask task={lead} onSelect={openTask}/>
+          <FocusRun key={JSON.stringify([lead.task_id,lead.current_run_id])} api={api} task={lead}
+            select={openTask} runId={lead.current_run_id} reload={reloadVersion}/>
+        </section>}
       <section aria-labelledby="overview-attention-title" className="ops-overview-section">
-        <header className="ops-overview-section-head"><div><h2 id="overview-attention-title">需要你处理</h2>
+        <header className="ops-overview-section-head"><div><h2 id="overview-attention-title">待处理事项</h2>
           <p className="ops-meta">审批、操作核验与任务待办分别保留上下文。</p></div></header>
         <div className="ops-overview-signals">
           <AttentionSignal count={data.summary.open_decisions} label="待审批" hint="确认授权与下一步决定"
@@ -86,10 +95,10 @@ export function OverviewScreen({ api, reloadVersion, onSnapshot, onNavigate, onS
           <AttentionSignal count={lanes.attention} label="待处理任务" hint="查看验收、返工和执行异常"
             tone="blue" onClick={() => onNavigate('tasks', 'attention')} />
         </div>
-        <div className="ops-surface ops-overview-task-list" data-overview-lane="attention">
-          {data.attention.length > 0 ? data.attention.map((task) => <OverviewTask key={task.task_id} task={task} onSelect={openTask} />)
+        {!(lead&&data.attention.length===1&&lead===data.attention[0])&&<div className="ops-surface ops-overview-task-list" data-overview-lane="attention">
+          {data.attention.length > 0 ? data.attention.filter(task=>task!==lead).map((task) => <OverviewTask key={task.task_id} task={task} onSelect={openTask} />)
             : <p className="ops-overview-empty">当前没有待处理任务。审批与操作核验事项可从上方入口查看。</p>}
-        </div>
+        </div>}
       </section>
 
       <div className="ops-overview-columns">
@@ -106,7 +115,7 @@ export function OverviewScreen({ api, reloadVersion, onSnapshot, onNavigate, onS
             <p className="ops-meta">{lanes.running} 项执行中 · {lanes.upcoming} 项待执行</p></div>
             <span className="ops-status">执行中</span>
           </header>
-          {data.running.length > 0 ? data.running.map((task) => <OverviewTask key={task.task_id} task={task} onSelect={openTask} />)
+          {lead&&data.running.length===1&&lead===data.running[0] ? <p className="ops-overview-empty">执行中的任务已在上方展开</p> : data.running.length > 0 ? data.running.filter(task=>task!==lead).map((task) => <OverviewTask key={task.task_id} task={task} onSelect={openTask} />)
             : <p className="ops-overview-empty">当前没有执行中的任务。</p>}
         </section>
       </div>

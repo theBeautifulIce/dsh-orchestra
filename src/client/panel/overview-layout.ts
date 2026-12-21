@@ -2,7 +2,20 @@ import { THEMED_COLOR as COLOR, FONT_PX } from './tokens.ts'
 
 /** Overview styles stay inside the plugin's viewport, including in the embedded DSH host. */
 export const OVERVIEW_LAYOUT_CSS = `
-.ops-panel-viewport .ops-overview { gap: 28px; }
+.ops-panel-viewport .ops-overview { gap: 20px; }
+.ops-panel-viewport .ops-overview .ops-overview-signal {grid-template-columns:1fr auto;align-items:center;gap:4px 12px;padding:12px 16px}
+.ops-panel-viewport .ops-overview .ops-overview-signal strong {grid-column:2;grid-row:1/3}
+.ops-panel-viewport .ops-overview .ops-overview-signal-top>span:last-child{display:none}
+@container orchestra-panel (max-width:700px){
+  .ops-panel-viewport .ops-overview.ops-page {gap:14px}
+  .ops-panel-viewport .ops-overview>.ops-page-header .ops-overview-intro{display:none}
+  .ops-panel-viewport .ops-overview .ops-overview-signals{grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+  .ops-panel-viewport .ops-overview .ops-overview-signal{display:flex;flex-direction:column;align-items:flex-start;padding:8px;gap:4px}
+  .ops-panel-viewport .ops-overview .ops-overview-signal .ops-meta{display:none}
+  .ops-panel-viewport .ops-overview .ops-overview-signal-top{font-size:${FONT_PX.menu}px}
+  .ops-panel-viewport .ops-overview .ops-overview-signal strong{font-size:${FONT_PX.brand}px}
+  .ops-panel-viewport .ops-overview .overview-priority>.ops-overview-task{gap:6px;padding:0 0 8px}
+}
 .ops-panel-viewport .ops-overview-eyebrow { margin: 0 0 7px; color: ${COLOR.inkMuted}; font-size: ${FONT_PX.helper}px; font-weight: 650; letter-spacing: .11em; }
 .ops-panel-viewport .ops-overview-intro { margin: 10px 0 0; color: ${COLOR.inkMuted}; line-height: 1.7; }
 .ops-panel-viewport .ops-overview-section { display: grid; gap: 14px; min-width: 0; }
