@@ -453,7 +453,7 @@ function watchFixture(db:Db,pair=false){
   withTx(db,tx=>{
     tx.run(`INSERT INTO node_runs (node_run_id,run_id,node_id,seq,node_type,attempt,status,side_effect_policy,created_at,updated_at)
       VALUES('gate','r1','approve',3,'approval',1,'blocked_pre','pure',?,?)`,[now,now])
-    openDecision(tx,{runId:'r1',decisionId:'approve1',nodeRunId:'gate',kind:'pre_execution',createdAt:now,contentHash:sha256Hex('locked')})
+    openDecision(tx,{runId:'r1',decisionId:'approve1',nodeRunId:'gate',kind:'pre_execution',createdAt:now,contentHash:sha256Hex('locked'),expiresAt:new Date(Date.now()+86400000).toISOString()})
     tx.run("UPDATE node_runs SET blocked_decision_id='approve1' WHERE node_run_id='gate'")
   })
   const list=(actor=a.actor,global=false)=>supervise(db,{...a,actor},supervisionInput.parse({action:'watches',page:1,...(!global&&{target})})) as FollowList
@@ -548,3 +548,17 @@ it('recovers two independent recipients after reopening the ledger without a run
     rmSync(dir,{recursive:true,force:true})
   }
 })
+
+it('uses the earlier approval expiry for unarmed watches and cannot be revived after expiry',()=>sample(db=>{
+  const w=watchFixture(db)
+  w.send(w.schedule())
+  const first=w.list().items[0]!
+  expect(first.until).toBe(first.gate.expires)
+  expect(first.until-first.opened).toBeLessThanOrEqual(86400000)
+  const clock=vi.spyOn(Date,'now').mockReturnValue(first.until)
+  try{
+    expect(w.list().items[0]?.state).toBe('expired')
+    expect(w.read().gates).toEqual([])
+    expect(()=>w.revoke(first.id)).toThrow()
+  }finally{clock.mockRestore()}
+}))

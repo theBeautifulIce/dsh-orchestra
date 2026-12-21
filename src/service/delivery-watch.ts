@@ -49,7 +49,7 @@ function candidates(tx:ReadTx,a:Owner,t:ReviewTarget,source:string,node:string){
     bindings.set(id,sign(a,[source,card,graph.edges]))
     const prior=load<Entry>(tx,a,key(a,id))
     if(prior&&!prior.withdrawn)continue
-    gates.push({id,step:n,title:graph.steps[n-1]!.title,token:sign(a,[t,node,bindings.get(id),d.stamp,d.consumers,prior?.id??null])})
+    gates.push({id,expires:card.expires_at?Date.parse(card.expires_at):null,step:n,title:graph.steps[n-1]!.title,token:sign(a,[t,node,bindings.get(id),d.stamp,d.consumers,prior?.id??null])})
   }
   return {gates,d,step,bindings}
 }
@@ -108,7 +108,7 @@ export function armWatch(tx:Tx,a:Owner,decision:string,run:string,gate:string,re
 function project(tx:ReadTx,a:Auth,sources:Map<string,string>,e:Entry,at:number):FollowRecord{
   const {target,node,gate,initial,lock,hours,step,title,id,opened}=e
   const {source}=authorize(tx,sources,target,false)
-  const until=lock?lock.at+hours*hour:opened+7*24*hour
+  const until=lock?lock.at+hours*hour:Math.min(gate.expires??Infinity,opened+7*24*hour)
   const base={target,node,gate,step,title,id,opened,hours,until,started:lock?.at,files:initial.files,consumers:initial.consumers}
   if(e.withdrawn)return {...base,state:'withdrawn'}
   const invalid:FollowRecord={...base,state:'invalid'}

@@ -15,7 +15,7 @@ export type ReviewCase = {
   id:string; previous?:string; opened:number; until:number; state:'pending'|'approved'|'returned'|'withdrawn'
   handler:'user'|'brain'; decided?:number; reported:boolean
 }
-export type FollowGate = {id:string;step:number;title:string;token:string}
+export type FollowGate = {expires:number|null;id:string;step:number;title:string;token:string}
 export type FollowRecord = {
   target:ReviewTarget; title:string; id:string; opened:number; hours:number; started?:number; until:number
   node:string; step:number; gate:FollowGate; files:number; consumers:DeliveryCheck['consumers']

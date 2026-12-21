@@ -13,7 +13,7 @@ export function FutureGate({data,preview}:{data:ReviewSnapshot;preview:Preview})
   const [selected,choose]=useState(0)
   const gate=data.gates?.[selected], proof=data.proof
   if(!gate||!proof)return null
-  const text='第 '+gate.step+' 步「'+gate.title+'」通过后 '+hours+' 小时内，逐人核对第 '+proof.step+' 步交付文件的读取回执。7 天内未批准、变更版本或撤回即停止。无需调用模型，不会自动审批或重发。'
+  const text='第 '+gate.step+' 步「'+gate.title+'」通过后 '+hours+' 小时内，逐人核对第 '+proof.step+' 步交付文件的读取回执。'+(gate.expires&&gate.expires<data.time+7*86400000?'审批截止 '+when(gate.expires):'审批等待期为 7 天')+'，到期未批、变更版本或撤回即停止。无需调用模型，不会自动审批或重发。'
   return <section className="hs-proof" aria-label="提前委托">
     <strong>审批通过后跟进交接</strong>
     <p>{text}</p>

@@ -11,6 +11,7 @@ dialog.hs-dialog{box-sizing:border-box;width:min(96vw,780px);max-width:98vw;max-
 .hs-dialog strong{font-size:${FONT_PX.reading}px;flex:1 1 180px;min-width:0}
 .hs-dialog button,.hs-dialog select{box-sizing:border-box;max-width:100%;font:inherit;letter-spacing:normal;cursor:pointer;
  padding:7px 12px;color:#17171a;background:white;border:1px solid #aaa;white-space:normal;height:auto}
+dialog.hs-dialog .hs-top button[type=button]{background:#fff!important;color:#17171a!important;border-color:#fff}
 .hs-dialog button[disabled]{opacity:.58}
 dialog.hs-dialog button[type=button][aria-pressed=true]{background:#1b1b20!important;color:white!important;border-color:#1b1b20!important}
 dialog.hs-dialog button.hs-primary[type=button]{background:#ffeb05!important;color:#151518!important}
