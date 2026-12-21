@@ -834,3 +834,10 @@ G1–G5 签署依赖的专项从 `01b3571` 开始。候选范围、默认联检�
 | 轮次 | 候选 | 结论 | P0 | P1 | P2 |
 | --- | --- | --- | --- | --- | --- |
 | [第 1 轮](audits/S6-deltapack-independent-audit-round1.md) | b81daf12 | 通过 | 0 | 0 | 0 |
+
+### ORCINTAKE · 中文粘贴、交办失败停止与原生回执
+
+| 轮次 | 候选 | 结论 | P0 | P1 | P2 |
+| --- | --- | --- | --- | --- | --- |
+| [第 1 轮](audits/S6-orcintake-independent-audit-round1.md) | 95028071 | 成功启动后可能仍显示未开始 | 0 | 1 | 0 |
+| [第 2 轮](audits/S6-orcintake-independent-audit-round2.md) | 53efcc20 | 通过 | 0 | 0 | 0 |
