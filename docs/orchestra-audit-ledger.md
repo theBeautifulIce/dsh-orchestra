@@ -627,3 +627,11 @@ G1–G5 签署依赖的专项从 `01b3571` 开始。候选范围、默认联检�
 | 轮次 | 候选 | 结论 | P0 | P1 | P2 | P3 | 复核要点 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [第 1 轮](audits/S6-orchestra-0.2.13-release-independent-audit-round1.md) | `dbb7f967` | 通过 | 0 | 0 | 0 | 0 | 119 个文件、迁移和升级路径。离线复审通过，公开附件及 Latest 在发布后核验。 |
+
+### RUNMAP · 全图、历史运行与长链复验
+
+| 轮次 | 候选 | 结论 | P0 | P1 | P2 |
+| --- | --- | --- | --- | --- | --- |
+| [第 1 轮](audits/S6-runmap-independent-audit-round1.md) | d2b523a6 | 未通过 | 0 | 0 | 4 |
+| [第 2 轮](audits/S6-runmap-independent-audit-round2.md) | d03feff1 | 通过 | 0 | 0 | 1 |
+| [第 3 轮](audits/S6-runmap-independent-audit-round3.md) | d794dbea | 通过 | 0 | 0 | 0 |
