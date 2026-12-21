@@ -809,3 +809,9 @@ G1–G5 签署依赖的专项从 `01b3571` 开始。候选范围、默认联检�
 | 轮次 | 候选 | 结论 | P0 | P1 | P2 |
 | --- | --- | --- | --- | --- | --- |
 | [第 1 轮](audits/S6-rolelog-independent-audit-round1.md) | 9c89a0a3 | 通过 | 0 | 0 | 0 |
+
+### GLOBALASK · 主脑跨页进度查询
+
+| 轮次 | 候选 | 结论 | P0 | P1 | P2 |
+| --- | --- | --- | --- | --- | --- |
+| [第 1 轮](audits/S6-globalask-independent-audit-round1.md) | 2f3155f1 | 通过 | 0 | 0 | 0 |
