@@ -216,11 +216,13 @@ function WorkflowRuns({ history, api, workflowId, reloadVersion, onSnapshot, onO
   const [retry, refresh] = useState(0)
   const restore = history && history!==true ? history : undefined
   const anchor = useRef(restore)
+  const [missing, setMissing] = useState(false)
   const [cursor, setCursor] = useState(restore?.cursor)
   const [olderPage, setOlderPage] = useState(!!restore?.cursor)
   const pages = useRef(new Map<string,string|undefined>())
   function latest() {
     anchor.current=undefined
+    setMissing(false)
     pages.current.clear()
     setOlderPage(false)
     setRuns(null)
@@ -242,6 +244,11 @@ function WorkflowRuns({ history, api, workflowId, reloadVersion, onSnapshot, onO
     setLoading(true)
     void api.listRuns({ workflow_id: workflowId, limit: 30, cursor }).then(({ data, as_of_seq }) => {
       if (!current) return
+      const target = anchor.current
+      if(target && !data.items.some(run=>run.run_id===target.runId && run.task_id===target.taskId)){
+        anchor.current=undefined
+        setMissing(true)
+      }
       for(const run of data.items)if(!pages.current.has(run.run_id))pages.current.set(run.run_id,cursor)
       setRuns((prior) => cursor ? [...prior ?? [], ...data.items.filter((run) => !prior?.some((item) => item.run_id === run.run_id))] : data.items)
       setNext(data.next_cursor ?? null)
@@ -253,6 +260,7 @@ function WorkflowRuns({ history, api, workflowId, reloadVersion, onSnapshot, onO
   return <section aria-label="历史运行" className="ops-surface">
     <header className="ops-surface-head"><h2>历史运行</h2>{olderPage&&<button type="button" className="ops-button" onClick={latest}>返回最新运行</button>}</header>
     {failed && <div role="alert" data-orchestra-motion="notice" className="ops-empty">{COPY.queryFailed} <button type="button" className="ops-button" onClick={latest}>{COPY.retry}</button></div>}
+    {missing && <p role="status" className="ops-inset">原运行已不在此页，请重新选择运行。</p>}
     {!failed && !runs && <p role="status" className="ops-empty">正在读取运行记录…</p>}
     {!failed && runs?.length === 0 && <p className="ops-empty">此流程还没有运行记录。</p>}
     {runs && runs.length > 0 && <div className="ops-table-scroll"><table className="ops-table ops-table--wide">

@@ -22,6 +22,7 @@ function sources(id: string) {
 }
 
 it('opens a global catalog without a session and keeps its page and detail across chat changes', async () => {
+  let missing=false
   const calls: URLSearchParams[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const outer = new URL(String(input), 'http://host.test').searchParams
@@ -38,7 +39,7 @@ it('opens a global catalog without a session and keeps its page and detail acros
     })
     const history=runSummary({workflow_id:'wf-1',task_id:'t1',task_title:'第二页历史交付',run_id:'r1'})
     if (target.pathname === '/v1/runs') return response(target.searchParams.has('cursor')||!target.searchParams.has('workflow_id')
-      ? {items:[history],next_cursor:null}:{items:[],next_cursor:'older'})
+      ? {items:missing&&target.searchParams.has('cursor')?[]:[history],next_cursor:null}:{items:[],next_cursor:'older'})
     if (target.pathname === '/v1/tasks/get') return response(taskSummary({task_id:'t1',current_run_id:'r1'}))
     if (target.pathname === '/v1/runs/get') return response(history)
     return response(empty)
@@ -70,6 +71,11 @@ it('opens a global catalog without a session and keeps its page and detail acros
     expect(v.text()).toContain('返回最新运行')
     expect(document.activeElement?.textContent).toBe('第二页历史交付')
     expect(calls.at(-1)?.get('path')).toContain('cursor=older')
+    await click('第二页历史交付')
+    missing=true
+    await click('返回运行记录')
+    expect(v.text()).toContain('原运行已不在此页')
+    expect(v.text()).not.toContain('第二页历史交付')
     await click('返回流程列表')
     expect(v.text()).toContain('较早的记录')
     expect(calls.every(p => p.get('scope') === 'task-center' && !p.has('sessionId') && !p.has('workspaceId'))).toBe(true)
