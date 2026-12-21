@@ -46,8 +46,8 @@ function Execution({ row, detail, select }: { row: UsageRow; detail: RunUsage['d
   </div>
 }
 
-function Pages({ value, count, change }: { value: number; count: number; change: (page: number) => void }) {
-  const pages = Math.ceil(count / usagePageSize)
+function Pages({ size, value, count, change }: { size:number; value: number; count: number; change: (page: number) => void }) {
+  const pages = Math.ceil(count / size)
   const [input, setInput] = useState(String(value))
   useEffect(() => setInput(String(value)), [value])
   function submit() {
@@ -56,7 +56,7 @@ function Pages({ value, count, change }: { value: number; count: number; change:
     if (next !== value) change(next)
   }
   return <div className="ru-line ru-pages">
-    <span>{(value - 1) * usagePageSize + 1}–{Math.min(value * usagePageSize, count)} / {count}</span>
+    <span>{(value - 1) * size + 1}–{Math.min(value * size, count)} / {count}</span>
     <button type="button" aria-label="用量上一页" disabled={value === 1} onClick={() => change(value - 1)}>‹</button>
     <input aria-label="用量页码" type="number" min={1} max={pages} value={input} onChange={e => setInput(e.target.value)}
       onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); submit() } }}/>
@@ -74,11 +74,12 @@ export function RunUsageChart({ api, taskId, runId, reload }: Props) {
   const [open, setOpen] = useState(true)
   const id = useId()
   const root = useRef<HTMLElement>(null)
-  const roleOrigin = useRef<{ page: number; index: number; order: UsageQuery['order'] } | undefined>(undefined)
+  const roleOrigin = useRef<{ size:number; page: number; index: number; order: UsageQuery['order'] } | undefined>(undefined)
   const focus = useRef<string | null>(null)
   const view = result?.api === api ? result : undefined
   const data = view?.data
-  const changing = Boolean(data && (data.group !== query.group || data.order !== query.order || view?.query.role !== query.role || view?.query.page !== query.page))
+  const size = data?.size ?? usagePageSize
+  const changing = Boolean(data && (view?.query.size !== query.size || data.group !== query.group || data.order !== query.order || view?.query.role !== query.role || view?.query.page !== query.page))
   useEffect(() => { if (!loading && (open || data?.brain) && version !== reload) setVersion(reload) }, [reload, version, loading, open, data?.brain])
   useEffect(() => {
     const abort = new AbortController()
@@ -101,7 +102,21 @@ export function RunUsageChart({ api, taskId, runId, reload }: Props) {
       focus.current = null
     }
   }, [loading, data, changing])
-  const base = { run_id: runId, brain_page:query.brain_page, order: query.order, group: query.group, role: query.role }
+  useEffect(()=>{
+    if(!root.current || typeof ResizeObserver==='undefined')return
+    const observer = new ResizeObserver(entries=>{
+      const width=entries[0]?.contentRect.width
+      if(!width)return
+      const next=width<566?4:width<1050?8:12
+      setQuery(q=>{
+        if(q.size===next||q.detail)return q
+        return {...q,size:next,page:1+Math.floor((q.page-1)*(q.size??usagePageSize)/next)}
+      })
+    })
+    observer.observe(root.current)
+    return ()=>observer.disconnect()
+  },[query.detail,query.role])
+  const base = { run_id: runId, size:query.size, brain_page:query.brain_page, order: query.order, group: query.group, role: query.role }
   const update = (next: UsageQuery, target?: string) => {
     focus.current = target ?? null
     setQuery(next)
@@ -112,11 +127,18 @@ export function RunUsageChart({ api, taskId, runId, reload }: Props) {
   const rowSelector = (index: number) => '[data-usage-index="' + index + '"]'
   const back = () => {
     const dest = roleOrigin.current
-    update({ ...base, group: 'roles', role: undefined, order: dest?.order ?? base.order, page: dest?.page ?? 1 }, rowSelector(dest?.index ?? 0))
+    const rank=dest?(dest.page-1)*dest.size+dest.index:0
+    update({ ...base, group: 'roles', role: undefined, order: dest?.order ?? base.order, page: Math.floor(rank/size)+1 }, rowSelector(rank%size))
   }
   const total = data?.total
   const recorded = data?.brain?.count ? recordedUsage(data) : undefined
-  return <section className="run-usage" aria-label="执行统计" ref={root}>
+  return <section className="run-usage" aria-label="执行统计" ref={root} onKeyDown={e=>{
+    if(e.key!=='Escape'||e.nativeEvent.isComposing||(!query.detail&&!query.role))return
+    e.preventDefault()
+    e.stopPropagation()
+    if(query.detail)update({...base,page:data?.page??query.page},rowSelector(data?.items.findIndex(r=>r.id===query.detail)??0))
+    else back()
+  }}>
     <style>{usageStyles}</style>
     {data?.brain && <BrainLog journal={data.brain} loading={loading || changing}
       change={page=>update({...query,brain_page:page},'.bj-overview')}
@@ -124,8 +146,8 @@ export function RunUsageChart({ api, taskId, runId, reload }: Props) {
         if (!row.number || !row.usage_id || !row.attempt) return
         const index=row.number-1
         setOpen(true)
-        update({...base,group:'steps',order:'sequence',role:undefined,page:Math.floor(index/usagePageSize)+1,
-          detail:row.usage_id,attempt:row.attempt},rowSelector(index%usagePageSize))
+        update({...base,group:'steps',order:'sequence',role:undefined,page:Math.floor(index/size)+1,
+          detail:row.usage_id,attempt:row.attempt},rowSelector(index%size))
       }}/>}
     <div className="ru-line ru-heading">
       <button type="button" className="ru-toggle" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
@@ -148,7 +170,28 @@ export function RunUsageChart({ api, taskId, runId, reload }: Props) {
     </div>
     <div hidden={!open} id={id} aria-busy={loading || changing} ref={el => { if (el) el.inert = changing }}>
       {data && <>
-        {data.role_name && <div className="ru-line ru-filter"><button type="button" onClick={back}>‹ 返回角色</button>
+        {data.overview && <div className="ru-summary" aria-label="用量分布">
+        {data.overview.map((row,i)=>{
+          const page=Math.floor(i/size)+1
+          const title=row.title+' · '+fmt(row.tokens)+' Token · '+(row.elapsed===null?'耗时未回传':(row.elapsed/1000).toFixed(2)+' 秒')
+          return <button key={i} type="button" title={title} aria-label={title} aria-current={data.page===page?'page':undefined}
+            onClick={()=>update({...base,page},rowSelector(i%size))}>
+            <i style={{height:Math.max(1,28*(row.tokens??0)/Math.max(1,data.peak_tokens))}}/>
+            <i style={{height:Math.max(1,28*(row.elapsed??0)/Math.max(1,data.peak_elapsed))}}/>
+            <small>{roles?i+1:row.sequence}</small>
+          </button>
+        })}
+      </div>}
+      {roles && data.brain && data.brain.count>0 && <button type="button" className="ru-row ru-brain" onClick={()=>{
+        const button=root.current?.querySelector<HTMLButtonElement>('.bj-overview')
+        if(button?.getAttribute('aria-expanded')==='false')button.click()
+        button?.focus()
+      }}>
+        <span className="ru-item"><strong>主脑</strong><small>单列 · {data.brain.count} 条记录</small></span>
+        <span>{fmt(data.brain.tokens)} Token{data.brain.partial?' · 部分':''}</span>
+        <span>耗时 <Time value={data.brain.elapsed}/></span><span>›</span>
+      </button>}
+      {data.role_name && <div className="ru-line ru-filter"><button type="button" onClick={back}>‹ 返回角色</button>
           <strong>{data.role_name}</strong> · {data.count} 个步骤</div>}
         {!data.count && <p>当前运行暂无步骤。</p>}
         {data.items.map((row, index) => {
@@ -157,7 +200,7 @@ export function RunUsageChart({ api, taskId, runId, reload }: Props) {
             <button type="button" data-usage-index={index} className={byCalls ? 'ru-row ru-calls' : 'ru-row'} aria-expanded={roles || !row.attempts ? undefined : expanded}
               disabled={changing || (!roles && !row.attempts)} onClick={() => {
                 if (!roles) return select(expanded ? {} : { detail: row.id })
-                roleOrigin.current = { page: data.page, order: data.order, index }
+                roleOrigin.current = { size, page: data.page, order: data.order, index }
                 update({ ...base, page: 1, group: 'steps', role: row.id }, '.ru-filter button')
               }}>
               <span className="ru-item">
@@ -169,7 +212,12 @@ export function RunUsageChart({ api, taskId, runId, reload }: Props) {
               <Track row={row} peak={data.peak_tokens}/><Track row={row} time peak={data.peak_elapsed}/>
               <span aria-hidden="true">{roles ? '›' : expanded ? '−' : row.attempts ? '+' : ''}</span>
             </button>
-            {expanded && <><style>{metricStyles}</style><Execution row={row} detail={data.detail} select={select}/></>}
+            {expanded && <><style>{metricStyles}</style>
+            <div className="ru-line ru-filter">
+              {!row.token_partial && !data.total.token_partial && row.tokens!==null && data.total.tokens!==null && data.total.tokens>0 &&
+                <span>占步骤用量 {(row.tokens/data.total.tokens*100).toFixed(1)}%</span>}
+              <button type="button" onClick={()=>update({...base,page:data.page},rowSelector(index))}>收起明细</button>
+            </div><Execution row={row} detail={data.detail} select={select}/></>}
           </Fragment>
         })}
         {data.count > 0 && <div className="ru-line ru-footer">
@@ -184,7 +232,7 @@ export function RunUsageChart({ api, taskId, runId, reload }: Props) {
               </button>
             })}
           </div>
-          {data.count > usagePageSize && <Pages value={data.page} count={data.count} change={page => update({ ...base, page }, '.ru-row:not(:disabled)')}/>}
+          {data.count > size && <Pages size={size} value={data.page} count={data.count} change={page => update({ ...base, page }, '.ru-row:not(:disabled)')}/>}
         </div>}
       </>}
     </div>

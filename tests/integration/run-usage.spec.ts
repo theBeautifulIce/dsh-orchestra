@@ -70,6 +70,13 @@ it('reconciles distinct attempts, true zeros, missing receipts and parallel time
 
 it('bounds the last page and omits raw calls even across 1,120 steps', () => sample(db => {
   extend(db,1120)
+  for(const size of [4,8,12]){
+    const snapshot=readRunUsage(db,TEST_SECRET,usageParams(query('&size='+size+'&page=9999'))).data
+    expect(snapshot.items.at(-1)?.sequence).toBe(1120)
+    expect(snapshot.items.length).toBeLessThanOrEqual(size)
+    expect(snapshot.overview).toBeUndefined()
+  }
+  expect(()=>usageParams(query('&size=200'))).toThrow()
   const data = readRunUsage(db, TEST_SECRET, usageParams(query('&page=224'))).data
   expect(data.count).toBe(1120)
   expect(data.items.map(r => r.sequence)).toEqual([1116,1117,1118,1119,1120])

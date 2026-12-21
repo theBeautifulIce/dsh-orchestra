@@ -21,6 +21,8 @@ export function usageParams(url: URL): UsageQuery {
   const run_id = stringParam(url, 'run_id')
   const order = stringParam(url, 'order', 32) ?? 'sequence'
   const group = stringParam(url, 'group', 16) ?? 'steps'
+  const size = url.searchParams.has('size') ? intParam(url,'size',0) : undefined
+  if(size!==undefined && size!==4 && size!==8 && size!==12) throw new OrchError('PAYLOAD_SCHEMA_INVALID','无效的图表分组大小')
   const page = intParam(url, 'page', 1)
   const role = stringParam(url, 'role')
   const detail = stringParam(url, 'detail')
@@ -32,7 +34,7 @@ export function usageParams(url: URL): UsageQuery {
     || (group === 'roles' && (role || detail)) || (!detail && (attempt || call_page > 1))) {
     throw new OrchError('PAYLOAD_SCHEMA_INVALID', '用量查询范围或排序无效')
   }
-  return { run_id, order: order as UsageQuery['order'], group, page, role, detail, attempt, call_page, brain_page }
+  return { ...(size && {size}), run_id, order: order as UsageQuery['order'], group, page, role, detail, attempt, call_page, brain_page }
 }
 
 function sum(values: (number | null)[]) {
@@ -141,17 +143,21 @@ export function readRunUsage(db: Db, secret: string, query: UsageQuery) {
         state: items.find(r => r.state === 'measured')?.state ?? items.find(r => r.state !== 'queued')?.state ?? first.state }
     })
     list.sort(orderBy(order))
-    const page = Math.min(query.page, Math.max(1, Math.ceil(list.length / usagePageSize)))
-    const items = list.slice((page - 1) * usagePageSize, page * usagePageSize)
+    const size = query.size ?? usagePageSize
+    const page = Math.min(query.page, Math.max(1, Math.ceil(list.length / size)))
+    const items = list.slice((page - 1) * size, page * size)
     const highlights: RunUsage['highlights'] = {}
     for (const key of ['tokens', 'elapsed', 'calls'] as const) {
       list.forEach((row, index) => {
         const value = row[key]
         if (value === null || value <= (highlights[key]?.value ?? 0)) return
-        highlights[key] = { title: row.title, value, page: Math.floor(index / usagePageSize) + 1, index: index % usagePageSize }
+        highlights[key] = { title: row.title, value, page: Math.floor(index / size) + 1, index: index % size }
       })
     }
     const data: RunUsage = {
+      ...(query.size && {size}),
+      ...(query.size && list.length<=36 && list.length>size && {overview:
+        list.map(({sequence,title,tokens,elapsed,calls})=>({sequence,title,tokens,elapsed,calls}))}),
       brain: journal.finish(query.brain_page ?? 1),
       task_id: run.task_id, run_id, group, order, page, items, count: list.length, total: summarize(all),
       highlights, peak_tokens: highlights.tokens?.value ?? 0, peak_elapsed: highlights.elapsed?.value ?? 0,

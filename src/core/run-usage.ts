@@ -5,6 +5,7 @@ export const usageSort = {
   tokens_asc: 'Token 从低到高', elapsed_asc: '耗时从短到长', calls: '调用次数从多到少',
 } as const
 export type UsageQuery = {
+  size?: 4 | 8 | 12
   run_id: string
   group: 'steps' | 'roles'
   order: keyof typeof usageSort
@@ -16,7 +17,7 @@ export type UsageQuery = {
   brain_page?: number
 }
 export const usagePageSize = 5
-export const usageCallPage = 4
+export const usageCallPage = 7
 
 export type UsageValues = {
   tokens: number | null
@@ -37,6 +38,8 @@ export type UsageRow = UsageValues & {
   state: 'measured' | 'queued' | 'pending' | 'unreported' | 'system' | 'skipped' | 'cancelled'
 }
 export type RunUsage = {
+  size?: number
+  overview?: Pick<UsageRow,'sequence'|'title'|'tokens'|'elapsed'|'calls'>[]
   brain?: import('./brain-usage.ts').BrainJournal
   task_id: string
   run_id: string

@@ -1,4 +1,11 @@
 export const usageStyles = `
+.run-usage .ru-summary{display:flex;gap:2px;padding:4px 14px 8px;overflow:auto}
+.run-usage .ru-summary button{flex:1;min-width:24px;display:flex;position:relative;justify-content:center;align-items:end;gap:2px;height:56px;padding:1px 1px 19px;border:0;border-bottom:2px solid transparent;background:var(--ru-soft);color:var(--ru-ink)}
+.run-usage .ru-summary button[aria-current],.run-usage .ru-summary button:hover{border-bottom-color:currentColor}
+.ru-summary i{display:block;width:5px;background:currentColor}
+.ru-summary i+i{background:var(--ru-time)}
+.ru-summary small{position:absolute;bottom:1px;font-size:11px}
+@container run-usage (max-width:920px){.run-usage .ru-summary{display:none}}
 .run-usage {
   --ru-paper:var(--orchestra-surface,#fff);--ru-soft:var(--orchestra-sidebar,#f4f5f7);--ru-ink:var(--orchestra-ink,#17181b);
   --ru-line:var(--orchestra-line,#dedfe1);--ru-sub:var(--orchestra-inkMuted,#565d69);--ru-time:#375fcc;
