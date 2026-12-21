@@ -63,6 +63,7 @@ function Reader({api,task,run,file,close}:Props&{close:()=>void}){
     [a.title,a.file_name,a.sha256].some(s=>s?.toLowerCase().includes(query.trim().toLowerCase())||!query.trim()))
   const index=match.findIndex(a=>edition(a)===mark?.position)
   const current=match[index]
+  useLayoutEffect(()=>{setAcquired(undefined)},[current])
   const available=useArtifactRetention(current)==='available'
   const start=Math.floor(Math.max(index,0)/6)*6
   useLayoutEffect(()=>{
@@ -82,7 +83,6 @@ function Reader({api,task,run,file,close}:Props&{close:()=>void}){
     const nextMark={read,position:next?edition(next):edition(item)}
     setState({...live,changed:false,mark:nextMark})
     remember(api,key,nextMark)
-    if(next!==current)setAcquired(undefined)
     setShowList(false)
     afterPick.current=true
   }
@@ -101,9 +101,9 @@ function Reader({api,task,run,file,close}:Props&{close:()=>void}){
       <button type="button" onClick={()=>retry(n=>n+1)}>重新读取</button></p>:<>
       <div className="pk-nav">
         <input type="search" value={query} placeholder="文件名、标题或校验值" aria-label="筛选交付原件"
-          onChange={e=>{search(e.target.value);setShowList(true);setAcquired(undefined)}}/>
+          onChange={e=>{search(e.target.value);setShowList(true)}}/>
         <button type="button" className="pk-show" aria-expanded={showList} onClick={()=>setShowList(!showList)}>{showList?'收起清单':'选择文件'}</button>
-        <label><input type="checkbox" checked={pending} onChange={e=>{onlyPending(e.target.checked);setShowList(true);setAcquired(undefined)}}/> 尚未核对</label>
+        <label><input type="checkbox" checked={pending} onChange={e=>{onlyPending(e.target.checked);setShowList(true)}}/> 尚未核对</label>
         <button type="button" disabled={index<1} onClick={()=>pick(match[index-1])}>← 上一份</button>
         <span>{index<0?'—':index+1} / {match.length}</span>
         <button type="button" disabled={!match.length||index===match.length-1} onClick={()=>pick(match[index+1])}>下一份 →</button>
