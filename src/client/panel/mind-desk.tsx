@@ -1,3 +1,6 @@
+import { RunUsageChart } from './run-usage.tsx'
+import { DeskReceipts, type ScopePosition } from './desk-receipts.tsx'
+import { RunMapButton } from './run-map.tsx'
 import { UsageFigures, useDeskUsage } from './desk-usage.tsx'
 import { DeskFollow } from './trace-review.tsx'
 import { useEffect, useRef, useState } from 'react'
@@ -14,7 +17,7 @@ import { mindStyles } from './mind-styles.ts'
 
 const lanes = {active:'在途任务',attention:'待处理',running:'执行中',upcoming:'待执行',finished:'已结束',brain:'工具审核记录'} as const
 type Tab = keyof typeof lanes
-export type MindView = { tab:Tab; query:string; pages:string[]; usage?:boolean; focus?:string; filter?:RegisterFilter }
+export type MindView = { expanded?:string; scope?:ScopePosition; tab:Tab; query:string; pages:string[]; usage?:boolean; focus?:string; filter?:RegisterFilter }
 export const firstMindView:MindView = {tab:'active',query:'',pages:[]}
 type Props = {
   client:ApiClient; apiFor(id:string):ResourcesApi; view:MindView; setView(next:MindView):void
@@ -49,7 +52,7 @@ export function MindDesk({client,view,setView,open,record,apiFor,manageable,sett
   const key=JSON.stringify([tab,cursor,query,refresh])
   const currentLoad=load?.key===key?load:undefined
   const page=currentLoad?.page
-  const showUsage=!!view.usage&&!records
+  const showUsage=!!view.usage&&!records&&!view.scope
   const usage=useDeskUsage(showUsage?page:undefined,apiFor)
   const list=useRef<HTMLElement>(null)
   const restore=useRef(view.focus)
@@ -69,7 +72,7 @@ export function MindDesk({client,view,setView,open,record,apiFor,manageable,sett
           row.task.task_id===row.task_id && !!row.task.lane && matchesTaskLane(row.task.lane,tab))))
           throw Error('unknown snapshot')
         setLoad({key,page:data})
-        if(!cursor)timer=setTimeout(poll,20000)
+        if(!cursor&&!view.scope)timer=setTimeout(poll,20000)
       } catch {
         if(!abort.signal.aborted)setLoad({key,error:cursor?'任务列表已变化，请返回首页重新读取。':'暂时无法读取当前记录，请刷新。'})
       }
@@ -80,7 +83,7 @@ export function MindDesk({client,view,setView,open,record,apiFor,manageable,sett
     }
     void read()
     return ()=>{abort.abort();clearTimeout(timer)}
-  },[client,key,cursor,query,records,tab])
+  },[client,key,cursor,query,records,tab,!!view.scope])
   useEffect(()=>{
     if(!page||!restore.current)return
     const buttons=Array.from(list.current?.querySelectorAll<HTMLButtonElement>('[data-desk-id],[data-register-key]')??[])
@@ -105,6 +108,8 @@ export function MindDesk({client,view,setView,open,record,apiFor,manageable,sett
           count(page,'active')?'当前范围内没有待处理的任务。':'当前范围内暂无在途任务。'}</p>
       </div>
       <div className="tm-actions">
+        {!records&&!view.scope&&<button type="button" className="tm-primary" disabled={!page||!page.items.length}
+          data-desk-id="records" onClick={()=>setView({...view,scope:{order:'latest',page:1}})}>跨任务记录与用量</button>}
         {drafts&&<button data-desk-id="drafts" onClick={drafts}>调整任务草稿</button>}
         {settings&&<button data-desk-id="settings" onClick={settings}>审批设置</button>}
         <button onClick={()=>setRefresh(n=>n+1)}>刷新监管记录</button>
@@ -123,6 +128,10 @@ export function MindDesk({client,view,setView,open,record,apiFor,manageable,sett
     {!currentLoad?<p role="status">正在读取任务…</p>:!page?<p role="alert">{currentLoad.error}
       <button onClick={()=>{reset();setRefresh(n=>n+1)}}>{cursor?'返回首页':'重试'}</button></p>:<>
       {page.unavailable_ledgers>0&&<p role="alert">有 {page.unavailable_ledgers} 个账本暂不可读。当前统计仅含可读取的任务。</p>}
+      {view.scope&&tab!=='brain'?<DeskReceipts key={key} apiFor={apiFor} client={client} lane={tab} query={query}
+        label={row=>label(row.origin)} select={(row,id)=>visit(row,false,id)}
+        position={view.scope} change={scope=>setView({...view,scope})}
+        close={()=>{setView({...view,scope:undefined});requestAnimationFrame(()=>list.current?.querySelector<HTMLButtonElement>('[data-desk-id="records"]')?.focus())}}/>:<>
       {!records && page.items.length > 0 && <div className="md-usage-bar">
         <button type="button" aria-expanded={showUsage} onClick={()=>setView({...view,usage:!showUsage})}>
           {showUsage?'收起本页用量':'查看本页用量'}</button>
@@ -138,7 +147,9 @@ export function MindDesk({client,view,setView,open,record,apiFor,manageable,sett
         onOpen={r=>{setView({...view,focus:recordKey(r)});record(r)}}/>:<>
         {page.items.map(row=>{
           const t=row.task,a=t.next_action,summary=current(row)
-          return <article key={globalTaskKey(row)} className="mdesk-row">
+          const runKey=JSON.stringify([globalTaskKey(row),t.current_run_id])
+          const expanded=view.expanded===runKey
+          return <div key={runKey}><article className="mdesk-row">
             <div>
               <small>{label(row.origin)}　·　{taskCardStatus(t).label}{t.step_total?'　'+(t.step_done??'—')+' / '+t.step_total+' 步':''}</small>
               <h3>{t.title}</h3>
@@ -150,9 +161,14 @@ export function MindDesk({client,view,setView,open,record,apiFor,manageable,sett
             </div>
             <div className="tm-actions">
               {a&&a.kind!=='progress'&&manageable(page,row.origin)&&<button className="tm-primary" onClick={()=>visit(row,true)}>{a.label}</button>}
+              {t.current_run_id&&<button aria-expanded={expanded} onClick={()=>setView({...view,expanded:expanded?undefined:runKey})}>
+                {expanded?'收起主脑记录':'主脑记录'}</button>}
+              {t.current_run_id&&<RunMapButton label="依赖全图" api={apiFor(row.origin.ledger_id)} taskId={row.task_id}
+                runId={t.current_run_id} inspect={id=>visit(row,false,id)}/>}
               <button data-desk-id={globalTaskKey(row)} onClick={()=>visit(row,false)}>查看任务　→</button>
             </div>
           </article>
+          {expanded&&t.current_run_id&&<RunUsageChart compact journalOpen api={apiFor(row.origin.ledger_id)} taskId={row.task_id} runId={t.current_run_id} reload={refresh}/>}</div>
         })}
         {!page.items.length&&<p className="mdesk-empty">{query?'没有匹配结果，请调整关键词。':'此分类暂无任务。'}</p>}
       </>}
@@ -163,7 +179,7 @@ export function MindDesk({client,view,setView,open,record,apiFor,manageable,sett
           <span>第 {pages.length+1} 页</span>
           <button disabled={!page.next_cursor} onClick={()=>setView({query,tab,pages:[...pages,page.next_cursor!]})}>下一页</button>
         </div>}
-      </footer>
+      </footer></>}
     </>}
   </section>
 }

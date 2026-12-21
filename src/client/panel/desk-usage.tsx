@@ -1,28 +1,16 @@
 import { useEffect, useState } from 'react'
 import { globalTaskKey, type GlobalTaskPage, type GlobalTaskRow } from '../../core/local-task-center.ts'
 import type { ResourcesApi } from '../api/resources.ts'
-import { taskDetailRead } from '../api/task-detail-read.ts'
-import { pageUsage, recordedUsage, type RecordedUsage } from './usage-totals.ts'
+import { readDeskRecord } from './desk-scope.ts'
+import { pageUsage, type RecordedUsage } from './usage-totals.ts'
 
 type ApiFor = (ledger: string) => ResourcesApi
 type Entry = RecordedUsage | '暂无运行' | '用量暂不可读'
 type Result = { page: GlobalTaskPage; apiFor: ApiFor; rows: Map<string, Entry> }
 
 async function read(row: GlobalTaskRow, apiFor: ApiFor, abort: AbortSignal): Promise<Entry> {
-  const run = row.task.current_run_id
-  if (!run) return '暂无运行'
-  if (!row.origin.ledger_id || row.origin.source_state === 'unavailable') return '用量暂不可读'
-  try {
-    const api = apiFor(row.origin.ledger_id)
-    const { data } = await taskDetailRead('本页用量', signal => api.runUsage({
-      run_id: run, group: 'steps', order: 'sequence', page: 1,
-    }, signal), abort)
-    if (data.task_id !== row.task_id || data.run_id !== run || data.group !== 'steps' ||
-      data.order !== 'sequence' || data.detail || data.role_name || !data.total) return '用量暂不可读'
-    return recordedUsage(data)
-  } catch {
-    return '用量暂不可读'
-  }
+  if (!row.task.current_run_id) return '暂无运行'
+  return (await readDeskRecord(row,apiFor,abort)).usage ?? '用量暂不可读'
 }
 
 /** Explicit opt-in. Drop all prior results on a page or source change, including same-ID runs. */

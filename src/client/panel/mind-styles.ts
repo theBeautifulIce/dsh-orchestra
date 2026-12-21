@@ -38,4 +38,12 @@ export const mindStyles=`
  .tm-page .mdesk :is(button,input){font-size:13px;padding-inline:7px}
  .tm-page .mdesk-nav button{padding-inline:0}
 }
+.ds-scope{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;overflow-wrap:anywhere}
+.ds-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));background:var(--ink);color:var(--paper);gap:14px;padding:16px 20px;font-size:13px}
+.ds-stats b{display:block;font-size:24px;line-height:1.25;letter-spacing:-.02em;margin-top:5px}
+.ds-stats span:last-child b{color:#ffed39}
+.ds-scope .tm-row select{max-width:100%;min-width:0}
+.ds-scope h3,.ds-scope .mdesk-row,.ds-scope button{scroll-margin-block:165px 12px}
+.ds-scope > div[hidden]{display:none!important}
+@media(max-width:600px){.ds-stats{gap:6px;padding:12px}.ds-stats span{display:flex;align-items:center;justify-content:space-between;gap:5px}.ds-stats b{font-size:17px;margin:0}}
 `
