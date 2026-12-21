@@ -184,8 +184,8 @@ export function PlanAssignment({ plan, commands, disabled, onEditing, onPlan }: 
     {error && <p role="alert">{error}</p>}
     {!options ? <div className="pa-line">
       <div className="pa-summary">
-        <strong>{stamp?.team ? stamp.team.name + ' · v' + stamp.team.revision : stamp ? '本次分工已更新' : '本次执行分工'}</strong>
-        <p>{stamp ? '请核对已保存的分工，启动前仍可调整。' : '可请主脑建议执行角色，或手动调整分工、执行顺序和备选模型。'}</p>
+        <strong>{stamp?.team ? stamp.team.name + ' · v' + stamp.team.revision : plan.team_notice ? '分工待更新' : stamp ? '本次分工已更新' : '本次执行分工'}</strong>
+        <p>{plan.team_notice ? '更新分工并核对后才能启动。' : stamp ? '请核对已保存的分工，启动前仍可调整。' : '可请主脑建议执行角色，或手动调整分工、执行顺序和备选模型。'}</p>
         {!!stamp?.models?.length&&<details><summary>已指定备选模型 · {stamp.models.length} 步</summary>
           {stamp.models.map(m=><p key={m.node_id}>{plan.proposal.steps.find(s=>s.node_id===m.node_id)?.description} · {m.base.ref} → {m.alternative.ref}</p>)}
         </details>}

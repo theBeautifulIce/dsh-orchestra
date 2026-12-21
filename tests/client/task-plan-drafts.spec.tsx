@@ -405,7 +405,7 @@ it('解除关联先预填同版合格人选，换版角色须重选，预览和�
 
 it('finds exact assigned steps in the current source by role, without selecting a team or starting the plan',async()=>{
   const {TeamPlanContext}=await import('../../src/client/panel/team-plan-context.ts')
-  const plan=draft('bound','核对发布清单')
+  const plan={...draft('bound','核对发布清单'),team_notice:'执行角色已变更'}
   const steps=['a','b','a'].map((role_id,i)=>({node_id:String(i),description:'检查',depends_on:[],tools:[],complexity:'routine',model_reason:'核对',role_binding:{role_id,version:1,name:'主编'}}))
   const service=createFakeService(({path})=>{
     if(path.endsWith('/capability'))return {ok:true,data:{enabled:true}}
@@ -430,6 +430,8 @@ it('finds exact assigned steps in the current source by role, without selecting 
     expect(view.text()).toContain('负责步骤　1、3')
     await view.click(view.findAll('button').find(b=>b.textContent==='核对发布清单')!)
     expect(view.text()).toContain('选择团队与分工')
+    expect(view.text()).toContain('更新分工并核对后才能启动')
+    expect(view.text()).not.toContain('本次分工已更新')
     expect(new Set(methods)).toEqual(new Set(['GET']))
   }finally{await view.unmount()}
 })
