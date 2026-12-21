@@ -747,3 +747,10 @@ G1–G5 签署依赖的专项从 `01b3571` 开始。候选范围、默认联检�
 | --- | --- | --- | --- | --- | --- |
 | [第 1 轮](audits/S6-planorder-independent-audit-round1.md) | 01a278be | 通过 | 0 | 0 | 1 |
 | [第 2 轮](audits/S6-planorder-independent-audit-round2.md) | 66c30e09 | 通过 | 0 | 0 | 0 |
+
+### REVFIND · 运行全图返工筛选与上次执行
+
+| 轮次 | 候选 | 结论 | P0 | P1 | P2 |
+| --- | --- | --- | --- | --- | --- |
+| [第 1 轮](audits/S6-revfind-independent-audit-round1.md) | 4f1b1bd2 | 通过 | 0 | 0 | 0 |
+| [第 2 轮](audits/S6-revfind-independent-audit-round2.md) | 4f1b1bd2 | 通过 | 0 | 0 | 0 |
