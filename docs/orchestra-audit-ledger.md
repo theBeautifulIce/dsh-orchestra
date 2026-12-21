@@ -754,3 +754,10 @@ G1–G5 签署依赖的专项从 `01b3571` 开始。候选范围、默认联检�
 | --- | --- | --- | --- | --- | --- |
 | [第 1 轮](audits/S6-revfind-independent-audit-round1.md) | 4f1b1bd2 | 通过 | 0 | 0 | 0 |
 | [第 2 轮](audits/S6-revfind-independent-audit-round2.md) | 4f1b1bd2 | 通过 | 0 | 0 | 0 |
+
+### VERIFYORIGIN · 协作核验与来源隔离
+
+| 轮次 | 候选 | 结论 | P0 | P1 | P2 |
+| --- | --- | --- | --- | --- | --- |
+| [第 1 轮](audits/S6-verifyorigin-independent-audit-round1.md) | 8e880244 | 未通过 | 0 | 0 | 3 |
+| [第 2 轮](audits/S6-verifyorigin-independent-audit-round2.md) | 3282fad1 | 通过 | 0 | 0 | 0 |
