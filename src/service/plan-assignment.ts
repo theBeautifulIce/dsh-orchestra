@@ -45,10 +45,16 @@ function directory(tx: ReadTx, scope: string) {
 /** Resolve the current directory only for scoped rows on the visible draft page. */
 export function draftListing(viewOf:(row:PlanRow,tx:ReadTx)=>TaskPlanView,scope?:string){
   let visible:ReturnType<typeof teamDirectory>|undefined
+  let versions:Map<string,number>|undefined
   return (row:PlanRow,tx:ReadTx)=>{
     const view=viewOf(row,tx)
-    const pin=view.brief.assignment_stamp?.team
-    if(!pin||!scope||!isProfileLedger(tx))return view
+    const stamp=view.brief.assignment_stamp
+    if(!stamp||!scope||!isProfileLedger(tx))return view
+    versions??=new Map(roleCandidates(tx,scope).map(role=>[role.role_id,role.version]))
+    const roleNotice=view.proposal.steps.some(({role_binding:b})=>b&&versions!.get(b.role_id)!==b.version)
+      ?'执行角色已变更':undefined
+    const pin=stamp.team
+    if(!pin)return roleNotice?{...view,team_notice:roleNotice}:view
     if(!visible){
       const ws=localWorkflowWorkspace(tx,scope)
       if(!ws)return {...view,team_notice:'团队在当前项目不可用'}
@@ -57,8 +63,7 @@ export function draftListing(viewOf:(row:PlanRow,tx:ReadTx)=>TaskPlanView,scope?
     const team=visible.teams.find(t=>t.id===pin.id)
     const team_notice=!team?'原团队不可用':!team.definition.enabled?'原团队已停用':
       team.revision!==pin.revision?'当前团队为「'+team.definition.name+'」v'+team.revision:
-      view.proposal.steps.some(s=>s.role_binding&&!visible!.roles.some(r=>r.enabled&&
-        r.id===s.role_binding!.role_id&&r.version===s.role_binding!.version))?'执行角色已变更':undefined
+      roleNotice
     return team_notice?{...view,team_notice}:view
   }
 }

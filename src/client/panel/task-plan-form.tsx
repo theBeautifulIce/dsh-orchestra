@@ -352,7 +352,7 @@ function TaskPlanFormBody({api,commands,planGuard,onStarted,onOpenRun,workflowRe
       {plan && <section style={contentStyle} aria-label="计划复核">
         <h2 ref={planTitle} tabIndex={-1} style={headingStyle}>{plan.proposal.title}</h2>
         {!plan.launch&&savedAssignment===plan.plan_id&&<p role="status">分工已保存为新草稿。请核对后再启动任务。</p>}
-        {!plan.launch&&plan.team_notice&&<p role="status">{plan.team_notice}。原分工已保留。请在「选择团队与分工」重新指定角色，或从「角色管理 → 团队」恢复团队后载入新版。</p>}
+        {!plan.launch&&plan.team_notice&&<p role="status">{plan.team_notice}。原分工已保留。请在「选择团队与分工」重新指定角色{plan.brief.assignment_stamp?.team&&'，或从「角色管理 → 团队管理」恢复团队后载入新版'}。</p>}
         {!plan.launch && plan.quality.ready && plan.proposal.planning_protocol === CURRENT_SOURCE_BOUND_PLANNING &&
           <PlanAssignment key={'assign:'+plan.plan_id} plan={plan} commands={commands} disabled={busy!==null&&busy!=='assignment'}
             onEditing={value=>{if(value)setConfirmed(false);setBusy(value?'assignment':null)}}

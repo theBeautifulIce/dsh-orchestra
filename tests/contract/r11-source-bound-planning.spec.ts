@@ -1140,6 +1140,13 @@ it('releases two draft references individually without starting either task or c
     expect(count()).toBe(0)
     expect(remove()).toMatchObject({operation:'remove'})
     expect(host.listDrafts(actor).items.map(d=>d.plan_id).sort()).toEqual([one.plan_id,two.plan_id].sort())
+    const assigned=()=>host.listDrafts(actor,undefined,{role:role_id}).items
+    expect(assigned().map(d=>d.team_notice)).toEqual([undefined,undefined])
+    withTx(db,tx=>mutateRole(tx,{action:'set-enabled',role_id,base:1,enabled:false},new Set(),new Set([sourceScope])))
+    expect(assigned().map(d=>d.team_notice)).toEqual(['执行角色已变更','执行角色已变更'])
+    expect(()=>host.confirm({plan_id:one.plan_id,content_hash:one.content_hash,confirmed:true},actor,now)).toThrow(/角色版本/)
+    withTx(db,tx=>mutateRole(tx,{action:'set-enabled',role_id,base:2,enabled:true},new Set(),new Set([sourceScope])))
+    expect(assigned().map(d=>d.team_notice)).toEqual(['执行角色已变更','执行角色已变更'])
     expect(db.raw.prepare('SELECT COUNT(*) n FROM runs').get()).toMatchObject({n:0})
   })
 })
